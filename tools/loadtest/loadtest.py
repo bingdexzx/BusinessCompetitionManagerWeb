@@ -22,6 +22,7 @@ import json
 import os
 import queue
 import random
+from pathlib import Path
 import socket
 import ssl
 import statistics
@@ -771,6 +772,66 @@ def write_reports(summary, config, endpoints, report_dir: str, make_html: bool) 
 
 
 # ---------------------------------------------------------------- 入口
+DEFAULT_CONFIG = Path.home() / '.bcm_loadtest.json'
+CONFIG_FIELDS = (
+    'base_url', 'username', 'mode', 'users', 'duration', 'requests', 'rps',
+    'think', 'timeout', 'cid', 'weights',
+)
+
+
+def load_saved_config(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
+    except OSError as exc:
+        raise SystemExit(f'配置文件读取失败：{exc}')
+    except ValueError as exc:
+        raise SystemExit(f'配置文件不是合法 JSON：{exc}')
+    if not isinstance(data, dict):
+        raise SystemExit('配置文件顶层必须是对象')
+    return data
+
+
+def apply_saved_config(args) -> None:
+    """把上次配置填到未显式传入的参数上；密码始终不保存、需要重新输入。"""
+    explicit = bool(args.config)
+    path = Path(args.config) if explicit else DEFAULT_CONFIG
+    auto_last = (not args.base_url and not args.username
+                 and not getattr(args, 'password', None))
+    if not (explicit or args.last or auto_last):
+        return
+    if not path.exists():
+        if explicit:
+            raise SystemExit(f'配置文件不存在：{path}')
+        if args.last:
+            print(f'未找到上次配置：{path}')
+        return
+    data = load_saved_config(path)
+    for key in CONFIG_FIELDS:
+        if getattr(args, key) is None and data.get(key) not in (None, ''):
+            setattr(args, key, data[key])
+    if not args.insecure and data.get('insecure'):
+        args.insecure = True
+    if not args.no_html and data.get('no_html'):
+        args.no_html = True
+    print(f'已载入上次配置：{path}（密码仍需输入）')
+    print(f'  目标 {args.base_url or "?"} / 账号 {args.username or "?"}')
+
+
+def save_run_config(args, path: Path) -> None:
+    data = {key: getattr(args, key, None) for key in CONFIG_FIELDS}
+    data['insecure'] = bool(args.insecure)
+    data['no_html'] = bool(args.no_html)
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+        print(f'已保存本次配置：{path}（下次可直接 --last 重测，密码不保存）')
+    except OSError as exc:
+        print(f'[警告] 配置保存失败：{exc}')
+
+
 def _ask_number(label: str, default, cast):
     raw = input(f'{label}（默认 {default}）：').strip()
     if not raw:
@@ -845,7 +906,7 @@ def main() -> int:
                         help='持续压测秒数（不传则交互询问，默认 30）')
     parser.add_argument('--think', type=float, default=None,
                         help='每轮请求后的思考时间（秒，不传则交互询问，默认 1）')
-    parser.add_argument('--timeout', type=float, default=60.0,
+    parser.add_argument('--timeout', type=float, default=None,
                         help='单请求超时秒数（默认 60）')
     parser.add_argument('--cid', type=int, help='指定比赛 ID（默认自动挑选）')
     parser.add_argument('--report-dir', default='reports/loadtest', help='报告输出目录')
@@ -853,9 +914,17 @@ def main() -> int:
     parser.add_argument('--no-html', action='store_true', help='只生成 Markdown 报告')
     parser.add_argument('--yes', action='store_true', help='跳过开始前确认')
     parser.add_argument('--fail-on-error', action='store_true', help='有错误时退出码非 0')
+    parser.add_argument('--last', action='store_true',
+                        help='载入上次配置（URL/账号/模式/并发等，密码仍需输入）')
+    parser.add_argument('--config', help='从指定 JSON 配置载入参数（CLI 显式参数优先）')
+    parser.add_argument('--save-config', help='把本次参数保存到指定 JSON')
+    parser.add_argument('--no-save', action='store_true', help='不保存本次配置')
     args = parser.parse_args()
 
+    apply_saved_config(args)
     prompt_if_missing(args)
+    if args.timeout is None:
+        args.timeout = 60.0
     if not args.base_url or not args.username or not args.password:
         parser.error('缺少网址 / 账号 / 密码')
     if args.users < 1:
@@ -898,6 +967,10 @@ def main() -> int:
         if confirm not in ('y', 'yes'):
             print('已取消')
             return 0
+
+    if not args.no_save:
+        save_path = Path(args.save_config or args.config or DEFAULT_CONFIG)
+        save_run_config(args, save_path)
 
     client = HttpClient(args.base_url, insecure=args.insecure, timeout=args.timeout)
     try:

@@ -9,7 +9,9 @@
 2. 按提示输入：目标网址 → 超管账号 → 密码（输入不回显）→ 压测模式 → 并发数 →
    持续秒数或请求总数 → 思考时间；
 3. 探测接口与压测过程中会显示实时进度条；
-4. 跑完在 `loadtest.bat` 同目录的 `reports\loadtest\` 下生成 Markdown + HTML 报告。
+4. 跑完在 `loadtest.bat` 同目录的 `reports\loadtest\` 下生成 Markdown + HTML 报告；
+5. 参数会自动保存到 `%USERPROFILE%\.bcm_loadtest.json`，下次直接回车即可复用
+   （密码不保存，仍需输入），也可以显式 `--last`。
 
 也可以直接带参数（适合脚本/CI，写在 cmd 里）：
 
@@ -28,6 +30,13 @@ loadtest.bat --base-url http://127.0.0.1:8000 ^
 loadtest.bat --base-url http://127.0.0.1:8000 ^
   --username full_admin --password "***" ^
   --mode rps --rps 100 --duration 60 --users 50 --timeout 30 --yes
+
+# 直接重测上次参数（只重新输入密码）
+loadtest.bat --last
+
+# 从固定配置文件读取，或另存一份
+loadtest.bat --config my-loadtest.json
+loadtest.bat --save-config my-loadtest.json
 
 # 按生产访问占比加权（权重文件见 weights.example.json）
 loadtest.bat --base-url http://127.0.0.1:8000 ^
@@ -58,6 +67,10 @@ loadtest.bat --base-url http://127.0.0.1:8000 ^
 | `--report-dir` | 报告目录（bat 默认传脚本旁 `reports\loadtest`） | 脚本旁 |
 | `--insecure` | HTTPS 忽略证书校验 | 关闭 |
 | `--no-html` | 只生成 Markdown | 关闭 |
+| `--last` | 载入上次配置（URL/账号/模式/并发/时长等，密码仍需输入） | 自动尝试 |
+| `--config` | 从指定 JSON 配置读取参数（命令行显式参数优先） | `%USERPROFILE%\.bcm_loadtest.json` |
+| `--save-config` | 把本次参数保存到指定 JSON | `%USERPROFILE%\.bcm_loadtest.json` |
+| `--no-save` | 不保存本次配置 | 关闭 |
 | `--yes` | 跳过开始前确认 | 关闭 |
 | `--fail-on-error` | 有错误时退出码非 0（CI 门禁） | 关闭 |
 
