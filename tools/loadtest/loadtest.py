@@ -813,6 +813,7 @@ def apply_saved_config(args) -> None:
         args.insecure = True
     if not args.no_html and data.get('no_html'):
         args.no_html = True
+    args._loaded_config = True
     print(f'已载入上次配置：{path}（密码仍需输入）')
     print(f'  目标 {args.base_url or "?"} / 账号 {args.username or "?"}')
 
@@ -852,6 +853,30 @@ def prompt_if_missing(args):
         args.password = getpass.getpass('密码（输入不回显）：')
 
     interactive = sys.stdin.isatty() and not args.yes
+    edit = bool(getattr(args, 'edit', False) or getattr(args, '_loaded_config', False))
+    if edit and interactive:
+        current = args.mode or 'duration'
+        print('调整本次压测参数（回车沿用上次值）：')
+        choice = input(f'  模式 [1=时长 2=请求数 3=RPS]（当前 {current}）：').strip()
+        args.mode = {'1': 'duration', '2': 'requests', '3': 'rps'}.get(choice, current)
+        args.users = _ask_number('  并发用户数', args.users or 10, int)
+        if args.mode == 'requests':
+            args.requests = _ask_number(
+                '  请求总数', args.requests or max(100, args.users * 10), int)
+            args.duration = None
+            args.rps = None
+        elif args.mode == 'rps':
+            args.rps = _ask_number('  目标 RPS（请求/秒）', args.rps or 50.0, float)
+            args.duration = _ask_number('  持续压测秒数', args.duration or 30.0, float)
+            args.requests = None
+        else:
+            args.duration = _ask_number('  持续压测秒数', args.duration or 30.0, float)
+            args.requests = None
+            args.rps = None
+        args.think = _ask_number(
+            '  每轮思考时间（秒）', args.think if args.think is not None else 1.0, float)
+        args.timeout = _ask_number('  单请求超时（秒）', args.timeout or 60.0, float)
+        return
     if args.users is None:
         args.users = (_ask_number('并发用户数', 10, int) if interactive else 10)
 
@@ -916,6 +941,8 @@ def main() -> int:
     parser.add_argument('--fail-on-error', action='store_true', help='有错误时退出码非 0')
     parser.add_argument('--last', action='store_true',
                         help='载入上次配置（URL/账号/模式/并发等，密码仍需输入）')
+    parser.add_argument('--edit', action='store_true',
+                        help='载入配置后逐项询问本次参数（回车沿用上次值）')
     parser.add_argument('--config', help='从指定 JSON 配置载入参数（CLI 显式参数优先）')
     parser.add_argument('--save-config', help='把本次参数保存到指定 JSON')
     parser.add_argument('--no-save', action='store_true', help='不保存本次配置')
