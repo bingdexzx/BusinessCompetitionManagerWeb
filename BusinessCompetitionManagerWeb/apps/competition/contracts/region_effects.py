@@ -34,6 +34,9 @@ def apply_region_effect(contract: Contract, effect, companies, *, source, operat
     field = RegionField.objects.filter(field_key=effect.field).first()
     if field is None:
         raise ContractError(f'区域字段 {effect.field} 未定义（应由比赛包提供）')
+    if (field.formula or '').strip():
+        raise ContractError(
+            f'区域字段「{field.name}」由公式计算，不能通过合同修改：{field.formula}')
 
     # 2026-11 口径：公司「所在区域」包含该区域名时，才允许通过合同修改该区域字段
     if not company_belongs_to_region(acting_company, region):

@@ -590,13 +590,42 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
         if error:
             problems.append(f'{where}：{error}')
             continue
+        formula = str(spec.get('formula') or '').strip()
+        if formula:
+            if field_type != 'NUMBER':
+                problems.append(f'{where}：只有 NUMBER 字段可以写 formula')
+                continue
+            try:
+                from apps.competition.industries.formula_graph import formula_references
+                formula_references(formula)
+            except Exception:  # noqa: BLE001
+                problems.append(f'{where}：formula 无法解析：{formula!r}')
+                continue
         cleaned.append({
             'key': key,
             'name': name,
             'field_type': field_type,
             'default_value': spec.get('default', spec.get('defaultValue')),
             'condition': condition,
+            'formula': formula,
         })
+
+    if cleaned:
+        from apps.competition.industries.formula_graph import (
+            cycle_members, formula_references)
+        known = {spec['key'] for spec in cleaned}
+        for spec in cleaned:
+            if not spec['formula']:
+                continue
+            unknown = formula_references(spec['formula']) - known
+            if unknown:
+                problems.append(
+                    f'{rel} fields[{spec["key"]}]：formula 引用未定义区域字段 '
+                    f'{sorted(unknown)}')
+        cycles = cycle_members(
+            {spec['key']: spec['formula'] for spec in cleaned if spec['formula']})
+        if cycles:
+            problems.append(f'{rel}：区域字段公式存在循环引用 {sorted(cycles)}')
 
     if problems:
         report['errors'] += problems

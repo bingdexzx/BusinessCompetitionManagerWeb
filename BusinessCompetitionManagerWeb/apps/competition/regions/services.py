@@ -166,7 +166,14 @@ def read_region_value(region_id: int, field_key: str, default=None):
 
 
 def write_region_value(region_id: int, field_key: str, value):
-    """写区域字段值（version+1）；返回 ``RegionFieldValue``。"""
+    """写区域字段值（version+1），随后按公式重算依赖该值的区域字段。"""
+    row = _write_region_value_raw(region_id, field_key, value)
+    recompute_region_formulas(region_id)
+    return row
+
+
+def _write_region_value_raw(region_id: int, field_key: str, value):
+    """只写值，不做公式重算（供公式重算内部使用，避免递归）。"""
     from apps.competition.regions.models import RegionFieldValue
 
     row, created = RegionFieldValue.objects.get_or_create(
@@ -178,3 +185,73 @@ def write_region_value(region_id: int, field_key: str, value):
         row.version += 1
         row.save(update_fields=['value', 'version', 'updated_at'])
     return row
+
+
+def region_formula_specs() -> dict:
+    """{字段键: 公式}：只含 NUMBER 且 formula 非空的区域字段。"""
+    from apps.competition.regions.models import RegionField
+
+    specs = {}
+    for field in RegionField.objects.exclude(formula='').only(
+            'field_key', 'formula', 'field_type'):
+        if field.field_type == 'NUMBER' and (field.formula or '').strip():
+            specs[field.field_key] = field.formula.strip()
+    return specs
+
+
+def _formula_order(specs: dict) -> list:
+    """按依赖拓扑排序；成环的字段跳过（避免死循环）。"""
+    from apps.competition.industries.formula_graph import cycle_members, formula_references
+
+    cyclic = set(cycle_members(specs)) if specs else set()
+    order: list[str] = []
+    remaining = {key: value for key, value in specs.items() if key not in cyclic}
+    guard = 0
+    while remaining and guard < 200:
+        guard += 1
+        progressed = False
+        for key in list(remaining):
+            refs = formula_references(remaining[key]) & set(remaining)
+            refs.discard(key)
+            if refs <= set(order):
+                order.append(key)
+                remaining.pop(key)
+                progressed = True
+        if not progressed:
+            break
+    return order
+
+
+def recompute_region_formulas(region_id: int) -> list:
+    """按公式重算某区域的公式字段；返回被改动的字段键。"""
+    if not region_id:
+        return []
+    specs = region_formula_specs()
+    if not specs:
+        return []
+    from apps.competition.industries.services import FormulaError, evaluate_formula
+    from apps.competition.regions.models import RegionField, RegionFieldValue
+
+    values = {
+        row['field_key']: row['value']
+        for row in RegionFieldValue.objects.filter(
+            region_id=region_id).values('field_key', 'value')
+    }
+    # 公式可能引用没有值的字段，用它的默认值兜底
+    defaults = {
+        row['field_key']: row['default_value']
+        for row in RegionField.objects.all().values('field_key', 'default_value')
+    }
+    changed: list[str] = []
+    for key in _formula_order(specs):
+        try:
+            result = evaluate_formula(specs[key], {**defaults, **values})
+        except FormulaError:
+            continue
+        except Exception:  # noqa: BLE001
+            continue
+        if values.get(key) != result:
+            _write_region_value_raw(region_id, key, result)
+            values[key] = result
+            changed.append(key)
+    return changed

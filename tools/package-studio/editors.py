@@ -5,13 +5,14 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 import core
-from plugin_builder import slug_key
+from plugin_builder import FormulaEditor, slug_key
 
 APP_TITLE = 'BCM 比赛包工坊'
 FONT_BOLD = ('Microsoft YaHei', 10, 'bold')
@@ -874,6 +875,7 @@ class _RegionsVisual(ttk.Frame):
         self.var_name = tk.StringVar()
         self.var_type = tk.StringVar(value='NUMBER')
         self.var_default = tk.StringVar()
+        self.var_formula = tk.StringVar()
         self._auto_key = True
         self.catalog: dict = {'fields': [], 'entityFields': [], 'financeFields': []}
         key_row = ttk.Frame(form)
@@ -898,6 +900,13 @@ class _RegionsVisual(ttk.Frame):
                 self.default_box = widget
             elif label == '类型':
                 self.type_box = widget
+        formula_row = ttk.Frame(form)
+        formula_row.pack(fill='x', pady=2)
+        ttk.Label(formula_row, text='公式', width=10).pack(side='left')
+        ttk.Entry(formula_row, textvariable=self.var_formula, state='readonly').pack(
+            side='left', fill='x', expand=True)
+        ttk.Button(formula_row, text='可视化编辑…', command=self._open_formula).pack(
+            side='left', padx=(6, 0))
         ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01',
                   foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
@@ -1020,6 +1029,7 @@ class _RegionsVisual(ttk.Frame):
             self.var_name.set(str(field.get('name') or ''))
             self.var_type.set(str(field.get('type') or 'NUMBER'))
             self.var_default.set(_fmt(field.get('default')))
+            self.var_formula.set(str(field.get('formula') or ''))
             condition = field.get('condition') or {}
             self.var_cond_on.set(bool(condition))
             source = str(condition.get('source') or 'COMPANY').upper()
@@ -1037,13 +1047,21 @@ class _RegionsVisual(ttk.Frame):
         self._loading = True
         try:
             for var in (self.var_key, self.var_name, self.var_default,
-                        self.var_cond_field, self.var_value):
+                        self.var_formula, self.var_cond_field, self.var_value):
                 var.set('')
             self.var_cond_display.set('')
             self.var_cond_on.set(False)
             self._auto_key = True
         finally:
             self._loading = False
+
+    def _open_formula(self):
+        keys = [(str(field.get('key') or ''), str(field.get('name') or ''))
+                for index, field in enumerate(self.data.get('fields') or [])
+                if index != self.index and field.get('key')]
+        editor = FormulaEditor(self, keys, self.var_formula.get(), self.var_formula.set)
+        self.wait_window(editor)
+        self._commit_form()
 
     def _auto_generate_key(self):
         """名称变了就给新字段生成英文 key；已有字段保持原 key，避免引用失效。"""
@@ -1117,6 +1135,11 @@ class _RegionsVisual(ttk.Frame):
             field['default'] = _parse_literal(default_text)
         else:
             field.pop('default', None)
+        formula = self.var_formula.get().strip()
+        if formula:
+            field['formula'] = formula
+        else:
+            field.pop('formula', None)
         if self.var_cond_on.get():
             condition = field.setdefault('condition', {})
             condition['source'] = (
@@ -1185,6 +1208,7 @@ class _RegionsVisual(ttk.Frame):
                 problems.append(f'字段 {key or "(空)"} 缺名称')
             if field.get('type') not in FIELD_TYPES:
                 problems.append(f'字段 {key} 类型非法：{field.get("type")}')
+        problems.extend(_region_formula_problems(fields))
         if problems:
             messagebox.showerror(APP_TITLE, '保存前请先修正：\n\n' + '\n'.join(problems))
             return
@@ -1203,11 +1227,65 @@ class _RegionsVisual(ttk.Frame):
         lines = [f'共 {len(fields)} 个区域字段（比赛级，所有区域共用定义）', '']
         for field in fields:
             condition = self._condition_text(field)
+            formula = str(field.get('formula') or '').strip()
             lines.append(
                 f"· {field.get('name') or '(未命名)'}（{field.get('key')}）"
                 f"　{field.get('type')}　默认 {_fmt(field.get('default')) or '—'}"
-                f"　条件：{condition}")
+                + (f"　公式：{formula}" if formula else '')
+                + f"　条件：{condition}")
         self.preview.configure(state='normal')
         self.preview.delete('1.0', 'end')
         self.preview.insert('1.0', '\n'.join(lines))
         self.preview.configure(state='disabled')
+
+
+FORMULA_FUNCTION_NAMES = {'IF', 'round', 'min', 'max', 'abs', 'sqrt', 'pow', 'log', 'ln'}
+
+
+def _formula_references(expr: str) -> set[str]:
+    tree = ast.parse(expr, mode='eval')
+    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} - FORMULA_FUNCTION_NAMES
+
+
+def _region_formula_problems(fields: list[dict]) -> list[str]:
+    """保存前检查区域字段公式：只能 NUMBER、只引用已定义字段、不能循环。"""
+    problems: list[str] = []
+    keys = {str(field.get('key') or '') for field in fields if field.get('key')}
+    formulas: dict[str, set[str]] = {}
+    for field in fields:
+        formula = str(field.get('formula') or '').strip()
+        if not formula:
+            continue
+        key = str(field.get('key') or '')
+        if str(field.get('type') or '').upper() != 'NUMBER':
+            problems.append(f'字段 {key}：只有 NUMBER 字段可以写公式')
+            continue
+        try:
+            refs = _formula_references(formula)
+        except SyntaxError as exc:
+            problems.append(f'字段 {key}：公式语法错误（{exc.msg}）')
+            continue
+        unknown = sorted(ref for ref in refs if ref not in keys)
+        if unknown:
+            problems.append(f'字段 {key}：公式引用了未定义字段 {unknown}')
+        formulas[key] = refs
+    # 循环检测
+    visiting: set[str] = set()
+    done: set[str] = set()
+
+    def visit(key: str, path: list[str]) -> None:
+        if key in done:
+            return
+        if key in visiting:
+            problems.append(f'公式循环引用：{" → ".join(path + [key])}')
+            return
+        visiting.add(key)
+        for ref in formulas.get(key, set()):
+            if ref in formulas:
+                visit(ref, path + [key])
+        visiting.discard(key)
+        done.add(key)
+
+    for key in list(formulas):
+        visit(key, [])
+    return problems

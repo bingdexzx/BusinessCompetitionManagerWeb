@@ -728,6 +728,26 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
                 error(f'{where}.condition.op 必须是 {"|".join(sorted(REGION_CONDITION_OPS))}')
             if 'value' not in condition:
                 error(f'{where}.condition.value 必填')
+        formula = str(spec.get('formula') or '').strip()
+        if formula:
+            if field_type != 'NUMBER':
+                error(f'{where}.formula 只有 NUMBER 字段可以写')
+            else:
+                try:
+                    import ast as _ast
+                    _tree = _ast.parse(formula, mode='eval')
+                except SyntaxError as exc:
+                    error(f'{where}.formula 语法错误：{exc.msg}')
+                else:
+                    _funcs = {'IF', 'round', 'min', 'max', 'abs', 'sqrt', 'pow',
+                              'log', 'ln'}
+                    _refs = {node.id for node in _ast.walk(_tree)
+                             if isinstance(node, _ast.Name)} - _funcs
+                    _unknown = sorted(_refs - {str(item.get('key') or '')
+                                               for item in specs
+                                               if isinstance(item, dict)})
+                    if _unknown:
+                        error(f'{where}.formula 引用了未定义区域字段 {_unknown}')
     ok(f'{rel} 区域字段定义合法（{len(specs)} 个）')
 
 

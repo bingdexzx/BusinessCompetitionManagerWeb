@@ -482,6 +482,7 @@ def _region_field_data(field, value=None) -> dict:
         'fieldType': field.field_type,
         'defaultValue': field.default_value,
         'condition': field.condition or {},
+        'formula': field.formula or '',
         'value': value,
         'updatedAt': field.updated_at.isoformat(),
     }
@@ -538,6 +539,8 @@ class RegionFieldValueByNameView(APIView):
         field = RegionField.objects.filter(field_key=key).first()
         if field is None:
             return _err(404, '区域字段未定义（应由比赛包提供）')
+        if (field.formula or '').strip():
+            return _err(400, f'区域字段「{field.name}」由公式计算，不能手工改值')
 
         value = request.data.get('value')
         if value is None or (isinstance(value, str) and not value.strip()):
