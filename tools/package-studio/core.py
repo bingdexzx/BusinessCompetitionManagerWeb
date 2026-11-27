@@ -62,6 +62,148 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+INTEGRITY_LABELS = {
+    0x1000: 'low',
+    0x2000: 'medium',
+    0x3000: 'high',
+    0x4000: 'system',
+}
+INTEGRITY_TEXT = {
+    'low': '低（受限，无法写入桌面/文档等目录）',
+    'medium': '中（普通用户）',
+    'high': '高（管理员）',
+    'system': '系统',
+    'unknown': '未知',
+}
+
+
+def _integrity_from_token() -> str:
+    """用 Win32 令牌查询当前进程的完整性级别。"""
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD)]
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.GetSidSubAuthorityCount.argtypes = [wintypes.LPVOID]
+    advapi32.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+    advapi32.GetSidSubAuthority.argtypes = [wintypes.LPVOID, wintypes.DWORD]
+    advapi32.GetSidSubAuthority.restype = ctypes.POINTER(wintypes.DWORD)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    token_type = 25  # TokenIntegrityLevel
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(
+            kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        return 'unknown'
+    try:
+        size = wintypes.DWORD(0)
+        advapi32.GetTokenInformation(
+            token, token_type, None, 0, ctypes.byref(size))
+        if size.value <= 0:
+            return 'unknown'
+        buffer = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(
+                token, token_type, buffer, size, ctypes.byref(size)):
+            return 'unknown'
+        # TOKEN_MANDATORY_LABEL { SID_AND_ATTRIBUTES Label; }：首字段就是 SID 指针
+        sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+        count = advapi32.GetSidSubAuthorityCount(ctypes.c_void_p(sid))
+        if not count or not count.contents.value:
+            return 'unknown'
+        authority = advapi32.GetSidSubAuthority(
+            ctypes.c_void_p(sid), count.contents.value - 1)
+        if not authority:
+            return 'unknown'
+        return INTEGRITY_LABELS.get(authority.contents.value, 'unknown')
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def _integrity_from_whoami() -> str:
+    """令牌查询失败时的兜底：按完整性 SID 解析 whoami /groups（与语言无关）。"""
+    proc = subprocess.run(['whoami', '/groups'], capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', check=False)
+    text = proc.stdout or ''
+    for rid, level in INTEGRITY_LABELS.items():
+        sid = f'S-1-16-{rid}'
+        if sid in text:
+            return level
+    return 'unknown'
+
+
+def integrity_level() -> str:
+    """当前进程的 Windows 完整性级别：low/medium/high/system/unknown。
+
+    这是「有没有写权限」的真正判据：UAC 关闭时 `IsUserAnAdmin()` 可能返回 True，
+    而进程其实跑在低完整性级别（例如被 DSH 沙箱拉起），此时桌面等目录一律拒绝写入。
+    """
+    if os.name != 'nt':
+        return 'unknown'
+    for probe in (_integrity_from_token, _integrity_from_whoami):
+        try:
+            level = probe()
+        except Exception:  # noqa: BLE001
+            continue
+        if level != 'unknown':
+            return level
+    return 'unknown'
+
+
+def is_low_integrity() -> bool:
+    return integrity_level() == 'low'
+
+
+def privilege_summary() -> str:
+    level = integrity_level()
+    return f'完整性级别：{INTEGRITY_TEXT.get(level, level)}'
+
+
+def probe_write(target: str | Path) -> str:
+    """尝试在目录里建一个临时文件；返回空字符串表示可写，否则返回错误描述。"""
+    path = Path(target)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return f'无法创建目录：{exc}'
+    probe = path / '.bcm_studio_write_test'
+    try:
+        probe.write_text('ok', encoding='utf-8')
+        probe.unlink()
+    except OSError as exc:
+        return f'目录不可写：{exc}'
+    return ''
+
+
+def create_package_folder(parent: str | Path, name: str) -> str:
+    """在 parent 下创建名为 name 的比赛包文件夹（由工具自己创建，不依赖系统对话框）。"""
+    base = _root(parent)
+    folder = (name or '').strip()
+    if not folder:
+        raise StudioError('文件夹名不能为空')
+    if re.search(r'[\\/:*?"<>|\x00-\x1f]', folder) or folder in ('.', '..'):
+        raise StudioError(f'文件夹名不合法：{folder}')
+    target = base / folder
+    if target.exists() and target.is_dir() and any(target.iterdir()):
+        raise StudioError(f'目录已存在且非空：{target}')
+    if target.exists() and not target.is_dir():
+        raise StudioError(f'同名文件已存在：{target}')
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise StudioError(
+            f'无法创建文件夹：{target}（{exc}）\n{privilege_summary()}\n'
+            f'请用管理员/高完整性启动工坊（双击 start.bat），或换一个可写目录。')
+    return str(target)
+
+
 def _read_manifest(root: Path) -> dict:
     path = root / 'manifest.yaml'
     if not path.exists():
@@ -138,7 +280,8 @@ def create_workspace(path: str | Path) -> dict:
         raise
     except OSError as exc:
         raise StudioError(
-            f'目录不可写或无法创建：{root}（{exc}）。请以管理员运行，或换一个目录。')
+            f'目录不可写或无法创建：{root}（{exc}）\n{privilege_summary()}\n'
+            f'请在 UAC 窗口选「是」以管理员身份运行，或换一个目录。')
 
 
 def _extract_zip(zip_path: Path, target: Path) -> None:

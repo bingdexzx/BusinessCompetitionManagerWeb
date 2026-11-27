@@ -22,6 +22,14 @@ import core
 APP_TITLE = 'BCM 比赛包工坊'
 EDITOR_FONT = ('Consolas', 10)
 
+LOW_INTEGRITY_HINT = (
+    '工坊当前以「低完整性级别」运行，无法在桌面、文档等目录创建文件夹。\n\n'
+    '常见原因：由 DSH/沙箱、受限终端或计划任务拉起。\n'
+    '解决办法：在资源管理器里双击\n'
+    '    tools\\package-studio\\start.bat\n'
+    '启动后状态栏会显示「管理员 · 高」，此时才能新建比赛包文件夹。\n\n'
+    '现在仍可打开已有比赛包查看，但新建/保存可能被拒绝。')
+
 
 def is_admin() -> bool:
     if os.name != 'nt':
@@ -32,21 +40,36 @@ def is_admin() -> bool:
         return True
 
 
-def relaunch_as_admin(workspace: str = '') -> bool:
-    """通过 UAC 以管理员身份重启自己；返回是否成功拉起。"""
+def needs_elevation() -> bool:
+    """是否需要提权：非管理员，或虽然是管理员但完整性级别不足以写目录。
+
+    UAC 关闭时 `IsUserAnAdmin()` 会对低完整性进程返回 True，只看它会误判为「已提权」。
+    """
     if os.name != 'nt':
         return False
+    return (not is_admin()) or core.is_low_integrity()
+
+
+def role_text() -> str:
+    admin = '管理员' if is_admin() else '普通用户'
+    level = core.integrity_level()
+    return f'{admin} · {core.INTEGRITY_TEXT.get(level, level)}'
+
+
+def relaunch_as_admin(workspace: str = '') -> int:
+    """通过 UAC 以管理员身份重启自己；返回 ShellExecuteW 结果码（>32 视为已拉起）。"""
+    if os.name != 'nt':
+        return 0
     script = Path(__file__).resolve()
     args = [str(script)]
     if workspace:
         args.extend(['--workspace', workspace])
     params = subprocess.list2cmdline(args)
     try:
-        result = ctypes.windll.shell32.ShellExecuteW(
-            None, 'runas', sys.executable, params, str(script.parent), 1)
+        return int(ctypes.windll.shell32.ShellExecuteW(
+            None, 'runas', sys.executable, params, str(script.parent), 1))
     except Exception:  # noqa: BLE001
-        return False
-    return result > 32
+        return 0
 
 
 class ManifestTab(ttk.Frame):
@@ -654,6 +677,8 @@ class App:
             side='left', padx=(6, 0))
         ttk.Button(toolbar, text='导入 zip…', command=self.import_zip).pack(
             side='left', padx=(6, 0))
+        ttk.Button(toolbar, text='提权重启', command=self.elevate).pack(
+            side='left', padx=(6, 0))
         ttk.Button(toolbar, text='修复权限…', command=self.repair_permissions).pack(
             side='left', padx=(6, 0))
 
@@ -673,9 +698,8 @@ class App:
             (self.build_tab, '校验 / 打包'),
         ):
             self.notebook.add(tab, text=title)
-        role = '管理员' if is_admin() else '普通用户'
         self.status = ttk.Label(
-            root, text=f'{role} · 请选择或新建一个比赛包目录', padding=(12, 4))
+            root, text=f'{role_text()} · 请选择或新建一个比赛包目录', padding=(12, 4))
         self.status.pack(fill='x')
 
     def set_busy(self, busy):
@@ -688,11 +712,38 @@ class App:
             self.load(path)
 
     def new_workspace(self):
-        path = filedialog.askdirectory(
-            parent=self.root, title='选择一个空目录（可在窗口中新建文件夹）',
-            mustexist=False)
-        if path:
-            self.load(path, create=True)
+        parent = filedialog.askdirectory(
+            parent=self.root, title='选择上级目录（比赛包文件夹将在其中创建）')
+        if not parent:
+            return
+        name = simpledialog.askstring(
+            APP_TITLE, '比赛包文件夹名（例如 S17）：', parent=self.root)
+        if not name:
+            return
+        self.set_busy(True)
+        try:
+            path = core.create_package_folder(parent, name)
+        except Exception as exc:  # noqa: BLE001
+            self.report_error(exc, parent)
+            return
+        finally:
+            self.set_busy(False)
+        self.load(path, create=True)
+
+    def elevate(self):
+        """以管理员/高完整性重启自己，并重新打开当前比赛包。"""
+        path = self.summary['path'] if self.summary else ''
+        if not needs_elevation():
+            messagebox.showinfo(APP_TITLE, f'当前已经是最高权限。\n{role_text()}')
+            return
+        if relaunch_as_admin(path) > 32:
+            self.root.destroy()
+            return
+        messagebox.showerror(
+            APP_TITLE,
+            '提权没有成功（UAC 被取消，或当前环境不允许提权）。\n\n'
+            '请关闭工坊，改为双击：\n'
+            '    tools\\package-studio\\start.bat')
 
     def import_zip(self):
         zip_path = filedialog.askopenfilename(
@@ -759,17 +810,30 @@ class App:
 
     def report_error(self, error, path=''):
         text = str(error)
-        if os.name == 'nt' and not is_admin() and (
-                '拒绝访问' in text or 'Permission' in text or '不可写' in text):
+        denied = os.name == 'nt' and (
+            '拒绝访问' in text or 'Permission' in text or '不可写' in text
+            or 'WinError 5' in text or '无法创建文件夹' in text)
+        if denied and core.is_low_integrity():
+            if messagebox.askyesno(
+                    APP_TITLE,
+                    f'{text}\n\n{core.privilege_summary()}\n\n'
+                    '当前是低完整性进程，写不了桌面等目录。是否尝试提权重启？'):
+                if relaunch_as_admin(self.summary['path'] if self.summary else path) > 32:
+                    self.root.destroy()
+                    return
+                messagebox.showerror(
+                    APP_TITLE, '提权没有成功。\n\n' + LOW_INTEGRITY_HINT)
+            return
+        if denied and not is_admin():
             if messagebox.askyesno(
                     APP_TITLE,
                     f'{text}\n\n当前不是管理员。是否申请管理员权限并重新启动？'):
-                if relaunch_as_admin(self.summary['path'] if self.summary else path):
+                if relaunch_as_admin(self.summary['path'] if self.summary else path) > 32:
                     self.root.destroy()
                     return
                 messagebox.showerror(APP_TITLE, '提权被取消，无法写入该目录。')
                 return
-        if os.name == 'nt' and ('拒绝访问' in text or 'Permission' in text or '不可写' in text):
+        if denied:
             if messagebox.askyesno(
                     APP_TITLE,
                     text + '\n\n是否现在尝试修复该目录权限？'):
@@ -797,7 +861,7 @@ class App:
         self.basedata_tab.load(data)
         self.dashboard_tab.load(data)
         self.regions_tab.load(data)
-        role = '管理员' if is_admin() else '普通用户'
+        role = role_text()
         self.status.configure(
             text=f'{role} · 共 {len(data["plugins"])} 个插件 · {len(data["sheetFiles"])} 个表格')
 
@@ -808,7 +872,7 @@ def main():
     args, _unknown = parser.parse_known_args()
 
     if os.name == 'nt' and not is_admin():
-        if relaunch_as_admin(args.workspace):
+        if relaunch_as_admin(args.workspace) > 32:
             return
         root = tk.Tk()
         root.withdraw()
@@ -820,6 +884,11 @@ def main():
         sys.exit(1)
 
     root = tk.Tk()
+    if os.name == 'nt' and core.is_low_integrity():
+        # 低完整性进程（例如被 DSH 沙箱拉起）无法写桌面等目录，且 UAC 关闭时提权也没用。
+        root.withdraw()
+        messagebox.showwarning(APP_TITLE, LOW_INTEGRITY_HINT)
+        root.deiconify()
     app = App(root)
     if args.workspace:
         root.after(100, lambda: app.load(args.workspace))

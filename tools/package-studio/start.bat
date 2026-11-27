@@ -23,6 +23,16 @@ if errorlevel 1 (
 )
 :after_elevate
 
+rem Low integrity (e.g. started from a sandboxed terminal) cannot create folders
+rem in Desktop/Documents even with an administrator token.
+whoami /groups 2>nul | findstr /C:"S-1-16-4096" >nul 2>nul
+if not errorlevel 1 (
+  echo [ERROR] Running at low integrity: creating folders will be denied.
+  echo Start this file by double-clicking it in File Explorer.
+  pause
+  exit /b 3
+)
+
 where uv >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] uv was not found.
