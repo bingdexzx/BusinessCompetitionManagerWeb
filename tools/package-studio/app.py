@@ -177,7 +177,8 @@ class ManifestTab(ttk.Frame):
         manifest['dashboard'] = self.vars['dashboard'].get().strip() or 'dashboard.json'
         manifest['regionFields'] = self.vars['regionFields'].get().strip() or 'region-fields.json'
         try:
-            self.app.apply_summary(core.save_manifest(summary['path'], manifest))
+            core.save_manifest(summary['path'], manifest)
+            self.app.refresh(('manifest',))
             messagebox.showinfo(APP_TITLE, 'manifest 已保存')
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
@@ -283,7 +284,9 @@ class PluginTab(ttk.Frame):
             core.save_plugin(self.app.summary['path'], self.current_file, content)
             self.original = content
             self.dirty_label.configure(text='')
-            self.app.refresh()
+            current = self.current_file
+            self.app.refresh(('manifest', 'plugins'))
+            self.select_file(current)
             messagebox.showinfo(APP_TITLE, '插件已保存')
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
@@ -317,7 +320,7 @@ class PluginTab(ttk.Frame):
             return
         try:
             core.delete_plugin(self.app.summary['path'], self.current_file)
-            self.app.refresh()
+            self.app.refresh(('manifest', 'plugins'))
             messagebox.showinfo(APP_TITLE, '已删除')
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
@@ -567,7 +570,7 @@ class SheetTab(ttk.Frame):
         try:
             core.save_sheet(self.app.summary['path'], self.current_file,
                             self.current_sheet, self.headers, self.rows)
-            self.app.refresh()
+            self.app.refresh(('sheets',))
             messagebox.showinfo(APP_TITLE, '表格已保存')
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
@@ -602,7 +605,7 @@ class SheetTab(ttk.Frame):
             core.save_sheet(
                 self.app.summary['path'], f'sheets/{key}.xlsx', key,
                 core.BASEDATA_HEADERS.get(key, ['code', 'name']), [])
-            self.app.refresh()
+            self.app.refresh(('sheets',))
             messagebox.showinfo(APP_TITLE, f'已创建 sheets/{key}.xlsx')
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
@@ -661,6 +664,7 @@ class BuildTab(ttk.Frame):
             self._write('校验并打包中…')
             self.update_idletasks()
             saved = core.build(summary['path'], destination)
+            self.app.refresh(('manifest',))  # 打包会重算 manifest 里的 sha256
             self._write(f'打包成功：{saved}')
             messagebox.showinfo(APP_TITLE, f'打包成功：\n{saved}')
         except Exception as exc:  # noqa: BLE001
@@ -857,13 +861,34 @@ class App:
                 return
         messagebox.showerror(APP_TITLE, text)
 
-    def refresh(self):
+    def refresh(self, parts=None):
+        """重新读取工作区。parts 指定要刷新的页签，避免冲掉其它页签里未保存的编辑。"""
         if not self.summary:
             return
         try:
-            self.apply_summary(core.open_workspace(self.summary['path']))
+            data = core.open_workspace(self.summary['path'])
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
+            return
+        wanted = set(parts) if parts else {
+            'manifest', 'plugins', 'sheets', 'basedata', 'dashboard', 'regions'}
+        self.summary = data
+        self.path_var.set(data['path'])
+        if 'manifest' in wanted:
+            self.manifest_tab.load(data)
+        if 'plugins' in wanted:
+            self.plugin_tab.load(data)
+        if 'sheets' in wanted:
+            self.sheet_tab.load(data)
+        if 'basedata' in wanted:
+            self.basedata_tab.load(data)
+        if 'dashboard' in wanted:
+            self.dashboard_tab.load(data)
+        if 'regions' in wanted:
+            self.regions_tab.load(data)
+        self.status.configure(
+            text=f'{role_text()} · 共 {len(data["plugins"])} 个插件 · '
+                 f'{len(data["sheetFiles"])} 个表格')
 
     def apply_summary(self, data):
         self.summary = data

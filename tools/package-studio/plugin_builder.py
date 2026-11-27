@@ -271,6 +271,21 @@ class _Builder(tk.Toplevel):
         self.preview.insert('1.0', text)
         self.preview.configure(state='disabled')
 
+    def _row_index(self, tree, rows, attr):
+        """树里选中的行；选中丢了就用上次显示的行（避免编辑丢失）。"""
+        selection = tree.selection()
+        if selection:
+            try:
+                index = int(selection[0])
+            except ValueError:
+                index = None
+            if index is not None and 0 <= index < len(rows):
+                return index
+        index = getattr(self, attr, None)
+        if index is not None and 0 <= index < len(rows):
+            return index
+        return None
+
     @staticmethod
     def _next_key(base: str, rows: list[dict], field: str, index: int | None) -> str:
         """同名（同拼音）时自动加 _2、_3，避免 key 重复。"""
@@ -339,7 +354,7 @@ class _Builder(tk.Toplevel):
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
             return
-        self.app.refresh()
+        self.app.refresh(('manifest', 'plugins'))
         self.app.plugin_tab.select_file(rel)
         self.destroy()
         messagebox.showinfo(APP_TITLE, f'已创建 {rel}（manifest 已更新，校验用「校验 / 打包」）')
@@ -481,8 +496,7 @@ class ContractBuilder(_Builder):
     def _auto_role(self, *_args):
         if getattr(self, '_loading_row', False):
             return
-        selection = self.role_tree.selection()
-        index = int(selection[0]) if selection else None
+        index = self._row_index(self.role_tree, self.roles, '_shown_role')
         base = slug_key(self.var_role_label.get(), 'party')
         key = self._next_key(base, self.roles, 'role', index)
         self.var_role.set(key)
@@ -492,8 +506,7 @@ class ContractBuilder(_Builder):
     def _auto_field(self, *_args):
         if getattr(self, '_loading_row', False):
             return
-        selection = self.field_tree.selection()
-        index = int(selection[0]) if selection else None
+        index = self._row_index(self.field_tree, self.fields, '_shown_field')
         base = slug_key(self.var_field_label.get(), 'field')
         key = self._next_key(base, self.fields, 'key', index)
         self.var_field_key.set(key)
@@ -504,7 +517,8 @@ class ContractBuilder(_Builder):
         selection = self.role_tree.selection()
         if not selection:
             return
-        role = self.roles[int(selection[0])]
+        self._shown_role = int(selection[0])
+        role = self.roles[self._shown_role]
         self._loading_row = True
         try:
             self.var_role.set(role['role'])
@@ -521,11 +535,19 @@ class ContractBuilder(_Builder):
         self._load_role()
 
     def _del_role(self):
-        selection = self.role_tree.selection()
-        if not selection:
+        index = self._row_index(self.role_tree, self.roles, '_shown_role')
+        if index is None:
             return
-        self.roles.pop(int(selection[0]))
+        self.roles.pop(index)
+        self._shown_role = None
         self._refresh_roles()
+        if self.roles:
+            self.role_tree.selection_set(str(min(index, len(self.roles) - 1)))
+            self._load_role()
+        else:
+            self.var_role.set('')
+            self.var_role_label.set('')
+            self.var_role_opt.set(False)
 
     def _refresh_roles(self):
         self.role_tree.delete(*self.role_tree.get_children())
@@ -538,7 +560,8 @@ class ContractBuilder(_Builder):
         selection = self.field_tree.selection()
         if not selection:
             return
-        field = self.fields[int(selection[0])]
+        self._shown_index = int(selection[0])
+        field = self.fields[self._shown_index]
         self._loading_row = True
         try:
             self.var_field_key.set(field['key'])
@@ -565,11 +588,15 @@ class ContractBuilder(_Builder):
         self._load_field()
 
     def _del_field(self):
-        selection = self.field_tree.selection()
-        if not selection:
+        index = self._row_index(self.field_tree, self.fields, '_shown_field')
+        if index is None:
             return
-        self.fields.pop(int(selection[0]))
+        self.fields.pop(index)
+        self._shown_field = None
         self._refresh_fields()
+        if self.fields:
+            self.field_tree.selection_set(str(min(index, len(self.fields) - 1)))
+            self._load_field()
 
     def _refresh_fields(self):
         self.field_tree.delete(*self.field_tree.get_children())
@@ -631,19 +658,19 @@ class ContractBuilder(_Builder):
             self.roles = []
             self.fields = []
             self.subs = []
-        # 把当前详情面板的值写回选中的行
-        role_selection = self.role_tree.selection()
-        if role_selection and int(role_selection[0]) < len(self.roles):
-            role = self.roles[int(role_selection[0])]
+        # 把当前详情面板的值写回当前行（选中项丢了也能写回）
+        role_index = self._row_index(self.role_tree, self.roles, '_shown_role')
+        if role_index is not None:
+            role = self.roles[role_index]
             role['role'] = self.var_role.get().strip()
             role['label'] = self.var_role_label.get().strip()
             if self.var_role_opt.get():
                 role['optional'] = True
             else:
                 role.pop('optional', None)
-        field_selection = self.field_tree.selection()
-        if field_selection and int(field_selection[0]) < len(self.fields):
-            field = self.fields[int(field_selection[0])]
+        field_index = self._row_index(self.field_tree, self.fields, '_shown_field')
+        if field_index is not None:
+            field = self.fields[field_index]
             field['key'] = self.var_field_key.get().strip()
             field['label'] = self.var_field_label.get().strip()
             kind = {label: value for value, label in FIELD_KINDS}.get(
@@ -809,8 +836,7 @@ class IndustryBuilder(_Builder):
     def _auto_field(self, *_args):
         if getattr(self, '_loading_row', False):
             return
-        selection = self.field_tree.selection()
-        index = int(selection[0]) if selection else None
+        index = self._shown()
         base = slug_key(self.var_field_name.get(), 'field')
         key = self._next_key(base, self.fields, 'key', index)
         self.var_field_key.set(key)
@@ -842,7 +868,8 @@ class IndustryBuilder(_Builder):
         selection = self.field_tree.selection()
         if not selection:
             return
-        field = self.fields[int(selection[0])]
+        self._shown_index = int(selection[0])
+        field = self.fields[self._shown_index]
         self._loading_row = True
         try:
             self.var_field_key.set(field.get('key', ''))
@@ -858,6 +885,17 @@ class IndustryBuilder(_Builder):
         self.var_group.set(field.get('group', ''))
         self._on_type_change()
 
+    def _clear_form(self):
+        self._loading_row = True
+        try:
+            self.var_field_key.set('')
+            self.var_field_name.set('')
+            self.var_default.set('')
+            self.var_formula.set('')
+            self.var_group.set('')
+        finally:
+            self._loading_row = False
+
     def _add_field(self):
         self._collect()
         self.fields.append({'key': '', 'name': '',
@@ -867,11 +905,17 @@ class IndustryBuilder(_Builder):
         self._load_field()
 
     def _del_field(self):
-        selection = self.field_tree.selection()
-        if not selection:
+        index = self._shown()
+        if index is None:
             return
-        self.fields.pop(int(selection[0]))
+        self.fields.pop(index)
+        self._shown_index = None
         self._refresh_fields()
+        if self.fields:
+            self.field_tree.selection_set(str(min(index, len(self.fields) - 1)))
+            self._load_field()
+        else:
+            self._clear_form()
 
     def _move(self, delta):
         selection = self.field_tree.selection()
@@ -894,12 +938,16 @@ class IndustryBuilder(_Builder):
                 field.get('table', ''), value))
 
 
+    def _shown(self):
+        """当前表单对应的行（树选中项丢了也能继续编辑同一行）。"""
+        return self._row_index(self.field_tree, self.fields, '_shown_index')
+
     def _collect(self):
         if not hasattr(self, 'fields'):
             self.fields = []
-        selection = self.field_tree.selection()
-        if selection and int(selection[0]) < len(self.fields):
-            field = self.fields[int(selection[0])]
+        index = self._shown()
+        if index is not None:
+            field = self.fields[index]
             field['key'] = self.var_field_key.get().strip()
             field['name'] = self.var_field_name.get().strip()
             field['type'] = {label: value for value, label in INDUSTRY_TYPES}.get(
@@ -921,7 +969,11 @@ class IndustryBuilder(_Builder):
                 field['group'] = group
             else:
                 field.pop('group', None)
-            self._refresh_fields()
+            if self.field_tree.exists(str(index)):
+                value = field.get('formula') or core_text_default(field.get('default'))
+                self.field_tree.item(str(index), values=(
+                    field.get('key', ''), field.get('name', ''),
+                    field.get('type', ''), field.get('table', ''), value))
         self.spec = {
             'key': self.var_key.get().strip(),
             'name': self.var_name.get().strip(),

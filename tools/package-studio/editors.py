@@ -79,15 +79,8 @@ class _SourceMixin:
         self.load_visual(summary)
 
     def save(self):
-        payload = self.collect()
-        try:
-            core.write_text(self.app.summary['path'], self.file,
-                            json.dumps(payload, ensure_ascii=False, indent=2))
-        except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, str(exc))
-            return
-        self.source.set_text(json.dumps(payload, ensure_ascii=False, indent=2))
-        messagebox.showinfo(APP_TITLE, f'{self.file} 已保存')
+        """统一走可视化页签的保存（含结构校验）。"""
+        self.visual.save()
 
     def sync_source(self):
         """把可视化页签的当前内容同步到 JSON 源码页签。"""
@@ -629,7 +622,14 @@ class _DashboardVisual(ttk.Frame):
         if component is None:
             return
         clone = json.loads(json.dumps(component))
-        clone['id'] = str(clone.get('id') or 'component') + '_copy'
+        base = str(clone.get('id') or 'component') + '_copy'
+        existing = {str(item.get('id') or '') for item in self._components()}
+        candidate = base
+        suffix = 2
+        while candidate in existing:
+            candidate = f'{base}{suffix}'
+            suffix += 1
+        clone['id'] = candidate
         self._components().insert(self.index + 1, clone)
         self.index += 1
         self._refresh_tree()
