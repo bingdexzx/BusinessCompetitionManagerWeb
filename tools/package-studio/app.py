@@ -1,0 +1,719 @@
+"""BCM 比赛包工坊：Python/Tkinter 图形化工具（不依赖浏览器/后端服务）。
+
+启动：
+    uv run python app.py
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+import core
+
+APP_TITLE = 'BCM 比赛包工坊'
+EDITOR_FONT = ('Consolas', 10)
+
+
+class ManifestTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, padding=12)
+        self.app = app
+        self.vars = {
+            'packageVersion': tk.StringVar(),
+            'name': tk.StringVar(),
+            'coverImage': tk.StringVar(),
+            'staffingInfo': tk.StringVar(),
+            'dashboard': tk.StringVar(),
+            'regionFields': tk.StringVar(),
+        }
+        form = ttk.Frame(self)
+        form.pack(fill='x')
+        fields = [
+            ('包格式版本', 'packageVersion'),
+            ('比赛名称', 'name'),
+            ('封面图 URL', 'coverImage'),
+            ('主席团信息', 'staffingInfo'),
+            ('仪表盘文件', 'dashboard'),
+            ('区域字段文件', 'regionFields'),
+        ]
+        for row, (label, key) in enumerate(fields):
+            ttk.Label(form, text=label).grid(row=row, column=0, sticky='w', pady=4)
+            ttk.Entry(form, textvariable=self.vars[key], width=72).grid(
+                row=row, column=1, sticky='we', pady=4, padx=(8, 0))
+        form.columnconfigure(1, weight=1)
+
+        toolbar = ttk.Frame(self)
+        toolbar.pack(fill='x', pady=(12, 6))
+        ttk.Button(toolbar, text='保存 manifest', command=self.save).pack(side='left')
+        ttk.Label(toolbar, text='插件清单', font=('Microsoft YaHei', 10, 'bold')).pack(
+            side='left', padx=(18, 0))
+
+        columns = ('kind', 'key', 'name', 'version', 'file', 'sha')
+        self.tree = ttk.Treeview(self, columns=columns, show='headings', height=10)
+        for column, title, width in (
+            ('kind', '类型', 90), ('key', 'key', 140), ('name', '名称', 180),
+            ('version', '版本', 80), ('file', '文件', 300), ('sha', '哈希', 90),
+        ):
+            self.tree.heading(column, text=title)
+            self.tree.column(column, width=width, anchor='w')
+        scroll = ttk.Scrollbar(self, orient='vertical', command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side='left', fill='both', expand=True)
+        scroll.pack(side='right', fill='y')
+
+    def load(self, summary):
+        manifest = summary['manifest']
+        competition = manifest.get('competition') or {}
+        self.vars['packageVersion'].set(manifest.get('packageVersion') or '1.0')
+        self.vars['name'].set(competition.get('name') or '')
+        self.vars['coverImage'].set(competition.get('coverImage') or '')
+        self.vars['staffingInfo'].set(competition.get('staffingInfo') or '')
+        self.vars['dashboard'].set(manifest.get('dashboard') or 'dashboard.json')
+        self.vars['regionFields'].set(manifest.get('regionFields') or 'region-fields.json')
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        for plugin in summary['plugins']:
+            if not plugin.get('exists'):
+                sha = '缺失'
+            elif plugin.get('sha256') == plugin.get('actualSha256'):
+                sha = '一致'
+            else:
+                sha = '待构建'
+            self.tree.insert('', 'end', values=(
+                plugin.get('kind'), plugin.get('key'), plugin.get('name'),
+                plugin.get('version'), plugin.get('file'), sha))
+
+    def save(self):
+        summary = self.app.summary
+        if not summary:
+            return
+        manifest = copy.deepcopy(summary['manifest'])
+        competition = manifest.get('competition') or {}
+        manifest['competition'] = competition
+        manifest['packageVersion'] = self.vars['packageVersion'].get().strip() or '1.0'
+        competition['name'] = self.vars['name'].get().strip()
+        competition['coverImage'] = self.vars['coverImage'].get().strip()
+        competition['staffingInfo'] = self.vars['staffingInfo'].get().strip()
+        manifest['dashboard'] = self.vars['dashboard'].get().strip() or 'dashboard.json'
+        manifest['regionFields'] = self.vars['regionFields'].get().strip() or 'region-fields.json'
+        try:
+            self.app.apply_summary(core.save_manifest(summary['path'], manifest))
+            messagebox.showinfo(APP_TITLE, 'manifest 已保存')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+
+class PluginTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, padding=12)
+        self.app = app
+        self.files = []
+        self.current_file = ''
+        self.original = ''
+        self._loading = False
+
+        paned = ttk.Panedwindow(self, orient='horizontal')
+        paned.pack(fill='both', expand=True)
+        left = ttk.Frame(paned, width=260)
+        right = ttk.Frame(paned)
+        paned.add(left, weight=0)
+        paned.add(right, weight=1)
+
+        self.listbox = tk.Listbox(left, exportselection=False)
+        self.listbox.pack(fill='both', expand=True)
+        self.listbox.bind('<<ListboxSelect>>', self._select)
+        buttons = ttk.Frame(left)
+        buttons.pack(fill='x', pady=(6, 0))
+        ttk.Button(buttons, text='新建合同', command=lambda: self.create('CONTRACT')).pack(
+            side='left', fill='x', expand=True)
+        ttk.Button(buttons, text='新建产业', command=lambda: self.create('INDUSTRY')).pack(
+            side='left', fill='x', expand=True)
+
+        toolbar = ttk.Frame(right)
+        toolbar.pack(fill='x', pady=(0, 6))
+        ttk.Button(toolbar, text='保存当前文件', command=self.save).pack(side='left')
+        ttk.Button(toolbar, text='删除当前文件', command=self.delete).pack(
+            side='left', padx=(6, 0))
+        self.dirty_label = ttk.Label(toolbar, text='', foreground='#b45309')
+        self.dirty_label.pack(side='left', padx=(12, 0))
+
+        editor_frame = ttk.Frame(right)
+        editor_frame.pack(fill='both', expand=True)
+        self.text = tk.Text(editor_frame, font=EDITOR_FONT, undo=True, wrap='none')
+        yscroll = ttk.Scrollbar(editor_frame, orient='vertical', command=self.text.yview)
+        xscroll = ttk.Scrollbar(editor_frame, orient='horizontal', command=self.text.xview)
+        self.text.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        self.text.grid(row=0, column=0, sticky='nsew')
+        yscroll.grid(row=0, column=1, sticky='ns')
+        xscroll.grid(row=1, column=0, sticky='ew')
+        editor_frame.rowconfigure(0, weight=1)
+        editor_frame.columnconfigure(0, weight=1)
+        self.text.bind('<<Modified>>', self._modified)
+        self.text.bind('<Control-s>', lambda _event: self.save())
+
+    def load(self, summary):
+        self._loading = True
+        self.files = core.list_plugins(summary['path'])
+        self.listbox.delete(0, 'end')
+        for plugin in self.files:
+            self.listbox.insert('end', plugin['file'].replace('plugins/', ''))
+        self._loading = False
+        if self.files:
+            self.listbox.selection_set(0)
+            self._show(self.files[0])
+        else:
+            self.current_file = ''
+            self.original = ''
+            self.text.delete('1.0', 'end')
+            self.dirty_label.configure(text='')
+
+    def _show(self, plugin):
+        self.current_file = plugin['file']
+        self.original = plugin['content']
+        self._loading = True
+        self.text.delete('1.0', 'end')
+        self.text.insert('1.0', plugin['content'])
+        self.text.edit_modified(False)
+        self._loading = False
+        self.dirty_label.configure(text='')
+
+    def _select(self, _event=None):
+        selection = self.listbox.curselection()
+        if not selection or self._loading:
+            return
+        if self.is_dirty() and not messagebox.askyesno(
+                APP_TITLE, '当前文件有未保存修改，确定切换？'):
+            return
+        self._show(self.files[selection[0]])
+
+    def _modified(self, _event=None):
+        if self._loading:
+            return
+        self.text.edit_modified(False)
+        self.dirty_label.configure(text='未保存修改' if self.is_dirty() else '')
+
+    def is_dirty(self):
+        return bool(self.current_file) and self.text.get('1.0', 'end-1c') != self.original
+
+    def save(self):
+        if not self.current_file:
+            return
+        content = self.text.get('1.0', 'end-1c')
+        try:
+            core.save_plugin(self.app.summary['path'], self.current_file, content)
+            self.original = content
+            self.dirty_label.configure(text='')
+            self.app.refresh()
+            messagebox.showinfo(APP_TITLE, '插件已保存')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+    def create(self, kind):
+        key = simpledialog.askstring(APP_TITLE, '插件 key（字母/数字/下划线）：', parent=self)
+        if not key:
+            return
+        name = simpledialog.askstring(APP_TITLE, '插件名称：', parent=self) or key
+        try:
+            file = core.add_plugin(self.app.summary['path'], kind, key, name)
+            self.app.refresh()
+            for index, plugin in enumerate(self.files):
+                if plugin['file'] == file:
+                    self.listbox.selection_clear(0, 'end')
+                    self.listbox.selection_set(index)
+                    self._show(plugin)
+                    break
+            messagebox.showinfo(APP_TITLE, f'已创建 {file}')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+    def delete(self):
+        if not self.current_file:
+            return
+        if not messagebox.askyesno(APP_TITLE, f'确定删除 {self.current_file}？'):
+            return
+        try:
+            core.delete_plugin(self.app.summary['path'], self.current_file)
+            self.app.refresh()
+            messagebox.showinfo(APP_TITLE, '已删除')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+
+class SheetTab(ttk.Frame):
+    def __init__(self, master, app, mode='core'):
+        super().__init__(master, padding=12)
+        self.app = app
+        self.mode = mode
+        self.files = []
+        self.headers = []
+        self.rows = []
+        self.current_file = ''
+        self.current_sheet = ''
+
+        top = ttk.Frame(self)
+        top.pack(fill='x', pady=(0, 8))
+        ttk.Label(top, text='文件').pack(side='left')
+        self.file_var = tk.StringVar()
+        self.file_box = ttk.Combobox(top, textvariable=self.file_var, state='readonly', width=32)
+        self.file_box.pack(side='left', padx=(6, 12))
+        self.file_box.bind('<<ComboboxSelected>>', lambda _event: self.select_file())
+        ttk.Label(top, text='工作表').pack(side='left')
+        self.sheet_var = tk.StringVar()
+        self.sheet_box = ttk.Combobox(top, textvariable=self.sheet_var, state='readonly', width=20)
+        self.sheet_box.pack(side='left', padx=(6, 12))
+        self.sheet_box.bind('<<ComboboxSelected>>', lambda _event: self.select_sheet())
+        ttk.Button(top, text='保存表格', command=self.save).pack(side='left')
+        ttk.Button(top, text='添加行', command=self.add_row).pack(side='left', padx=(6, 0))
+        ttk.Button(top, text='添加列', command=self.add_column).pack(side='left', padx=(6, 0))
+        ttk.Button(top, text='删除行', command=self.delete_row).pack(side='left', padx=(6, 0))
+
+        self.new_table_var = tk.StringVar()
+        self.new_table_box = ttk.Combobox(top, textvariable=self.new_table_var,
+                                          state='readonly', width=18)
+        self.new_table_button = ttk.Button(top, text='新建基础表', command=self.create_basedata)
+        if self.mode == 'basedata':
+            ttk.Label(top, text='缺失表').pack(side='left', padx=(18, 4))
+            self.new_table_box.pack(side='left')
+            self.new_table_button.pack(side='left', padx=(6, 0))
+
+        body = ttk.Frame(self)
+        body.pack(fill='both', expand=True)
+        self.tree = ttk.Treeview(body, show='headings', height=18)
+        yscroll = ttk.Scrollbar(body, orient='vertical', command=self.tree.yview)
+        xscroll = ttk.Scrollbar(body, orient='horizontal', command=self.tree.xview)
+        self.tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        self.tree.grid(row=0, column=0, sticky='nsew')
+        yscroll.grid(row=0, column=1, sticky='ns')
+        xscroll.grid(row=1, column=0, sticky='ew')
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+        self.tree.bind('<Double-1>', self.begin_edit)
+        self._editor = None
+
+    def load(self, summary):
+        self.files = core.list_sheets(summary['path'])
+        files = [item['file'] for item in self.files]
+        self.file_box['values'] = files
+        if self.mode == 'basedata':
+            present = {Path(f).stem for f in files}
+            missing = [key for key in core.BASEDATA_TABLES if key not in present]
+            self.new_table_box['values'] = missing
+            self.new_table_var.set(missing[0] if missing else '')
+        if not files:
+            self.current_file = ''
+            self.current_sheet = ''
+            self.headers, self.rows = [], []
+            self.render()
+            return
+        preferred = ''
+        if self.mode == 'core':
+            preferred = next((f for f in files if f.endswith('industries.xlsx')), '')
+            preferred = preferred or next((f for f in files if f.endswith('contracts.xlsx')), '')
+        preferred = preferred or self.current_file or files[0]
+        if preferred not in files:
+            preferred = files[0]
+        self.file_var.set(preferred)
+        self.select_file(preferred)
+
+    def select_file(self, file=None):
+        file = file or self.file_var.get()
+        item = next((entry for entry in self.files if entry['file'] == file), None)
+        if not item:
+            return
+        self.current_file = file
+        sheets = list((item.get('sheets') or {}).keys())
+        self.sheet_box['values'] = sheets
+        if sheets:
+            self.sheet_var.set(sheets[0])
+            self.select_sheet(sheets[0])
+        else:
+            self.current_sheet = ''
+            self.headers, self.rows = [], []
+            self.render()
+
+    def select_sheet(self, sheet=None):
+        sheet = sheet or self.sheet_var.get()
+        item = next((entry for entry in self.files if entry['file'] == self.current_file), None)
+        data = (item or {}).get('sheets', {}).get(sheet)
+        if not data:
+            self.current_sheet = ''
+            self.headers, self.rows = [], []
+        else:
+            self.current_sheet = sheet
+            self.headers = [str(value) for value in data['headers']]
+            self.rows = [[self._display(value) for value in row] for row in data['rows']]
+        self.render()
+
+    @staticmethod
+    def _display(value):
+        if value is None:
+            return ''
+        if isinstance(value, bool):
+            return 'TRUE' if value else 'FALSE'
+        return str(value)
+
+    def render(self):
+        if self._editor is not None:
+            self._editor.destroy()
+            self._editor = None
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        columns = [f'c{index}' for index in range(len(self.headers))]
+        self.tree['columns'] = columns
+        for index, column in enumerate(columns):
+            self.tree.heading(column, text=self.headers[index] or f'列 {index + 1}')
+            self.tree.column(column, width=150, anchor='w')
+        for row in self.rows:
+            padded = list(row) + [''] * (len(columns) - len(row))
+            self.tree.insert('', 'end', values=padded[:len(columns)])
+
+    def begin_edit(self, event):
+        if not self.headers:
+            return
+        row_id = self.tree.identify_row(event.y)
+        column = self.tree.identify_column(event.x)
+        if not row_id or not column:
+            return
+        col_index = int(column.lstrip('#')) - 1
+        row_index = self.tree.index(row_id)
+        bbox = self.tree.bbox(row_id, column)
+        if not bbox:
+            return
+        x, y, width, height = bbox
+        if self._editor is not None:
+            self._editor.destroy()
+        value = self.rows[row_index][col_index] if col_index < len(self.rows[row_index]) else ''
+        editor = tk.Entry(self.tree, font=EDITOR_FONT)
+        editor.insert(0, value)
+        editor.select_range(0, 'end')
+        editor.place(x=x, y=y, width=width, height=height)
+        editor.focus_set()
+        self._editor = editor
+
+        def commit(_event=None):
+            if self._editor is None:
+                return
+            text = self._editor.get()
+            self._editor.destroy()
+            self._editor = None
+            while len(self.rows[row_index]) < len(self.headers):
+                self.rows[row_index].append('')
+            self.rows[row_index][col_index] = text
+            self.tree.set(row_id, column, text)
+
+        def cancel(_event=None):
+            if self._editor is not None:
+                self._editor.destroy()
+                self._editor = None
+
+        editor.bind('<Return>', commit)
+        editor.bind('<FocusOut>', commit)
+        editor.bind('<Escape>', cancel)
+
+    def save(self):
+        if not self.current_file or not self.current_sheet:
+            messagebox.showwarning(APP_TITLE, '请先选择文件和 sheet')
+            return
+        try:
+            core.save_sheet(self.app.summary['path'], self.current_file,
+                            self.current_sheet, self.headers, self.rows)
+            self.app.refresh()
+            messagebox.showinfo(APP_TITLE, '表格已保存')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+    def add_row(self):
+        self.rows.append([''] * len(self.headers))
+        self.render()
+
+    def add_column(self):
+        name = simpledialog.askstring(APP_TITLE, '新列名：', parent=self)
+        if not name:
+            return
+        self.headers.append(name)
+        for row in self.rows:
+            row.append('')
+        self.render()
+
+    def delete_row(self):
+        selection = self.tree.selection()
+        if not selection:
+            return
+        index = self.tree.index(selection[0])
+        if 0 <= index < len(self.rows):
+            self.rows.pop(index)
+            self.render()
+
+    def create_basedata(self):
+        key = self.new_table_var.get()
+        if not key:
+            return
+        try:
+            core.save_sheet(
+                self.app.summary['path'], f'sheets/{key}.xlsx', key,
+                core.BASEDATA_HEADERS.get(key, ['code', 'name']), [])
+            self.app.refresh()
+            messagebox.showinfo(APP_TITLE, f'已创建 sheets/{key}.xlsx')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+
+class JsonTab(ttk.Frame):
+    def __init__(self, master, app, file):
+        super().__init__(master, padding=12)
+        self.app = app
+        self.file = file
+        toolbar = ttk.Frame(self)
+        toolbar.pack(fill='x', pady=(0, 6))
+        ttk.Button(toolbar, text='保存 JSON', command=self.save).pack(side='left')
+        ttk.Button(toolbar, text='插入示例', command=self.example).pack(
+            side='left', padx=(6, 0))
+        ttk.Label(toolbar, text=file, foreground='#6b7280').pack(side='right')
+        body = ttk.Frame(self)
+        body.pack(fill='both', expand=True)
+        self.text = tk.Text(body, font=EDITOR_FONT, undo=True, wrap='none')
+        yscroll = ttk.Scrollbar(body, orient='vertical', command=self.text.yview)
+        xscroll = ttk.Scrollbar(body, orient='horizontal', command=self.text.xview)
+        self.text.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        self.text.grid(row=0, column=0, sticky='nsew')
+        yscroll.grid(row=0, column=1, sticky='ns')
+        xscroll.grid(row=1, column=0, sticky='ew')
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+
+    def load(self, summary):
+        try:
+            content, exists = core.read_text(summary['path'], self.file)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+            return
+        self.text.delete('1.0', 'end')
+        self.text.insert('1.0', content if exists else self._example_text())
+        self.text.edit_modified(False)
+
+    def _example_text(self):
+        if 'dashboard' in self.file:
+            data = {
+                'title': '经营看板',
+                'components': [
+                    {
+                        'id': 'cash', 'type': 'number', 'title': '现金合计',
+                        'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'sum'},
+                    },
+                    {'id': 'note', 'type': 'text', 'title': '说明', 'text': '在这里写看板说明'},
+                ],
+                'industries': {},
+            }
+        else:
+            data = {
+                'fields': [
+                    {
+                        'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER',
+                        'default': 100,
+                        'condition': {
+                            'source': 'COMPANY', 'fieldKey': 'license',
+                            'op': 'eq', 'value': True,
+                        },
+                    },
+                ],
+            }
+        return json.dumps(data, ensure_ascii=False, indent=2)
+
+    def example(self):
+        self.text.delete('1.0', 'end')
+        self.text.insert('1.0', self._example_text())
+
+    def save(self):
+        content = self.text.get('1.0', 'end-1c')
+        try:
+            parsed = json.loads(content or '{}')
+        except ValueError as exc:
+            messagebox.showerror(APP_TITLE, f'JSON 不合法：{exc}')
+            return
+        try:
+            core.write_text(self.app.summary['path'], self.file,
+                            json.dumps(parsed, ensure_ascii=False, indent=2))
+            messagebox.showinfo(APP_TITLE, '已保存')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+
+class BuildTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, padding=12)
+        self.app = app
+        toolbar = ttk.Frame(self)
+        toolbar.pack(fill='x', pady=(0, 8))
+        ttk.Button(toolbar, text='校验比赛包', command=self.validate).pack(side='left')
+        ttk.Button(toolbar, text='打包并另存为…', command=self.build).pack(
+            side='left', padx=(8, 0))
+        ttk.Label(
+            toolbar,
+            text='打包会重新计算 manifest 中的 sha256，不会修改 BCM 系统。',
+            foreground='#6b7280',
+        ).pack(side='left', padx=(16, 0))
+        self.text = tk.Text(self, font=EDITOR_FONT, wrap='word', state='disabled')
+        scroll = ttk.Scrollbar(self, orient='vertical', command=self.text.yview)
+        self.text.configure(yscrollcommand=scroll.set)
+        self.text.pack(side='left', fill='both', expand=True)
+        scroll.pack(side='right', fill='y')
+
+    def _write(self, content):
+        self.text.configure(state='normal')
+        self.text.delete('1.0', 'end')
+        self.text.insert('1.0', content)
+        self.text.configure(state='disabled')
+
+    def validate(self):
+        try:
+            ok, output = core.validate(self.app.summary['path'])
+            self._write(output or ('校验通过' if ok else '校验失败'))
+            if ok:
+                messagebox.showinfo(APP_TITLE, '校验通过')
+            else:
+                messagebox.showwarning(APP_TITLE, '校验未通过，请看输出')
+        except Exception as exc:  # noqa: BLE001
+            self._write(str(exc))
+            messagebox.showerror(APP_TITLE, str(exc))
+
+    def build(self):
+        summary = self.app.summary
+        name = (summary['manifest'].get('competition') or {}).get('name') or 'package'
+        destination = filedialog.asksaveasfilename(
+            parent=self, title='保存比赛包', initialdir=summary['path'],
+            initialfile=f'{name}.zip', defaultextension='.zip',
+            filetypes=[('比赛包 zip', '*.zip')],
+        )
+        if not destination:
+            return
+        try:
+            self._write('校验并打包中…')
+            self.update_idletasks()
+            saved = core.build(summary['path'], destination)
+            self._write(f'打包成功：{saved}')
+            messagebox.showinfo(APP_TITLE, f'打包成功：\n{saved}')
+        except Exception as exc:  # noqa: BLE001
+            self._write(str(exc))
+            messagebox.showerror(APP_TITLE, str(exc))
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.summary = None
+        root.title(APP_TITLE)
+        root.geometry('1200x820')
+        root.minsize(980, 680)
+        style = ttk.Style()
+        if 'vista' in style.theme_names():
+            style.theme_use('vista')
+
+        toolbar = ttk.Frame(root, padding=(12, 10))
+        toolbar.pack(fill='x')
+        ttk.Label(toolbar, text='工作区：').pack(side='left')
+        self.path_var = tk.StringVar(value='未选择')
+        ttk.Entry(toolbar, textvariable=self.path_var, state='readonly', width=70).pack(
+            side='left', fill='x', expand=True, padx=(0, 8))
+        ttk.Button(toolbar, text='打开目录…', command=self.open_workspace).pack(side='left')
+        ttk.Button(toolbar, text='新建…', command=self.new_workspace).pack(
+            side='left', padx=(6, 0))
+        ttk.Button(toolbar, text='导入 zip…', command=self.import_zip).pack(
+            side='left', padx=(6, 0))
+
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill='both', expand=True, padx=12, pady=(0, 12))
+        self.manifest_tab = ManifestTab(self.notebook, self)
+        self.plugin_tab = PluginTab(self.notebook, self)
+        self.sheet_tab = SheetTab(self.notebook, self, mode='core')
+        self.basedata_tab = SheetTab(self.notebook, self, mode='basedata')
+        self.dashboard_tab = JsonTab(self.notebook, self, 'dashboard.json')
+        self.regions_tab = JsonTab(self.notebook, self, 'region-fields.json')
+        self.build_tab = BuildTab(self.notebook, self)
+        for tab, title in (
+            (self.manifest_tab, '包信息'), (self.plugin_tab, '插件'),
+            (self.sheet_tab, '产业 / 合同表'), (self.basedata_tab, '基础数据'),
+            (self.dashboard_tab, '仪表盘'), (self.regions_tab, '区域字段'),
+            (self.build_tab, '校验 / 打包'),
+        ):
+            self.notebook.add(tab, text=title)
+        self.status = ttk.Label(root, text='请选择或新建一个比赛包目录', padding=(12, 4))
+        self.status.pack(fill='x')
+
+    def set_busy(self, busy):
+        self.root.config(cursor='watch' if busy else '')
+        self.root.update_idletasks()
+
+    def open_workspace(self):
+        path = filedialog.askdirectory(parent=self.root, title='选择比赛包目录')
+        if path:
+            self.load(path)
+
+    def new_workspace(self):
+        path = filedialog.askdirectory(
+            parent=self.root, title='选择一个空目录（可在窗口中新建文件夹）',
+            mustexist=False)
+        if path:
+            self.load(path, create=True)
+
+    def import_zip(self):
+        zip_path = filedialog.askopenfilename(
+            parent=self.root, title='选择比赛包 zip',
+            filetypes=[('比赛包 zip', '*.zip'), ('所有文件', '*.*')])
+        if not zip_path:
+            return
+        target = filedialog.askdirectory(
+            parent=self.root, title='选择解压目标目录（空目录）', mustexist=False)
+        if not target:
+            return
+        self.set_busy(True)
+        try:
+            self.apply_summary(core.import_zip(zip_path, target))
+            messagebox.showinfo(APP_TITLE, 'zip 已导入')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+        finally:
+            self.set_busy(False)
+
+    def load(self, path, create=False):
+        self.set_busy(True)
+        try:
+            data = core.create_workspace(path) if create else core.open_workspace(path)
+            self.apply_summary(data)
+            self.status.configure(text=f'已打开：{data["path"]}')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+        finally:
+            self.set_busy(False)
+
+    def refresh(self):
+        if not self.summary:
+            return
+        try:
+            self.apply_summary(core.open_workspace(self.summary['path']))
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+    def apply_summary(self, data):
+        self.summary = data
+        self.path_var.set(data['path'])
+        self.manifest_tab.load(data)
+        self.plugin_tab.load(data)
+        self.sheet_tab.load(data)
+        self.basedata_tab.load(data)
+        self.dashboard_tab.load(data)
+        self.regions_tab.load(data)
+        self.status.configure(text=f'共 {len(data["plugins"])} 个插件 · {len(data["sheetFiles"])} 个表格')
+
+
+def main():
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    main()

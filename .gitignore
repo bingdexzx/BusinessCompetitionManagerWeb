@@ -33,6 +33,4 @@ BusinessCompetitionManagerWebFrontend/pnpm-workspace.yaml
 skills/
 
 /tools/loadtest/reports/
-tools/package-studio/web/node_modules/
-tools/package-studio/web/dist/
 tools/package-studio/.venv/

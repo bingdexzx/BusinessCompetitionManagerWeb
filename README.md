@@ -32,7 +32,7 @@ deploy/
   nginx/                                  # nginx 反向代理配置与说明
   pgbouncer/                              # PgBouncer（并发 >50 时可选）
 tools/loadtest/                           # 独立压测工具（单文件 .bat）
-tools/package-studio/                     # 图形化比赛包制作工具（本地 FastAPI + Vue）
+tools/package-studio/                     # 图形化比赛包制作工具（Python/Tkinter）
 scripts/                                  # 冒烟 / 压测 / 维护脚本
 docs/                                     # 规范与设计文档（见文末索引）
 ```
@@ -161,7 +161,7 @@ sudo bash deploy/debian/install.sh \
 | [docs/股票模块与同步优化.md](docs/股票模块与同步优化.md) | 股票快照+增量协议与防刷新风暴设计 |
 | [tools/plugin-sdk/README.md](tools/plugin-sdk/README.md) | 插件开发 SDK：ctx 补全、常量构造函数、插件源码静态校验 |
 | [tools/package-tools/README.md](tools/package-tools/README.md) | 比赛包工程：创建脚手架 / 校验 / 打包 |
-| [tools/package-studio/README.md](tools/package-studio/README.md) | 图形化比赛包工坊：manifest/插件/表格/仪表盘/区域字段编辑 + 校验打包（本地独立服务） |
+| [tools/package-studio/README.md](tools/package-studio/README.md) | 图形化比赛包工坊（Python/Tkinter）：manifest/插件/表格/仪表盘/区域字段编辑 + 校验打包 |
 
 ## 常用命令
 
