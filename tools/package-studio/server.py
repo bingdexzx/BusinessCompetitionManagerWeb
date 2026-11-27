@@ -60,6 +60,14 @@ BASEDATA_HEADERS = {
 }
 
 app = FastAPI(title='BCM 比赛包工坊', version='0.1.0')
+
+
+@app.exception_handler(OSError)
+async def _file_error(_request, exc: OSError):
+    return JSONResponse(
+        {'detail': f'文件操作失败：{exc}。请检查目录是否可写/被占用，或换一个目录。'},
+        status_code=400,
+    )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=['http://localhost:5173', 'http://127.0.0.1:5173'],
@@ -299,15 +307,29 @@ def health():
 @app.post('/api/workspace/create')
 def create_workspace(body: PathBody):
     root = _root(body.path)
-    if root.exists() and any(root.iterdir()):
-        raise HTTPException(400, f'目录非空，拒绝覆盖：{root}')
-    root.mkdir(parents=True, exist_ok=True)
-    out = io.StringIO()
-    with redirect_stdout(out), redirect_stderr(out):
-        code = package_tools.cmd_init(argparse.Namespace(directory=str(root)))
-    if code != 0:
-        raise HTTPException(400, out.getvalue().strip() or '创建失败')
-    return _summary(root)
+    try:
+        if root.exists() and not root.is_dir():
+            raise HTTPException(400, f'路径不是目录：{root}')
+        if root.exists() and any(root.iterdir()):
+            raise HTTPException(400, f'目录非空，拒绝覆盖：{root}')
+        root.mkdir(parents=True, exist_ok=True)
+        probe = root / '.bcm_studio_write_test'
+        probe.write_text('ok', encoding='utf-8')
+        probe.unlink()
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            code = package_tools.cmd_init(argparse.Namespace(directory=str(root)))
+        if code != 0:
+            raise HTTPException(400, out.getvalue().strip() or '创建失败')
+        return _summary(root)
+    except HTTPException:
+        raise
+    except OSError as exc:
+        raise HTTPException(
+            400,
+            f'目录不可写或无法创建：{root}（{exc}）。请换一个目录，'
+            '或检查 Windows 受控文件夹访问/只读属性。',
+        )
 
 
 @app.post('/api/workspace/open')
