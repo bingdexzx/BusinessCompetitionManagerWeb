@@ -17,6 +17,8 @@ uv sync
 uv run python app.py
 ```
 
+直接运行 `uv run python app.py` 时，如果不是管理员，程序本身也会弹 UAC 重新拉起自己。
+
 `start.bat` 会：
 
 1. 检查管理员权限，不是管理员时直接弹 UAC；

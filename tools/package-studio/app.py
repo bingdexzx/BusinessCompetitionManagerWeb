@@ -6,8 +6,13 @@
 
 from __future__ import annotations
 
+import argparse
 import copy
+import ctypes
 import json
+import os
+import subprocess
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -16,6 +21,32 @@ import core
 
 APP_TITLE = 'BCM 比赛包工坊'
 EDITOR_FONT = ('Consolas', 10)
+
+
+def is_admin() -> bool:
+    if os.name != 'nt':
+        return True
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def relaunch_as_admin(workspace: str = '') -> bool:
+    """通过 UAC 以管理员身份重启自己；返回是否成功拉起。"""
+    if os.name != 'nt':
+        return False
+    script = Path(__file__).resolve()
+    args = [str(script)]
+    if workspace:
+        args.extend(['--workspace', workspace])
+    params = subprocess.list2cmdline(args)
+    try:
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None, 'runas', sys.executable, params, str(script.parent), 1)
+    except Exception:  # noqa: BLE001
+        return False
+    return result > 32
 
 
 class ManifestTab(ttk.Frame):
@@ -685,9 +716,28 @@ class App:
             self.apply_summary(data)
             self.status.configure(text=f'已打开：{data["path"]}')
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, str(exc))
+            self.report_error(exc, path)
         finally:
             self.set_busy(False)
+
+    def report_error(self, error, path=''):
+        text = str(error)
+        if os.name == 'nt' and not is_admin() and (
+                '拒绝访问' in text or 'Permission' in text or '不可写' in text):
+            if messagebox.askyesno(
+                    APP_TITLE,
+                    f'{text}\n\n当前不是管理员。是否申请管理员权限并重新启动？'):
+                if relaunch_as_admin(self.summary['path'] if self.summary else path):
+                    self.root.destroy()
+                    return
+                messagebox.showerror(APP_TITLE, '提权被取消，无法写入该目录。')
+                return
+        if os.name == 'nt' and ('拒绝访问' in text or 'Permission' in text or '不可写' in text):
+            text += (
+                '\n\n如果已经是管理员仍被拒绝，通常是 Windows「受控文件夹访问」'
+                '拦截了 python.exe；请在 Windows 安全中心把 python.exe 加入允许列表，'
+                '或换一个普通目录。')
+        messagebox.showerror(APP_TITLE, text)
 
     def refresh(self):
         if not self.summary:
@@ -710,8 +760,26 @@ class App:
 
 
 def main():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--workspace', default='')
+    args, _unknown = parser.parse_known_args()
+
+    if os.name == 'nt' and not is_admin():
+        if relaunch_as_admin(args.workspace):
+            return
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(
+            APP_TITLE,
+            '需要管理员权限才能写比赛包目录；UAC 提权被取消。\n'
+            '请重新双击 start.bat，或在 UAC 窗口选择「是」。')
+        root.destroy()
+        sys.exit(1)
+
     root = tk.Tk()
-    App(root)
+    app = App(root)
+    if args.workspace:
+        root.after(100, lambda: app.load(args.workspace))
     root.mainloop()
 
 
