@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 
 import tkinter as tk
@@ -786,9 +787,11 @@ class IndustryBuilder(_Builder):
             values=[label for _v, label in INDUSTRY_TABLES]))
         self.default_box = self._row(
             detail, 4, '默认值', lambda p: ttk.Combobox(p, textvariable=self.var_default))
-        self.formula_box = self._row(
-            detail, 5, '公式（可空）', lambda p: ttk.Combobox(p, textvariable=self.var_formula))
-        self.formula_box.bind('<<ComboboxSelected>>', lambda _e: self._append_formula())
+        self.formula_entry = self._row(
+            detail, 5, '公式（可空）',
+            lambda p: ttk.Entry(p, textvariable=self.var_formula, state='readonly'))
+        ttk.Button(detail, text='可视化编辑…', command=self._open_formula).grid(
+            row=5, column=2, sticky='w', padx=(6, 0))
         self.group_box = self._row(
             detail, 6, '分组（可空）', lambda p: ttk.Combobox(p, textvariable=self.var_group))
         self.group_box.configure(values=list(self.catalog.get('groups') or []))
@@ -822,13 +825,12 @@ class IndustryBuilder(_Builder):
                 keys.append(key)
         return keys
 
-    def _append_formula(self):
-        key = self.var_formula.get().strip()
-        picked = self.formula_box.get().strip()
-        if not picked or picked in key.split():
-            return
-        self.var_formula.set(f'{key} + {picked}' if key else picked)
-        self.formula_box.set('')
+    def _open_formula(self):
+        keys = [(str(field.get('key') or ''), str(field.get('name') or ''))
+                for field in self.fields if field.get('key')]
+        editor = FormulaEditor(self, keys, self.var_formula.get(), self.var_formula.set)
+        self.wait_window(editor)
+        self._sync()
 
     def _on_type_change(self):
         if str(self.var_field_type.get()).startswith('开关'):
@@ -890,7 +892,7 @@ class IndustryBuilder(_Builder):
             self.field_tree.insert('', 'end', iid=str(index), values=(
                 field.get('key', ''), field.get('name', ''), field.get('type', ''),
                 field.get('table', ''), value))
-        self.formula_box.configure(values=self._field_keys())
+
 
     def _collect(self):
         if not hasattr(self, 'fields'):
@@ -974,3 +976,166 @@ def _parse_literal(text: str):
         return float(text)
     except ValueError:
         return text
+
+FORMULA_FUNCTIONS = ('IF', 'round', 'min', 'max', 'abs', 'sqrt', 'pow', 'log', 'ln')
+FORMULA_OPERATORS = ('+', '-', '*', '/', '%', '(', ')', ',')
+
+
+def _tokenize_formula(text: str) -> list[str]:
+    return re.findall(r'[A-Za-z0-9_\u4e00-\u9fff]+|[()+\-*/,%]', text or '')
+
+
+def _format_tokens(tokens: list[str]) -> str:
+    text = ' '.join(tokens)
+    text = re.sub(r'\s*\(\s*', '(', text)
+    text = re.sub(r'\s*\)', ')', text)
+    text = re.sub(r'\s*,\s*', ', ', text)
+    return text.strip()
+
+
+class FormulaEditor(tk.Toplevel):
+    """公式可视化编辑：点字段 / 运算符 / 函数拼表达式，实时校验。"""
+
+    def __init__(self, master, fields, initial, on_ok):
+        super().__init__(master)
+        self.fields = list(fields)
+        self.on_ok = on_ok
+        self.tokens: list[str] = _tokenize_formula(initial)
+        self.title('公式编辑器')
+        self.transient(master.winfo_toplevel())
+        try:
+            self.grab_set()
+        except Exception:  # noqa: BLE001
+            pass
+        self.geometry('860x580')
+        self.minsize(780, 520)
+
+        body = ttk.Frame(self, padding=10)
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=0, minsize=280)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
+
+        left = ttk.LabelFrame(body, text='可用字段（插入的是 key）', padding=6)
+        left.grid(row=0, column=0, sticky='nsew')
+        self.field_list = tk.Listbox(left, exportselection=False)
+        scroll = ttk.Scrollbar(left, orient='vertical', command=self.field_list.yview)
+        self.field_list.configure(yscrollcommand=scroll.set)
+        self.field_list.pack(side='left', fill='both', expand=True)
+        scroll.pack(side='right', fill='y')
+        for key, name in self.fields:
+            self.field_list.insert('end', f'{name}  ({key})' if name else key)
+        self.field_list.bind('<Double-1>', lambda _e: self._insert_field())
+        ttk.Button(left, text='插入选中字段', command=self._insert_field).pack(
+            side='bottom', fill='x', pady=(6, 0))
+
+        right = ttk.Frame(body)
+        right.grid(row=0, column=1, sticky='nsew', padx=(10, 0))
+
+        ops = ttk.LabelFrame(right, text='运算符 / 括号', padding=6)
+        ops.pack(fill='x')
+        for index, op in enumerate(FORMULA_OPERATORS):
+            ttk.Button(ops, text=op, width=4,
+                       command=lambda token=op: self._add(token)).grid(
+                row=0, column=index, padx=2, pady=2)
+
+        funcs = ttk.LabelFrame(right, text='函数', padding=6)
+        funcs.pack(fill='x', pady=(8, 0))
+        for index, name in enumerate(FORMULA_FUNCTIONS):
+            ttk.Button(funcs, text=name, width=6,
+                       command=lambda token=name: self._add(token)).grid(
+                row=index // 5, column=index % 5, padx=2, pady=2)
+
+        number_row = ttk.Frame(right)
+        number_row.pack(fill='x', pady=(8, 0))
+        ttk.Label(number_row, text='数字').pack(side='left')
+        self.number_var = tk.StringVar()
+        ttk.Entry(number_row, textvariable=self.number_var, width=14).pack(
+            side='left', padx=(6, 6))
+        ttk.Button(number_row, text='插入数字', command=self._insert_number).pack(side='left')
+        ttk.Button(number_row, text='删除上一步', command=self._undo).pack(side='left', padx=(12, 0))
+        ttk.Button(number_row, text='清空', command=self._clear).pack(side='left', padx=(6, 0))
+
+        expr_frame = ttk.LabelFrame(right, text='公式（只读）', padding=6)
+        expr_frame.pack(fill='both', expand=True, pady=(8, 0))
+        self.expr_text = tk.Text(expr_frame, height=3, wrap='word', font=FONT_MONO,
+                                 state='disabled')
+        self.expr_text.pack(fill='both', expand=True)
+        self.status = ttk.Label(right, text='', wraplength=520, justify='left')
+        self.status.pack(fill='x', pady=(6, 0))
+
+        footer = ttk.Frame(self, padding=(10, 0, 10, 10))
+        footer.pack(fill='x')
+        ttk.Button(footer, text='确定', command=self._ok).pack(side='right')
+        ttk.Button(footer, text='取消', command=self.destroy).pack(side='right', padx=(0, 6))
+        ttk.Label(footer, foreground='#6b7280',
+                  text='公式只做四则运算与上面这些函数；用字段 key，不是显示名').pack(side='left')
+        self._refresh()
+
+    # -- 编辑 ------------------------------------------------------
+    def _add(self, token: str) -> None:
+        if token in FORMULA_FUNCTIONS:
+            self.tokens.extend([token, '('])
+        else:
+            self.tokens.append(token)
+        self._refresh()
+
+    def _insert_field(self) -> None:
+        selection = self.field_list.curselection()
+        if not selection:
+            return
+        key, _name = self.fields[int(selection[0])]
+        self._add(key)
+
+    def _insert_number(self) -> None:
+        text = self.number_var.get().strip()
+        if not text:
+            return
+        self._add(text)
+        self.number_var.set('')
+
+    def _undo(self) -> None:
+        if self.tokens:
+            self.tokens.pop()
+            self._refresh()
+
+    def _clear(self) -> None:
+        self.tokens = []
+        self._refresh()
+
+    # -- 展示/校验 --------------------------------------------------
+    def expression(self) -> str:
+        return _format_tokens(self.tokens)
+
+    def _refresh(self) -> None:
+        expr = self.expression()
+        self.expr_text.configure(state='normal')
+        self.expr_text.delete('1.0', 'end')
+        self.expr_text.insert('1.0', expr or '（空）')
+        self.expr_text.configure(state='disabled')
+        message, ok = self._check(expr)
+        self.status.configure(text=message,
+                              foreground='#15803d' if ok else '#b91c1c')
+
+    def _check(self, expr: str) -> tuple[str, bool]:
+        if not expr.strip():
+            return '还没有公式，可以留空（不计算）', True
+        try:
+            tree = ast.parse(expr, mode='eval')
+        except SyntaxError as exc:
+            return f'语法错误：{exc.msg}', False
+        allowed = {key for key, _name in self.fields} | set(FORMULA_FUNCTIONS)
+        used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        unknown = sorted(used - allowed)
+        if unknown:
+            return f'未知字段 / 函数：{", ".join(unknown)}（字段请从左边选）', False
+        return '✓ 公式合法', True
+
+    def _ok(self) -> None:
+        expr = self.expression()
+        message, ok = self._check(expr)
+        if not ok:
+            messagebox.showerror(APP_TITLE, message, parent=self)
+            return
+        self.on_ok(expr)
+        self.destroy()
