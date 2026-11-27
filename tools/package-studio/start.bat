@@ -45,9 +45,8 @@ if errorlevel 1 (
 echo [1/2] uv sync...
 uv sync --project .
 if errorlevel 1 (
-  echo uv sync failed. Check network or uv.lock.
-  pause
-  exit /b 1
+  echo [WARN] uv sync failed - trying to start with the existing .venv anyway.
+  echo        ^(offline is fine as long as dependencies are already installed^)
 )
 
 echo [2/2] Starting BCM Package Studio...

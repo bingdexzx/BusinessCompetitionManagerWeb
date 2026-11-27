@@ -354,7 +354,10 @@ class _Builder(tk.Toplevel):
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
             return
-        self.app.refresh(('manifest', 'plugins'))
+        try:
+            self.app.sync_package(silent=True)
+        except Exception:  # noqa: BLE001
+            self.app.refresh(('manifest', 'plugins'))
         self.app.plugin_tab.select_file(rel)
         self.destroy()
         messagebox.showinfo(APP_TITLE, f'已创建 {rel}（manifest 已更新，校验用「校验 / 打包」）')

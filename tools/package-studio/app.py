@@ -861,6 +861,27 @@ class App:
                 return
         messagebox.showerror(APP_TITLE, text)
 
+    def sync_package(self, silent=False):
+        """按插件对齐 manifest 与 industries.xlsx（industries + fields 两张表）。"""
+        if not self.summary:
+            return []
+        try:
+            log = core.sync_workspace(self.summary['path'])
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f'同步失败：{exc}')
+            return []
+        self.refresh(('manifest', 'plugins'))
+        if not silent:
+            self.refresh(('sheets',))
+            self.show_log('同步结果', '\n'.join(log) if log else '已经是最新，无需同步')
+        return log
+
+    def on_close(self):
+        if self.plugin_tab.is_dirty() and not messagebox.askyesno(
+                APP_TITLE, '插件编辑区有未保存修改，退出会丢失。确定退出？'):
+            return
+        self.root.destroy()
+
     def refresh(self, parts=None):
         """重新读取工作区。parts 指定要刷新的页签，避免冲掉其它页签里未保存的编辑。"""
         if not self.summary:

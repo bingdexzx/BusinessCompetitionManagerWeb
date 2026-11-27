@@ -627,12 +627,29 @@ def save_sheet(path: str | Path, file: str, sheet: str,
     workbook = load_workbook(target) if target.exists() else Workbook()
     if not target.exists():
         workbook.remove(workbook.active)
-    if sheet in workbook.sheetnames:
-        del workbook[sheet]
-    worksheet = workbook.create_sheet(sheet)
-    worksheet.append(list(headers))
-    for row in rows:
-        worksheet.append(list(row))
+    existing = workbook[sheet] if sheet in workbook.sheetnames else None
+    same_headers = False
+    if existing is not None:
+        first = [('' if cell.value is None else str(cell.value).strip())
+                 for cell in next(existing.iter_rows(min_row=1, max_row=1), [])]
+        same_headers = first[:len(headers)] == [str(item) for item in headers]
+    if existing is not None and same_headers:
+        # 列一致时就地改值，保留原表的格式/列宽
+        worksheet = existing
+        for index, row in enumerate(rows, start=2):
+            for column, value in enumerate(row, start=1):
+                worksheet.cell(row=index, column=column, value=value)
+        total = len(worksheet[1])
+        for index in range(len(rows) + 2, worksheet.max_row + 1):
+            for column in range(1, total + 1):
+                worksheet.cell(row=index, column=column, value=None)
+    else:
+        if sheet in workbook.sheetnames:
+            del workbook[sheet]
+        worksheet = workbook.create_sheet(sheet)
+        worksheet.append(list(headers))
+        for row in rows:
+            worksheet.append(list(row))
     workbook.save(target)
 
 
@@ -719,3 +736,187 @@ def build(path: str | Path, destination: str | Path) -> str:
         return str(dest)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+INDUSTRY_HEADERS = ['industryKey', 'name', 'pluginFile', 'description']
+FIELD_HEADERS = ['industryKey', 'fieldKey', 'name', 'type', 'defaultValue',
+                 'formula', 'table', 'isCalculated', 'timerEnabled', 'timerTrigger']
+
+
+def _scan_plugin_files(root: Path) -> list[dict]:
+    """扫描 plugins/*.py，解析出 kind/key/name 与常量。"""
+    found: list[dict] = []
+    folder = root / 'plugins'
+    if not folder.is_dir():
+        return found
+    for path in sorted(folder.glob('*.py')):
+        try:
+            constants = _plugin_constants(path.read_text(encoding='utf-8'))
+        except OSError:
+            continue
+        if not constants:
+            continue
+        if 'INDUSTRY_KEY' in constants:
+            kind, key, name = 'INDUSTRY', constants.get('INDUSTRY_KEY'), constants.get('INDUSTRY_NAME')
+        elif 'CONTRACT_KEY' in constants:
+            kind, key, name = 'CONTRACT', constants.get('CONTRACT_KEY'), constants.get('CONTRACT_NAME')
+        else:
+            continue
+        key = str(key or '').strip()
+        if not key:
+            continue
+        found.append({
+            'kind': kind, 'key': key, 'name': str(name or key),
+            'path': path, 'constants': constants,
+        })
+    return found
+
+
+def sync_plugins(path: str | Path) -> list[str]:
+    """把 plugins/*.py 与 manifest 对齐：补登记、改 key/name、按 key 重命名、清理失效登记。"""
+    root = _root(path)
+    log: list[str] = []
+    if not (root / 'manifest.yaml').exists():
+        return log
+    manifest = _read_manifest(root)
+    existing = {str(entry.get('file')): dict(entry) for entry in manifest.get('plugins') or []}
+    scanned = _scan_plugin_files(root)
+    seen_keys: dict[str, str] = {}
+    result: list[dict] = []
+    for item in scanned:
+        key = item['key']
+        if key in seen_keys:
+            log.append(f'跳过重复 key {key}：{item["path"].name} 与 {seen_keys[key]}')
+            continue
+        seen_keys[key] = item['path'].name
+        prefix = 'contract' if item['kind'] == 'CONTRACT' else 'industry'
+        target_name = f'{prefix}_{key}.py'
+        target = item['path'].parent / target_name
+        current = item['path']
+        previous = existing.get(_rel(root, current)) or {}
+        renamed_from_key = (
+            previous
+            and Path(str(previous.get('file'))).name
+            == f'{prefix}_{previous.get("key")}.py'
+            and str(previous.get('key')) != key
+        )
+        if renamed_from_key and current.name != target_name and not target.exists():
+            current.rename(target)
+            log.append(f'重命名 {current.name} → {target_name}（key 变更）')
+            current = target
+        rel = _rel(root, current)
+        entry = {
+            'file': rel,
+            'kind': item['kind'],
+            'key': key,
+            'name': item['name'],
+            'version': str(previous.get('version') or '1.0.0'),
+            'sha256': _sha(current),
+        }
+        if previous:
+            if str(previous.get('key')) != key:
+                log.append(f'{rel}：manifest key {previous.get("key")} → {key}')
+            if str(previous.get('name')) != item['name']:
+                log.append(f'{rel}：manifest 名称 → {item["name"]}')
+            if str(previous.get('sha256')) != entry['sha256']:
+                log.append(f'{rel}：更新 sha256')
+        else:
+            log.append(f'登记新插件 {rel}（{item["kind"]} {key}）')
+        result.append(entry)
+    for rel, entry in existing.items():
+        full = root / rel
+        if not full.exists():
+            log.append(f'移除失效登记 {rel}（文件不存在）')
+        elif rel not in {item['file'] for item in result}:
+            log.append(f'移除清单外登记 {rel}')
+    manifest['plugins'] = result
+    _write_manifest(root, manifest)
+    return log
+
+
+def _rel(root: Path, path: Path) -> str:
+    try:
+        return str(path.relative_to(root)).replace('\\', '/')
+    except ValueError:
+        return str(path).replace('\\', '/')
+
+
+def sync_industries_sheet(path: str | Path) -> list[str]:
+    """按 INDUSTRY 插件重写 industries.xlsx 的 industries / fields 两张表。"""
+    from openpyxl import Workbook, load_workbook
+
+    root = _root(path)
+    log: list[str] = []
+    plugins = [item for item in _scan_plugin_files(root) if item['kind'] == 'INDUSTRY']
+    target = root / 'sheets' / 'industries.xlsx'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    workbook = load_workbook(target) if target.exists() else Workbook()
+    if not target.exists():
+        workbook.remove(workbook.active)
+    descriptions: dict[str, str] = {}
+    if 'industries' in workbook.sheetnames:
+        sheet = workbook['industries']
+        headers = [('' if cell.value is None else str(cell.value).strip())
+                   for cell in next(sheet.iter_rows(min_row=1, max_row=1), [])]
+        if 'industryKey' in headers and 'description' in headers:
+            key_idx = headers.index('industryKey')
+            desc_idx = headers.index('description')
+            for row in sheet.iter_rows(min_row=2, values_only=True):
+                if key_idx < len(row) and row[key_idx]:
+                    descriptions[str(row[key_idx])] = str(row[desc_idx] or '') if desc_idx < len(row) else ''
+    # industries 表
+    if 'industries' in workbook.sheetnames:
+        del workbook['industries']
+    industries = workbook.create_sheet('industries', 0)
+    industries.append(list(INDUSTRY_HEADERS))
+    for item in plugins:
+        industries.append([item['key'], item['name'], f'plugins/{item["path"].name}',
+                           descriptions.get(item['key'], '')])
+    log.append(f'industries 表：{len(plugins)} 个产业')
+    # fields 表（对账用，直接取插件 FIELDS）
+    if 'fields' in workbook.sheetnames:
+        del workbook['fields']
+    fields_sheet = workbook.create_sheet('fields', 1)
+    fields_sheet.append(list(FIELD_HEADERS))
+    count = 0
+    for item in plugins:
+        for field in item['constants'].get('FIELDS') or []:
+            if not isinstance(field, dict) or not field.get('key'):
+                continue
+            formula = str(field.get('formula') or '')
+            fields_sheet.append([
+                item['key'], str(field.get('key')), str(field.get('name') or ''),
+                str(field.get('type') or 'NUMBER'),
+                '' if field.get('default') is None else field.get('default'),
+                formula,
+                str(field.get('table') or 'entity'),
+                'true' if formula else '',
+                'true' if field.get('timerEnabled') else '',
+                str(field.get('timerTrigger') or ''),
+            ])
+            count += 1
+    log.append(f'fields 表：{count} 个字段（按插件 FIELDS 重建）')
+    workbook.save(target)
+    _update_manifest_file_sha(root, 'sheets/industries.xlsx')
+    return log
+
+
+def _update_manifest_file_sha(root: Path, rel: str) -> None:
+    manifest_path = root / 'manifest.yaml'
+    if not manifest_path.exists():
+        return
+    manifest = _read_manifest(root)
+    changed = False
+    for entry in manifest.get('sheets') or []:
+        if str(entry.get('file')) == rel:
+            entry['sha256'] = _sha(root / rel)
+            changed = True
+    if changed:
+        _write_manifest(root, manifest)
+
+
+def sync_workspace(path: str | Path) -> list[str]:
+    """插件/清单/表格一次性对齐：manifest 登记 + industries.xlsx 两张表。"""
+    root = _root(path)
+    log = sync_plugins(root)
+    log.extend(sync_industries_sheet(root))
+    return log
