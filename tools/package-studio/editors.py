@@ -1056,9 +1056,10 @@ class _RegionsVisual(ttk.Frame):
             self._loading = False
 
     def _open_formula(self):
-        keys = [(str(field.get('key') or ''), str(field.get('name') or ''))
-                for index, field in enumerate(self.data.get('fields') or [])
-                if index != self.index and field.get('key')]
+        keys = [('consumerDemand', '消费者需求（自动聚合）')]
+        keys += [(str(field.get('key') or ''), str(field.get('name') or ''))
+                 for index, field in enumerate(self.data.get('fields') or [])
+                 if index != self.index and field.get('key')]
         editor = FormulaEditor(self, keys, self.var_formula.get(), self.var_formula.set)
         self.wait_window(editor)
         self._commit_form()
@@ -1224,7 +1225,8 @@ class _RegionsVisual(ttk.Frame):
 
     def _draw_preview(self):
         fields = self.data.get('fields') or []
-        lines = [f'共 {len(fields)} 个区域字段（比赛级，所有区域共用定义）', '']
+        lines = [f'共 {len(fields)} 个区域字段（比赛级，所有区域共用定义）',
+                 '公式内置字段：consumerDemand = 该区域需求栏合计', '']
         for field in fields:
             condition = self._condition_text(field)
             formula = str(field.get('formula') or '').strip()
@@ -1240,6 +1242,7 @@ class _RegionsVisual(ttk.Frame):
 
 
 FORMULA_FUNCTION_NAMES = {'IF', 'round', 'min', 'max', 'abs', 'sqrt', 'pow', 'log', 'ln'}
+BUILTIN_FORMULA_FIELDS = {'consumerDemand': '消费者需求（自动聚合）'}
 
 
 def _formula_references(expr: str) -> set[str]:
@@ -1265,7 +1268,8 @@ def _region_formula_problems(fields: list[dict]) -> list[str]:
         except SyntaxError as exc:
             problems.append(f'字段 {key}：公式语法错误（{exc.msg}）')
             continue
-        unknown = sorted(ref for ref in refs if ref not in keys)
+        unknown = sorted(ref for ref in refs
+                         if ref not in keys and ref not in BUILTIN_FORMULA_FIELDS)
         if unknown:
             problems.append(f'字段 {key}：公式引用了未定义字段 {unknown}')
         formulas[key] = refs

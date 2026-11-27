@@ -62,3 +62,26 @@ class RegionFormulaTests(TestCase):
         self._field('alias', '别名', field_type='TEXT', formula='name + 1')
         write_region_value(self.region.id, 'name', 'abc')
         self.assertIsNone(read_region_value(self.region.id, 'alias'))
+
+    def test_formula_uses_consumer_demand_builtin(self):
+        from apps.competition.regions.models import ConsumerDemand
+
+        ConsumerDemand.objects.create(region=self.region, product_name='P1', quantity=30)
+        ConsumerDemand.objects.create(region=self.region, product_name='P2', quantity=12)
+        self._field('demand_total', '需求总量', formula='consumerDemand')
+        self._field('demand_x2', '需求两倍', formula='consumerDemand * 2')
+        write_region_value(self.region.id, 'other', 1)
+        self.assertEqual(read_region_value(self.region.id, 'demand_total'), 42)
+        self.assertEqual(read_region_value(self.region.id, 'demand_x2'), 84)
+
+    def test_consumer_demand_change_recomputes_region_formula(self):
+        from apps.competition.regions.models import ConsumerDemand
+        from apps.competition.regions.services import recompute_region_demands
+
+        self._field('demand_total', '需求总量', formula='consumerDemand')
+        ConsumerDemand.objects.create(region=self.region, product_name='P1', quantity=5)
+        recompute_region_demands(self.region.id)
+        self.assertEqual(read_region_value(self.region.id, 'demand_total'), 5)
+        ConsumerDemand.objects.create(region=self.region, product_name='P2', quantity=7)
+        recompute_region_demands(self.region.id)
+        self.assertEqual(read_region_value(self.region.id, 'demand_total'), 12)

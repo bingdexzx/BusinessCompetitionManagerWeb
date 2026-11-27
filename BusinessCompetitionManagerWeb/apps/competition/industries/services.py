@@ -356,6 +356,16 @@ def _consumer_demand_total(company) -> float:
     region_id = getattr(company, 'region_id', None)
     if not region_id:
         return 0.0
+    return region_consumer_demand_total(region_id)
+
+
+def region_consumer_demand_total(region_id) -> float:
+    """某区域的消费者需求总量（`consumerDemand` 的取值，缺省 0）。
+
+    区域字段公式与公司字段公式共用这一口径：`ConsumerDemand.quantity` 求和。
+    """
+    if not region_id:
+        return 0.0
     try:
         from django.db.models import Sum
 

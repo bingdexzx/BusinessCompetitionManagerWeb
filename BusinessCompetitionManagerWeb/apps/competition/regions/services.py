@@ -28,6 +28,8 @@ def recompute_region_demands(region_id: int | None) -> int:
     for company in Company.objects.filter(region_id=region_id):
         recompute_company_fields(company)
         count += 1
+    # 区域字段公式也可能引用 consumerDemand（该区域需求总量）
+    recompute_region_formulas(region_id)
     return count
 
 
@@ -242,6 +244,10 @@ def recompute_region_formulas(region_id: int) -> list:
         row['field_key']: row['default_value']
         for row in RegionField.objects.all().values('field_key', 'default_value')
     }
+    # 内置字段：该区域的消费者需求总量（与公司字段公式的 consumerDemand 同口径）
+    from apps.competition.industries.services import region_consumer_demand_total
+    values.setdefault('consumerDemand', region_consumer_demand_total(region_id))
+
     changed: list[str] = []
     for key in _formula_order(specs):
         try:

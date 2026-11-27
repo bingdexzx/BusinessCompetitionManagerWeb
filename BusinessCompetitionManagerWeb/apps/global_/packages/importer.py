@@ -617,7 +617,7 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
         for spec in cleaned:
             if not spec['formula']:
                 continue
-            unknown = formula_references(spec['formula']) - known
+            unknown = formula_references(spec['formula']) - known - {'consumerDemand'}
             if unknown:
                 problems.append(
                     f'{rel} fields[{spec["key"]}]：formula 引用未定义区域字段 '

@@ -740,7 +740,7 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
                     error(f'{where}.formula 语法错误：{exc.msg}')
                 else:
                     _funcs = {'IF', 'round', 'min', 'max', 'abs', 'sqrt', 'pow',
-                              'log', 'ln'}
+                              'log', 'ln', 'consumerDemand'}
                     _refs = {node.id for node in _ast.walk(_tree)
                              if isinstance(node, _ast.Name)} - _funcs
                     _unknown = sorted(_refs - {str(item.get('key') or '')
