@@ -226,6 +226,11 @@ class _Builder(tk.Toplevel):
         self.preview.insert('1.0', text)
         self.preview.configure(state='disabled')
 
+    def _auto_plugin_key(self, *_args):
+        if getattr(self, '_loading_plugin', False):
+            return
+        self.var_key.set(slug_key(self.var_name.get()).lower())
+
     def _schedule_preview(self):
         if self._preview_job is not None:
             self.after_cancel(self._preview_job)
@@ -290,8 +295,14 @@ class ContractBuilder(_Builder):
         form = self.form
         self.var_key = tk.StringVar()
         self.var_name = tk.StringVar()
-        self._row(form, 0, '合同 key', lambda p: ttk.Entry(p, textvariable=self.var_key))
+        ttk.Label(form, text='插件 key', width=14).grid(
+            row=0, column=0, sticky='w', padx=(0, 8), pady=3)
+        ttk.Label(form, textvariable=self.var_key, foreground='#1d4ed8').grid(
+            row=0, column=1, sticky='w', pady=3)
+        ttk.Label(form, text='（按合同名称自动生成）', foreground='#6b7280').grid(
+            row=0, column=2, sticky='w', padx=(6, 0))
         self._row(form, 1, '合同名称', lambda p: ttk.Entry(p, textvariable=self.var_name))
+        self.var_name.trace_add('write', self._auto_plugin_key)
 
         ttk.Label(form, text='参与方角色', font=FONT_BOLD).grid(
             row=2, column=0, columnspan=2, sticky='w', pady=(10, 2))
@@ -605,7 +616,7 @@ class ContractBuilder(_Builder):
     def _problems(self):
         problems = []
         if not self.spec['key']:
-            problems.append('合同 key 不能为空')
+            problems.append('请先填合同名称（用来生成插件 key）')
         if not self.spec['name']:
             problems.append('合同名称不能为空')
         if not self.spec['roles']:
@@ -645,8 +656,14 @@ class IndustryBuilder(_Builder):
         form = self.form
         self.var_key = tk.StringVar()
         self.var_name = tk.StringVar()
-        self._row(form, 0, '产业 key', lambda p: ttk.Entry(p, textvariable=self.var_key))
+        ttk.Label(form, text='插件 key', width=14).grid(
+            row=0, column=0, sticky='w', padx=(0, 8), pady=3)
+        ttk.Label(form, textvariable=self.var_key, foreground='#1d4ed8').grid(
+            row=0, column=1, sticky='w', pady=3)
+        ttk.Label(form, text='（按产业名称自动生成）', foreground='#6b7280').grid(
+            row=0, column=2, sticky='w', padx=(6, 0))
         self._row(form, 1, '产业名称', lambda p: ttk.Entry(p, textvariable=self.var_name))
+        self.var_name.trace_add('write', self._auto_plugin_key)
         ttk.Label(form, text='产业字段 FIELDS', font=FONT_BOLD).grid(
             row=2, column=0, columnspan=2, sticky='w', pady=(10, 2))
         self.field_tree = ttk.Treeview(
@@ -825,7 +842,7 @@ class IndustryBuilder(_Builder):
     def _problems(self):
         problems = []
         if not self.spec['key']:
-            problems.append('产业 key 不能为空')
+            problems.append('请先填产业名称（用来生成插件 key）')
         if not self.spec['name']:
             problems.append('产业名称不能为空')
         if not self.spec['fields']:

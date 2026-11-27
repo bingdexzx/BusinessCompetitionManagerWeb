@@ -427,9 +427,7 @@ def add_plugin(path: str | Path, kind: str, key: str, name: str) -> str:
     kind = kind.upper()
     if kind not in ('CONTRACT', 'INDUSTRY'):
         raise StudioError('kind 必须是 CONTRACT 或 INDUSTRY')
-    key = key.strip()
-    if not re.fullmatch(r'[A-Za-z0-9_]{1,64}', key):
-        raise StudioError('key 只能包含字母/数字/下划线')
+    key = _validate_plugin_key(key)
     prefix = 'contract' if kind == 'CONTRACT' else 'industry'
     rel = f'plugins/{prefix}_{key}.py'
     target = root / rel
@@ -446,6 +444,18 @@ def add_plugin(path: str | Path, kind: str, key: str, name: str) -> str:
     target.write_text(content, encoding='utf-8')
     _register_plugin(root, rel, kind, key, name, target)
     return rel
+
+
+def _validate_plugin_key(key: str) -> str:
+    """插件 key 会进文件名（industry_<key>.py），只拦文件名非法字符。"""
+    key = (key or '').strip()
+    if not key:
+        raise StudioError('插件 key 不能为空')
+    if len(key) > 64:
+        raise StudioError('插件 key 不能超过 64 个字符')
+    if key in ('.', '..') or re.search(r'[\\/:*?"<>|\x00-\x1f]', key):
+        raise StudioError('插件 key 不能包含 \\ / : * ? " < > | 等文件名非法字符')
+    return key
 
 
 def _check_plugin_key_free(root: Path, key: str) -> None:
@@ -476,9 +486,7 @@ def write_plugin_source(path: str | Path, kind: str, key: str, name: str,
     kind = kind.upper()
     if kind not in ('CONTRACT', 'INDUSTRY'):
         raise StudioError('kind 必须是 CONTRACT 或 INDUSTRY')
-    key = (key or '').strip()
-    if not re.fullmatch(r'[A-Za-z0-9_]{1,64}', key):
-        raise StudioError('插件 key 只能包含字母/数字/下划线，长度 1-64')
+    key = _validate_plugin_key(key)
     prefix = 'contract' if kind == 'CONTRACT' else 'industry'
     rel = f'plugins/{prefix}_{key}.py'
     target = root / rel
