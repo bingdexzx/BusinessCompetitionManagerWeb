@@ -5,6 +5,24 @@ set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
 cd /d "%~dp0"
 
+rem 需要写本地比赛包目录；如果当前不是管理员，直接弹 UAC 请求权限。
+powershell -NoProfile -Command "if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }"
+if errorlevel 1 (
+  if defined BCM_STUDIO_NO_ELEVATE goto after_elevate
+  echo Requesting administrator permission...
+  set "SELF=%~f0"
+  set "HERE=%~dp0"
+  set "ARGS=%*"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "try { Start-Process -FilePath $env:SELF -WorkingDirectory $env:HERE -ArgumentList $env:ARGS -Verb RunAs } catch { exit 1 }"
+  if errorlevel 1 (
+    echo Elevation was cancelled. The tool needs write access to package folders.
+    pause
+  )
+  exit /b
+)
+:after_elevate
+
 where uv >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] uv was not found.

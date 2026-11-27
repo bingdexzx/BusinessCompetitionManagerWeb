@@ -21,6 +21,8 @@ cd ..
 uv run python server.py
 ```
 
+> `start.bat` 会先检查管理员权限，不是管理员时直接弹出 UAC；拒绝提权则无法写入受保护目录。
+
 或直接双击 `start.bat`（Windows）/ 执行 `bash start.sh`：会 `uv sync`，前端未构建时自动
 `npm install && npm run build`，然后打开 http://127.0.0.1:8765。
 
