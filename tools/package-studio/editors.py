@@ -225,10 +225,14 @@ class _DashboardVisual(ttk.Frame):
         self.title_var.trace_add('write', lambda *a: self._on_title())
         ttk.Entry(top, textvariable=self.title_var, width=28).pack(side='left')
 
-        panes = ttk.Panedwindow(self, orient='horizontal')
-        panes.pack(fill='both', expand=True, pady=(8, 6))
+        body = ttk.Frame(self)
+        body.pack(fill='both', expand=True, pady=(8, 6))
+        body.columnconfigure(0, weight=0, minsize=640)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
 
-        left = ttk.Frame(panes)
+        left = ttk.Frame(body)
+        left.grid(row=0, column=0, sticky='nsew')
         columns = ('id', 'type', 'title', 'zone', 'bind')
         self.tree = ttk.Treeview(left, columns=columns, show='headings', height=12)
         for column, title, width in (
@@ -247,10 +251,8 @@ class _DashboardVisual(ttk.Frame):
                 ('下移', lambda: self._move(1))):
             ttk.Button(buttons, text=text, width=6, command=command).pack(
                 side='left', padx=(0, 4))
-        panes.add(left, weight=1)
-
-        right = ttk.Frame(panes)
-        panes.add(right, weight=1)
+        right = ttk.Frame(body)
+        right.grid(row=0, column=1, sticky='nsew', padx=(10, 0))
         form = ttk.LabelFrame(right, text='组件属性', padding=8)
         form.pack(fill='x')
         self.var_id = tk.StringVar()
@@ -263,33 +265,34 @@ class _DashboardVisual(ttk.Frame):
         self.var_max = tk.StringVar()
         self.var_suffix = tk.StringVar()
         self.var_desc = tk.StringVar()
-        self.rows: dict[str, tuple[ttk.Label, tk.Widget]] = {}
+        self.rows: dict[str, tuple[ttk.Frame, tk.Widget]] = {}
 
-        def add_row(key, label, widget):
+        def add_row(key, label, factory):
             row = ttk.Frame(form)
             row.pack(fill='x', pady=2)
             ttk.Label(row, text=label, width=12).pack(side='left')
+            widget = factory(row)
             widget.pack(side='left', fill='x', expand=True)
             self.rows[key] = (row, widget)
 
-        add_row('id', '组件 ID', ttk.Entry(form, textvariable=self.var_id))
-        add_row('title', '标题', ttk.Entry(form, textvariable=self.var_title))
-        add_row('type', '类型', ttk.Combobox(
-            form, textvariable=self.var_type, state='readonly',
+        add_row('id', '组件 ID', lambda p: ttk.Entry(p, textvariable=self.var_id))
+        add_row('title', '标题', lambda p: ttk.Entry(p, textvariable=self.var_title))
+        add_row('type', '类型', lambda p: ttk.Combobox(
+            p, textvariable=self.var_type, state='readonly',
             values=[COMPONENT_LABELS[t] for t in COMPONENT_TYPES]))
-        add_row('zone', '区域', ttk.Combobox(
-            form, textvariable=self.var_zone, state='readonly',
+        add_row('zone', '区域', lambda p: ttk.Combobox(
+            p, textvariable=self.var_zone, state='readonly',
             values=[ZONE_LABELS[z] for z in ZONES]))
-        add_row('table', '数据表', ttk.Combobox(
-            form, textvariable=self.var_table, state='readonly',
+        add_row('table', '数据表', lambda p: ttk.Combobox(
+            p, textvariable=self.var_table, state='readonly',
             values=[BIND_LABELS[t] for t in BIND_TABLES]))
-        add_row('field', '字段键', ttk.Entry(form, textvariable=self.var_field))
-        add_row('agg', '聚合', ttk.Combobox(
-            form, textvariable=self.var_agg, state='readonly',
+        add_row('field', '字段键', lambda p: ttk.Entry(p, textvariable=self.var_field))
+        add_row('agg', '聚合', lambda p: ttk.Combobox(
+            p, textvariable=self.var_agg, state='readonly',
             values=[AGG_LABELS[a] for a in AGGREGATES]))
-        add_row('max', '上限（gauge）', ttk.Entry(form, textvariable=self.var_max))
-        add_row('suffix', '单位后缀', ttk.Entry(form, textvariable=self.var_suffix))
-        add_row('desc', '说明', ttk.Entry(form, textvariable=self.var_desc))
+        add_row('max', '上限（gauge）', lambda p: ttk.Entry(p, textvariable=self.var_max))
+        add_row('suffix', '单位后缀', lambda p: ttk.Entry(p, textvariable=self.var_suffix))
+        add_row('desc', '说明', lambda p: ttk.Entry(p, textvariable=self.var_desc))
         self.text_row = ttk.Frame(form)
         self.text_row.pack(fill='both', expand=True, pady=2)
         ttk.Label(self.text_row, text='文本内容', width=12).pack(side='left', anchor='n')
@@ -459,22 +462,23 @@ class _DashboardVisual(ttk.Frame):
             self._loading = False
 
     def _sync_visibility(self, component_type):
-        for key in ('table', 'field', 'agg', 'max', 'suffix'):
-            row = self.rows[key][0]
+        """按组件类型显示/隐藏属性行，并保持固定顺序（pack 重新装回会排到末尾）。"""
+        order = ('id', 'title', 'type', 'zone', 'table', 'field', 'agg',
+                 'max', 'suffix', 'desc')
+        for key in order:
+            self.rows[key][0].pack_forget()
+        self.text_row.pack_forget()
+        for key in order:
             if key == 'max':
                 visible = component_type == 'gauge'
-            elif key in ('table', 'field', 'agg'):
+            elif key in ('table', 'field', 'agg', 'suffix'):
                 visible = component_type != 'text'
             else:
-                visible = component_type != 'text'
+                visible = True
             if visible:
-                row.pack(fill='x', pady=2)
-            else:
-                row.pack_forget()
+                self.rows[key][0].pack(fill='x', pady=2)
         if component_type == 'text':
             self.text_row.pack(fill='both', expand=True, pady=2)
-        else:
-            self.text_row.pack_forget()
 
     def _on_title(self):
         if self._loading or self.summary is None:
@@ -660,6 +664,7 @@ class _DashboardVisual(ttk.Frame):
                     problems.append(f'{scope}：组件 {label} 的 zone 非法')
         return problems
 
+
     # -- 预览 -----------------------------------------------------
     def _draw_preview(self):
         canvas = self.canvas
@@ -759,10 +764,14 @@ class _RegionsVisual(ttk.Frame):
         self.index: int | None = None
         self._loading = False
 
-        panes = ttk.Panedwindow(self, orient='horizontal')
-        panes.pack(fill='both', expand=True)
+        body = ttk.Frame(self)
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=0, minsize=680)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
 
-        left = ttk.Frame(panes)
+        left = ttk.Frame(body)
+        left.grid(row=0, column=0, sticky='nsew')
         columns = ('key', 'name', 'type', 'default', 'condition')
         self.tree = ttk.Treeview(left, columns=columns, show='headings', height=14)
         for column, title, width in (
@@ -780,10 +789,8 @@ class _RegionsVisual(ttk.Frame):
                               ('下移', lambda: self._move(1))):
             ttk.Button(buttons, text=text, width=6, command=command).pack(
                 side='left', padx=(0, 4))
-        panes.add(left, weight=3)
-
-        right = ttk.Frame(panes)
-        panes.add(right, weight=2)
+        right = ttk.Frame(body)
+        right.grid(row=0, column=1, sticky='nsew', padx=(10, 0))
         form = ttk.LabelFrame(right, text='字段属性', padding=8)
         form.pack(fill='x')
 
@@ -791,19 +798,18 @@ class _RegionsVisual(ttk.Frame):
         self.var_name = tk.StringVar()
         self.var_type = tk.StringVar(value='NUMBER')
         self.var_default = tk.StringVar()
-        for label, var, widget in (
-            ('字段 key', self.var_key, ttk.Entry(form, textvariable=self.var_key)),
-            ('名称', self.var_name, ttk.Entry(form, textvariable=self.var_name)),
-            ('类型', self.var_type, ttk.Combobox(
-                form, textvariable=self.var_type, state='readonly', values=list(FIELD_TYPES))),
-            ('默认值', self.var_default, ttk.Entry(form, textvariable=self.var_default)),
+        for label, factory in (
+            ('字段 key', lambda p: ttk.Entry(p, textvariable=self.var_key)),
+            ('名称', lambda p: ttk.Entry(p, textvariable=self.var_name)),
+            ('类型', lambda p: ttk.Combobox(
+                p, textvariable=self.var_type, state='readonly', values=list(FIELD_TYPES))),
+            ('默认值', lambda p: ttk.Entry(p, textvariable=self.var_default)),
         ):
             row = ttk.Frame(form)
             row.pack(fill='x', pady=2)
             ttk.Label(row, text=label, width=10).pack(side='left')
-            widget.pack(side='left', fill='x', expand=True)
-        ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01',
-                  foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
+            factory(row).pack(side='left', fill='x', expand=True)
+        ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01',                  foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
 
         cond = ttk.LabelFrame(right, text='生效条件（可选）', padding=8)
         cond.pack(fill='x', pady=(8, 0))
@@ -813,19 +819,19 @@ class _RegionsVisual(ttk.Frame):
         self.var_cond_field = tk.StringVar()
         self.var_op = tk.StringVar(value='eq')
         self.var_value = tk.StringVar()
-        for label, var, widget in (
-            ('来源', self.var_source, ttk.Combobox(
-                cond, textvariable=self.var_source, state='readonly',
+        for label, factory in (
+            ('来源', lambda p: ttk.Combobox(
+                p, textvariable=self.var_source, state='readonly',
                 values=['COMPANY（公司字段）', 'REGION（区域字段）'])),
-            ('字段', self.var_cond_field, ttk.Entry(cond, textvariable=self.var_cond_field)),
-            ('比较', self.var_op, ttk.Combobox(
-                cond, textvariable=self.var_op, state='readonly', values=list(COND_OPS))),
-            ('值', self.var_value, ttk.Entry(cond, textvariable=self.var_value)),
+            ('字段', lambda p: ttk.Entry(p, textvariable=self.var_cond_field)),
+            ('比较', lambda p: ttk.Combobox(
+                p, textvariable=self.var_op, state='readonly', values=list(COND_OPS))),
+            ('值', lambda p: ttk.Entry(p, textvariable=self.var_value)),
         ):
             row = ttk.Frame(cond)
             row.pack(fill='x', pady=2)
             ttk.Label(row, text=label, width=10).pack(side='left')
-            widget.pack(side='left', fill='x', expand=True)
+            factory(row).pack(side='left', fill='x', expand=True)
 
         ttk.Button(right, text='保存 region-fields.json', command=self.save).pack(
             anchor='e', pady=(10, 0))
@@ -1021,6 +1027,7 @@ class _RegionsVisual(ttk.Frame):
             return
         self.master.sync_source()
         messagebox.showinfo(APP_TITLE, 'region-fields.json 已保存')
+
 
     def _draw_preview(self):
         fields = self.data.get('fields') or []
