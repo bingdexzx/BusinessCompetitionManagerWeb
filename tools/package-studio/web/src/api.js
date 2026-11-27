@@ -14,6 +14,12 @@ export function errorMessage(error, fallback = '操作失败') {
   return error?.message || fallback
 }
 
+export const chooseDirectory = (initial = '', title = '') =>
+  http.post('/dialog/directory', { initial, title })
+export const chooseOpenFile = (initial = '', title = '') =>
+  http.post('/dialog/open', { initial, title })
+export const chooseSaveFile = (initial = '', defaultName = 'package.zip', title = '') =>
+  http.post('/dialog/save', { initial, default_name: defaultName, title })
 export const createWorkspace = (path) => http.post('/workspace/create', { path })
 export const openWorkspace = (path) => http.post('/workspace/open', { path })
 export const getWorkspace = (path) => http.get('/workspace', { params: { path } })
@@ -35,6 +41,10 @@ export const saveSheet = (payload) => http.put('/sheet', payload)
 export const validateWorkspace = (path) => http.post('/validate', { path })
 export const buildPackage = (path) =>
   http.post('/build', { path }, { responseType: 'blob' })
+export const importZipPath = (target, zipPath) =>
+  http.post('/workspace/import-path', { target, zip_path: zipPath })
+export const buildTo = (path, destination) =>
+  http.post('/build-to', { path, destination })
 export const importZip = (target, file) => {
   const form = new FormData()
   form.append('target', target)

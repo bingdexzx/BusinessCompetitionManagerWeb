@@ -16,6 +16,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -104,6 +105,102 @@ class PluginDeleteBody(BaseModel):
     file: str
 
 
+class DialogBody(BaseModel):
+    initial: str = ''
+    title: str = ''
+    default_name: str = ''
+
+
+class ImportPathBody(BaseModel):
+    target: str
+    zip_path: str
+
+
+class BuildToBody(BaseModel):
+    path: str
+    destination: str
+
+
+_DIALOG_LOCK = threading.Lock()
+
+
+def _ask_directory(initial: str, title: str) -> str:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    if not _DIALOG_LOCK.acquire(blocking=False):
+        raise HTTPException(409, '已有一个文件选择窗口打开，请先完成它')
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        kwargs = {'parent': root, 'title': title or '选择比赛包目录', 'mustexist': True}
+        if initial:
+            kwargs['initialdir'] = initial
+        return filedialog.askdirectory(**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(501, f'无法打开系统目录选择框：{exc}')
+    finally:
+        if root is not None:
+            root.destroy()
+        _DIALOG_LOCK.release()
+
+
+def _ask_open_file(initial: str, title: str) -> str:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    if not _DIALOG_LOCK.acquire(blocking=False):
+        raise HTTPException(409, '已有一个文件选择窗口打开，请先完成它')
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        kwargs = {
+            'parent': root, 'title': title or '选择文件',
+            'filetypes': [('比赛包 zip', '*.zip'), ('所有文件', '*.*')],
+        }
+        if initial:
+            kwargs['initialdir'] = initial
+        return filedialog.askopenfilename(**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(501, f'无法打开系统文件选择框：{exc}')
+    finally:
+        if root is not None:
+            root.destroy()
+        _DIALOG_LOCK.release()
+
+
+def _ask_save_file(initial: str, default_name: str, title: str) -> str:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    if not _DIALOG_LOCK.acquire(blocking=False):
+        raise HTTPException(409, '已有一个文件选择窗口打开，请先完成它')
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        kwargs = {
+            'parent': root, 'title': title or '保存比赛包',
+            'initialfile': default_name or 'package.zip',
+            'defaultextension': '.zip',
+            'filetypes': [('比赛包 zip', '*.zip')],
+        }
+        if initial:
+            kwargs['initialdir'] = initial
+        return filedialog.asksaveasfilename(**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(501, f'无法打开系统保存框：{exc}')
+    finally:
+        if root is not None:
+            root.destroy()
+        _DIALOG_LOCK.release()
+
+
 def _root(value: str) -> Path:
     if not value or not value.strip():
         raise HTTPException(400, '请先选择比赛包目录')
@@ -179,6 +276,21 @@ def _summary(root: Path) -> dict:
     }
 
 
+@app.post('/api/dialog/directory')
+def dialog_directory(body: DialogBody):
+    return {'path': _ask_directory(body.initial, body.title)}
+
+
+@app.post('/api/dialog/open')
+def dialog_open(body: DialogBody):
+    return {'path': _ask_open_file(body.initial, body.title)}
+
+
+@app.post('/api/dialog/save')
+def dialog_save(body: DialogBody):
+    return {'path': _ask_save_file(body.initial, body.default_name, body.title)}
+
+
 @app.get('/api/health')
 def health():
     return {'ok': True, 'service': 'package-studio'}
@@ -230,6 +342,30 @@ def import_workspace(target: str = Form(...), file: UploadFile = File(...)):
         root.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(extract, root)
     return _summary(root)
+
+
+@app.post('/api/workspace/import-path')
+def import_workspace_path(body: ImportPathBody):
+    target = _root(body.target)
+    if target.exists() and any(target.iterdir()):
+        raise HTTPException(400, f'目标目录非空，请换一个目录：{target}')
+    zip_path = Path(body.zip_path).expanduser().resolve()
+    if not zip_path.is_file() or not zipfile.is_zipfile(zip_path):
+        raise HTTPException(400, f'不是合法 zip：{zip_path}')
+    with tempfile.TemporaryDirectory() as tmp:
+        extract = Path(tmp) / 'extract'
+        extract.mkdir()
+        with zipfile.ZipFile(zip_path) as archive:
+            for member in archive.infolist():
+                dest = (extract / member.filename).resolve()
+                if dest != extract and extract not in dest.parents:
+                    raise HTTPException(400, f'压缩包含非法路径：{member.filename}')
+            archive.extractall(extract)
+        if not (extract / 'manifest.yaml').exists():
+            raise HTTPException(400, 'zip 根目录缺少 manifest.yaml')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(extract, target)
+    return _summary(target)
 
 
 @app.get('/api/workspace')
@@ -483,6 +619,30 @@ def build(body: PathBody):
         out, media_type='application/zip', filename=f'{safe_name}.zip',
         background=BackgroundTask(shutil.rmtree, tmp, True),
     )
+
+
+@app.post('/api/build-to')
+def build_to(body: BuildToBody):
+    root = _root(body.path)
+    destination = Path(body.destination).expanduser()
+    if not destination.is_absolute():
+        destination = (REPO / destination).resolve()
+    if destination.exists() and destination.is_dir():
+        destination = destination / 'package.zip'
+    tmp = tempfile.mkdtemp(prefix='bcm_studio_')
+    out = Path(tmp) / 'package.zip'
+    log = io.StringIO()
+    try:
+        with redirect_stdout(log), redirect_stderr(log):
+            code = package_tools.cmd_build(
+                argparse.Namespace(directory=str(root), out=str(out)))
+        if code != 0 or not out.exists():
+            raise HTTPException(400, log.getvalue().strip() or '校验未通过，未打包')
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(out, destination)
+        return {'saved': str(destination)}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if DIST.exists():

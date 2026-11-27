@@ -2,7 +2,7 @@
   <div class="panel">
     <div class="panel-toolbar">
       <el-button :loading="validating" @click="validate">校验比赛包</el-button>
-      <el-button type="primary" :loading="building" @click="build">校验并打包 zip</el-button>
+      <el-button type="primary" :loading="building" @click="build">打包并另存为…</el-button>
       <span class="spacer" />
       <span v-if="lastOk === true" class="state-ok">校验通过</span>
       <span v-else-if="lastOk === false" class="state-bad">校验未通过</span>
@@ -21,7 +21,7 @@
 <script setup>
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { buildPackage, errorMessage, validateWorkspace } from '@/api'
+import { buildTo, chooseSaveFile, errorMessage, validateWorkspace } from '@/api'
 
 const props = defineProps({ workspace: { type: String, required: true } })
 const validating = ref(false)
@@ -47,34 +47,24 @@ async function validate() {
 }
 
 async function build() {
+  let destination = ''
+  try {
+    const { data } = await chooseSaveFile(props.workspace, 'package.zip')
+    destination = data.path || ''
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '选择保存位置失败'))
+    return
+  }
+  if (!destination) return
   building.value = true
   try {
-    const response = await buildPackage(props.workspace)
-    const blob = new Blob([response.data], { type: 'application/zip' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    const disposition = response.headers?.['content-disposition'] || ''
-    const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)
-    link.download = match ? decodeURIComponent(match[1]) : 'package.zip'
-    link.click()
-    URL.revokeObjectURL(url)
+    const { data } = await buildTo(props.workspace, destination)
     lastOk.value = true
-    output.value = '打包成功，zip 已开始下载。'
+    output.value = `打包成功：${data.saved}`
     ElMessage.success('打包成功')
   } catch (error) {
     lastOk.value = false
-    if (error?.response?.data instanceof Blob) {
-      try {
-        const text = await error.response.data.text()
-        const parsed = JSON.parse(text)
-        output.value = parsed.detail || text
-      } catch {
-        output.value = '打包失败'
-      }
-    } else {
-      output.value = errorMessage(error, '打包失败')
-    }
+    output.value = errorMessage(error, '打包失败')
     ElMessage.error('打包失败，请先校验')
   } finally {
     building.value = false

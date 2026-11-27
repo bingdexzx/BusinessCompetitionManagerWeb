@@ -9,11 +9,10 @@
       <el-input
         v-model="workspace"
         class="path-input"
-        placeholder="比赛包目录，例如 D:\bcm-packages\2027-spring"
-        clearable
-        @keyup.enter="open"
+        placeholder="选择比赛包目录"
+        readonly
       />
-      <el-button type="primary" :loading="loading" @click="open">打开目录</el-button>
+      <el-button type="primary" :loading="loading" @click="chooseWorkspace">选择目录</el-button>
       <el-button @click="showCreate">新建</el-button>
       <el-button @click="showImport">导入 zip</el-button>
       <el-tag v-if="summary" type="success" effect="plain">{{ summary.plugins.length }} 个插件</el-tag>
@@ -51,7 +50,8 @@
     <el-dialog v-model="createVisible" title="新建比赛包" width="560px">
       <el-form label-width="90px">
         <el-form-item label="目录">
-          <el-input v-model="createPath" placeholder="D:\bcm-packages\new-package" />
+          <el-input v-model="createPath" placeholder="选择一个空目录" readonly />
+          <el-button style="margin-left: 8px" @click="browseCreate">选择…</el-button>
         </el-form-item>
       </el-form>
       <div class="muted">目录必须不存在或为空；会生成 manifest、示例插件、表格、dashboard、region-fields。</div>
@@ -64,16 +64,18 @@
     <el-dialog v-model="importVisible" title="导入比赛包 zip" width="560px">
       <el-form label-width="90px">
         <el-form-item label="目标目录">
-          <el-input v-model="importTarget" placeholder="解压到哪个目录" />
+          <el-input v-model="importTarget" placeholder="选择一个空目录" readonly />
+          <el-button style="margin-left: 8px" @click="browseImportTarget">选择…</el-button>
         </el-form-item>
         <el-form-item label="zip 文件">
-          <input ref="fileInput" type="file" accept=".zip" @change="onFile" />
+          <el-input v-model="importZipPathValue" placeholder="选择 .zip 文件" readonly />
+          <el-button style="margin-left: 8px" @click="browseZip">选择…</el-button>
         </el-form-item>
       </el-form>
       <div class="muted">目标目录必须不存在或为空。</div>
       <template #footer>
         <el-button @click="importVisible = false">取消</el-button>
-        <el-button type="primary" :loading="importing" :disabled="!importFile" @click="doImport">
+        <el-button type="primary" :loading="importing" :disabled="!importZipPathValue" @click="doImport">
           导入
         </el-button>
       </template>
@@ -90,7 +92,7 @@ import SheetsPanel from './components/SheetsPanel.vue'
 import JsonPanel from './components/JsonPanel.vue'
 import ValidatePanel from './components/ValidatePanel.vue'
 import {
-  createWorkspace, errorMessage, importZip, openWorkspace,
+  chooseDirectory, chooseOpenFile, createWorkspace, errorMessage, importZipPath, openWorkspace,
 } from '@/api'
 
 const workspace = ref(localStorage.getItem('bcm.studio.workspace') || '')
@@ -104,9 +106,8 @@ const createPath = ref('')
 const creating = ref(false)
 const importVisible = ref(false)
 const importTarget = ref('')
-const importFile = ref(null)
+const importZipPathValue = ref('')
 const importing = ref(false)
-const fileInput = ref(null)
 
 function setWorkspace(path, data) {
   workspace.value = path
@@ -117,7 +118,7 @@ function setWorkspace(path, data) {
 
 async function open() {
   if (!workspace.value.trim()) {
-    ElMessage.warning('请先填写比赛包目录')
+    ElMessage.warning('请先选择比赛包目录')
     return
   }
   loading.value = true
@@ -129,6 +130,44 @@ async function open() {
     ElMessage.error(errorMessage(error, '打开失败'))
   } finally {
     loading.value = false
+  }
+}
+
+async function chooseWorkspace() {
+  try {
+    const { data } = await chooseDirectory(workspace.value)
+    if (!data.path) return
+    workspace.value = data.path
+    await open()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '选择目录失败'))
+  }
+}
+
+async function browseCreate() {
+  try {
+    const { data } = await chooseDirectory(createPath.value)
+    if (data.path) createPath.value = data.path
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '选择目录失败'))
+  }
+}
+
+async function browseImportTarget() {
+  try {
+    const { data } = await chooseDirectory(importTarget.value)
+    if (data.path) importTarget.value = data.path
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '选择目录失败'))
+  }
+}
+
+async function browseZip() {
+  try {
+    const { data } = await chooseOpenFile(importZipPathValue.value)
+    if (data.path) importZipPathValue.value = data.path
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '选择文件失败'))
   }
 }
 
@@ -166,23 +205,19 @@ async function create() {
 
 function showImport() {
   importTarget.value = workspace.value ? `${workspace.value}-imported` : ''
-  importFile.value = null
-  if (fileInput.value) fileInput.value.value = ''
+  importZipPathValue.value = ''
   importVisible.value = true
 }
 
-function onFile(event) {
-  importFile.value = event.target.files?.[0] || null
-}
-
 async function doImport() {
-  if (!importTarget.value.trim() || !importFile.value) {
-    ElMessage.warning('请填写目标目录并选择 zip')
+  if (!importTarget.value.trim() || !importZipPathValue.value.trim()) {
+    ElMessage.warning('请选择目标目录和 zip 文件')
     return
   }
   importing.value = true
   try {
-    const { data } = await importZip(importTarget.value.trim(), importFile.value)
+    const { data } = await importZipPath(
+      importTarget.value.trim(), importZipPathValue.value.trim())
     importVisible.value = false
     setWorkspace(data.path, data)
     ElMessage.success('zip 已导入')

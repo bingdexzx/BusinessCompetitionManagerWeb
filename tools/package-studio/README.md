@@ -4,7 +4,7 @@
 
 - 后端：FastAPI，复用 `tools/package-tools` 的校验与打包逻辑；
 - 前端：Vue 3 + Element Plus + CodeMirror 6；
-- 工作区：直接读写本机选中的比赛包目录，可导入/导出 zip；
+- 工作区：直接读写本机选中的比赛包目录，可导入/导出 zip；目录与保存位置使用系统选择框，不需要手输路径；
 - 默认只监听 `127.0.0.1:8765`，不要暴露到公网。
 
 ## 启动
@@ -24,6 +24,8 @@ uv run python server.py
 或直接双击 `start.bat`（Windows）/ 执行 `bash start.sh`：会 `uv sync`，前端未构建时自动
 `npm install && npm run build`，然后打开 http://127.0.0.1:8765。
 
+> 目录/文件选择框由本机服务弹出（tkinter），所以浏览器和服务必须在同一台机器。
+>
 > Python 依赖用 **uv** 管理：`pyproject.toml` + `uv.lock`，不要用 pip/requirements。
 > 前端依赖仍由 npm 管理（`web/package-lock.json`）。
 
