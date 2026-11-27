@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import copy
 import ctypes
-import json
 import os
 import subprocess
 import sys
@@ -18,6 +17,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import core
+import editors
 
 APP_TITLE = 'BCM 比赛包工坊'
 EDITOR_FONT = ('Consolas', 10)
@@ -516,85 +516,6 @@ class SheetTab(ttk.Frame):
             messagebox.showerror(APP_TITLE, str(exc))
 
 
-class JsonTab(ttk.Frame):
-    def __init__(self, master, app, file):
-        super().__init__(master, padding=12)
-        self.app = app
-        self.file = file
-        toolbar = ttk.Frame(self)
-        toolbar.pack(fill='x', pady=(0, 6))
-        ttk.Button(toolbar, text='保存 JSON', command=self.save).pack(side='left')
-        ttk.Button(toolbar, text='插入示例', command=self.example).pack(
-            side='left', padx=(6, 0))
-        ttk.Label(toolbar, text=file, foreground='#6b7280').pack(side='right')
-        body = ttk.Frame(self)
-        body.pack(fill='both', expand=True)
-        self.text = tk.Text(body, font=EDITOR_FONT, undo=True, wrap='none')
-        yscroll = ttk.Scrollbar(body, orient='vertical', command=self.text.yview)
-        xscroll = ttk.Scrollbar(body, orient='horizontal', command=self.text.xview)
-        self.text.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
-        self.text.grid(row=0, column=0, sticky='nsew')
-        yscroll.grid(row=0, column=1, sticky='ns')
-        xscroll.grid(row=1, column=0, sticky='ew')
-        body.rowconfigure(0, weight=1)
-        body.columnconfigure(0, weight=1)
-
-    def load(self, summary):
-        try:
-            content, exists = core.read_text(summary['path'], self.file)
-        except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, str(exc))
-            return
-        self.text.delete('1.0', 'end')
-        self.text.insert('1.0', content if exists else self._example_text())
-        self.text.edit_modified(False)
-
-    def _example_text(self):
-        if 'dashboard' in self.file:
-            data = {
-                'title': '经营看板',
-                'components': [
-                    {
-                        'id': 'cash', 'type': 'number', 'title': '现金合计',
-                        'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'sum'},
-                    },
-                    {'id': 'note', 'type': 'text', 'title': '说明', 'text': '在这里写看板说明'},
-                ],
-                'industries': {},
-            }
-        else:
-            data = {
-                'fields': [
-                    {
-                        'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER',
-                        'default': 100,
-                        'condition': {
-                            'source': 'COMPANY', 'fieldKey': 'license',
-                            'op': 'eq', 'value': True,
-                        },
-                    },
-                ],
-            }
-        return json.dumps(data, ensure_ascii=False, indent=2)
-
-    def example(self):
-        self.text.delete('1.0', 'end')
-        self.text.insert('1.0', self._example_text())
-
-    def save(self):
-        content = self.text.get('1.0', 'end-1c')
-        try:
-            parsed = json.loads(content or '{}')
-        except ValueError as exc:
-            messagebox.showerror(APP_TITLE, f'JSON 不合法：{exc}')
-            return
-        try:
-            core.write_text(self.app.summary['path'], self.file,
-                            json.dumps(parsed, ensure_ascii=False, indent=2))
-            messagebox.showinfo(APP_TITLE, '已保存')
-        except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, str(exc))
-
 
 class BuildTab(ttk.Frame):
     def __init__(self, master, app):
@@ -688,8 +609,8 @@ class App:
         self.plugin_tab = PluginTab(self.notebook, self)
         self.sheet_tab = SheetTab(self.notebook, self, mode='core')
         self.basedata_tab = SheetTab(self.notebook, self, mode='basedata')
-        self.dashboard_tab = JsonTab(self.notebook, self, 'dashboard.json')
-        self.regions_tab = JsonTab(self.notebook, self, 'region-fields.json')
+        self.dashboard_tab = editors.DashboardTab(self.notebook, self)
+        self.regions_tab = editors.RegionsTab(self.notebook, self)
         self.build_tab = BuildTab(self.notebook, self)
         for tab, title in (
             (self.manifest_tab, '包信息'), (self.plugin_tab, '插件'),

@@ -1,0 +1,1037 @@
+"""可视化编辑器：仪表盘 dashboard.json 与区域字段 region-fields.json。
+
+两个编辑器都是「表单 + 预览」，同时保留原始 JSON 子页签（JsonTab）方便直接改文本。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tkinter as tk
+from tkinter import messagebox, simpledialog, ttk
+
+import core
+
+APP_TITLE = 'BCM 比赛包工坊'
+FONT_BOLD = ('Microsoft YaHei', 10, 'bold')
+CARD_BG = '#ffffff'
+CARD_LINE = '#c9ced6'
+CARD_TITLE = '#374151'
+CARD_VALUE = '#1d4ed8'
+ZONE_BG = '#f3f4f6'
+
+COMPONENT_TYPES = ('number', 'gauge', 'table', 'text')
+COMPONENT_LABELS = {
+    'number': '数值 number',
+    'gauge': '仪表 gauge',
+    'table': '表格 table',
+    'text': '文本 text',
+}
+ZONES = ('top', 'bottom')
+ZONE_LABELS = {'top': '顶部 top', 'bottom': '底部 bottom'}
+BIND_TABLES = ('entity', 'finance')
+BIND_LABELS = {'entity': '实体信息 entity', 'finance': '财务报表 finance'}
+AGGREGATES = ('sum', 'latest', 'average')
+AGG_LABELS = {'sum': '求和 sum', 'latest': '最新 latest', 'average': '平均 average'}
+FIELD_TYPES = ('NUMBER', 'TEXT', 'BOOL', 'DATE')
+COND_SOURCES = ('COMPANY', 'REGION')
+COND_OPS = ('eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in')
+
+
+def _parse_literal(text: str):
+    text = (text or '').strip()
+    if text == '':
+        return ''
+    lowered = text.lower()
+    if lowered == 'true':
+        return True
+    if lowered == 'false':
+        return False
+    if lowered == 'null':
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def _fmt(value) -> str:
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if value is None:
+        return ''
+    return str(value)
+
+
+class _SourceMixin:
+    """可视化页签 + 原始 JSON 页签的组合。"""
+
+    file = ''
+
+    def build(self, app):
+        self.app = app
+        self.source = JsonTab(self, app, self.file)
+        self.add(self.source, text='JSON 源码')
+
+    def load(self, summary):
+        self.summary = summary
+        self.source.load(summary)
+        self.load_visual(summary)
+
+    def save(self):
+        payload = self.collect()
+        try:
+            core.write_text(self.app.summary['path'], self.file,
+                            json.dumps(payload, ensure_ascii=False, indent=2))
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+            return
+        self.source.set_text(json.dumps(payload, ensure_ascii=False, indent=2))
+        messagebox.showinfo(APP_TITLE, f'{self.file} 已保存')
+
+    def sync_source(self):
+        """把可视化页签的当前内容同步到 JSON 源码页签。"""
+        self.source.set_text(
+            json.dumps(self.collect(), ensure_ascii=False, indent=2))
+
+
+class JsonTab(ttk.Frame):
+    """原始 JSON 编辑器（保留给高级用法）。"""
+
+    def __init__(self, master, app, file):
+        super().__init__(master, padding=12)
+        self.app = app
+        self.file = file
+        toolbar = ttk.Frame(self)
+        toolbar.pack(fill='x', pady=(0, 6))
+        ttk.Button(toolbar, text='保存 JSON', command=self.save).pack(side='left')
+        ttk.Button(toolbar, text='插入示例', command=self.example).pack(
+            side='left', padx=(6, 0))
+        ttk.Label(toolbar, text=file, foreground='#6b7280').pack(side='right')
+        body = ttk.Frame(self)
+        body.pack(fill='both', expand=True)
+        self.text = tk.Text(body, font=('Consolas', 10), undo=True, wrap='none')
+        yscroll = ttk.Scrollbar(body, orient='vertical', command=self.text.yview)
+        xscroll = ttk.Scrollbar(body, orient='horizontal', command=self.text.xview)
+        self.text.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        self.text.grid(row=0, column=0, sticky='nsew')
+        yscroll.grid(row=0, column=1, sticky='ns')
+        xscroll.grid(row=1, column=0, sticky='ew')
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+
+    def set_text(self, content: str) -> None:
+        self.text.delete('1.0', 'end')
+        self.text.insert('1.0', content)
+
+    def load(self, summary):
+        try:
+            content, exists = core.read_text(summary['path'], self.file)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+            return
+        self.set_text(content if exists else self._example_text())
+
+    def _example_text(self):
+        if 'dashboard' in self.file:
+            data = {
+                'title': '经营看板',
+                'components': [
+                    {
+                        'id': 'cash', 'type': 'number', 'title': '现金合计',
+                        'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'sum'},
+                    },
+                    {'id': 'note', 'type': 'text', 'title': '说明', 'text': '在这里写看板说明'},
+                ],
+                'industries': {},
+            }
+        else:
+            data = {
+                'fields': [
+                    {
+                        'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER',
+                        'default': 100,
+                        'condition': {
+                            'source': 'COMPANY', 'fieldKey': 'license',
+                            'op': 'eq', 'value': True,
+                        },
+                    },
+                ],
+            }
+        return json.dumps(data, ensure_ascii=False, indent=2)
+
+    def example(self):
+        self.set_text(self._example_text())
+
+    def save(self):
+        content = self.text.get('1.0', 'end-1c')
+        try:
+            parsed = json.loads(content or '{}')
+        except ValueError as exc:
+            messagebox.showerror(APP_TITLE, f'JSON 不合法：{exc}')
+            return
+        try:
+            core.write_text(self.app.summary['path'], self.file,
+                            json.dumps(parsed, ensure_ascii=False, indent=2))
+            messagebox.showinfo(APP_TITLE, '已保存')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+
+# ---------------------------------------------------------------- 仪表盘
+
+
+class DashboardTab(ttk.Notebook, _SourceMixin):
+    file = 'dashboard.json'
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.visual = _DashboardVisual(self, app)
+        self.add(self.visual, text='可视化')
+        self.build(app)
+        self.select(0)
+
+    def load_visual(self, summary):
+        self.visual.load(summary)
+
+    def collect(self):
+        return self.visual.collect()
+
+
+class _DashboardVisual(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, padding=10)
+        self.app = app
+        self.summary = None
+        self.data: dict = {'title': '', 'components': [], 'industries': {}}
+        self.page = '通用'
+        self.index: int | None = None
+        self._loading = False
+
+        top = ttk.Frame(self)
+        top.pack(fill='x')
+        ttk.Label(top, text='页面：').pack(side='left')
+        self.page_var = tk.StringVar(value='通用')
+        self.page_box = ttk.Combobox(top, textvariable=self.page_var, width=18,
+                                     state='readonly')
+        self.page_box.pack(side='left')
+        self.page_box.bind('<<ComboboxSelected>>', lambda e: self._load_page())
+        ttk.Button(top, text='新增产业页…', command=self._add_page).pack(
+            side='left', padx=(8, 0))
+        ttk.Button(top, text='删除产业页', command=self._del_page).pack(
+            side='left', padx=(4, 0))
+        ttk.Label(top, text='看板标题：').pack(side='left', padx=(16, 0))
+        self.title_var = tk.StringVar()
+        self.title_var.trace_add('write', lambda *a: self._on_title())
+        ttk.Entry(top, textvariable=self.title_var, width=28).pack(side='left')
+
+        panes = ttk.Panedwindow(self, orient='horizontal')
+        panes.pack(fill='both', expand=True, pady=(8, 6))
+
+        left = ttk.Frame(panes)
+        columns = ('id', 'type', 'title', 'zone', 'bind')
+        self.tree = ttk.Treeview(left, columns=columns, show='headings', height=12)
+        for column, title, width in (
+            ('id', '组件 ID', 110), ('type', '类型', 80),
+            ('title', '标题', 130), ('zone', '区域', 60), ('bind', '绑定', 190),
+        ):
+            self.tree.heading(column, text=title)
+            self.tree.column(column, width=width, anchor='w')
+        self.tree.pack(fill='both', expand=True)
+        self.tree.bind('<<TreeviewSelect>>', lambda e: self._on_select())
+        buttons = ttk.Frame(left)
+        buttons.pack(fill='x', pady=(6, 0))
+        for text, command in (
+                ('新增', self._add_component), ('复制', self._dup_component),
+                ('删除', self._del_component), ('上移', lambda: self._move(-1)),
+                ('下移', lambda: self._move(1))):
+            ttk.Button(buttons, text=text, width=6, command=command).pack(
+                side='left', padx=(0, 4))
+        panes.add(left, weight=1)
+
+        right = ttk.Frame(panes)
+        panes.add(right, weight=1)
+        form = ttk.LabelFrame(right, text='组件属性', padding=8)
+        form.pack(fill='x')
+        self.var_id = tk.StringVar()
+        self.var_title = tk.StringVar()
+        self.var_type = tk.StringVar(value='number')
+        self.var_zone = tk.StringVar(value='top')
+        self.var_table = tk.StringVar(value='finance')
+        self.var_field = tk.StringVar()
+        self.var_agg = tk.StringVar(value='latest')
+        self.var_max = tk.StringVar()
+        self.var_suffix = tk.StringVar()
+        self.var_desc = tk.StringVar()
+        self.rows: dict[str, tuple[ttk.Label, tk.Widget]] = {}
+
+        def add_row(key, label, widget):
+            row = ttk.Frame(form)
+            row.pack(fill='x', pady=2)
+            ttk.Label(row, text=label, width=12).pack(side='left')
+            widget.pack(side='left', fill='x', expand=True)
+            self.rows[key] = (row, widget)
+
+        add_row('id', '组件 ID', ttk.Entry(form, textvariable=self.var_id))
+        add_row('title', '标题', ttk.Entry(form, textvariable=self.var_title))
+        add_row('type', '类型', ttk.Combobox(
+            form, textvariable=self.var_type, state='readonly',
+            values=[COMPONENT_LABELS[t] for t in COMPONENT_TYPES]))
+        add_row('zone', '区域', ttk.Combobox(
+            form, textvariable=self.var_zone, state='readonly',
+            values=[ZONE_LABELS[z] for z in ZONES]))
+        add_row('table', '数据表', ttk.Combobox(
+            form, textvariable=self.var_table, state='readonly',
+            values=[BIND_LABELS[t] for t in BIND_TABLES]))
+        add_row('field', '字段键', ttk.Entry(form, textvariable=self.var_field))
+        add_row('agg', '聚合', ttk.Combobox(
+            form, textvariable=self.var_agg, state='readonly',
+            values=[AGG_LABELS[a] for a in AGGREGATES]))
+        add_row('max', '上限（gauge）', ttk.Entry(form, textvariable=self.var_max))
+        add_row('suffix', '单位后缀', ttk.Entry(form, textvariable=self.var_suffix))
+        add_row('desc', '说明', ttk.Entry(form, textvariable=self.var_desc))
+        self.text_row = ttk.Frame(form)
+        self.text_row.pack(fill='both', expand=True, pady=2)
+        ttk.Label(self.text_row, text='文本内容', width=12).pack(side='left', anchor='n')
+        self.txt_text = tk.Text(self.text_row, height=4, wrap='word')
+        self.txt_text.pack(side='left', fill='both', expand=True)
+
+        for var in (self.var_id, self.var_title, self.var_type, self.var_zone,
+                    self.var_table, self.var_field, self.var_agg, self.var_max,
+                    self.var_suffix, self.var_desc):
+            var.trace_add('write', lambda *a: self._commit_form())
+        self.txt_text.bind('<KeyRelease>', lambda e: self._commit_form())
+
+        ttk.Button(right, text='保存 dashboard.json', command=self.save).pack(
+            anchor='e', pady=(6, 0))
+
+        preview_frame = ttk.LabelFrame(self, text='预览（示意值）', padding=6)
+        preview_frame.pack(fill='both', expand=True)
+        self.canvas = tk.Canvas(preview_frame, background='#eef1f5',
+                                highlightthickness=0, height=190)
+        self.canvas.pack(fill='both', expand=True)
+        self.canvas.bind('<Configure>', lambda e: self._draw_preview())
+
+    # -- 数据访问 -------------------------------------------------
+    def load(self, summary):
+        self.summary = summary
+        self._loading = True
+        try:
+            content, exists = core.read_text(summary['path'], 'dashboard.json')
+            try:
+                data = json.loads(content) if exists and content.strip() else {}
+            except ValueError:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            self.data = {
+                'title': str(data.get('title') or ''),
+                'components': [c for c in (data.get('components') or [])
+                               if isinstance(c, dict)],
+                'industries': {
+                    str(k): {'title': str((v or {}).get('title') or ''),
+                             'components': [c for c in ((v or {}).get('components') or [])
+                                            if isinstance(c, dict)]}
+                    for k, v in (data.get('industries') or {}).items()
+                    if isinstance(v, dict)
+                },
+            }
+            self.title_var.set(self.data['title'])
+            self.page = '通用'
+            self._refresh_pages()
+            self._load_page()
+        finally:
+            self._loading = False
+
+    def collect(self):
+        return {
+            'title': self.data.get('title') or '',
+            'components': self.data.get('components') or [],
+            'industries': {
+                key: {'title': page.get('title') or '', 'components': page.get('components') or []}
+                for key, page in (self.data.get('industries') or {}).items()
+            },
+        }
+
+    def _components(self):
+        if self.page == '通用':
+            return self.data.setdefault('components', [])
+        page = self.data.setdefault('industries', {}).setdefault(
+            self.page, {'title': '', 'components': []})
+        return page.setdefault('components', [])
+
+    def _refresh_pages(self):
+        values = ['通用'] + sorted(self.data.get('industries') or {})
+        if self.page not in values:
+            self.page = '通用'
+        self.page_box.configure(values=values)
+        self.page_var.set(self.page)
+        industries = self.data.get('industries') or {}
+        if self.page != '通用':
+            industries.setdefault(self.page, {'title': '', 'components': []})
+            self.title_var.set(industries[self.page].get('title') or '')
+        else:
+            self.title_var.set(self.data.get('title') or '')
+
+    def _load_page(self):
+        self.page = self.page_var.get() or '通用'
+        self._loading = True
+        try:
+            if self.page == '通用':
+                self.title_var.set(self.data.get('title') or '')
+            else:
+                page = (self.data.get('industries') or {}).get(self.page) or {}
+                self.title_var.set(page.get('title') or '')
+            self._refresh_tree()
+            self._select_first()
+        finally:
+            self._loading = False
+
+    def _refresh_tree(self):
+        self.tree.delete(*self.tree.get_children())
+        for i, component in enumerate(self._components()):
+            bind = component.get('bind') or {}
+            text = (f"{bind.get('table', '')} · {bind.get('fieldKey', '')} · "
+                    f"{bind.get('aggregate', '')}" if component.get('type') != 'text' else '（文本）')
+            self.tree.insert('', 'end', iid=str(i), values=(
+                component.get('id', ''), component.get('type', ''),
+                component.get('title', ''), component.get('zone', 'top'), text))
+
+    def _select_first(self):
+        children = self.tree.get_children()
+        if children:
+            self.tree.selection_set(children[0])
+            self.tree.focus(children[0])
+            self.index = 0
+            self._load_form()
+        else:
+            self.index = None
+            self._clear_form()
+        self._draw_preview()
+
+    def _on_select(self):
+        selection = self.tree.selection()
+        if not selection:
+            return
+        self.index = int(selection[0])
+        self._load_form()
+
+    def _current(self):
+        components = self._components()
+        if self.index is None or not (0 <= self.index < len(components)):
+            return None
+        return components[self.index]
+
+    def _load_form(self):
+        component = self._current()
+        if component is None:
+            return
+        self._loading = True
+        try:
+            self.var_id.set(str(component.get('id') or ''))
+            self.var_title.set(str(component.get('title') or ''))
+            self.var_type.set(COMPONENT_LABELS.get(
+                str(component.get('type') or 'number'), 'number'))
+            self.var_zone.set(ZONE_LABELS.get(str(component.get('zone') or 'top'), '顶部 top'))
+            bind = component.get('bind') or {}
+            self.var_table.set(BIND_LABELS.get(str(bind.get('table') or 'finance'), '财务报表 finance'))
+            self.var_field.set(str(bind.get('fieldKey') or ''))
+            self.var_agg.set(AGG_LABELS.get(str(bind.get('aggregate') or 'latest'), '最新 latest'))
+            self.var_max.set(_fmt(bind.get('max')))
+            self.var_suffix.set(str(component.get('suffix') or ''))
+            self.var_desc.set(str(component.get('description') or ''))
+            self.txt_text.delete('1.0', 'end')
+            self.txt_text.insert('1.0', str(component.get('text') or ''))
+            self._sync_visibility(str(component.get('type') or 'number'))
+        finally:
+            self._loading = False
+        self._draw_preview()
+
+    def _clear_form(self):
+        self._loading = True
+        try:
+            for var in (self.var_id, self.var_title, self.var_field, self.var_max,
+                        self.var_suffix, self.var_desc):
+                var.set('')
+            self.txt_text.delete('1.0', 'end')
+            self._sync_visibility('number')
+        finally:
+            self._loading = False
+
+    def _sync_visibility(self, component_type):
+        for key in ('table', 'field', 'agg', 'max', 'suffix'):
+            row = self.rows[key][0]
+            if key == 'max':
+                visible = component_type == 'gauge'
+            elif key in ('table', 'field', 'agg'):
+                visible = component_type != 'text'
+            else:
+                visible = component_type != 'text'
+            if visible:
+                row.pack(fill='x', pady=2)
+            else:
+                row.pack_forget()
+        if component_type == 'text':
+            self.text_row.pack(fill='both', expand=True, pady=2)
+        else:
+            self.text_row.pack_forget()
+
+    def _on_title(self):
+        if self._loading or self.summary is None:
+            return
+        if self.page == '通用':
+            self.data['title'] = self.title_var.get()
+        else:
+            page = self.data.setdefault('industries', {}).setdefault(
+                self.page, {'title': '', 'components': []})
+            page['title'] = self.title_var.get()
+
+    def _commit_form(self):
+        if self._loading or self.summary is None:
+            return
+        component = self._current()
+        if component is None:
+            return
+        component_type = {v: k for k, v in COMPONENT_LABELS.items()}.get(
+            self.var_type.get(), 'number')
+        component['id'] = self.var_id.get().strip()
+        component['title'] = self.var_title.get().strip()
+        component['type'] = component_type
+        component['zone'] = {v: k for k, v in ZONE_LABELS.items()}.get(self.var_zone.get(), 'top')
+        if component_type == 'text':
+            component.pop('bind', None)
+            component['text'] = self.txt_text.get('1.0', 'end-1c')
+        else:
+            component.pop('text', None)
+            bind = component.setdefault('bind', {})
+            bind['table'] = {v: k for k, v in BIND_LABELS.items()}.get(
+                self.var_table.get(), 'finance')
+            bind['fieldKey'] = self.var_field.get().strip()
+            bind['aggregate'] = {v: k for k, v in AGG_LABELS.items()}.get(
+                self.var_agg.get(), 'latest')
+            if component_type == 'gauge':
+                raw_max = self.var_max.get().strip()
+                if raw_max:
+                    try:
+                        value = float(raw_max)
+                        bind['max'] = int(value) if value.is_integer() else value
+                    except ValueError:
+                        bind.pop('max', None)
+                else:
+                    bind.pop('max', None)
+            else:
+                bind.pop('max', None)
+            suffix = self.var_suffix.get().strip()
+            if suffix:
+                component['suffix'] = suffix
+            else:
+                component.pop('suffix', None)
+        description = self.var_desc.get().strip()
+        if description:
+            component['description'] = description
+        else:
+            component.pop('description', None)
+        self._sync_visibility(component_type)
+        self._refresh_tree()
+        if self.index is not None and self.tree.exists(str(self.index)):
+            self.tree.selection_set(str(self.index))
+        self._draw_preview()
+
+    # -- 组件操作 -------------------------------------------------
+    def _add_component(self):
+        components = self._components()
+        suffix = 1
+        existing = {str(c.get('id')) for c in components}
+        while f'component_{suffix}' in existing:
+            suffix += 1
+        components.append({
+            'id': f'component_{suffix}', 'type': 'number', 'title': '新组件',
+            'zone': 'top',
+            'bind': {'table': 'finance', 'fieldKey': '', 'aggregate': 'latest'},
+        })
+        self.index = len(components) - 1
+        self._refresh_tree()
+        self.tree.selection_set(str(self.index))
+        self.tree.see(str(self.index))
+        self._load_form()
+
+    def _dup_component(self):
+        component = self._current()
+        if component is None:
+            return
+        clone = json.loads(json.dumps(component))
+        clone['id'] = str(clone.get('id') or 'component') + '_copy'
+        self._components().insert(self.index + 1, clone)
+        self.index += 1
+        self._refresh_tree()
+        self.tree.selection_set(str(self.index))
+        self._load_form()
+
+    def _del_component(self):
+        if self.index is None:
+            return
+        components = self._components()
+        components.pop(self.index)
+        self.index = min(self.index, len(components) - 1) if components else None
+        self._refresh_tree()
+        self._select_first()
+
+    def _move(self, delta):
+        if self.index is None:
+            return
+        components = self._components()
+        target = self.index + delta
+        if 0 <= target < len(components):
+            components[self.index], components[target] = (
+                components[target], components[self.index])
+            self.index = target
+            self._refresh_tree()
+            self.tree.selection_set(str(self.index))
+            self.tree.see(str(self.index))
+            self._draw_preview()
+
+    def _add_page(self):
+        key = simpledialog.askstring(APP_TITLE, '产业页签 key（对应产业插件 INDUSTRY_KEY）：',
+                                     parent=self)
+        if not key:
+            return
+        key = key.strip()
+        industries = self.data.setdefault('industries', {})
+        industries.setdefault(key, {'title': key, 'components': []})
+        self.page = key
+        self._refresh_pages()
+        self._load_page()
+
+    def _del_page(self):
+        if self.page == '通用':
+            messagebox.showinfo(APP_TITLE, '「通用」页签不能删除')
+            return
+        if not messagebox.askyesno(APP_TITLE, f'删除产业页「{self.page}」？'):
+            return
+        (self.data.get('industries') or {}).pop(self.page, None)
+        self.page = '通用'
+        self._refresh_pages()
+        self._load_page()
+
+    def save(self):
+        problems = self._problems()
+        if problems:
+            messagebox.showerror(APP_TITLE, '保存前请先修正：\n\n' + '\n'.join(problems))
+            return
+        try:
+            core.write_text(self.app.summary['path'], 'dashboard.json',
+                            json.dumps(self.collect(), ensure_ascii=False, indent=2))
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+            return
+        self.master.sync_source()
+        messagebox.showinfo(APP_TITLE, 'dashboard.json 已保存')
+
+    def _problems(self):
+        """按比赛包规范检查 dashboard 结构（与 package-tools check 一致）。"""
+        problems: list[str] = []
+        scopes = [('通用', self.data.get('components') or [])]
+        for key, page in (self.data.get('industries') or {}).items():
+            scopes.append((f'产业 {key}', page.get('components') or []))
+        seen_ids: set[str] = set()
+        for scope, components in scopes:
+            for component in components:
+                component_id = str(component.get('id') or '').strip()
+                label = component_id or '(无 id)'
+                if not component_id:
+                    problems.append(f'{scope}：有组件缺 id')
+                elif component_id in seen_ids:
+                    problems.append(f'{scope}：组件 id 重复 {component_id}')
+                seen_ids.add(component_id)
+                if not str(component.get('title') or '').strip():
+                    problems.append(f'{scope}：组件 {label} 缺标题')
+                component_type = str(component.get('type') or '')
+                if component_type not in COMPONENT_TYPES:
+                    problems.append(f'{scope}：组件 {label} 类型非法 {component_type}')
+                elif component_type != 'text':
+                    bind = component.get('bind') or {}
+                    if bind.get('table') not in BIND_TABLES:
+                        problems.append(f'{scope}：组件 {label} 的 bind.table 非法')
+                    if not str(bind.get('fieldKey') or '').strip():
+                        problems.append(f'{scope}：组件 {label} 未绑定字段键')
+                    if bind.get('aggregate') not in AGGREGATES:
+                        problems.append(f'{scope}：组件 {label} 的 bind.aggregate 非法')
+                if str(component.get('zone') or 'top') not in ZONES:
+                    problems.append(f'{scope}：组件 {label} 的 zone 非法')
+        return problems
+
+    # -- 预览 -----------------------------------------------------
+    def _draw_preview(self):
+        canvas = self.canvas
+        canvas.delete('all')
+        width = canvas.winfo_width() or 700
+        components = self._components()
+        top = [c for c in components if (c.get('zone') or 'top') == 'top']
+        bottom = [c for c in components if (c.get('zone') or 'top') == 'bottom']
+        y = 8
+        canvas.create_text(12, y, anchor='nw', text=self.title_var.get() or '（未设置看板标题）',
+                           font=FONT_BOLD, fill=CARD_TITLE)
+        y += 26
+        for zone, items in (('top', top), ('bottom', bottom)):
+            if not items:
+                continue
+            canvas.create_text(12, y, anchor='nw', text=ZONE_LABELS[zone],
+                               font=('Microsoft YaHei', 9), fill='#6b7280')
+            y += 18
+            x = 12
+            for component in items:
+                card_w, card_h = 168, 76
+                if x + card_w > width - 12:
+                    x = 12
+                    y += card_h + 10
+                self._draw_card(x, y, card_w, card_h, component)
+                x += card_w + 10
+            y += 76 + 14
+        self.canvas.configure(scrollregion=(0, 0, width, y + 8))
+
+    def _draw_card(self, x, y, w, h, component):
+        canvas = self.canvas
+        component_type = str(component.get('type') or 'number')
+        canvas.create_rectangle(x, y, x + w, y + h, fill=CARD_BG, outline=CARD_LINE)
+        canvas.create_text(x + 10, y + 8, anchor='nw', text=str(component.get('title') or '（无标题）'),
+                           font=('Microsoft YaHei', 9), fill=CARD_TITLE)
+        bind = component.get('bind') or {}
+        if component_type == 'text':
+            canvas.create_text(x + 10, y + 28, anchor='nw', width=w - 20,
+                               text=str(component.get('text') or ''), font=('Microsoft YaHei', 8),
+                               fill='#4b5563')
+            return
+        value = self._sample_value(component_type, bind)
+        if component_type == 'number':
+            canvas.create_text(x + 10, y + 46, anchor='w', text=value,
+                               font=('Consolas', 16, 'bold'), fill=CARD_VALUE)
+        elif component_type == 'gauge':
+            max_value = float(bind.get('max') or 100) or 100
+            ratio = float(bind.get('_ratio', 0.62))
+            canvas.create_arc(x + 10, y + 26, x + 80, y + 66, start=180, extent=-180,
+                              style='arc', outline=CARD_LINE, width=8)
+            canvas.create_arc(x + 10, y + 26, x + 80, y + 66, start=180,
+                              extent=-180 * ratio, style='arc', outline=CARD_VALUE, width=8)
+            canvas.create_text(x + 46, y + 46, text=f'{ratio * max_value:.0f}',
+                               font=('Consolas', 11, 'bold'), fill=CARD_VALUE)
+            canvas.create_text(x + 88, y + 46, anchor='w', text=f'max {max_value:g}',
+                               font=('Microsoft YaHei', 8), fill='#6b7280')
+        else:
+            for i in range(3):
+                ty = y + 30 + i * 14
+                canvas.create_line(x + 10, ty + 10, x + w - 10, ty + 10, fill='#e5e7eb')
+                canvas.create_text(x + 10, ty, anchor='nw', text=f'公司 {i + 1}',
+                                   font=('Microsoft YaHei', 8), fill='#6b7280')
+                canvas.create_text(x + w - 10, ty, anchor='ne', text=f'{(i + 1) * 120 + 30}',
+                                   font=('Consolas', 8), fill=CARD_VALUE)
+
+    def _sample_value(self, component_type, bind):
+        suffix = ''
+        return '1,234' + (f' {suffix}' if suffix else '')
+
+
+# ------------------------------------------------------------ 区域字段
+
+
+class RegionsTab(ttk.Notebook, _SourceMixin):
+    file = 'region-fields.json'
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.visual = _RegionsVisual(self, app)
+        self.add(self.visual, text='可视化')
+        self.build(app)
+        self.select(0)
+
+    def load_visual(self, summary):
+        self.visual.load(summary)
+
+    def collect(self):
+        return self.visual.collect()
+
+
+class _RegionsVisual(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, padding=10)
+        self.app = app
+        self.summary = None
+        self.data: dict = {'fields': []}
+        self.index: int | None = None
+        self._loading = False
+
+        panes = ttk.Panedwindow(self, orient='horizontal')
+        panes.pack(fill='both', expand=True)
+
+        left = ttk.Frame(panes)
+        columns = ('key', 'name', 'type', 'default', 'condition')
+        self.tree = ttk.Treeview(left, columns=columns, show='headings', height=14)
+        for column, title, width in (
+            ('key', '字段 key', 130), ('name', '名称', 110), ('type', '类型', 70),
+            ('default', '默认值', 80), ('condition', '生效条件', 200),
+        ):
+            self.tree.heading(column, text=title)
+            self.tree.column(column, width=width, anchor='w')
+        self.tree.pack(fill='both', expand=True)
+        self.tree.bind('<<TreeviewSelect>>', lambda e: self._on_select())
+        buttons = ttk.Frame(left)
+        buttons.pack(fill='x', pady=(6, 0))
+        for text, command in (('新增', self._add_field), ('删除', self._del_field),
+                              ('上移', lambda: self._move(-1)),
+                              ('下移', lambda: self._move(1))):
+            ttk.Button(buttons, text=text, width=6, command=command).pack(
+                side='left', padx=(0, 4))
+        panes.add(left, weight=3)
+
+        right = ttk.Frame(panes)
+        panes.add(right, weight=2)
+        form = ttk.LabelFrame(right, text='字段属性', padding=8)
+        form.pack(fill='x')
+
+        self.var_key = tk.StringVar()
+        self.var_name = tk.StringVar()
+        self.var_type = tk.StringVar(value='NUMBER')
+        self.var_default = tk.StringVar()
+        for label, var, widget in (
+            ('字段 key', self.var_key, ttk.Entry(form, textvariable=self.var_key)),
+            ('名称', self.var_name, ttk.Entry(form, textvariable=self.var_name)),
+            ('类型', self.var_type, ttk.Combobox(
+                form, textvariable=self.var_type, state='readonly', values=list(FIELD_TYPES))),
+            ('默认值', self.var_default, ttk.Entry(form, textvariable=self.var_default)),
+        ):
+            row = ttk.Frame(form)
+            row.pack(fill='x', pady=2)
+            ttk.Label(row, text=label, width=10).pack(side='left')
+            widget.pack(side='left', fill='x', expand=True)
+        ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01',
+                  foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
+
+        cond = ttk.LabelFrame(right, text='生效条件（可选）', padding=8)
+        cond.pack(fill='x', pady=(8, 0))
+        self.var_cond_on = tk.BooleanVar(value=False)
+        ttk.Checkbutton(cond, text='启用条件', variable=self.var_cond_on).pack(anchor='w')
+        self.var_source = tk.StringVar(value='COMPANY')
+        self.var_cond_field = tk.StringVar()
+        self.var_op = tk.StringVar(value='eq')
+        self.var_value = tk.StringVar()
+        for label, var, widget in (
+            ('来源', self.var_source, ttk.Combobox(
+                cond, textvariable=self.var_source, state='readonly',
+                values=['COMPANY（公司字段）', 'REGION（区域字段）'])),
+            ('字段', self.var_cond_field, ttk.Entry(cond, textvariable=self.var_cond_field)),
+            ('比较', self.var_op, ttk.Combobox(
+                cond, textvariable=self.var_op, state='readonly', values=list(COND_OPS))),
+            ('值', self.var_value, ttk.Entry(cond, textvariable=self.var_value)),
+        ):
+            row = ttk.Frame(cond)
+            row.pack(fill='x', pady=2)
+            ttk.Label(row, text=label, width=10).pack(side='left')
+            widget.pack(side='left', fill='x', expand=True)
+
+        ttk.Button(right, text='保存 region-fields.json', command=self.save).pack(
+            anchor='e', pady=(10, 0))
+
+        preview = ttk.LabelFrame(self, text='预览', padding=6)
+        preview.pack(fill='x', pady=(8, 0))
+        self.preview = tk.Text(preview, height=6, wrap='word', state='disabled',
+                               font=('Microsoft YaHei', 9))
+        self.preview.pack(fill='both', expand=True)
+
+        for var in (self.var_key, self.var_name, self.var_type, self.var_default,
+                    self.var_cond_field, self.var_op, self.var_value, self.var_source):
+            var.trace_add('write', lambda *a: self._commit_form())
+        self.var_cond_on.trace_add('write', lambda *a: self._commit_form())
+
+    # -- 数据 -----------------------------------------------------
+    def load(self, summary):
+        self.summary = summary
+        self._loading = True
+        try:
+            content, exists = core.read_text(summary['path'], 'region-fields.json')
+            try:
+                data = json.loads(content) if exists and content.strip() else {}
+            except ValueError:
+                data = {}
+            fields = [f for f in ((data or {}).get('fields') or []) if isinstance(f, dict)]
+            self.data = {'fields': fields}
+            self._refresh_tree()
+            self.index = 0 if fields else None
+            if self.index is not None:
+                self.tree.selection_set('0')
+                self._load_form()
+            else:
+                self._clear_form()
+            self._draw_preview()
+        finally:
+            self._loading = False
+
+    def collect(self):
+        return {'fields': self.data.get('fields') or []}
+
+    def _refresh_tree(self):
+        self.tree.delete(*self.tree.get_children())
+        for i, field in enumerate(self.data.get('fields') or []):
+            self.tree.insert('', 'end', iid=str(i), values=(
+                field.get('key', ''), field.get('name', ''), field.get('type', ''),
+                _fmt(field.get('default')), self._condition_text(field)))
+
+    def _condition_text(self, field):
+        condition = field.get('condition') or {}
+        if not condition:
+            return '（无）'
+        source = '区域' if str(condition.get('source') or 'COMPANY').upper() == 'REGION' else '公司'
+        return (f"{source}字段 {condition.get('fieldKey', '')} "
+                f"{condition.get('op', 'eq')} {_fmt(condition.get('value'))}")
+
+    def _current(self):
+        fields = self.data.get('fields') or []
+        if self.index is None or not (0 <= self.index < len(fields)):
+            return None
+        return fields[self.index]
+
+    def _on_select(self):
+        selection = self.tree.selection()
+        if not selection:
+            return
+        self.index = int(selection[0])
+        self._load_form()
+
+    def _load_form(self):
+        field = self._current()
+        if field is None:
+            return
+        self._loading = True
+        try:
+            self.var_key.set(str(field.get('key') or ''))
+            self.var_name.set(str(field.get('name') or ''))
+            self.var_type.set(str(field.get('type') or 'NUMBER'))
+            self.var_default.set(_fmt(field.get('default')))
+            condition = field.get('condition') or {}
+            self.var_cond_on.set(bool(condition))
+            source = str(condition.get('source') or 'COMPANY').upper()
+            self.var_source.set('REGION（区域字段）' if source == 'REGION' else 'COMPANY（公司字段）')
+            self.var_cond_field.set(str(condition.get('fieldKey') or ''))
+            self.var_op.set(str(condition.get('op') or 'eq'))
+            self.var_value.set(_fmt(condition.get('value')))
+        finally:
+            self._loading = False
+
+    def _clear_form(self):
+        self._loading = True
+        try:
+            for var in (self.var_key, self.var_name, self.var_default,
+                        self.var_cond_field, self.var_value):
+                var.set('')
+            self.var_cond_on.set(False)
+        finally:
+            self._loading = False
+
+    def _commit_form(self):
+        if self._loading or self.summary is None:
+            return
+        field = self._current()
+        if field is None:
+            return
+        field['key'] = self.var_key.get().strip()
+        field['name'] = self.var_name.get().strip()
+        field['type'] = self.var_type.get().strip() or 'NUMBER'
+        default_text = self.var_default.get().strip()
+        if default_text:
+            field['default'] = _parse_literal(default_text)
+        else:
+            field.pop('default', None)
+        if self.var_cond_on.get():
+            condition = field.setdefault('condition', {})
+            condition['source'] = (
+                'REGION' if self.var_source.get().startswith('REGION') else 'COMPANY')
+            condition['fieldKey'] = self.var_cond_field.get().strip()
+            condition['op'] = self.var_op.get().strip() or 'eq'
+            condition['value'] = _parse_literal(self.var_value.get())
+        else:
+            field.pop('condition', None)
+        self._refresh_tree()
+        if self.index is not None and self.tree.exists(str(self.index)):
+            self.tree.selection_set(str(self.index))
+        self._draw_preview()
+
+    def _add_field(self):
+        fields = self.data.setdefault('fields', [])
+        existing = {str(f.get('key')) for f in fields}
+        suffix = 1
+        while f'field_{suffix}' in existing:
+            suffix += 1
+        fields.append({'key': f'field_{suffix}', 'name': '新字段', 'type': 'NUMBER',
+                       'default': 0})
+        self.index = len(fields) - 1
+        self._refresh_tree()
+        self.tree.selection_set(str(self.index))
+        self.tree.see(str(self.index))
+        self._load_form()
+
+    def _del_field(self):
+        if self.index is None:
+            return
+        fields = self.data.get('fields') or []
+        fields.pop(self.index)
+        self.index = min(self.index, len(fields) - 1) if fields else None
+        self._refresh_tree()
+        if self.index is not None:
+            self.tree.selection_set(str(self.index))
+            self._load_form()
+        else:
+            self._clear_form()
+        self._draw_preview()
+
+    def _move(self, delta):
+        if self.index is None:
+            return
+        fields = self.data.get('fields') or []
+        target = self.index + delta
+        if 0 <= target < len(fields):
+            fields[self.index], fields[target] = fields[target], fields[self.index]
+            self.index = target
+            self._refresh_tree()
+            self.tree.selection_set(str(self.index))
+            self.tree.see(str(self.index))
+
+    def save(self):
+        fields = self.data.get('fields') or []
+        problems = []
+        seen = set()
+        for field in fields:
+            key = str(field.get('key') or '').strip()
+            if not key:
+                problems.append('有字段 key 为空')
+            elif not re.fullmatch(r'[A-Za-z0-9_]+', key):
+                problems.append(f'字段 key 只能字母/数字/下划线：{key}')
+            elif key in seen:
+                problems.append(f'字段 key 重复：{key}')
+            seen.add(key)
+            if not str(field.get('name') or '').strip():
+                problems.append(f'字段 {key or "(空)"} 缺名称')
+            if field.get('type') not in FIELD_TYPES:
+                problems.append(f'字段 {key} 类型非法：{field.get("type")}')
+        if problems:
+            messagebox.showerror(APP_TITLE, '保存前请先修正：\n\n' + '\n'.join(problems))
+            return
+        try:
+            core.write_text(self.app.summary['path'], 'region-fields.json',
+                            json.dumps(self.collect(), ensure_ascii=False, indent=2))
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+            return
+        self.master.sync_source()
+        messagebox.showinfo(APP_TITLE, 'region-fields.json 已保存')
+
+    def _draw_preview(self):
+        fields = self.data.get('fields') or []
+        lines = [f'共 {len(fields)} 个区域字段（比赛级，所有区域共用定义）', '']
+        for field in fields:
+            condition = self._condition_text(field)
+            lines.append(
+                f"· {field.get('name') or '(未命名)'}（{field.get('key')}）"
+                f"　{field.get('type')}　默认 {_fmt(field.get('default')) or '—'}"
+                f"　条件：{condition}")
+        self.preview.configure(state='normal')
+        self.preview.delete('1.0', 'end')
+        self.preview.insert('1.0', '\n'.join(lines))
+        self.preview.configure(state='disabled')
