@@ -263,6 +263,9 @@ class _DashboardVisual(ttk.Frame):
         self.var_zone = tk.StringVar(value='top')
         self.var_table = tk.StringVar(value='finance')
         self.var_field = tk.StringVar()
+        self.var_field_display = tk.StringVar()
+        self.field_display_map: dict[str, str] = {}
+        self.field_key_display: dict[str, str] = {}
         self.var_agg = tk.StringVar(value='latest')
         self.var_max = tk.StringVar()
         self.var_suffix = tk.StringVar()
@@ -289,7 +292,8 @@ class _DashboardVisual(ttk.Frame):
         add_row('table', '数据表', lambda p: ttk.Combobox(
             p, textvariable=self.var_table, state='readonly',
             values=[BIND_LABELS[t] for t in BIND_TABLES]))
-        add_row('field', '字段键', lambda p: ttk.Combobox(p, textvariable=self.var_field))
+        add_row('field', '字段键', lambda p: ttk.Combobox(
+            p, textvariable=self.var_field_display))
         add_row('agg', '聚合', lambda p: ttk.Combobox(
             p, textvariable=self.var_agg, state='readonly',
             values=[AGG_LABELS[a] for a in AGGREGATES]))
@@ -309,6 +313,8 @@ class _DashboardVisual(ttk.Frame):
         self.txt_text.bind('<KeyRelease>', lambda e: self._commit_form())
         self.field_box = self.rows['field'][1]
         self.field_box.bind('<<ComboboxSelected>>', lambda _e: self._on_field_pick())
+        self.field_box.bind('<FocusOut>', lambda _e: self._on_field_pick())
+        self.field_box.bind('<Return>', lambda _e: self._on_field_pick())
 
         ttk.Button(right, text='保存 dashboard.json', command=self.save).pack(
             anchor='e', pady=(6, 0))
@@ -444,7 +450,10 @@ class _DashboardVisual(ttk.Frame):
             self.var_zone.set(ZONE_LABELS.get(str(component.get('zone') or 'top'), '顶部 top'))
             bind = component.get('bind') or {}
             self.var_table.set(BIND_LABELS.get(str(bind.get('table') or 'finance'), '财务报表 finance'))
-            self.var_field.set(str(bind.get('fieldKey') or ''))
+            field_key = str(bind.get('fieldKey') or '')
+            self.var_field.set(field_key)
+            self.var_field_display.set(
+                self.field_key_display.get(field_key, field_key))
             self.var_agg.set(AGG_LABELS.get(str(bind.get('aggregate') or 'latest'), '最新 latest'))
             self.var_max.set(_fmt(bind.get('max')))
             self.var_suffix.set(str(component.get('suffix') or ''))
@@ -487,18 +496,37 @@ class _DashboardVisual(ttk.Frame):
             self.text_row.pack(fill='both', expand=True, pady=2)
 
     def _reload_catalog(self):
-        """按当前比赛包的产业插件刷新「字段键」下拉可选项。"""
+        """按当前比赛包的产业插件刷新「字段」下拉：列表显示字段名，存字段键。"""
         if not self.summary:
             return
         try:
             self.catalog = core.plugin_catalog(self.summary['path'])
         except Exception:  # noqa: BLE001
             self.catalog = {'fields': [], 'entityFields': [], 'financeFields': []}
-        keys: list[str] = []
-        for field in self.catalog.get('fields') or []:
-            if field['key'] not in keys:
-                keys.append(field['key'])
-        self.field_box.configure(values=keys)
+        self.field_display_map = {}
+        self.field_key_display = {}
+        displays: list[str] = []
+        fields = self.catalog.get('fields') or []
+        name_count: dict[str, int] = {}
+        for field in fields:
+            name_count[field['name']] = name_count.get(field['name'], 0) + 1
+        for field in fields:
+            if field['key'] in self.field_key_display:
+                continue
+            display = field['name']
+            if name_count.get(display, 0) > 1:
+                display = f"{display}（{field['industryName'] or field['industryKey']}）"
+            base = display
+            suffix = 2
+            while display in self.field_display_map:
+                display = f'{base} {suffix}'
+                suffix += 1
+            self.field_display_map[display] = field['key']
+            self.field_key_display[field['key']] = display
+            displays.append(display)
+        self.field_box.configure(values=displays)
+        current = self.var_field.get().strip()
+        self.var_field_display.set(self.field_key_display.get(current, current))
 
     def _field_info(self, key: str) -> dict | None:
         for field in self.catalog.get('fields') or []:
@@ -507,11 +535,14 @@ class _DashboardVisual(ttk.Frame):
         return None
 
     def _on_field_pick(self):
-        info = self._field_info(self.var_field.get().strip())
-        if not info:
-            return
-        table = info.get('table') or 'entity'
-        self.var_table.set(BIND_LABELS.get(table, BIND_LABELS['entity']))
+        text = self.var_field_display.get().strip()
+        key = self.field_display_map.get(text, text)
+        if key != self.var_field.get():
+            self.var_field.set(key)
+        info = self._field_info(key)
+        if info:
+            table = info.get('table') or 'entity'
+            self.var_table.set(BIND_LABELS.get(table, BIND_LABELS['entity']))
         self._commit_form()
 
     def _on_title(self):
@@ -860,13 +891,16 @@ class _RegionsVisual(ttk.Frame):
         ttk.Checkbutton(cond, text='启用条件', variable=self.var_cond_on).pack(anchor='w')
         self.var_source = tk.StringVar(value='COMPANY')
         self.var_cond_field = tk.StringVar()
+        self.var_cond_display = tk.StringVar()
+        self.cond_display_map: dict[str, str] = {}
+        self.cond_key_display: dict[str, str] = {}
         self.var_op = tk.StringVar(value='eq')
         self.var_value = tk.StringVar()
         for label, factory in (
             ('来源', lambda p: ttk.Combobox(
                 p, textvariable=self.var_source, state='readonly',
                 values=['COMPANY（公司字段）', 'REGION（区域字段）'])),
-            ('字段', lambda p: ttk.Combobox(p, textvariable=self.var_cond_field)),
+            ('字段', lambda p: ttk.Combobox(p, textvariable=self.var_cond_display)),
             ('比较', lambda p: ttk.Combobox(
                 p, textvariable=self.var_op, state='readonly', values=list(COND_OPS))),
             ('值', lambda p: ttk.Entry(p, textvariable=self.var_value)),
@@ -881,6 +915,9 @@ class _RegionsVisual(ttk.Frame):
             elif label == '来源':
                 self.source_box = widget
         self.source_box.bind('<<ComboboxSelected>>', lambda _e: self._reload_cond_values())
+        self.cond_field_box.bind('<<ComboboxSelected>>', lambda _e: self._on_cond_pick())
+        self.cond_field_box.bind('<FocusOut>', lambda _e: self._on_cond_pick())
+        self.cond_field_box.bind('<Return>', lambda _e: self._on_cond_pick())
 
         ttk.Button(right, text='保存 region-fields.json', command=self.save).pack(
             anchor='e', pady=(10, 0))
@@ -982,26 +1019,48 @@ class _RegionsVisual(ttk.Frame):
             for var in (self.var_key, self.var_name, self.var_default,
                         self.var_cond_field, self.var_value):
                 var.set('')
+            self.var_cond_display.set('')
             self.var_cond_on.set(False)
         finally:
             self._loading = False
 
     def _reload_cond_values(self):
-        """条件字段下拉：COMPANY 用产业实体字段，REGION 用其它区域字段。"""
+        """条件字段下拉：显示字段名，存字段键（COMPANY 用产业实体字段，REGION 用其它区域字段）。"""
         source = 'REGION' if str(self.var_source.get()).startswith('REGION') else 'COMPANY'
-        values: list[str] = []
+        pairs: list[tuple[str, str]] = []
         if source == 'COMPANY':
             for field in self.catalog.get('entityFields') or []:
-                if field['key'] and field['key'] not in values:
-                    values.append(field['key'])
+                if field['key'] and all(field['key'] != key for _display, key in pairs):
+                    pairs.append((field['name'], field['key']))
         else:
             for index, field in enumerate(self.data.get('fields') or []):
                 if index == self.index:
                     continue
                 key = str(field.get('key') or '')
-                if key and key not in values:
-                    values.append(key)
-        self.cond_field_box.configure(values=values)
+                if key and all(key != existing for _display, existing in pairs):
+                    pairs.append((str(field.get('name') or key), key))
+        self.cond_display_map = {}
+        self.cond_key_display = {}
+        names: list[str] = []
+        for display, key in pairs:
+            unique = display
+            suffix = 2
+            while unique in self.cond_display_map:
+                unique = f'{display} {suffix}'
+                suffix += 1
+            self.cond_display_map[unique] = key
+            self.cond_key_display[key] = unique
+            names.append(unique)
+        self.cond_field_box.configure(values=names)
+        current = self.var_cond_field.get().strip()
+        self.var_cond_display.set(self.cond_key_display.get(current, current))
+
+    def _on_cond_pick(self):
+        text = self.var_cond_display.get().strip()
+        key = self.cond_display_map.get(text, text)
+        if key != self.var_cond_field.get():
+            self.var_cond_field.set(key)
+            self._commit_form()
 
     def _on_type_change(self):
         if str(self.var_type.get()).upper() == 'BOOL':

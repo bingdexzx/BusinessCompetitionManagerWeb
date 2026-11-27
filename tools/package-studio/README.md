@@ -144,14 +144,18 @@ key 与已有插件（含另一类）重复会直接拒绝。
 
 ## 说明
 
-- **能选就不手打**：以下位置都是下拉框（值来自身份包里的插件定义）
-  - 仪表盘：字段键（产业插件 `FIELDS` 的全部 key，选中自动带出 `entity/finance` 数据表）、数据表、聚合、类型、区域；
+- **能选就不手打**：以下位置都是下拉框（值来自身份包里的插件定义），**列表显示名称、落盘仍是 key**：
+  - 仪表盘：字段键（显示产业字段的「名称」，如「现金」；存 `cash`，选中自动带出 `entity/finance` 数据表）、数据表、聚合、类型、区域；
     插件改完点「刷新字段」重新读取；
-  - 区域字段：类型、条件来源、条件字段（COMPANY→产业实体字段；REGION→其它区域字段）、比较符、
+  - 区域字段：类型、条件来源、条件字段（COMPANY→产业实体字段名；REGION→其它区域字段名）、比较符、
     默认值（BOOL 固定 `true/false`）；
-  - 产业/合同表：`industryKey / contractTypeKey / pluginFile / fieldKey / type / table / isCalculated / timerEnabled / timerTrigger` 列双击后是下拉；
+  - 产业/合同表：`industryKey`（显示产业名）/ `contractTypeKey`（显示合同名）/ `pluginFile` / `fieldKey`（显示字段名）/
+    `type` / `table` / `isCalculated` / `timerEnabled` / `timerTrigger` 列双击后是下拉；
   - 包信息：仪表盘文件、区域字段文件（包内 `*.json`）；
   - 插件创建器：类型、数据表、分组、开关字段的默认值。
+- **显示名 → 字段键自动生成**：插件创建器里输入「显示名/名称」时，key 自动按它生成
+  （空格和标点换成下划线，中英文都保留，如「产能利用率」→ `产能利用率`）；
+  手动改过 key 之后就只保留你的写法，不会再被覆盖。
 - 表格是轻量网格，不计算 Excel 公式；公式写在产业插件 `FIELDS.formula`；
 - 插件运行仍由 BCM 引擎注入 `ctx/Effect`，本工具只负责静态校验与打包；
 - 若写入受保护目录失败，请用 `start.bat` 提权启动。

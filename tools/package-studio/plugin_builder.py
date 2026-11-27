@@ -28,6 +28,16 @@ INDUSTRY_TYPES = (('NUMBER', '数值'), ('TEXT', '文本'), ('BOOL', '开关'))
 INDUSTRY_TABLES = (('entity', '实体信息 entity'), ('finance', '财务报表 finance'))
 
 
+def slug_key(text: str) -> str:
+    """把显示名转成字段键：空白/标点换成下划线，保留中英文与数字。"""
+    text = (text or '').strip()
+    for char in ' \t\r\n-_/\\.,;:!?' + '"' + '()[]{}<>+=*&^%$#@~`|，。、；：！？“”‘’（）【】《》':
+        text = text.replace(char, '_')
+    while '__' in text:
+        text = text.replace('__', '_')
+    return text.strip('_')
+
+
 def _py(value):
     """把 Python 值写成源码字面量（字符串用单引号）。"""
     if isinstance(value, bool):
@@ -305,11 +315,17 @@ class ContractBuilder(_Builder):
         role_detail = ttk.Frame(form)
         role_detail.grid(row=5, column=0, columnspan=2, sticky='ew')
         ttk.Label(role_detail, text='role').pack(side='left')
-        ttk.Entry(role_detail, textvariable=self.var_role, width=16).pack(side='left', padx=(4, 10))
+        self.role_key_entry = ttk.Entry(role_detail, textvariable=self.var_role, width=16)
+        self.role_key_entry.pack(side='left', padx=(4, 10))
         ttk.Label(role_detail, text='显示名').pack(side='left')
-        ttk.Entry(role_detail, textvariable=self.var_role_label, width=16).pack(
-            side='left', padx=(4, 10))
+        self.role_label_entry = ttk.Entry(role_detail, textvariable=self.var_role_label, width=16)
+        self.role_label_entry.pack(side='left', padx=(4, 10))
         ttk.Checkbutton(role_detail, text='可选', variable=self.var_role_opt).pack(side='left')
+        self._role_auto = True
+        self._field_auto = True
+        self._loading_row = False
+        self.var_role_label.trace_add('write', self._auto_role)
+        self.role_key_entry.bind('<KeyRelease>', lambda _e: setattr(self, '_role_auto', False))
 
         ttk.Label(form, text='输入项 INPUT_SCHEMA', font=FONT_BOLD).grid(
             row=6, column=0, columnspan=2, sticky='w', pady=(10, 2))
@@ -339,8 +355,12 @@ class ContractBuilder(_Builder):
         self.var_field_min = tk.StringVar()
         self.var_field_max = tk.StringVar()
         self.var_item_label = tk.StringVar()
-        self._row(detail, 0, '输入项 key', lambda p: ttk.Entry(p, textvariable=self.var_field_key))
-        self._row(detail, 1, '名称', lambda p: ttk.Entry(p, textvariable=self.var_field_label))
+        self.field_key_entry = self._row(
+            detail, 0, '输入项 key', lambda p: ttk.Entry(p, textvariable=self.var_field_key))
+        self.field_label_entry = self._row(
+            detail, 1, '名称', lambda p: ttk.Entry(p, textvariable=self.var_field_label))
+        self.var_field_label.trace_add('write', self._auto_field)
+        self.field_key_entry.bind('<KeyRelease>', lambda _e: setattr(self, '_field_auto', False))
         self.kind_box = self._row(
             detail, 2, '类型', lambda p: ttk.Combobox(
                 p, textvariable=self.var_field_kind, state='readonly',
@@ -382,18 +402,42 @@ class ContractBuilder(_Builder):
         self._on_kind()
 
     # -- 角色 ------------------------------------------------------
+    def _auto_role(self, *_args):
+        if getattr(self, '_loading_row', False):
+            return
+        current = self.var_role.get().strip()
+        if current and current != getattr(self, '_last_auto_role', ''):
+            return  # 用户手改过 role，不再覆盖
+        key = slug_key(self.var_role_label.get())
+        self._last_auto_role = key
+        self.var_role.set(key)
+
+    def _auto_field(self, *_args):
+        if getattr(self, '_loading_row', False):
+            return
+        current = self.var_field_key.get().strip()
+        if current and current != getattr(self, '_last_auto_key', ''):
+            return  # 用户手改过 key，不再覆盖
+        key = slug_key(self.var_field_label.get())
+        self._last_auto_key = key
+        self.var_field_key.set(key)
+
     def _load_role(self):
         selection = self.role_tree.selection()
         if not selection:
             return
         role = self.roles[int(selection[0])]
-        self.var_role.set(role['role'])
-        self.var_role_label.set(role['label'])
-        self.var_role_opt.set(bool(role.get('optional')))
+        self._loading_row = True
+        try:
+            self.var_role.set(role['role'])
+            self.var_role_label.set(role['label'])
+            self.var_role_opt.set(bool(role.get('optional')))
+        finally:
+            self._loading_row = False
+            self._last_auto_role = ''
 
     def _add_role(self):
-        self.roles.append({'role': f'party{len(self.roles) + 1}',
-                           'label': f'参与方{len(self.roles) + 1}'})
+        self.roles.append({'role': '', 'label': ''})
         self._refresh_roles()
         self.role_tree.selection_set(str(len(self.roles) - 1))
         self._load_role()
@@ -417,8 +461,13 @@ class ContractBuilder(_Builder):
         if not selection:
             return
         field = self.fields[int(selection[0])]
-        self.var_field_key.set(field['key'])
-        self.var_field_label.set(field['label'])
+        self._loading_row = True
+        try:
+            self.var_field_key.set(field['key'])
+            self.var_field_label.set(field['label'])
+        finally:
+            self._loading_row = False
+            self._last_auto_key = ''
         kind, _, table = str(field['type']).partition(':')
         self.var_field_kind.set(dict(FIELD_KINDS).get(kind, '数值'))
         if table:
@@ -432,8 +481,7 @@ class ContractBuilder(_Builder):
         self._on_kind()
 
     def _add_field(self):
-        self.fields.append({'key': f'field{len(self.fields) + 1}',
-                            'label': f'输入项{len(self.fields) + 1}', 'type': 'NUMBER'})
+        self.fields.append({'key': '', 'label': '', 'type': 'NUMBER'})
         self._refresh_fields()
         self.field_tree.selection_set(str(len(self.fields) - 1))
         self._load_field()
@@ -635,8 +683,14 @@ class IndustryBuilder(_Builder):
         self.var_default = tk.StringVar()
         self.var_formula = tk.StringVar()
         self.var_group = tk.StringVar()
-        self._row(detail, 0, '字段 key', lambda p: ttk.Entry(p, textvariable=self.var_field_key))
-        self._row(detail, 1, '名称', lambda p: ttk.Entry(p, textvariable=self.var_field_name))
+        self.field_key_entry = self._row(
+            detail, 0, '字段 key', lambda p: ttk.Entry(p, textvariable=self.var_field_key))
+        self.field_name_entry = self._row(
+            detail, 1, '名称', lambda p: ttk.Entry(p, textvariable=self.var_field_name))
+        self._field_auto = True
+        self._loading_row = False
+        self.var_field_name.trace_add('write', self._auto_field)
+        self.field_key_entry.bind('<KeyRelease>', lambda _e: setattr(self, '_field_auto', False))
         self.type_box = self._row(detail, 2, '类型', lambda p: ttk.Combobox(
             p, textvariable=self.var_field_type, state='readonly',
             values=[label for _v, label in INDUSTRY_TYPES]))
@@ -660,6 +714,16 @@ class IndustryBuilder(_Builder):
                     self.var_formula, self.var_group):
             var.trace_add('write', lambda *a: self._schedule_preview())
 
+    def _auto_field(self, *_args):
+        if getattr(self, '_loading_row', False):
+            return
+        current = self.var_field_key.get().strip()
+        if current and current != getattr(self, '_last_auto_key', ''):
+            return  # 用户手改过 key，不再覆盖
+        key = slug_key(self.var_field_name.get())
+        self._last_auto_key = key
+        self.var_field_key.set(key)
+
     def _on_type_change(self):
         if str(self.var_field_type.get()).startswith('开关'):
             self.default_box.configure(values=['True', 'False'])
@@ -671,8 +735,13 @@ class IndustryBuilder(_Builder):
         if not selection:
             return
         field = self.fields[int(selection[0])]
-        self.var_field_key.set(field.get('key', ''))
-        self.var_field_name.set(field.get('name', ''))
+        self._loading_row = True
+        try:
+            self.var_field_key.set(field.get('key', ''))
+            self.var_field_name.set(field.get('name', ''))
+        finally:
+            self._loading_row = False
+            self._last_auto_key = ''
         self.var_field_type.set({value: label for value, label in INDUSTRY_TYPES}.get(
             field.get('type', 'NUMBER'), '数值'))
         self.var_field_table.set({value: label for value, label in INDUSTRY_TABLES}.get(
@@ -683,8 +752,7 @@ class IndustryBuilder(_Builder):
         self._on_type_change()
 
     def _add_field(self):
-        self.fields.append({'key': f'f{len(self.fields) + 1}',
-                            'name': f'字段{len(self.fields) + 1}',
+        self.fields.append({'key': '', 'name': '',
                             'type': 'NUMBER', 'table': 'entity', 'default': 0})
         self._refresh_fields()
         self.field_tree.selection_set(str(len(self.fields) - 1))

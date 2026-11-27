@@ -475,6 +475,7 @@ class SheetTab(ttk.Frame):
             self._editor.destroy()
         value = self.rows[row_index][col_index] if col_index < len(self.rows[row_index]) else ''
         options = self._cell_options(col_index)
+        header = str(self.headers[col_index]) if col_index < len(self.headers) else ''
         if options:
             editor = ttk.Combobox(self.tree, font=EDITOR_FONT, values=options)
             editor.set(value)
@@ -490,7 +491,7 @@ class SheetTab(ttk.Frame):
         def commit(_event=None):
             if self._editor is None:
                 return
-            text = self._editor.get()
+            text = self._cell_storage(header, self._editor.get())
             self._editor.destroy()
             self._editor = None
             while len(self.rows[row_index]) < len(self.headers):
@@ -508,33 +509,56 @@ class SheetTab(ttk.Frame):
         editor.bind('<Escape>', cancel)
 
     def _cell_options(self, col_index):
-        """按列名给出下拉选项；空列表表示自由输入。"""
+        """按列名给出下拉选项；空列表表示自由输入。显示名称，落盘键值。"""
         if col_index >= len(self.headers):
             return []
         header = str(self.headers[col_index])
         catalog = getattr(self, 'catalog', None) or {}
+        pairs: list[tuple[str, str]] = []
         if header == 'industryKey':
-            return [item['key'] for item in catalog.get('industries') or []]
-        if header == 'contractTypeKey':
-            return [item['key'] for item in catalog.get('contracts') or []]
-        if header == 'pluginFile':
+            pairs = [(item['name'] or item['key'], item['key'])
+                     for item in catalog.get('industries') or []]
+        elif header == 'contractTypeKey':
+            pairs = [(item['name'] or item['key'], item['key'])
+                     for item in catalog.get('contracts') or []]
+        elif header == 'fieldKey':
+            pairs = [(field['name'] or field['key'], field['key'])
+                     for field in catalog.get('fields') or []]
+        elif header == 'pluginFile':
             return [p['file'].split('/')[-1] for p in getattr(self, 'plugin_files', [])
                     if p['file'].split('/')[-1].startswith('industry_')]
-        if header == 'fieldKey':
-            keys: list[str] = []
-            for field in catalog.get('fields') or []:
-                if field['key'] not in keys:
-                    keys.append(field['key'])
-            return keys
-        if header == 'type':
+        elif header == 'type':
             return ['NUMBER', 'TEXT', 'BOOL', 'BOOLEAN']
-        if header == 'table':
+        elif header == 'table':
             return ['entity', 'finance']
-        if header in ('isCalculated', 'timerEnabled'):
+        elif header in ('isCalculated', 'timerEnabled'):
             return ['true', 'false', 'True', 'False']
-        if header == 'timerTrigger':
+        elif header == 'timerTrigger':
             return ['FY_START', 'FY_END']
-        return []
+        if not pairs:
+            return []
+        maps = getattr(self, '_cell_maps', None)
+        if maps is None:
+            maps = self._cell_maps = {}
+        mapping: dict[str, str] = {}
+        displays: list[str] = []
+        for display, value in pairs:
+            if value in mapping.values():
+                continue
+            unique = display
+            suffix = 2
+            while unique in mapping:
+                unique = f'{display} {suffix}'
+                suffix += 1
+            mapping[unique] = value
+            displays.append(unique)
+        maps[header] = mapping
+        return displays
+
+    def _cell_storage(self, header, text):
+        """把下拉里选的显示名换回要写入表格的键值。"""
+        mapping = (getattr(self, '_cell_maps', None) or {}).get(header) or {}
+        return mapping.get(text, text)
 
     def save(self):
         if not self.current_file or not self.current_sheet:
