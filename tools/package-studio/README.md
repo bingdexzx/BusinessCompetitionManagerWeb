@@ -21,7 +21,7 @@ cd ..
 uv run python server.py
 ```
 
-或直接双击 `start.bat`（Windows）/ 执行 `./start.sh`：会 `uv sync`，前端未构建时自动
+或直接双击 `start.bat`（Windows）/ 执行 `bash start.sh`：会 `uv sync`，前端未构建时自动
 `npm install && npm run build`，然后打开 http://127.0.0.1:8765。
 
 > Python 依赖用 **uv** 管理：`pyproject.toml` + `uv.lock`，不要用 pip/requirements。
