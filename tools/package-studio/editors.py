@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 import core
+from plugin_builder import slug_key
 
 APP_TITLE = 'BCM 比赛包工坊'
 FONT_BOLD = ('Microsoft YaHei', 10, 'bold')
@@ -556,8 +557,18 @@ class _DashboardVisual(ttk.Frame):
             return
         component_type = {v: k for k, v in COMPONENT_LABELS.items()}.get(
             self.var_type.get(), 'number')
-        component['id'] = self.var_id.get().strip()
         component['title'] = self.var_title.get().strip()
+        component_id = self.var_id.get().strip()
+        if not component_id:
+            base = slug_key(component['title'], 'component')
+            taken = {str(item.get('id') or '') for item in self._components()
+                     if item is not component}
+            component_id = base
+            suffix = 2
+            while component_id in taken:
+                component_id = f'{base}_{suffix}'
+                suffix += 1
+        component['id'] = component_id
         component['type'] = component_type
         component['zone'] = {v: k for k, v in ZONE_LABELS.items()}.get(self.var_zone.get(), 'top')
         if component_type == 'text':
@@ -607,7 +618,7 @@ class _DashboardVisual(ttk.Frame):
         while f'component_{suffix}' in existing:
             suffix += 1
         components.append({
-            'id': f'component_{suffix}', 'type': 'number', 'title': '新组件',
+            'id': '', 'type': 'number', 'title': '',
             'zone': 'top',
             'bind': {'table': 'finance', 'fieldKey': '', 'aggregate': 'latest'},
         })
@@ -863,9 +874,16 @@ class _RegionsVisual(ttk.Frame):
         self.var_name = tk.StringVar()
         self.var_type = tk.StringVar(value='NUMBER')
         self.var_default = tk.StringVar()
+        self._auto_key = True
         self.catalog: dict = {'fields': [], 'entityFields': [], 'financeFields': []}
+        key_row = ttk.Frame(form)
+        key_row.pack(fill='x', pady=2)
+        ttk.Label(key_row, text='字段 key', width=10).pack(side='left')
+        ttk.Label(key_row, textvariable=self.var_key,
+                  foreground='#1d4ed8').pack(side='left')
+        ttk.Label(key_row, text='（按名称自动生成）',
+                  foreground='#6b7280').pack(side='left', padx=(6, 0))
         for label, factory in (
-            ('字段 key', lambda p: ttk.Entry(p, textvariable=self.var_key)),
             ('名称', lambda p: ttk.Entry(p, textvariable=self.var_name)),
             ('类型', lambda p: ttk.Combobox(
                 p, textvariable=self.var_type, state='readonly', values=list(FIELD_TYPES))),
@@ -884,6 +902,7 @@ class _RegionsVisual(ttk.Frame):
                   foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
         self.default_box.configure(state='normal')
+        self.var_name.trace_add('write', lambda *a: self._auto_generate_key())
 
         cond = ttk.LabelFrame(right, text='生效条件（可选）', padding=8)
         cond.pack(fill='x', pady=(8, 0))
@@ -1010,6 +1029,7 @@ class _RegionsVisual(ttk.Frame):
             self.var_value.set(_fmt(condition.get('value')))
             self._reload_cond_values()
             self._on_type_change()
+            self._auto_key = not str(field.get('key') or '').strip()
         finally:
             self._loading = False
 
@@ -1021,8 +1041,23 @@ class _RegionsVisual(ttk.Frame):
                 var.set('')
             self.var_cond_display.set('')
             self.var_cond_on.set(False)
+            self._auto_key = True
         finally:
             self._loading = False
+
+    def _auto_generate_key(self):
+        """名称变了就给新字段生成英文 key；已有字段保持原 key，避免引用失效。"""
+        if self._loading or not self._auto_key:
+            return
+        base = slug_key(self.var_name.get(), 'field')
+        taken = {str(field.get('key') or '') for index, field in enumerate(
+            self.data.get('fields') or []) if index != self.index}
+        key = base
+        suffix = 2
+        while key in taken:
+            key = f'{base}_{suffix}'
+            suffix += 1
+        self.var_key.set(key)
 
     def _reload_cond_values(self):
         """条件字段下拉：显示字段名，存字段键（COMPANY 用产业实体字段，REGION 用其它区域字段）。"""
@@ -1097,14 +1132,11 @@ class _RegionsVisual(ttk.Frame):
         self._draw_preview()
 
     def _add_field(self):
+        self._commit_form()
         fields = self.data.setdefault('fields', [])
-        existing = {str(f.get('key')) for f in fields}
-        suffix = 1
-        while f'field_{suffix}' in existing:
-            suffix += 1
-        fields.append({'key': f'field_{suffix}', 'name': '新字段', 'type': 'NUMBER',
-                       'default': 0})
+        fields.append({'key': '', 'name': '', 'type': 'NUMBER', 'default': 0})
         self.index = len(fields) - 1
+        self._auto_key = True
         self._refresh_tree()
         self.tree.selection_set(str(self.index))
         self.tree.see(str(self.index))
