@@ -20,6 +20,10 @@ uv run python app.py
 直接运行 `uv run python app.py` 时，如果不是管理员，或进程完整性级别不够（被沙箱/受限终端拉起），
 程序会自己弹 UAC 重新拉起；提权不成时窗口里也有「提权重启」按钮。
 
+工坊会记住**上次打开的比赛包**（存在 `%APPDATA%\BCMPackageStudio\settings.json`），
+下次启动自动打开；那个目录被删掉/不再是比赛包时就不自动打开，只提示选择目录。
+用 `uv run python app.py --workspace <目录>` 可以覆盖这一行为。
+
 `start.bat` 会：
 
 1. 检查管理员权限，不是管理员时直接弹 UAC；

@@ -820,6 +820,10 @@ class App:
             data = core.create_workspace(path) if create else core.open_workspace(path)
             self.apply_summary(data)
             self.status.configure(text=f'已打开：{data["path"]}')
+            try:
+                core.remember_workspace(data['path'])  # 下次启动自动打开
+            except Exception:  # noqa: BLE001
+                pass
         except Exception as exc:  # noqa: BLE001
             self.report_error(exc, path)
         finally:
@@ -875,6 +879,10 @@ class App:
             self.refresh(('sheets',))
             self.show_log('同步结果', '\n'.join(log) if log else '已经是最新，无需同步')
         return log
+
+    def hint_last_workspace(self):
+        if self.summary is None:
+            self.status.configure(text='请选择或新建一个比赛包目录（下次会记住）')
 
     def on_close(self):
         if self.plugin_tab.is_dirty() and not messagebox.askyesno(
@@ -949,8 +957,11 @@ def main():
         messagebox.showwarning(APP_TITLE, LOW_INTEGRITY_HINT)
         root.deiconify()
     app = App(root)
-    if args.workspace:
-        root.after(100, lambda: app.load(args.workspace))
+    workspace = args.workspace or core.last_workspace()
+    if workspace:
+        root.after(100, lambda: app.load(workspace))
+    else:
+        root.after(100, app.hint_last_workspace)
     root.mainloop()
 
 

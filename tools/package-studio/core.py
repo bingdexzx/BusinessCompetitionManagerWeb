@@ -920,3 +920,50 @@ def sync_workspace(path: str | Path) -> list[str]:
     log = sync_plugins(root)
     log.extend(sync_industries_sheet(root))
     return log
+SETTINGS_DIR = Path(os.environ.get('APPDATA') or Path.home()) / 'BCMPackageStudio'
+SETTINGS_FILE = SETTINGS_DIR / 'settings.json'
+
+
+def load_settings() -> dict:
+    """读取工坊自己的设置（最近打开的比赛包等）。"""
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_settings(**updates) -> dict:
+    data = load_settings()
+    data.update(updates)
+    try:
+        SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+        SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                                 encoding='utf-8')
+    except OSError:
+        pass
+    return data
+
+
+def last_workspace() -> str:
+    """上次打开、且仍然是合法比赛包（有 manifest.yaml）的目录；否则返回空。"""
+    path = str(load_settings().get('lastWorkspace') or '').strip()
+    if not path:
+        return ''
+    target = Path(path)
+    return str(target) if (target / 'manifest.yaml').is_file() else ''
+
+
+def recent_workspaces() -> list[str]:
+    items = load_settings().get('recentWorkspaces') or []
+    return [str(item) for item in items if str(item)]
+
+
+def remember_workspace(path: str | Path) -> None:
+    """记住这次打开的比赛包（下次启动自动打开），并维护最近列表。"""
+    try:
+        target = str(Path(path).resolve())
+    except OSError:
+        target = str(path)
+    recent = [target] + [item for item in recent_workspaces() if item != target]
+    save_settings(lastWorkspace=target, recentWorkspaces=recent[:6])
