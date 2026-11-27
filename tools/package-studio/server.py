@@ -514,7 +514,7 @@ def main() -> None:
         import uvicorn
     except ImportError:
         raise SystemExit('缺少依赖：请在 tools/package-studio 下执行 uv sync 后重试')
-    print(f'比赛包工坊：http://{args.host}:{args.port}')
+    print(f'Package Studio: http://{args.host}:{args.port}')
     uvicorn.run(app, host=args.host, port=args.port, reload=args.reload)
 
 
