@@ -353,8 +353,25 @@ def add_plugin(path: str | Path, kind: str, key: str, name: str) -> str:
                      lambda m: f"{m.group(1)} = '{key}'", content, flags=re.M)
     content = re.sub(r"^(CONTRACT_NAME|INDUSTRY_NAME)\s*=\s*['\"].*['\"]$",
                      lambda m: f"{m.group(1)} = '{name.strip() or key}'", content, flags=re.M)
+    _check_plugin_key_free(root, key)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding='utf-8')
+    _register_plugin(root, rel, kind, key, name, target)
+    return rel
+
+
+def _check_plugin_key_free(root: Path, key: str) -> None:
+    """manifest 里的 key 全局唯一（合同/产业同名 key 也算冲突）。"""
+    if not (root / 'manifest.yaml').exists():
+        return
+    manifest = _read_manifest(root)
+    for entry in manifest.get('plugins') or []:
+        if str(entry.get('key')) == key:
+            raise StudioError(f'插件 key 已被占用：{key}（{entry.get("file")}）')
+
+
+def _register_plugin(root: Path, rel: str, kind: str, key: str, name: str,
+                     target: Path) -> None:
     manifest = _read_manifest(root)
     manifest.setdefault('plugins', []).append({
         'file': rel, 'kind': kind, 'key': key,
@@ -362,7 +379,43 @@ def add_plugin(path: str | Path, kind: str, key: str, name: str) -> str:
         'sha256': _sha(target),
     })
     _write_manifest(root, manifest)
+
+
+def write_plugin_source(path: str | Path, kind: str, key: str, name: str,
+                        source: str) -> str:
+    """把可视化生成的插件源码写进 plugins/ 并登记 manifest。"""
+    root = _root(path)
+    kind = kind.upper()
+    if kind not in ('CONTRACT', 'INDUSTRY'):
+        raise StudioError('kind 必须是 CONTRACT 或 INDUSTRY')
+    key = (key or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_]{1,64}', key):
+        raise StudioError('插件 key 只能包含字母/数字/下划线，长度 1-64')
+    prefix = 'contract' if kind == 'CONTRACT' else 'industry'
+    rel = f'plugins/{prefix}_{key}.py'
+    target = root / rel
+    if target.exists():
+        raise StudioError(f'插件已存在：{rel}')
+    _check_plugin_key_free(root, key)
+    problems = _validate_plugin_source(source, rel)
+    if problems:
+        raise StudioError('生成的插件未通过静态校验：\n' + '\n'.join(problems))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(source, encoding='utf-8')
+    _register_plugin(root, rel, kind, key, name, target)
     return rel
+
+
+def _validate_plugin_source(source: str, name: str) -> list[str]:
+    """用 plugin-sdk 的静态校验卡住结构错误（拿不到 SDK 时跳过）。"""
+    try:
+        from bcm_plugin_sdk.validate import validate_source  # type: ignore
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        return validate_source(source, name)
+    except Exception as exc:  # noqa: BLE001
+        return [f'校验器异常：{exc}']
 
 
 def save_plugin(path: str | Path, file: str, content: str) -> None:

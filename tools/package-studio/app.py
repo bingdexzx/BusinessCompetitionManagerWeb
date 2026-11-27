@@ -18,6 +18,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import core
 import editors
+import plugin_builder
 
 APP_TITLE = 'BCM 比赛包工坊'
 EDITOR_FONT = ('Consolas', 10)
@@ -182,9 +183,9 @@ class PluginTab(ttk.Frame):
         self.listbox.bind('<<ListboxSelect>>', self._select)
         buttons = ttk.Frame(left)
         buttons.pack(fill='x', pady=(6, 0))
-        ttk.Button(buttons, text='新建合同', command=lambda: self.create('CONTRACT')).pack(
+        ttk.Button(buttons, text='新建合同插件…', command=lambda: self.create('CONTRACT')).pack(
             side='left', fill='x', expand=True)
-        ttk.Button(buttons, text='新建产业', command=lambda: self.create('INDUSTRY')).pack(
+        ttk.Button(buttons, text='新建产业插件…', command=lambda: self.create('INDUSTRY')).pack(
             side='left', fill='x', expand=True)
 
         toolbar = ttk.Frame(right)
@@ -267,22 +268,26 @@ class PluginTab(ttk.Frame):
             messagebox.showerror(APP_TITLE, str(exc))
 
     def create(self, kind):
-        key = simpledialog.askstring(APP_TITLE, '插件 key（字母/数字/下划线）：', parent=self)
-        if not key:
+        """打开可视化插件创建器（合同/产业）。"""
+        if not self.app.summary:
+            messagebox.showinfo(APP_TITLE, '请先打开或新建一个比赛包目录')
             return
-        name = simpledialog.askstring(APP_TITLE, '插件名称：', parent=self) or key
+        builder = (plugin_builder.ContractBuilder if kind == 'CONTRACT'
+                   else plugin_builder.IndustryBuilder)
         try:
-            file = core.add_plugin(self.app.summary['path'], kind, key, name)
-            self.app.refresh()
-            for index, plugin in enumerate(self.files):
-                if plugin['file'] == file:
-                    self.listbox.selection_clear(0, 'end')
-                    self.listbox.selection_set(index)
-                    self._show(plugin)
-                    break
-            messagebox.showinfo(APP_TITLE, f'已创建 {file}')
+            builder(self, self.app)
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
+
+    def select_file(self, file):
+        """按相对路径选中插件（可视化创建后定位到新文件）。"""
+        for index, plugin in enumerate(self.files):
+            if plugin['file'] == file:
+                self.listbox.selection_clear(0, 'end')
+                self.listbox.selection_set(index)
+                self.listbox.see(index)
+                self._show(plugin)
+                return
 
     def delete(self):
         if not self.current_file:

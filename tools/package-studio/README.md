@@ -39,7 +39,7 @@ uv run python app.py
 | 标签页 | 能力 |
 |---|---|
 | 包信息 | manifest 表单、插件清单、哈希状态 |
-| 插件 | 左侧插件列表，右侧 Python 编辑器；新建合同/产业插件、保存/删除 |
+| 插件 | 左侧插件列表，右侧 Python 编辑器；**可视化新建合同/产业插件**（填表生成代码）；保存/删除 |
 | 产业 / 合同表 | 选择 `industries.xlsx` / `contracts.xlsx`，双击单元格编辑，增删行列 |
 | 基础数据 | 10 类基础表创建与网格编辑 |
 | 仪表盘 | **可视化**：页签（通用 + 产业）→ 组件列表 → 属性表单 → 预览；另有 JSON 源码子页签 |
@@ -80,15 +80,19 @@ icacls "C:\Users\32394\Desktop\BusinessCompetitionManagerWeb" /setintegritylevel
 
 ```
 tools/package-studio/
-├── app.py            # Tkinter 界面
-├── core.py           # 工作区/插件/表格/校验/打包逻辑
-├── pyproject.toml    # uv 依赖
+├── app.py             # Tkinter 界面（主窗口 + 各页签）
+├── core.py            # 工作区/插件/表格/校验/打包逻辑
+├── editors.py         # 仪表盘 / 区域字段 可视化编辑器
+├── plugin_builder.py  # 合同 / 产业插件 可视化创建器
+├── pyproject.toml
 ├── uv.lock
 ├── start.bat
 └── start.sh
 ```
 
-### 可视化编辑器（仪表盘 / 区域字段）
+## 可视化编辑器与创建器
+
+### 仪表盘 / 区域字段
 
 两个页签都是「可视化 + JSON 源码」双页签，日常用可视化：
 
@@ -112,10 +116,34 @@ tools/package-studio/
 
 需要直接改 JSON 时切到「JSON 源码」子页签；可视化保存后源码页签会同步更新。
 
+### 合同 / 产业插件
+
+「插件」页签左上角：**新建合同插件…** / **新建产业插件…** 打开创建器（右侧实时预览生成的代码）。
+
+**合同插件**
+
+1. 填 `CONTRACT_KEY`、合同名称；
+2. 「参与方角色」列表：`新增角色` / `删除角色`，每个角色填 `role`（代码里 `ctx.party(role)` 的键）、
+   显示名、是否可选；
+3. 「输入项 INPUT_SCHEMA」列表：`新增输入项`，选类型——
+   `数值 / 文本 / 开关 / 下拉引用 REF:<表> / 清单 LIST:<表>`；
+   数值可填上下限，`REF/LIST` 选基础表，`LIST` 还要填「清单条目名」并加行内字段（仅数值）；
+4. 生成 `check(ctx)` / `apply(ctx)` 骨架，落账逻辑在「插件」页签里继续写。
+
+**产业插件**
+
+1. 填 `INDUSTRY_KEY`、产业名称；
+2. 「产业字段 FIELDS」列表：`新增字段`，填 key、名称、类型（数值/文本/开关）、
+   数据表（entity/finance）、默认值、可选公式、分组；
+3. 生成 `FIELDS` 与 `timer_check(ctx)` 骨架。
+
+保存时：写入 `plugins/contract_<key>.py` 或 `plugins/industry_<key>.py`，
+自动登记 `manifest.yaml`（file/kind/key/name/version/sha256），并先用 plugin-sdk 做静态校验
+（禁止的 import/调用、字段类型、角色/输入项重复等），不通过就不落盘；
+key 与已有插件（含另一类）重复会直接拒绝。
+
 ## 说明
 
 - 表格是轻量网格，不计算 Excel 公式；公式写在产业插件 `FIELDS.formula`；
-- 仪表盘/区域字段目前是 JSON 编辑器，不是拖拽设计器；
-- 打包会重新计算 manifest 里的 sha256，并更新工作区的 manifest；
 - 插件运行仍由 BCM 引擎注入 `ctx/Effect`，本工具只负责静态校验与打包；
 - 若写入受保护目录失败，请用 `start.bat` 提权启动。
