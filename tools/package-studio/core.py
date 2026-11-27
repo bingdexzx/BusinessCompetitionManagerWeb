@@ -69,11 +69,11 @@ INTEGRITY_LABELS = {
     0x4000: 'system',
 }
 INTEGRITY_TEXT = {
-    'low': '低（受限，无法写入桌面/文档等目录）',
-    'medium': '中（普通用户）',
-    'high': '高（管理员）',
-    'system': '系统',
-    'unknown': '未知',
+    'low': '低完整性（不能新建文件夹）',
+    'medium': '中完整性（可写用户目录）',
+    'high': '高完整性（管理员）',
+    'system': '系统完整性',
+    'unknown': '完整性未知',
 }
 
 
