@@ -220,6 +220,8 @@ class _DashboardVisual(ttk.Frame):
             side='left', padx=(8, 0))
         ttk.Button(top, text='删除产业页', command=self._del_page).pack(
             side='left', padx=(4, 0))
+        ttk.Button(top, text='刷新字段', command=self._reload_catalog).pack(
+            side='left', padx=(8, 0))
         ttk.Label(top, text='看板标题：').pack(side='left', padx=(16, 0))
         self.title_var = tk.StringVar()
         self.title_var.trace_add('write', lambda *a: self._on_title())
@@ -265,6 +267,7 @@ class _DashboardVisual(ttk.Frame):
         self.var_max = tk.StringVar()
         self.var_suffix = tk.StringVar()
         self.var_desc = tk.StringVar()
+        self.catalog: dict = {'fields': [], 'entityFields': [], 'financeFields': []}
         self.rows: dict[str, tuple[ttk.Frame, tk.Widget]] = {}
 
         def add_row(key, label, factory):
@@ -286,7 +289,7 @@ class _DashboardVisual(ttk.Frame):
         add_row('table', '数据表', lambda p: ttk.Combobox(
             p, textvariable=self.var_table, state='readonly',
             values=[BIND_LABELS[t] for t in BIND_TABLES]))
-        add_row('field', '字段键', lambda p: ttk.Entry(p, textvariable=self.var_field))
+        add_row('field', '字段键', lambda p: ttk.Combobox(p, textvariable=self.var_field))
         add_row('agg', '聚合', lambda p: ttk.Combobox(
             p, textvariable=self.var_agg, state='readonly',
             values=[AGG_LABELS[a] for a in AGGREGATES]))
@@ -304,6 +307,8 @@ class _DashboardVisual(ttk.Frame):
                     self.var_suffix, self.var_desc):
             var.trace_add('write', lambda *a: self._commit_form())
         self.txt_text.bind('<KeyRelease>', lambda e: self._commit_form())
+        self.field_box = self.rows['field'][1]
+        self.field_box.bind('<<ComboboxSelected>>', lambda _e: self._on_field_pick())
 
         ttk.Button(right, text='保存 dashboard.json', command=self.save).pack(
             anchor='e', pady=(6, 0))
@@ -343,6 +348,7 @@ class _DashboardVisual(ttk.Frame):
             self.page = '通用'
             self._refresh_pages()
             self._load_page()
+            self._reload_catalog()
         finally:
             self._loading = False
 
@@ -479,6 +485,34 @@ class _DashboardVisual(ttk.Frame):
                 self.rows[key][0].pack(fill='x', pady=2)
         if component_type == 'text':
             self.text_row.pack(fill='both', expand=True, pady=2)
+
+    def _reload_catalog(self):
+        """按当前比赛包的产业插件刷新「字段键」下拉可选项。"""
+        if not self.summary:
+            return
+        try:
+            self.catalog = core.plugin_catalog(self.summary['path'])
+        except Exception:  # noqa: BLE001
+            self.catalog = {'fields': [], 'entityFields': [], 'financeFields': []}
+        keys: list[str] = []
+        for field in self.catalog.get('fields') or []:
+            if field['key'] not in keys:
+                keys.append(field['key'])
+        self.field_box.configure(values=keys)
+
+    def _field_info(self, key: str) -> dict | None:
+        for field in self.catalog.get('fields') or []:
+            if field['key'] == key:
+                return field
+        return None
+
+    def _on_field_pick(self):
+        info = self._field_info(self.var_field.get().strip())
+        if not info:
+            return
+        table = info.get('table') or 'entity'
+        self.var_table.set(BIND_LABELS.get(table, BIND_LABELS['entity']))
+        self._commit_form()
 
     def _on_title(self):
         if self._loading or self.summary is None:
@@ -798,18 +832,27 @@ class _RegionsVisual(ttk.Frame):
         self.var_name = tk.StringVar()
         self.var_type = tk.StringVar(value='NUMBER')
         self.var_default = tk.StringVar()
+        self.catalog: dict = {'fields': [], 'entityFields': [], 'financeFields': []}
         for label, factory in (
             ('字段 key', lambda p: ttk.Entry(p, textvariable=self.var_key)),
             ('名称', lambda p: ttk.Entry(p, textvariable=self.var_name)),
             ('类型', lambda p: ttk.Combobox(
                 p, textvariable=self.var_type, state='readonly', values=list(FIELD_TYPES))),
-            ('默认值', lambda p: ttk.Entry(p, textvariable=self.var_default)),
+            ('默认值', lambda p: ttk.Combobox(p, textvariable=self.var_default)),
         ):
             row = ttk.Frame(form)
             row.pack(fill='x', pady=2)
             ttk.Label(row, text=label, width=10).pack(side='left')
-            factory(row).pack(side='left', fill='x', expand=True)
-        ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01',                  foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
+            widget = factory(row)
+            widget.pack(side='left', fill='x', expand=True)
+            if label == '默认值':
+                self.default_box = widget
+            elif label == '类型':
+                self.type_box = widget
+        ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01',
+                  foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
+        self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
+        self.default_box.configure(state='normal')
 
         cond = ttk.LabelFrame(right, text='生效条件（可选）', padding=8)
         cond.pack(fill='x', pady=(8, 0))
@@ -823,7 +866,7 @@ class _RegionsVisual(ttk.Frame):
             ('来源', lambda p: ttk.Combobox(
                 p, textvariable=self.var_source, state='readonly',
                 values=['COMPANY（公司字段）', 'REGION（区域字段）'])),
-            ('字段', lambda p: ttk.Entry(p, textvariable=self.var_cond_field)),
+            ('字段', lambda p: ttk.Combobox(p, textvariable=self.var_cond_field)),
             ('比较', lambda p: ttk.Combobox(
                 p, textvariable=self.var_op, state='readonly', values=list(COND_OPS))),
             ('值', lambda p: ttk.Entry(p, textvariable=self.var_value)),
@@ -831,7 +874,13 @@ class _RegionsVisual(ttk.Frame):
             row = ttk.Frame(cond)
             row.pack(fill='x', pady=2)
             ttk.Label(row, text=label, width=10).pack(side='left')
-            factory(row).pack(side='left', fill='x', expand=True)
+            widget = factory(row)
+            widget.pack(side='left', fill='x', expand=True)
+            if label == '字段':
+                self.cond_field_box = widget
+            elif label == '来源':
+                self.source_box = widget
+        self.source_box.bind('<<ComboboxSelected>>', lambda _e: self._reload_cond_values())
 
         ttk.Button(right, text='保存 region-fields.json', command=self.save).pack(
             anchor='e', pady=(10, 0))
@@ -859,6 +908,10 @@ class _RegionsVisual(ttk.Frame):
                 data = {}
             fields = [f for f in ((data or {}).get('fields') or []) if isinstance(f, dict)]
             self.data = {'fields': fields}
+            try:
+                self.catalog = core.plugin_catalog(summary['path'])
+            except Exception:  # noqa: BLE001
+                self.catalog = {'entityFields': []}
             self._refresh_tree()
             self.index = 0 if fields else None
             if self.index is not None:
@@ -918,6 +971,8 @@ class _RegionsVisual(ttk.Frame):
             self.var_cond_field.set(str(condition.get('fieldKey') or ''))
             self.var_op.set(str(condition.get('op') or 'eq'))
             self.var_value.set(_fmt(condition.get('value')))
+            self._reload_cond_values()
+            self._on_type_change()
         finally:
             self._loading = False
 
@@ -930,6 +985,29 @@ class _RegionsVisual(ttk.Frame):
             self.var_cond_on.set(False)
         finally:
             self._loading = False
+
+    def _reload_cond_values(self):
+        """条件字段下拉：COMPANY 用产业实体字段，REGION 用其它区域字段。"""
+        source = 'REGION' if str(self.var_source.get()).startswith('REGION') else 'COMPANY'
+        values: list[str] = []
+        if source == 'COMPANY':
+            for field in self.catalog.get('entityFields') or []:
+                if field['key'] and field['key'] not in values:
+                    values.append(field['key'])
+        else:
+            for index, field in enumerate(self.data.get('fields') or []):
+                if index == self.index:
+                    continue
+                key = str(field.get('key') or '')
+                if key and key not in values:
+                    values.append(key)
+        self.cond_field_box.configure(values=values)
+
+    def _on_type_change(self):
+        if str(self.var_type.get()).upper() == 'BOOL':
+            self.default_box.configure(values=['true', 'false'], state='readonly')
+        else:
+            self.default_box.configure(values=[], state='normal')
 
     def _commit_form(self):
         if self._loading or self.summary is None:

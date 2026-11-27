@@ -85,6 +85,7 @@ class ManifestTab(ttk.Frame):
             'dashboard': tk.StringVar(),
             'regionFields': tk.StringVar(),
         }
+        self.combos: dict[str, ttk.Combobox] = {}
         form = ttk.Frame(self)
         form.pack(fill='x')
         fields = [
@@ -97,8 +98,14 @@ class ManifestTab(ttk.Frame):
         ]
         for row, (label, key) in enumerate(fields):
             ttk.Label(form, text=label).grid(row=row, column=0, sticky='w', pady=4)
-            ttk.Entry(form, textvariable=self.vars[key], width=72).grid(
-                row=row, column=1, sticky='we', pady=4, padx=(8, 0))
+            if key in ('dashboard', 'regionFields'):
+                # 包内已有 json 直接下拉选，避免手打文件名
+                self.combos[key] = ttk.Combobox(
+                    form, textvariable=self.vars[key], width=70, values=[])
+                self.combos[key].grid(row=row, column=1, sticky='we', pady=4, padx=(8, 0))
+            else:
+                ttk.Entry(form, textvariable=self.vars[key], width=72).grid(
+                    row=row, column=1, sticky='we', pady=4, padx=(8, 0))
         form.columnconfigure(1, weight=1)
 
         toolbar = ttk.Frame(self)
@@ -120,9 +127,23 @@ class ManifestTab(ttk.Frame):
         self.tree.pack(side='left', fill='both', expand=True)
         scroll.pack(side='right', fill='y')
 
+    def _reload_file_options(self, summary):
+        """把比赛包根目录的 json 文件放进下拉，避免手打文件名。"""
+        try:
+            files = sorted(p.name for p in Path(summary['path']).glob('*.json')
+                           if p.name != 'pyrightconfig.json')
+        except OSError:
+            files = []
+        for key, fallback in (('dashboard', 'dashboard.json'),
+                              ('regionFields', 'region-fields.json')):
+            box = self.combos.get(key)
+            if box is not None:
+                box.configure(values=files or [fallback])
+
     def load(self, summary):
         manifest = summary['manifest']
         competition = manifest.get('competition') or {}
+        self._reload_file_options(summary)
         self.vars['packageVersion'].set(manifest.get('packageVersion') or '1.0')
         self.vars['name'].set(competition.get('name') or '')
         self.vars['coverImage'].set(competition.get('coverImage') or '')
@@ -312,6 +333,8 @@ class SheetTab(ttk.Frame):
         self.rows = []
         self.current_file = ''
         self.current_sheet = ''
+        self.catalog: dict = {}
+        self.plugin_files: list[dict] = []
 
         top = ttk.Frame(self)
         top.pack(fill='x', pady=(0, 8))
@@ -355,6 +378,11 @@ class SheetTab(ttk.Frame):
 
     def load(self, summary):
         self.files = core.list_sheets(summary['path'])
+        try:
+            self.catalog = core.plugin_catalog(summary['path'])
+            self.plugin_files = core.list_plugins(summary['path'])
+        except Exception:  # noqa: BLE001
+            self.catalog, self.plugin_files = {}, []
         files = [item['file'] for item in self.files]
         self.file_box['values'] = files
         if self.mode == 'basedata':
@@ -446,9 +474,15 @@ class SheetTab(ttk.Frame):
         if self._editor is not None:
             self._editor.destroy()
         value = self.rows[row_index][col_index] if col_index < len(self.rows[row_index]) else ''
-        editor = tk.Entry(self.tree, font=EDITOR_FONT)
-        editor.insert(0, value)
-        editor.select_range(0, 'end')
+        options = self._cell_options(col_index)
+        if options:
+            editor = ttk.Combobox(self.tree, font=EDITOR_FONT, values=options)
+            editor.set(value)
+            editor.bind('<<ComboboxSelected>>', lambda _e: commit())
+        else:
+            editor = tk.Entry(self.tree, font=EDITOR_FONT)
+            editor.insert(0, value)
+            editor.select_range(0, 'end')
         editor.place(x=x, y=y, width=width, height=height)
         editor.focus_set()
         self._editor = editor
@@ -472,6 +506,35 @@ class SheetTab(ttk.Frame):
         editor.bind('<Return>', commit)
         editor.bind('<FocusOut>', commit)
         editor.bind('<Escape>', cancel)
+
+    def _cell_options(self, col_index):
+        """按列名给出下拉选项；空列表表示自由输入。"""
+        if col_index >= len(self.headers):
+            return []
+        header = str(self.headers[col_index])
+        catalog = getattr(self, 'catalog', None) or {}
+        if header == 'industryKey':
+            return [item['key'] for item in catalog.get('industries') or []]
+        if header == 'contractTypeKey':
+            return [item['key'] for item in catalog.get('contracts') or []]
+        if header == 'pluginFile':
+            return [p['file'].split('/')[-1] for p in getattr(self, 'plugin_files', [])
+                    if p['file'].split('/')[-1].startswith('industry_')]
+        if header == 'fieldKey':
+            keys: list[str] = []
+            for field in catalog.get('fields') or []:
+                if field['key'] not in keys:
+                    keys.append(field['key'])
+            return keys
+        if header == 'type':
+            return ['NUMBER', 'TEXT', 'BOOL', 'BOOLEAN']
+        if header == 'table':
+            return ['entity', 'finance']
+        if header in ('isCalculated', 'timerEnabled'):
+            return ['true', 'false', 'True', 'False']
+        if header == 'timerTrigger':
+            return ['FY_START', 'FY_END']
+        return []
 
     def save(self):
         if not self.current_file or not self.current_sheet:

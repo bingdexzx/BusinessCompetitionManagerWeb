@@ -316,6 +316,94 @@ def save_manifest(path: str | Path, manifest: dict) -> dict:
     return summary(root)
 
 
+def _plugin_constants(source: str) -> dict:
+    """解析插件源码里的常量（支持 SDK 构造函数），拿不到就返回空。"""
+    import ast
+
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {}
+    try:
+        from bcm_plugin_sdk.validate import _literal_constants  # type: ignore
+    except Exception:  # noqa: BLE001
+        return {}
+    try:
+        return _literal_constants(tree) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def plugin_catalog(path: str | Path) -> dict:
+    """汇总比赛包里插件暴露的「可选项」：产业字段、合同角色/输入项、分组。
+
+    供可视化编辑器把「字段键 / 条件字段 / 分组」等换成下拉框。
+    """
+    root = _root(path)
+    result: dict = {
+        'industries': [], 'contracts': [], 'fields': [],
+        'entityFields': [], 'financeFields': [], 'groups': [], 'tableLabels': {},
+    }
+    if not (root / 'manifest.yaml').exists():
+        return result
+    manifest = _read_manifest(root)
+    for entry in manifest.get('plugins') or []:
+        rel = str(entry.get('file') or '')
+        if not rel:
+            continue
+        target = root / rel
+        if not target.is_file():
+            continue
+        constants = _plugin_constants(target.read_text(encoding='utf-8'))
+        if not constants:
+            continue
+        if 'INDUSTRY_KEY' in constants:
+            fields = []
+            for field in constants.get('FIELDS') or []:
+                if not isinstance(field, dict) or not field.get('key'):
+                    continue
+                table = str(field.get('table') or 'entity')
+                fields.append({
+                    'key': str(field['key']),
+                    'name': str(field.get('name') or field['key']),
+                    'type': str(field.get('type') or 'NUMBER'),
+                    'table': table,
+                    'group': str(field.get('group') or ''),
+                    'formula': str(field.get('formula') or ''),
+                    'industryKey': str(constants.get('INDUSTRY_KEY') or ''),
+                    'industryName': str(constants.get('INDUSTRY_NAME') or ''),
+                    'file': rel,
+                })
+            result['industries'].append({
+                'key': str(constants.get('INDUSTRY_KEY') or ''),
+                'name': str(constants.get('INDUSTRY_NAME') or ''),
+                'fields': fields,
+                'file': rel,
+            })
+        elif 'CONTRACT_KEY' in constants:
+            result['contracts'].append({
+                'key': str(constants.get('CONTRACT_KEY') or ''),
+                'name': str(constants.get('CONTRACT_NAME') or ''),
+                'roles': [str(r.get('role')) for r in (constants.get('PARTY_ROLES') or [])
+                          if isinstance(r, dict) and r.get('role')],
+                'inputs': [{'key': str(f.get('key')), 'label': str(f.get('label') or ''),
+                            'type': str(f.get('type') or '')}
+                           for f in (constants.get('INPUT_SCHEMA') or [])
+                           if isinstance(f, dict) and f.get('key')],
+                'file': rel,
+            })
+    groups: list[str] = []
+    for industry in result['industries']:
+        for field in industry['fields']:
+            result['fields'].append(field)
+            bucket = 'financeFields' if field['table'] == 'finance' else 'entityFields'
+            result[bucket].append(field)
+            if field['group'] and field['group'] not in groups:
+                groups.append(field['group'])
+    result['groups'] = groups
+    return result
+
+
 def list_plugins(path: str | Path) -> list[dict]:
     root = _root(path)
     manifest = _read_manifest(root)

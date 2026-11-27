@@ -627,21 +627,30 @@ class IndustryBuilder(_Builder):
         self.var_field_key = tk.StringVar()
         self.var_field_name = tk.StringVar()
         self.var_field_type = tk.StringVar(value=INDUSTRY_TYPES[0][1])
+        try:
+            self.catalog = core.plugin_catalog(app.summary['path'])
+        except Exception:  # noqa: BLE001
+            self.catalog = {'groups': []}
         self.var_field_table = tk.StringVar(value=INDUSTRY_TABLES[0][1])
         self.var_default = tk.StringVar()
         self.var_formula = tk.StringVar()
         self.var_group = tk.StringVar()
         self._row(detail, 0, '字段 key', lambda p: ttk.Entry(p, textvariable=self.var_field_key))
         self._row(detail, 1, '名称', lambda p: ttk.Entry(p, textvariable=self.var_field_name))
-        self._row(detail, 2, '类型', lambda p: ttk.Combobox(
+        self.type_box = self._row(detail, 2, '类型', lambda p: ttk.Combobox(
             p, textvariable=self.var_field_type, state='readonly',
             values=[label for _v, label in INDUSTRY_TYPES]))
         self._row(detail, 3, '数据表', lambda p: ttk.Combobox(
             p, textvariable=self.var_field_table, state='readonly',
             values=[label for _v, label in INDUSTRY_TABLES]))
-        self._row(detail, 4, '默认值', lambda p: ttk.Entry(p, textvariable=self.var_default))
+        self.default_box = self._row(
+            detail, 4, '默认值', lambda p: ttk.Combobox(p, textvariable=self.var_default))
         self._row(detail, 5, '公式（可空）', lambda p: ttk.Entry(p, textvariable=self.var_formula))
-        self._row(detail, 6, '分组（可空）', lambda p: ttk.Entry(p, textvariable=self.var_group))
+        self.group_box = self._row(
+            detail, 6, '分组（可空）', lambda p: ttk.Combobox(p, textvariable=self.var_group))
+        self.group_box.configure(values=list(self.catalog.get('groups') or []))
+        self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
+        self._on_type_change()
         ttk.Label(form, text='默认值写法：数字 0、文本 直接写、开关 True/False；公式只用 IF/round/min/max/abs/sqrt/pow/log/ln 与字段名',
                   foreground='#6b7280', wraplength=480, justify='left').grid(
             row=6, column=0, columnspan=2, sticky='w', pady=(6, 0))
@@ -650,6 +659,12 @@ class IndustryBuilder(_Builder):
                     self.var_field_type, self.var_field_table, self.var_default,
                     self.var_formula, self.var_group):
             var.trace_add('write', lambda *a: self._schedule_preview())
+
+    def _on_type_change(self):
+        if str(self.var_field_type.get()).startswith('开关'):
+            self.default_box.configure(values=['True', 'False'])
+        else:
+            self.default_box.configure(values=[])
 
     def _load_field(self):
         selection = self.field_tree.selection()
@@ -665,6 +680,7 @@ class IndustryBuilder(_Builder):
         self.var_default.set(core_text_default(field.get('default')))
         self.var_formula.set(field.get('formula', ''))
         self.var_group.set(field.get('group', ''))
+        self._on_type_change()
 
     def _add_field(self):
         self.fields.append({'key': f'f{len(self.fields) + 1}',
