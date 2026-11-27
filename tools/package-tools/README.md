@@ -104,3 +104,5 @@ python -m bcm_plugin_sdk check --all plugins/
 - 本工具负责**结构与格式**校验（不启动 Django）；
 - [plugin-sdk](../plugin-sdk/README.md) 负责**编辑器类型提示**（`ctx` 方法、`Effect`、`INPUT_SCHEMA` 键补全）；
 - 两者配合：写插件有补全，提交前用 `check` 卡住结构错误。
+
+> 想用图形界面制作/编辑比赛包，见 [tools/package-studio](../package-studio/README.md)。
