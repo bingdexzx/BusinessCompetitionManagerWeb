@@ -6,8 +6,10 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -340,6 +342,62 @@ def save_sheet(path: str | Path, file: str, sheet: str,
     for row in rows:
         worksheet.append(list(row))
     workbook.save(target)
+
+
+def repair_permissions(path: str | Path) -> str:
+    """Windows：授予当前用户对比赛包目录的完全控制，并尝试放行受控文件夹访问。"""
+    if os.name != 'nt':
+        raise StudioError('只有 Windows 需要修复目录权限')
+    target = _root(path)
+    if not target.exists():
+        target = target.parent
+    if not target.exists():
+        raise StudioError(f'目录不存在，无法修复：{target}')
+
+    who = subprocess.run(
+        ['whoami'], capture_output=True, text=True, check=False).stdout.strip()
+    if not who:
+        raise StudioError('无法确定当前 Windows 用户（whoami 失败）')
+
+    logs: list[str] = []
+
+    def run(command: list[str]) -> int:
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              encoding='utf-8', errors='replace', check=False)
+        logs.append('$ ' + ' '.join(command))
+        logs.append((proc.stdout or '') + (proc.stderr or ''))
+        return proc.returncode
+
+    grant = f'{who}:(OI)(CI)F'
+    run(['icacls', str(target), '/grant', grant, '/T', '/C'])
+    # 如果目录属于其他人，先接管所有权，再授权。
+    probe = target / '.bcm_studio_write_test'
+    try:
+        probe.write_text('ok', encoding='utf-8')
+        probe.unlink()
+    except OSError:
+        run(['takeown', '/F', str(target), '/R', '/D', 'Y'])
+        run(['icacls', str(target), '/grant', grant, '/T', '/C'])
+
+    python = sys.executable.replace("'", "''")
+    cfa_script = (
+        "$ErrorActionPreference='Stop';"
+        "try { $p=Get-MpPreference;"
+        "if ($p.EnableControlledFolderAccess -eq 1) {"
+        f"Add-MpPreference -ControlledFolderAccessAllowedApplications '{python}';"
+        "Write-Output 'CFA_ALLOWED' } else { Write-Output 'CFA_OFF' } }"
+        "catch { Write-Output ('CFA_SKIP: ' + $_.Exception.Message) }"
+    )
+    run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+         '-Command', cfa_script])
+
+    try:
+        probe.write_text('ok', encoding='utf-8')
+        probe.unlink()
+        return '\n'.join(logs) + '\n\n目录权限修复完成。'
+    except OSError as exc:
+        raise StudioError(
+            '权限修复后仍不可写：' + str(exc) + '\n\n' + '\n'.join(logs))
 
 
 def validate(path: str | Path) -> tuple[bool, str]:

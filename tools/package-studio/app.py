@@ -654,6 +654,8 @@ class App:
             side='left', padx=(6, 0))
         ttk.Button(toolbar, text='导入 zip…', command=self.import_zip).pack(
             side='left', padx=(6, 0))
+        ttk.Button(toolbar, text='修复权限…', command=self.repair_permissions).pack(
+            side='left', padx=(6, 0))
 
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill='both', expand=True, padx=12, pady=(0, 12))
@@ -671,7 +673,9 @@ class App:
             (self.build_tab, '校验 / 打包'),
         ):
             self.notebook.add(tab, text=title)
-        self.status = ttk.Label(root, text='请选择或新建一个比赛包目录', padding=(12, 4))
+        role = '管理员' if is_admin() else '普通用户'
+        self.status = ttk.Label(
+            root, text=f'{role} · 请选择或新建一个比赛包目录', padding=(12, 4))
         self.status.pack(fill='x')
 
     def set_busy(self, busy):
@@ -709,6 +713,39 @@ class App:
         finally:
             self.set_busy(False)
 
+    def repair_permissions(self):
+        path = filedialog.askdirectory(
+            parent=self.root,
+            title='选择需要修复写入权限的比赛包目录')
+        if not path:
+            return
+        if not messagebox.askyesno(
+                APP_TITLE,
+                f'将授予当前用户对以下目录的完全控制：\n{path}\n\n'
+                '并尝试把 python.exe 加入 Windows 受控文件夹访问允许列表。继续？'):
+            return
+        self.set_busy(True)
+        try:
+            log = core.repair_permissions(path)
+            self.show_log('权限修复结果', log)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+        finally:
+            self.set_busy(False)
+
+    def show_log(self, title, content):
+        window = tk.Toplevel(self.root)
+        window.title(title)
+        window.geometry('760x520')
+        text = tk.Text(window, font=EDITOR_FONT, wrap='word')
+        scroll = ttk.Scrollbar(window, orient='vertical', command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        text.pack(side='left', fill='both', expand=True)
+        scroll.pack(side='right', fill='y')
+        text.insert('1.0', content)
+        text.configure(state='disabled')
+        ttk.Button(window, text='关闭', command=window.destroy).pack(side='bottom', pady=8)
+
     def load(self, path, create=False):
         self.set_busy(True)
         try:
@@ -733,10 +770,14 @@ class App:
                 messagebox.showerror(APP_TITLE, '提权被取消，无法写入该目录。')
                 return
         if os.name == 'nt' and ('拒绝访问' in text or 'Permission' in text or '不可写' in text):
-            text += (
-                '\n\n如果已经是管理员仍被拒绝，通常是 Windows「受控文件夹访问」'
-                '拦截了 python.exe；请在 Windows 安全中心把 python.exe 加入允许列表，'
-                '或换一个普通目录。')
+            if messagebox.askyesno(
+                    APP_TITLE,
+                    text + '\n\n是否现在尝试修复该目录权限？'):
+                try:
+                    self.show_log('权限修复结果', core.repair_permissions(path))
+                except Exception as repair_error:  # noqa: BLE001
+                    messagebox.showerror(APP_TITLE, str(repair_error))
+                return
         messagebox.showerror(APP_TITLE, text)
 
     def refresh(self):
@@ -756,7 +797,9 @@ class App:
         self.basedata_tab.load(data)
         self.dashboard_tab.load(data)
         self.regions_tab.load(data)
-        self.status.configure(text=f'共 {len(data["plugins"])} 个插件 · {len(data["sheetFiles"])} 个表格')
+        role = '管理员' if is_admin() else '普通用户'
+        self.status.configure(
+            text=f'{role} · 共 {len(data["plugins"])} 个插件 · {len(data["sheetFiles"])} 个表格')
 
 
 def main():
