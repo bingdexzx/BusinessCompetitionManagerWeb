@@ -154,6 +154,7 @@ sudo bash deploy/debian/install.sh \
 | [docs/更新报告-重构之后.md](docs/更新报告-重构之后.md) | 重构以来的更新总结（专业版，含升级须知） |
 | [docs/压测分析-20261126.md](docs/压测分析-20261126.md) | 500 并发压测报告分析与优化清单 |
 | [docs/API契约.md](docs/API契约.md) | 接口清单、鉴权、多库与错误约定 |
+| [docs/数据迁移.md](docs/数据迁移.md) | 整站数据迁移：旧服务器全量导出 / 新服务器导入（数据库 + media） |
 | [docs/比赛包格式规范.md](docs/比赛包格式规范.md) | 比赛包/插件格式、输入项、`ctx` 方法、Effect、公式与循环检测 |
 | [docs/UI设计规范.md](docs/UI设计规范.md) | 版式、动效、按钮排布、提示分级、确认框、文案细则 |
 | [docs/数据库优化.md](docs/数据库优化.md) | 连接层/索引/分区/缓存/容量实测/部署 |
@@ -177,6 +178,8 @@ sudo bash deploy/debian/install.sh \
 | 广播流水留存 | `manage.py prune_broadcast_events --days 7 --keep 100000` |
 | 慢请求报表 | `manage.py report_slow_requests --hours 24 --top 20` |
 | 后台任务消费 | `manage.py run_jobs --watch`（结算/财年/导入） |
+| 整站数据导出 | `manage.py export_data --out backup/bcm-data.zip`（全局库 + 比赛库 + media） |
+| 整站数据导入 | `manage.py import_data --in backup/bcm-data.zip --yes --admin-user postgres` |
 
 ## 约定
 
