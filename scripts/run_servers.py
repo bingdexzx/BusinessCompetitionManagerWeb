@@ -1,9 +1,11 @@
-"""一键启动（多核多进程）：HTTP（waitress WSGI，N 个 worker 共享监听套接字）+ WebSocket（daphne ASGI）。
+"""一键启动（多核多进程）：HTTP（waitress WSGI，N 个 worker 共享监听套接字）+ WebSocket（daphne ASGI）
++ 后台任务消费者（run_jobs --watch，结算/财年/导入；单实例）。
 
 HTTP 与 WS 分端口部署（压测实测）：Django 同步视图在 ASGI（daphne）下按线程敏感单线程执行，
 32 并发仅 ~71 QPS；WSGI 多线程（waitress）同场景 ~910 QPS。故：
 - HTTP API：waitress，127.0.0.1:8000（--workers × --threads）
 - WebSocket：daphne，127.0.0.1:8001（/ws/notifications 实时推送）
+- 后台任务：run_jobs --watch（--no-jobs 可关闭，改由外部单独起）
 
 单进程 Python 受 GIL 限制只能吃满一个 CPU 核；HTTP worker 按 CPU 核数拉起并共享同一监听
 套接字（prefork），由内核分发连接。WS 为信号型推送（I/O 密集），单进程即可。
@@ -92,6 +94,7 @@ class Supervisor:
         )
         self.http_workers = []
         self.ws_proc = None
+        self.jobs_proc = None
 
     # ------------------------------------------------------------ 生命周期
 
@@ -104,6 +107,14 @@ class Supervisor:
                 [PYTHON, '-m', 'daphne', '-b', self.args.host, '-p', str(self.args.ws_port),
                  'BusinessCompetitionManagerWeb.asgi:application'],
                 cwd=BACKEND, env=self.env)
+        if not self.args.no_jobs:
+            self.jobs_proc = self._spawn_jobs_worker()
+
+    def _spawn_jobs_worker(self):
+        """后台任务消费者（结算/财年/导入）；必须单实例，故由总控只拉一个。"""
+        return subprocess.Popen(  # noqa: S603 固定命令
+            [PYTHON, os.path.join(BACKEND, 'manage.py'), 'run_jobs', '--watch'],
+            cwd=BACKEND, env=self.env)
 
     def _spawn_http_worker(self, worker_id: int):
         proc = self.ctx.Process(
@@ -131,6 +142,13 @@ class Supervisor:
             except subprocess.TimeoutExpired:  # pragma: no cover
                 self.ws_proc.kill()
             self.ws_proc = None
+        if self.jobs_proc is not None and self.jobs_proc.poll() is None:
+            self.jobs_proc.terminate()
+            try:
+                self.jobs_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:  # pragma: no cover
+                self.jobs_proc.kill()
+            self.jobs_proc = None
 
     def restart(self):
         self.stop()
@@ -152,6 +170,10 @@ class Supervisor:
                 [PYTHON, '-m', 'daphne', '-b', self.args.host, '-p', str(self.args.ws_port),
                  'BusinessCompetitionManagerWeb.asgi:application'],
                 cwd=BACKEND, env=self.env)
+        if self.jobs_proc is not None and self.jobs_proc.poll() is not None:
+            problems.append(
+                f'jobs(run_jobs) 退出（code={self.jobs_proc.returncode}），自动重启')
+            self.jobs_proc = self._spawn_jobs_worker()
         return problems
 
 
@@ -197,7 +219,8 @@ def db_connection_budget_check(workers: int, threads: int) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description='HTTP(多进程 waitress) + WS(daphne) 一键启动')
+    parser = argparse.ArgumentParser(
+        description='HTTP(多进程 waitress) + WS(daphne) + 后台任务(run_jobs) 一键启动')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--http-port', type=int, default=8000)
     parser.add_argument('--ws-port', type=int, default=8001)
@@ -206,6 +229,8 @@ def main():
     parser.add_argument('--threads', type=int, default=None,
                         help='每个 worker 的线程数（默认自动：总线程≈32，见下）')
     parser.add_argument('--no-ws', action='store_true', help='不启动 WebSocket 服务')
+    parser.add_argument('--no-jobs', action='store_true',
+                        help='不启动后台任务消费者（默认随服务启动 run_jobs --watch 单实例）')
     parser.add_argument('--reload', action=argparse.BooleanOptionalAction, default=True,
                         help='监控 *.py 变更自动重启（默认开启；生产部署用 --no-reload）')
     args = parser.parse_args()
@@ -226,6 +251,8 @@ def main():
           f'({args.workers} 个 worker × {args.threads} 线程 = {total_threads} 并发槽，prefork 共享监听)')
     if not args.no_ws:
         print(f'WS    : ws://{args.host}:{args.ws_port}/ws/notifications  (daphne，1 进程)')
+    if not args.no_jobs:
+        print('JOBS  : run_jobs --watch  (结算 / 财年 / 导入等后台任务，1 进程)')
     print(f'热重载: {"开启（*.py 变更自动重启）" if args.reload else "关闭"}')
     print('Ctrl+C 停止。')
 

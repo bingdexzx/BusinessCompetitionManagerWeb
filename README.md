@@ -56,6 +56,8 @@ uv sync                          # 安装依赖（项目要求 Python 3.12+）
 - HTTP API：`http://127.0.0.1:8000`（waitress）
 - WebSocket：`ws://127.0.0.1:8001`（daphne）
 - 健康检查：`GET /api/health`
+- 后台任务：`run_servers.py` 已自动带 `run_jobs --watch`（结算/财年/导入等；单实例）；
+  如需单独消费，用 `run_servers.py --no-jobs` 后再起 `manage.py run_jobs --watch`
 
 **3. 前端**
 
@@ -167,7 +169,7 @@ sudo bash deploy/debian/install.sh \
 
 | 操作 | 命令 |
 | --- | --- |
-| 启动开发服务 | `scripts\run_servers.py --workers 4 --threads 8` |
+| 启动开发服务 | `scripts\run_servers.py --workers 4 --threads 8`（含 HTTP/WS/后台任务） |
 | 后端测试 | `manage.py test --noinput` |
 | 数据库迁移 | `manage.py migrate` |
 | 新建比赛库 | 导入比赛包时自动建库；或 `manage.py provision_competition_db` |
