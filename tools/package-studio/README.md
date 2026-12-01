@@ -158,7 +158,12 @@ key 与已有插件（含另一类）重复会直接拒绝。
     其它下拉 → 条目名 + `ctx.item()` 条目信息；
   - 清单 `materials/parts/products/fuels/vehicles/warehouses/production_lines/infrastructures/tech_nodes` →
     条目列表、数量合计（`MATERIAL_TOTAL_QTY` / `PART_TOTAL_QTY` / …）、以及能直接算的总价/容量/用工/研发成本；
-    旧引擎有、当前语义还没定的（如原料区域价 `MATERIAL_PRICE`、载具载货上限）先留 `# TODO` 注释；
+  - **原料清单总价 `MATERIAL_PRICE`**：`Σ数量 × 区域单价`。区域来自合同里的地点输入项
+    （`REF:map_nodes` / `REF:cities`，或名称带「地点/城市/交货/选址」的下拉、清单取第一行），
+    用 `ctx.node_region(地点)` 换成区域价；合同里没有地点输入时退回全国均价
+    （`ctx.price(原料)` = 各区域价算术平均）。价格数据来自数据管理的原料表「按地点价格」，
+    没填价的原料按 0 算；
+  - 旧引擎有、当前语义还没定的（如原料碳排 `MATERIAL_CARBON`、载具载货上限）先留 `# TODO` 注释；
   - 生成代码里带 `def input_outputs(ctx)`，`apply(ctx)` 里写 `outputs = input_outputs(ctx)` 即可用这些值。
 
 - **插入模板**：合同创建器可插角色包（买卖双方 / 借贷三方 / 甲乙丙…）和输入项包（数量+单价、

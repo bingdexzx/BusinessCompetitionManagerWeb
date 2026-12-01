@@ -487,7 +487,6 @@ LIST_COMPUTED = {
 # 旧引擎有、但新引擎语义/参数还不确定 → 只生成 TODO 注释
 LIST_TODO = {
     'materials': [
-        ('MATERIAL_PRICE', '原料按区域价，用 ctx.price(原料名, 区域) 计算'),
         ('MATERIAL_CARBON', '碳排放，用 ctx.item(\'materials\', 原料名) 里的碳排系数计算'),
     ],
     'parts': [
@@ -536,7 +535,7 @@ def resolve_output_names(fields: list[dict]) -> list[list[dict]]:
         key = str(field.get('key') or '')
         suffix = safe_ident(key).upper() or 'INPUT'
         outputs: list[dict] = []
-        for output in input_output_presets(field):
+        for output in input_output_presets(field, fields):
             name = str(output['name'])
             if name in used:
                 candidate = f'{name}_{suffix}'
@@ -558,7 +557,30 @@ def safe_ident(text: str) -> str:
     return _safe_ident(text)
 
 
-def input_output_presets(field: dict) -> list[dict]:
+def _location_input_key(fields: list[dict], exclude_key: str = '') -> tuple[str, str, bool] | None:
+    """找合同里用来取区域的地点输入项：优先单节点下拉，其次地点清单，最后按名称猜。
+
+    返回 ``(key, 显示名, 是否清单)``；找不到返回 ``None``。
+    """
+    fallback: tuple[str, str, bool] | None = None
+    for field in fields or []:
+        key = str(field.get('key') or '')
+        if not key or key == exclude_key:
+            continue
+        typ = str(field.get('type') or '').upper()
+        label = str(field.get('label') or key)
+        if typ in ('REF:MAP_NODES', 'REF:CITIES'):
+            return key, label, False
+        if typ in ('LIST:MAP_NODES', 'LIST:CITIES'):
+            fallback = fallback or (key, label, True)
+            continue
+        if typ in ('REF', 'LIST') and any(
+                word in label for word in ('地点', '城市', '交货', '选址')):
+            fallback = fallback or (key, label, typ.startswith('LIST'))
+    return fallback
+
+
+def input_output_presets(field: dict, all_fields: list[dict] | None = None) -> list[dict]:
     """某个输入项（按类型/key/table）的预设输出字段。
 
     返回 ``[{name, label, note, expr, kind}]``：
@@ -618,6 +640,28 @@ def input_output_presets(field: dict) -> list[dict]:
             outputs.append({'name': name, 'label': note.split('（')[0],
                             'kind': 'value', 'note': note,
                             'expr': expr.replace('{rows}', rows)})
+        if table == 'materials':
+            location = _location_input_key(all_fields or [], key)
+            if location:
+                loc_key, loc_label, is_list = location
+                if is_list:
+                    region_expr = (f"ctx.node_region((ctx.input_list({loc_key!r})"
+                                   f" or [{{}}])[0].get('item'))")
+                else:
+                    region_expr = f"ctx.node_region(ctx.input_text({loc_key!r}))"
+                note = (f'总价 = Σ数量 × 区域单价（区域取「{loc_label}」所在区域；'
+                        '映射不到时按全国均价）')
+                price_expr = (f"sum(ctx.number(row.get('quantity')) * "
+                              f"ctx.number(ctx.price(row.get('item'), {region_expr}, 0)) "
+                              f"for row in {rows})")
+            else:
+                note = ('总价 = Σ数量 × 全国均价（合同里没有地点输入项；'
+                        '加一个地点下拉可按区域精确算价）')
+                price_expr = (f"sum(ctx.number(row.get('quantity')) * "
+                              f"ctx.number(ctx.price(row.get('item'), default=0)) "
+                              f"for row in {rows})")
+            outputs.append({'name': 'MATERIAL_PRICE', 'label': '原料清单总价',
+                            'kind': 'value', 'note': note, 'expr': price_expr})
         for name, note in LIST_TODO.get(table, []):
             outputs.append({'name': name, 'label': note.split('（')[0],
                             'kind': 'todo', 'note': note, 'expr': ''})
