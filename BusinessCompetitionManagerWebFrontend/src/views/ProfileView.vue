@@ -209,11 +209,6 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
         <el-descriptions-item label="注册时间">
           <span class="value-num">{{ formatDateTime(user?.dateJoined) }}</span>
         </el-descriptions-item>
-        <el-descriptions-item label="账号角色">
-          <el-tag size="small" :type="user?.isSuperuser ? 'danger' : 'info'">
-            {{ user?.isSuperuser ? '超级管理员' : '普通用户' }}
-          </el-tag>
-        </el-descriptions-item>
       </el-descriptions>
     </el-card>
     <!-- 我的纪念券：盒子保留，票面本身不带渐变底 -->
@@ -586,4 +581,4 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
   font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
-</style>
+</style>
