@@ -5,6 +5,8 @@
 - 补录：以所补录财年末备份快照为执行基准（engine._backup_basis）。
 """
 
+import logging
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -13,6 +15,8 @@ from apps.competition.companies.models import Company
 from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
+
+logger = logging.getLogger(__name__)
 
 
 class FiscalError(Exception):
@@ -33,6 +37,7 @@ def open_fiscal_year(*, user) -> FiscalYear:
         # 财年从 0 开始：首个财年 year=0，之后 1、2…
         fy = FiscalYear.objects.create(year=(last.year + 1) if last else 0)
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_START, user=user)
+    _notify_fiscal_event(fy, event='FY_START')
     return fy
 
 
@@ -47,7 +52,34 @@ def close_fiscal_year(*, user) -> FiscalYear:
         fy.status = FiscalYear.Status.CLOSED
         fy.closed_at = timezone.now()
         fy.save(update_fields=['status', 'closed_at'])
+    _notify_fiscal_event(fy, event='FY_END')
     return fy
+
+
+FISCAL_NOTICE = {
+    'FY_START': ('财年 {year} 开始', '第 {year} 财年已开启，请查看最新财年数据并安排本财年经营。'),
+    'FY_END': ('财年 {year} 结束', '第 {year} 财年已结束，系统已自动备份各公司数据表快照。'),
+}
+
+
+def _notify_fiscal_event(fy: FiscalYear, *, event: str):
+    """财年开始/结束通知比赛内全部有效成员；通知失败不影响财年操作。"""
+    from apps.competition.messages.services import notify_competition_members
+
+    title, body = FISCAL_NOTICE[event]
+    competition_id = ctx.get_competition_id()
+    payload = {'fiscalYearId': fy.id, 'year': fy.year, 'event': event}
+    if competition_id:
+        payload['link'] = f'/competitions/{competition_id}/dashboard'
+    try:
+        notify_competition_members(
+            kind=event,
+            title=title.format(year=fy.year),
+            body=body.format(year=fy.year),
+            payload=payload,
+        )
+    except Exception:  # noqa: BLE001 - 通知失败不能影响财年操作
+        logger.exception('财年通知发送失败 fy=%s event=%s', fy.pk, event)
 
 
 def _backup_all(fy: FiscalYear):
