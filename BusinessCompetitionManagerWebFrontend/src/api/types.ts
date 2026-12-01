@@ -883,18 +883,6 @@ export interface InmailPage {
   items: InmailMessage[]
 }
 
-export interface SendInmailPayload {
-  title: string
-  body?: string
-  recipientUserIds?: number[]
-  competitionIds?: number[]
-}
-
-export interface AddressBook {
-  competitions: Array<{ id: number; name: string; memberCount: number }>
-  users: Array<{ id: number; username: string; displayName: string }>
-}
-
 export interface AuditLogItem {
   id: number
   action: string

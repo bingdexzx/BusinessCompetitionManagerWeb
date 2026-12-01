@@ -1,8 +1,12 @@
 """后台任务服务：入队、消费、进度回报（不依赖 Redis/Celery）。"""
 
+import logging
+
 from django.utils import timezone
 
 from apps.global_.jobs.models import BackgroundJob
+
+logger = logging.getLogger(__name__)
 
 SUPPORTED_KINDS = {choice.value for choice in BackgroundJob.Kind}
 
@@ -109,8 +113,8 @@ def _run_package_import(job: BackgroundJob) -> dict:
     finally:
         try:
             default_storage.delete(stored)
-        except Exception:  # noqa: BLE001 —— 清理失败不影响导入结果
-            pass
+        except Exception:
+            logger.debug('临时包文件清理失败', exc_info=True)
     return {'packageId': package.id, 'status': package.status}
 
 
@@ -153,7 +157,7 @@ def run_job(job: BackgroundJob) -> BackgroundJob:
         job.status = BackgroundJob.Status.SUCCESS
         job.progress = 100
         job.message = '已完成'
-    except Exception as exc:  # noqa: BLE001 —— 任务失败要落库，不冒泡
+    except Exception as exc:
         job.status = BackgroundJob.Status.FAILED
         job.error = f'{type(exc).__name__}: {exc}'
         job.message = '执行失败'

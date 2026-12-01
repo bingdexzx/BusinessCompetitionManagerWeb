@@ -438,7 +438,7 @@ def _coerce_value(fdef, value):
                 raise ValueError
             return ival
         except (TypeError, ValueError):
-            raise ValueError(f"{fdef['api']} 不是整数")
+            raise ValueError(f"{fdef['api']} 不是整数") from None
     if kind == 'float':
         try:
             fval = float(value)
@@ -446,7 +446,7 @@ def _coerce_value(fdef, value):
                 raise ValueError
             return fval
         except (TypeError, ValueError):
-            raise ValueError(f"{fdef['api']} 不是数值")
+            raise ValueError(f"{fdef['api']} 不是数值") from None
     if kind == 'decimal':
         try:
             dval = Decimal(str(value))
@@ -454,7 +454,7 @@ def _coerce_value(fdef, value):
                 raise ValueError
             return dval
         except (InvalidOperation, TypeError, ValueError):
-            raise ValueError(f"{fdef['api']} 不是有效金额")
+            raise ValueError(f"{fdef['api']} 不是有效金额") from None
     if kind == 'fk':
         try:
             ivalue = int(value)
@@ -462,7 +462,7 @@ def _coerce_value(fdef, value):
                 raise ValueError
             return ivalue
         except (TypeError, ValueError):
-            raise ValueError(f"{fdef['api']} 不是有效 ID")
+            raise ValueError(f"{fdef['api']} 不是有效 ID") from None
     raise ValueError(f"{fdef['api']} 类型未知")
 
 
@@ -621,7 +621,7 @@ def _replace_relations(row, table, payload):
                 assoc.save()
             except IntegrityError:
                 # 唯一冲突（重复关联/互换更新中间态）：中止回滚
-                raise _ValidationAbort(f'{key} 关联冲突（重复或与现有关联互换）')
+                raise _ValidationAbort(f'{key} 关联冲突（重复或与现有关联互换）') from None
     return []
 
 

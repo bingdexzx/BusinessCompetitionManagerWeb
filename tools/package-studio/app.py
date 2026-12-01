@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import copy
 import ctypes
+import logging
 import os
 import subprocess
 import sys
@@ -19,6 +20,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import core
 import editors
 import plugin_builder
+
+logger = logging.getLogger(__name__)
 
 APP_TITLE = 'BCM 比赛包工坊'
 EDITOR_FONT = ('Consolas', 10)
@@ -37,7 +40,7 @@ def is_admin() -> bool:
         return True
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:  # noqa: BLE001
+    except Exception:
         return True
 
 
@@ -69,7 +72,7 @@ def relaunch_as_admin(workspace: str = '') -> int:
     try:
         return int(ctypes.windll.shell32.ShellExecuteW(
             None, 'runas', sys.executable, params, str(script.parent), 1))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return 0
 
 
@@ -148,7 +151,7 @@ class ManifestTab(ttk.Frame):
             core.set_plugin_version(self.app.summary['path'], file, new)
             self.app.refresh(('manifest',))
             messagebox.showinfo(APP_TITLE, f'{file} 版本已改为 {new.strip()}')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
     def _reload_file_options(self, summary):
@@ -204,7 +207,7 @@ class ManifestTab(ttk.Frame):
             core.save_manifest(summary['path'], manifest)
             self.app.refresh(('manifest',))
             messagebox.showinfo(APP_TITLE, 'manifest 已保存')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
 
@@ -315,7 +318,7 @@ class PluginTab(ttk.Frame):
             self.app.refresh(('manifest', 'plugins'))
             self.select_file(current)
             messagebox.showinfo(APP_TITLE, '插件已保存')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
     def create(self, kind):
@@ -327,7 +330,7 @@ class PluginTab(ttk.Frame):
                    else plugin_builder.IndustryBuilder)
         try:
             builder(self, self.app)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
     def edit_visual(self):
@@ -356,7 +359,7 @@ class PluginTab(ttk.Frame):
                    else plugin_builder.IndustryBuilder)
         try:
             builder(self, self.app, source_file=plugin['file'])
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
     def select_file(self, file):
@@ -378,7 +381,7 @@ class PluginTab(ttk.Frame):
             core.delete_plugin(self.app.summary['path'], self.current_file)
             self.app.refresh(('manifest', 'plugins'))
             messagebox.showinfo(APP_TITLE, '已删除')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
 
@@ -432,7 +435,7 @@ class SheetTab(ttk.Frame):
         try:
             self.catalog = core.plugin_catalog(summary['path'])
             self.plugin_files = core.list_plugins(summary['path'])
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.catalog, self.plugin_files = {}, []
         files = [item['file'] for item in self.files
                  if Path(item['file']).name in ('industries.xlsx', 'contracts.xlsx')]
@@ -627,7 +630,7 @@ class SheetTab(ttk.Frame):
                             self.current_sheet, self.headers, self.rows)
             self.app.refresh(('sheets',))
             messagebox.showinfo(APP_TITLE, '表格已保存')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
     def add_row(self):
@@ -687,7 +690,7 @@ class BuildTab(ttk.Frame):
                 messagebox.showinfo(APP_TITLE, '校验通过')
             else:
                 messagebox.showwarning(APP_TITLE, '校验未通过，请看输出')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._write(str(exc))
             messagebox.showerror(APP_TITLE, str(exc))
 
@@ -708,7 +711,7 @@ class BuildTab(ttk.Frame):
             self.app.refresh(('manifest',))  # 打包会重算 manifest 里的 sha256
             self._write(f'打包成功：{saved}')
             messagebox.showinfo(APP_TITLE, f'打包成功：\n{saved}')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._write(str(exc))
             messagebox.showerror(APP_TITLE, str(exc))
 
@@ -786,7 +789,7 @@ class App:
         self.set_busy(True)
         try:
             path = core.create_package_folder(parent, name)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self.report_error(exc, parent)
             return
         finally:
@@ -822,7 +825,7 @@ class App:
         try:
             self.apply_summary(core.import_zip(zip_path, target))
             messagebox.showinfo(APP_TITLE, 'zip 已导入')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
         finally:
             self.set_busy(False)
@@ -842,7 +845,7 @@ class App:
         try:
             log = core.repair_permissions(path)
             self.show_log('权限修复结果', log)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
         finally:
             self.set_busy(False)
@@ -868,10 +871,10 @@ class App:
             self.status.configure(text=f'已打开：{data["path"]}')
             try:
                 core.remember_workspace(data['path'])  # 下次启动自动打开
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.debug('记录最近打开目录失败', exc_info=True)
             self._refresh_recent_menu()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self.report_error(exc, path)
         finally:
             self.set_busy(False)
@@ -907,7 +910,7 @@ class App:
                     text + '\n\n是否现在尝试修复该目录权限？'):
                 try:
                     self.show_log('权限修复结果', core.repair_permissions(path))
-                except Exception as repair_error:  # noqa: BLE001
+                except Exception as repair_error:
                     messagebox.showerror(APP_TITLE, str(repair_error))
                 return
         messagebox.showerror(APP_TITLE, text)
@@ -918,7 +921,7 @@ class App:
             return []
         try:
             log = core.sync_workspace(self.summary['path'])
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, f'同步失败：{exc}')
             return []
         self.refresh(('manifest', 'plugins'))
@@ -955,7 +958,7 @@ class App:
             return
         try:
             data = core.open_workspace(self.summary['path'])
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
             return
         wanted = set(parts) if parts else {

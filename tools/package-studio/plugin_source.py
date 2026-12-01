@@ -257,7 +257,7 @@ def _top_level_source(tree: ast.Module, source: str) -> tuple[dict, str | None]:
         except PluginParseError:
             if any(target in NEEDED_CONSTANTS for target in targets):
                 raise PluginParseError(
-                    f'{targets[0]} 不是字面量/支持的构造函数，无法可视化编辑')
+                    f'{targets[0]} 不是字面量/支持的构造函数，无法可视化编辑') from None
             continue
         for target in targets:
             values[target] = value
@@ -355,7 +355,7 @@ def parse_plugin_source(source: str, kind: str) -> dict:
     try:
         tree = ast.parse(source)
     except SyntaxError as exc:
-        raise PluginParseError(f'源码语法错误：{exc}')
+        raise PluginParseError(f'源码语法错误：{exc}') from exc
     values, raw_initial = _top_level_source(tree, source)
     if kind == 'CONTRACT':
         key = str(values.get('CONTRACT_KEY') or '')

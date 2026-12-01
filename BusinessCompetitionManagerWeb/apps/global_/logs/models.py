@@ -85,12 +85,24 @@ class NetworkLog(models.Model):
         return super().save(*args, **kwargs)
 
 
+class BroadcastEventQuerySet(models.QuerySet):
+    """默认禁止批量删除；清理命令必须显式调用 hard_delete()。"""
+
+    def delete(self):
+        raise ValueError('广播事件只增不删（禁止批量删除）')
+
+    def hard_delete(self):
+        return super().delete()
+
+
 class BroadcastEvent(models.Model):
     """资源变更广播流水：实时推送 resource:changed，断线后按 seq 重放。
 
     seq=主键（单调递增）：客户端重连带 lastSeq，服务端补发其后的事件；
     payload 只存轻量元数据（id/action 等），推送仅作信号，页面收到后自行增量重拉。
     """
+
+    objects = BroadcastEventQuerySet.as_manager()
 
     seq = models.BigAutoField('序列', primary_key=True)
     competition_id = models.BigIntegerField('比赛 ID（全局库整数）', null=True, blank=True)

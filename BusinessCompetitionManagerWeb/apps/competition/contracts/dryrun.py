@@ -3,11 +3,15 @@
 用途：比赛包作者/运营在启用合同类型前，先确认 check 会不会误报、apply 会产出哪些效果。
 """
 
+import logging
+
 from apps.competition.contracts import engine
 from apps.competition.contracts.errors import ContractError
 from apps.competition.contracts.services import contract_module_for
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from plugins_runtime.api import ContractContext
+
+logger = logging.getLogger(__name__)
 
 
 def _synthesize_inputs(schema, provided: dict | None) -> dict:
@@ -94,8 +98,8 @@ def _sample_ref(item_type) -> str:
 
             name = ProductionLine.objects.values_list('name', flat=True).first()
             return name or '试跑生产线'
-    except Exception:  # noqa: BLE001 —— 样例值取不到不影响试跑
-        pass
+    except Exception:
+        logger.debug('试跑样例值获取失败', exc_info=True)
     return '试跑'
 
 
@@ -134,7 +138,7 @@ def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
 
     try:
         module = contract_module_for(contract_type_key, plugin_version)
-    except Exception as exc:  # noqa: BLE001 —— 未注册/插件文件缺失都转成业务错误
+    except Exception as exc:
         raise ContractError(
             f'合同类型 {contract_type_key} 未在本比赛启用（{type(exc).__name__}: {exc}）') from exc
     if module is None:

@@ -12,10 +12,13 @@ SO_ACCEPTCONN 判定是否已监听（见 _ensure_listening）。
 
 from __future__ import annotations
 
+import logging
 import os
 import socket
 import sys
 import time
+
+logger = logging.getLogger(__name__)
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKEND_DIR = os.path.join(BACKEND_DIR, 'BusinessCompetitionManagerWeb')
@@ -100,5 +103,5 @@ def http_worker(sock, threads: int = 8, worker_id: int = 0, env: dict | None = N
     finally:
         try:
             server.close()
-        except Exception:  # noqa: BLE001 —— 关闭失败不影响退出
-            pass
+        except Exception:  # 关闭失败不影响退出
+            logger.debug('关闭共享监听失败', exc_info=True)

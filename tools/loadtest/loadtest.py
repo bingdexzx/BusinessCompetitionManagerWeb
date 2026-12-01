@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-# ruff: noqa: S311  # 模拟/压测用伪随机，无需密码学强度
 """独立压测工具（不依赖 Django / 第三方库）。
 
 用超管账号登录后自动探测可访问的只读接口，按指定并发与思考时间发压，
@@ -17,6 +16,7 @@ import argparse
 import getpass
 import http.client
 import json
+import logging
 import os
 import queue
 import random
@@ -28,6 +28,8 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
+
+logger = logging.getLogger(__name__)
 
 THINK_JITTER = 0.3          # 思考时间抖动比例（±30%），避免所有线程同步
 
@@ -123,8 +125,8 @@ class HttpClient:
             except (http.client.HTTPException, OSError):
                 try:
                     self.conn.close()
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception:
+                    logger.debug('关闭连接失败', exc_info=True)
                 self.conn = None
                 if attempt == 1:
                     raise
@@ -134,8 +136,8 @@ class HttpClient:
         if self.conn is not None:
             try:
                 self.conn.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.debug('关闭连接失败', exc_info=True)
             self.conn = None
 
 
@@ -185,7 +187,7 @@ def discover_samples(client: HttpClient, token: str, cid: int) -> dict:
             status, raw = client.request(
                 'GET', path, token=token,
                 headers={'X-Competition-Id': str(cid)})
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
         if status != 200:
             return None
@@ -407,9 +409,9 @@ def load_weights(path: str, endpoints: list[dict]) -> list[float]:
         with open(path, 'r', encoding='utf-8-sig') as fh:
             data = json.load(fh)
     except OSError as exc:
-        raise SystemExit(f'权重文件读取失败：{exc}')
+        raise SystemExit(f'权重文件读取失败：{exc}') from exc
     except ValueError as exc:
-        raise SystemExit(f'权重文件不是合法 JSON：{exc}')
+        raise SystemExit(f'权重文件不是合法 JSON：{exc}') from exc
     if not isinstance(data, dict):
         raise SystemExit('权重文件顶层必须是对象：{"合同列表": 20, ...}')
     labels = {endpoint['label'] for endpoint in endpoints}
@@ -421,7 +423,7 @@ def load_weights(path: str, endpoints: list[dict]) -> list[float]:
         try:
             weight = float(data.get(endpoint['label'], 1.0))
         except (TypeError, ValueError):
-            raise SystemExit(f'接口 {endpoint["label"]} 的权重不是数字')
+            raise SystemExit(f'接口 {endpoint["label"]} 的权重不是数字') from None
         if weight < 0:
             raise SystemExit(f'接口 {endpoint["label"]} 的权重不能为负数')
         weights.append(weight)
@@ -441,7 +443,7 @@ def probe(client: HttpClient, token: str, endpoints: list[dict], cid: int | None
         try:
             status, _ = client.request(
                 endpoint['method'], endpoint['path'], token=token, headers=headers)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             if progress:
                 progress.clear()
             print(f'  [跳过] {endpoint["label"]}：{exc}')
@@ -527,7 +529,7 @@ def hit_endpoint(client, endpoint, token_holder, local_token, headers_base, stat
                         token_holder['token'] = local_token
                     except SystemExit:
                         pass
-    except Exception:  # noqa: BLE001 —— 连接错误记 status 0
+    except Exception:
         status = 0
     finished = time.perf_counter()
     origin = scheduled if scheduled is not None else started
@@ -778,9 +780,9 @@ def load_saved_config(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding='utf-8-sig'))
     except OSError as exc:
-        raise SystemExit(f'配置文件读取失败：{exc}')
+        raise SystemExit(f'配置文件读取失败：{exc}') from exc
     except ValueError as exc:
-        raise SystemExit(f'配置文件不是合法 JSON：{exc}')
+        raise SystemExit(f'配置文件不是合法 JSON：{exc}') from exc
     if not isinstance(data, dict):
         raise SystemExit('配置文件顶层必须是对象')
     return data

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 # 公司「所在区域」字段键（地图节点区域、区域总览都按它匹配）
 LOCATION_FIELD_KEY = 'location'
@@ -251,7 +254,8 @@ def recompute_region_formulas(region_id: int) -> list:
             result = evaluate_formula(specs[key], {**defaults, **values})
         except FormulaError:
             continue
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.debug('区域字段公式计算失败 field=%s', key, exc_info=True)
             continue
         if values.get(key) != result:
             _write_region_value_raw(region_id, key, result)

@@ -12,6 +12,7 @@ from datetime import date
 
 from django.core.management.base import BaseCommand
 from django.db import connection
+from psycopg2 import sql as psql
 
 
 def _month_start(value: date) -> date:
@@ -64,24 +65,25 @@ class Command(BaseCommand):
                     f'  创建 {name}：{month_start} ~ {month_end}' + ('（dry-run）' if dry_run else ''))
                 if dry_run:
                     continue
-                temp = f'{name}_tmp'
-                cur.execute(f'DROP TABLE IF EXISTS {temp}')  # noqa: S608 分区名为日期生成
-                cur.execute(  # noqa: S608 分区名为日期生成
-                    f'CREATE TABLE {temp} (LIKE logs_networklog INCLUDING DEFAULTS)')  # noqa: S608 分区名为日期生成
+                temp = psql.Identifier(f'{name}_tmp')
+                cur.execute(psql.SQL('DROP TABLE IF EXISTS {}').format(temp))
+                cur.execute(psql.SQL(
+                    'CREATE TABLE {} (LIKE logs_networklog INCLUDING DEFAULTS)').format(temp))
                 # 把 DEFAULT 分区里落在该月的行先搬出来（否则 ATTACH 会因约束重叠失败）
                 cur.execute(
-                    f'INSERT INTO {temp} SELECT * FROM logs_networklog_default '
-                    'WHERE occurred_at >= %s AND occurred_at < %s',
+                    psql.SQL('INSERT INTO {} SELECT * FROM logs_networklog_default '
+                             'WHERE occurred_at >= %s AND occurred_at < %s').format(temp),
                     [month_start, month_end])
                 cur.execute(
                     'DELETE FROM logs_networklog_default '
                     'WHERE occurred_at >= %s AND occurred_at < %s',
                     [month_start, month_end])
                 cur.execute(
-                    f'ALTER TABLE logs_networklog ATTACH PARTITION {temp} '
-                    'FOR VALUES FROM (%s) TO (%s)',
+                    psql.SQL('ALTER TABLE logs_networklog ATTACH PARTITION {} '
+                             'FOR VALUES FROM (%s) TO (%s)').format(temp),
                     [month_start, month_end])
-                cur.execute(f'ALTER TABLE {temp} RENAME TO {name}')  # noqa: S608 分区名为日期生成
+                cur.execute(psql.SQL('ALTER TABLE {} RENAME TO {}').format(
+                    temp, psql.Identifier(name)))
             created += 1
 
         self.stdout.write(self.style.SUCCESS(

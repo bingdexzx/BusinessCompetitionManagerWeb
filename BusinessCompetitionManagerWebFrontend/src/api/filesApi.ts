@@ -90,10 +90,3 @@ export function updateMapBackgroundTransform(
 export function deleteMapBackground(cid: number | string): Promise<{ ok: boolean }> {
   return http.delete<{ ok: boolean }>(`/competitions/${cid}/files/map-background`)
 }
-
-/** 站内信图片上传：≤5MB，仅 png/jpg/jpeg/gif/webp */
-export function uploadMessageImage(file: File): Promise<{ url: string }> {
-  const form = new FormData()
-  form.append('file', file)
-  return request<{ url: string }>('/messages/upload-image', { method: 'POST', body: form })
-}

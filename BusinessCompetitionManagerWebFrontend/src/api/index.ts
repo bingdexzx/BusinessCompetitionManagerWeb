@@ -42,12 +42,10 @@ import type {
   LoginResponse,
   MedalAsset,
   MyTicket,
-  AddressBook,
   InmailMessage,
   InmailPage,
   IndustryFieldMeta,
   IndustryOption,
-  SendInmailPayload,
   NetworkLogPage,
   NetworkLogQuery,
   PackageRecord,
@@ -176,21 +174,12 @@ export function getSentInmails(): Promise<InmailMessage[]> {
   return http.get<InmailMessage[]>('/messages/sent')
 }
 
-// 收件人 =「比赛全员 + 个人」混合多选；按比赛批量（公告）仅超级管理员
-export function sendInmail(payload: SendInmailPayload): Promise<InmailMessage> {
-  return http.post<InmailMessage>('/messages/send', payload)
-}
-
 export function readInmail(recipientId: number): Promise<{ ok: boolean }> {
   return http.post<{ ok: boolean }>(`/messages/${recipientId}/read`, {})
 }
 
 export function readAllInmails(): Promise<{ ok: boolean; updated: number }> {
   return http.post<{ ok: boolean; updated: number }>('/messages/read-all', {})
-}
-
-export function getAddressBook(): Promise<AddressBook> {
-  return http.get<AddressBook>('/messages/address-book')
 }
 
 export function getSchools(q?: string): Promise<School[]> {
@@ -956,20 +945,11 @@ export function getCompanyIndustryFields(
   )
 }
 
-export interface RegionCardConfig {
-  id?: number
-  displayName: string
-  companyId: number
-  industryFieldKey: string
-  zone?: string
-}
-
 // 区域实体：地图页新建/删除，节点 region 字段按名称引用；区域总览只读
 export interface RegionItem {
   id: number
   name: string
   description: string
-  overviewCards: RegionCardConfig[]
   demandCount: number | null
   updatedAt: string
 }

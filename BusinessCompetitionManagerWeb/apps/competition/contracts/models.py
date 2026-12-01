@@ -117,10 +117,6 @@ class ContractModRequest(models.Model):
     status = models.CharField('状态', max_length=16, choices=Status.choices, default=Status.APPLYING)
     reviewed_by = models.BigIntegerField('审核人（超级管理员，全局库用户 ID）', null=True, blank=True)
     review_note = models.TextField('审核意见', blank=True)
-    other_party_approvals = models.JSONField(
-        '其他方确认', default=list, blank=True,
-        # [{"userId": 1, "username": "x", "approved": true, "at": "...", "note": ""}, ...]
-    )
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
 

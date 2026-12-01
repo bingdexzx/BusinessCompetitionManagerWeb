@@ -5,7 +5,8 @@ import os
 from dotenv import load_dotenv
 
 load_dotenv('.env')
-import psycopg2  # noqa: E402
+import psycopg2
+from psycopg2 import sql as psql
 
 conn = psycopg2.connect(
     dbname=os.getenv('DATABASES_NAME'),
@@ -21,8 +22,7 @@ print('old tables:', tables)
 
 backup = {}
 for t in tables:
-    quoted = t.replace('"', '""')
-    cur.execute('SELECT * FROM "' + quoted + '"')  # noqa: S608 表名来自 information_schema 且已转义
+    cur.execute(psql.SQL('SELECT * FROM {}').format(psql.Identifier(t)))
     cols = [d[0] for d in cur.description]
     backup[t] = {'columns': cols, 'rows': [[str(v) for v in row] for row in cur.fetchall()]}
 

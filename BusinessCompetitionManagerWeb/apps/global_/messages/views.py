@@ -2,7 +2,7 @@
 
 - 收件箱 / 发件箱 / 已读 / 全部已读；
 - **发送已关闭**：管理员与参赛选手均不可发信，仅保留历史查看；
-- 通讯录（`GET /api/messages/address-book`）：只读，供选人/历史查询。
+- 通讯录（`GET /api/messages/address-book`）：只读，供历史/运维查询。
 """
 
 from django.contrib.auth import get_user_model

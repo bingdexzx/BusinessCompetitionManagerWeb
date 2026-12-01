@@ -35,7 +35,7 @@ def _write_sync(item: dict) -> bool:
     try:
         NetworkLog.objects.using('default').create(**item)
         return True
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception('网络日志同步兜底写入失败')
         return False
 
@@ -50,7 +50,7 @@ def _flush(batch: list[dict]) -> None:
             NetworkLog.objects.using('default').bulk_create(
                 [NetworkLog(**item) for item in batch])
             return
-        except Exception:  # noqa: BLE001 —— 日志失败不影响业务
+        except Exception:
             if attempt == FLUSH_RETRIES:
                 logger.exception('网络日志批量写入失败（重试 %s 次），本批 %s 条',
                                  FLUSH_RETRIES, len(batch))
@@ -65,8 +65,8 @@ def _close_db() -> None:
         from django.db import connections
 
         connections.close_all()
-    except Exception:  # noqa: BLE001 —— 解释器退出阶段忽略
-        pass
+    except Exception:
+        logger.debug('关闭数据库连接失败', exc_info=True)
 
 
 def _run() -> None:
@@ -124,9 +124,11 @@ def enqueue_network_log(payload: dict) -> None:
     try:
         _queue.put(payload, timeout=0.5)
     except queue.Full:
-        _dropped += 1
-        if _dropped == 1 or _dropped % 100 == 0:
-            logger.warning('网络日志队列持续满，已同步兜底 %s 条', _dropped)
+        with _lock:
+            _dropped += 1
+            dropped = _dropped
+        if dropped == 1 or dropped % 100 == 0:
+            logger.warning('网络日志队列持续满，已同步兜底 %s 条', dropped)
         _write_sync(payload)
 
 

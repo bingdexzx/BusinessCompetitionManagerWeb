@@ -5,14 +5,23 @@ import json
 from django.conf import settings
 
 REDACTED = '[REDACTED]'
+_SENSITIVE_PARTS = ('password', 'token', 'secret', 'authorization')
+_sensitive_cache: tuple[tuple[str, ...], frozenset[str]] | None = None
+
+
+def _sensitive_keys() -> frozenset[str]:
+    global _sensitive_cache
+    configured = tuple(settings.LOG_REDACTED_KEYS)
+    if _sensitive_cache is None or _sensitive_cache[0] != configured:
+        _sensitive_cache = (configured, frozenset(s.lower() for s in configured))
+    return _sensitive_cache[1]
 
 
 def _is_sensitive_key(key: str) -> bool:
     k = str(key).lower()
-    if k in {s.lower() for s in settings.LOG_REDACTED_KEYS}:
+    if k in _sensitive_keys():
         return True
-    # 常见敏感词根兜底
-    return any(part in k for part in ('password', 'token', 'secret', 'authorization'))
+    return any(part in k for part in _SENSITIVE_PARTS)
 
 
 def redact(obj, depth: int = 0):

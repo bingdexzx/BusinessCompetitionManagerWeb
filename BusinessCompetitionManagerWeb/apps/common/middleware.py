@@ -1,5 +1,6 @@
 """中间件：比赛上下文解析、网络日志、数据库背压（过载保护）。"""
 
+import logging
 import re
 import threading
 import time
@@ -13,6 +14,8 @@ from django.utils.deprecation import MiddlewareMixin
 from apps.common import context as ctx
 from apps.common.devices import device_snapshot, client_ip
 from apps.common.redaction import digest
+
+logger = logging.getLogger(__name__)
 
 _COMPETITION_URL_RE = re.compile(r'^/api/competitions/(\d+)(?:/|$)')
 
@@ -134,12 +137,12 @@ class NetworkLogMiddleware(MiddlewareMixin):
         started = getattr(request, '_gipfel_started_at', None)
         try:
             self._write_log(request, response, started)
-        except Exception:  # noqa: BLE001 —— 日志绝不影响业务响应
-            pass
+        except Exception:
+            logger.debug('网络日志写入失败', exc_info=True)
         try:
             self._broadcast_change(request, response)
-        except Exception:  # noqa: BLE001 —— 广播绝不影响业务响应
-            pass
+        except Exception:
+            logger.debug('资源变更广播失败', exc_info=True)
         return response
 
     # 不广播的路径前缀：认证/个人/消息读写/日志查询/文件（非业务资源变更）
@@ -229,7 +232,7 @@ class NetworkLogMiddleware(MiddlewareMixin):
             if 'json' in content_type or 'x-www-form-urlencoded' in content_type:
                 try:
                     return digest(request.body)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     return ''
         return ''
 
@@ -241,5 +244,5 @@ class NetworkLogMiddleware(MiddlewareMixin):
             return ''
         try:
             return digest(content[: settings.LOG_DIGEST_MAX_LENGTH * 2])
-        except Exception:  # noqa: BLE001
+        except Exception:
             return ''

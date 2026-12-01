@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import logging
 import socket
 import statistics
 import threading
 import time
+
+logger = logging.getLogger(__name__)
 
 
 def _connect(host: str, port: int) -> http.client.HTTPConnection:
@@ -44,12 +47,12 @@ def worker(host, port, path, headers, deadline, think, out: dict):
             resp.read()
             latencies.append(time.perf_counter() - t0)
             statuses[resp.status] = statuses.get(resp.status, 0) + 1
-        except Exception:  # noqa: BLE001 —— 连接断开/超时计为错误并重连
+        except Exception:
             errors += 1
             try:
                 conn.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.debug('关闭压测连接失败', exc_info=True)
             try:
                 conn = _connect(host, port)
             except OSError:
@@ -58,8 +61,8 @@ def worker(host, port, path, headers, deadline, think, out: dict):
             time.sleep(think)
     try:
         conn.close()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception:
+        logger.debug('关闭压测连接失败', exc_info=True)
     out.update(latencies=latencies, statuses=statuses, errors=errors)
 
 

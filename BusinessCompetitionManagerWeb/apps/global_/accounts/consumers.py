@@ -3,11 +3,15 @@
 连上后入 ``user_<id>``（个人通知）与 ``global``（系统级资源变更）分组；按比赛订阅
 ``comp_<cid>`` 后收该比赛资源变更。连接/断开写网络日志（method=WS）。"""
 
+import logging
+
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
 from apps.common.broadcast import GLOBAL_GROUP
 from apps.common.devices import parse_user_agent
+
+logger = logging.getLogger(__name__)
 
 
 def _is_global_scope(content: dict, cid: int) -> bool:
@@ -158,8 +162,8 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 status=status,
                 ip=snapshot['ip'] or None,
             )
-        except Exception:  # noqa: BLE001 —— 日志绝不影响通道
-            pass
+        except Exception:
+            logger.debug('WS 网络日志写入失败', exc_info=True)
 
     def _client_ip(self) -> str:
         client = self.scope.get('client') or ('', 0)

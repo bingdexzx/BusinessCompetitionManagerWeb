@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import re
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 import core
 from plugin_builder import FormulaEditor, slug_key
+
+logger = logging.getLogger(__name__)
 
 APP_TITLE = 'BCM 比赛包工坊'
 FONT_BOLD = ('Microsoft YaHei', 10, 'bold')
@@ -120,7 +123,7 @@ class JsonTab(ttk.Frame):
     def load(self, summary):
         try:
             content, exists = core.read_text(summary['path'], self.file)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
             return
         self.set_text(content if exists else self._example_text())
@@ -167,7 +170,7 @@ class JsonTab(ttk.Frame):
             core.write_text(self.app.summary['path'], self.file,
                             json.dumps(parsed, ensure_ascii=False, indent=2))
             messagebox.showinfo(APP_TITLE, '已保存')
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
 
@@ -494,7 +497,7 @@ class _DashboardVisual(ttk.Frame):
             return
         try:
             self.catalog = core.plugin_catalog(self.summary['path'])
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.catalog = {'fields': [], 'entityFields': [], 'financeFields': []}
         self.field_display_map = {}
         self.field_key_display = {}
@@ -702,7 +705,7 @@ class _DashboardVisual(ttk.Frame):
         try:
             core.write_text(self.app.summary['path'], 'dashboard.json',
                             json.dumps(self.collect(), ensure_ascii=False, indent=2))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
             return
         self.master.sync_source()
@@ -975,7 +978,7 @@ class _RegionsVisual(ttk.Frame):
             self.data = {'fields': fields}
             try:
                 self.catalog = core.plugin_catalog(summary['path'])
-            except Exception:  # noqa: BLE001
+            except Exception:
                 self.catalog = {'entityFields': []}
             self._refresh_tree()
             self.index = 0 if fields else None
@@ -1216,7 +1219,7 @@ class _RegionsVisual(ttk.Frame):
         try:
             core.write_text(self.app.summary['path'], 'region-fields.json',
                             json.dumps(self.collect(), ensure_ascii=False, indent=2))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
             return
         self.master.sync_source()
@@ -1303,8 +1306,8 @@ def ask_choice(master, title: str, prompt: str, options: list[str]) -> str:
     window.transient(master.winfo_toplevel())
     try:
         window.grab_set()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception:
+        logger.debug('grab_set 失败', exc_info=True)
     window.resizable(False, False)
     body = ttk.Frame(window, padding=12)
     body.pack(fill='both', expand=True)

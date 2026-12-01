@@ -32,7 +32,6 @@ const ACTION_META: Record<string, ActionMeta> = {
   CONTRACT_RETRY_EXECUTE: { label: '重试执行', group: '合同', type: 'warning' },
   CONTRACT_MOD_APPLY: { label: '申请修改', group: '合同', type: 'warning' },
   CONTRACT_MOD_REVIEW: { label: '修改审核', group: '合同', type: 'warning' },
-  CONTRACT_MOD_OTHER_PARTY: { label: '其他方表态', group: '合同', type: 'warning' },
   CONTRACT_MOD_SUBMIT: { label: '提交修改', group: '合同', type: 'warning' },
   CONTRACT_BACKFILL_REVIEW: { label: '补录审核', group: '合同', type: 'warning' },
   CONTRACT_DELETE: { label: '删除合同', group: '合同', type: 'danger' },

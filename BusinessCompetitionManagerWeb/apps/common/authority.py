@@ -77,9 +77,7 @@ def can_read_competition(user, competition_id=None) -> bool:
         return False
     if user.is_superuser:
         return True
-    if user_membership(user, competition_id) is not None:
-        return True
-    return bool(user_company_ids(user, competition_id))
+    return user_membership(user, competition_id) is not None
 
 
 def can_view_company(user, company_id, competition_id=None) -> bool:

@@ -27,7 +27,7 @@ try:
     import yaml
 except ImportError:  # pragma: no cover
     print('缺少 PyYAML：请先 pip install pyyaml')
-    raise SystemExit(2)
+    raise SystemExit(2) from None
 
 try:
     from openpyxl import Workbook, load_workbook
@@ -556,7 +556,7 @@ def validate_sheet(path: Path, root: Path, manifest: dict) -> None:
         return
     try:
         workbook = load_workbook(path, read_only=True)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         error(f'{path.name}: 无法读取：{exc}')
         return
     names = set(workbook.sheetnames)

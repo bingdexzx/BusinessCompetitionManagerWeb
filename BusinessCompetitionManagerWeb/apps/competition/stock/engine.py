@@ -9,7 +9,7 @@
 推送只当信号，轮次末尾广播一次 stock-updated。
 """
 
-# ruff: noqa: S311  # 模拟/压测用伪随机，无需密码学强度
+# 模拟/压测用伪随机，无需密码学强度
 from __future__ import annotations
 
 import importlib
@@ -438,12 +438,13 @@ def _load_map_overview(competition_id: int) -> list:
         module_path, _, name = dotted.rpartition(".")
         try:
             fn = getattr(importlib.import_module(module_path), name, None)
-        except Exception:  # noqa: BLE001 - 数据源不可用回退
+        except Exception:
+            logger.debug("区域总览数据源导入失败 %s", dotted, exc_info=True)
             continue
         if callable(fn):
             try:
                 return fn(competition_id) or []
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("resolve_field_value_map 数据源失败 %s", dotted, exc_info=True)
                 return []
     return []
@@ -456,7 +457,7 @@ def resolve_field_value_map(competition_id: int) -> dict[str, float | None]:
         return field_map
     try:
         overview = _load_map_overview(competition_id)
-    except Exception:  # noqa: BLE001 - 区域服务不可用时回退空映射
+    except Exception:
         logger.warning("resolve_field_value_map 失败 comp=%s", competition_id, exc_info=True)
         return field_map
     for r in overview:
@@ -761,7 +762,7 @@ def _recompute_calc_after_cash_write(company_ids) -> None:
                 continue
             with comp_atomic():
                 recompute_company_fields(company)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning(
                 "[stock] 结算后重算公司 #%s 计算字段失败：%s", cid, exc
             )
@@ -1831,7 +1832,7 @@ def advance_round(
                     "marketMakerOrders": total_mm_orders,
                 },
             )
-        except Exception:  # noqa: BLE001 - 审计失败不阻断推进结果
+        except Exception:
             logger.warning("[stock] advance_round 审计写入失败", exc_info=True)
 
         # 推送信号：轮次推进后广播 {type:'stock-updated'}，只当信号不带数据
@@ -1840,7 +1841,7 @@ def advance_round(
             from .services import broadcast_stock_updated
 
             broadcast_stock_updated(competition_id, new_round)
-        except Exception:  # noqa: BLE001 - 推送失败静默（防风暴，失败不影响业务）
+        except Exception:
             logger.warning("[stock] advance_round 广播失败", exc_info=True)
 
         return {

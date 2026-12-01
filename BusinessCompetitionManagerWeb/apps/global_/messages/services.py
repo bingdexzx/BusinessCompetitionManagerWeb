@@ -1,6 +1,10 @@
 """站内信服务：发送（个人/公告/系统通知）+ WebSocket 实时推送。"""
 
+import logging
+
 from apps.global_.messages.models import Message, MessageRecipient
+
+logger = logging.getLogger(__name__)
 
 
 def _push(to_user_id, data: dict):
@@ -16,8 +20,8 @@ def _push(to_user_id, data: dict):
             f'user_{to_user_id}',
             {'type': 'user.notification', 'payload': data},
         )
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception:
+        logger.debug('WebSocket 推送失败 user_id=%s', to_user_id, exc_info=True)
 
 
 def send_inmail(*, sender=None, title, body='', recipient_ids=(), kind=Message.Kind.PERSONAL,

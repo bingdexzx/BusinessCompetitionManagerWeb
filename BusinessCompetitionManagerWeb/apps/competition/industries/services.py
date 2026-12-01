@@ -158,7 +158,7 @@ def get_industry_module(competition, industry_key):
     from django.core.files.storage import default_storage
     try:
         module, problems = loader.load_plugin(default_storage.path(link.plugin.file_path))
-    except Exception:  # noqa: BLE001 —— 插件文件缺失/不可读：按「取不到该产业」处理
+    except Exception:
         # 不向上抛：缺插件只应导致「没有初始字段值」，不应 500。
         return None
     return None if problems else module
@@ -173,7 +173,7 @@ def industry_initial_values(competition, industry_key) -> dict:
     if callable(func):
         try:
             return func() or {}
-        except Exception:  # noqa: BLE001 —— 插件异常按空初始值处理
+        except Exception:
             return {}
     return {f['key']: f.get('default') for f in module.FIELDS}
 
@@ -277,7 +277,7 @@ def evaluate_formula(formula: str, values: dict):
     try:
         tree = _ast.parse(formula or '0', mode='eval')
     except SyntaxError as exc:
-        raise FormulaError(f'公式语法错误：{exc}')
+        raise FormulaError(f'公式语法错误：{exc}') from exc
 
     def _eval(node):
         if isinstance(node, _ast.Expression):
@@ -318,7 +318,7 @@ def evaluate_formula(formula: str, values: dict):
             try:
                 return float(func(*args))
             except TypeError as exc:
-                raise FormulaError(f'函数 {node.func.id} 参数不匹配：{exc}')
+                raise FormulaError(f'函数 {node.func.id} 参数不匹配：{exc}') from exc
         raise FormulaError(f'公式包含非法表达式：{_ast.dump(node)}')
 
     return _eval(tree)
@@ -372,7 +372,7 @@ def region_consumer_demand_total(region_id) -> float:
         total = ConsumerDemand.objects.filter(region_id=region_id).aggregate(
             t=Sum('quantity'))['t']
         return float(total or 0)
-    except Exception:  # noqa: BLE001 —— 公式重算不因需求表异常而中断
+    except Exception:
         return 0.0
 
 

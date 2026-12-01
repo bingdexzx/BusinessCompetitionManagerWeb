@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -22,7 +23,9 @@ for extra in (str(TOOLS / 'package-tools'), str(TOOLS / 'plugin-sdk')):
     if extra not in sys.path:
         sys.path.insert(0, extra)
 
-import package_tools  # noqa: E402
+import package_tools
+
+logger = logging.getLogger(__name__)
 
 TEMPLATES = TOOLS / 'plugin-sdk' / 'templates'
 
@@ -110,7 +113,7 @@ def _integrity_from_whoami() -> str:
     """令牌查询失败时的兜底：按完整性 SID 解析 whoami /groups（与语言无关）。"""
     proc = subprocess.run(
         ['whoami', '/groups'], capture_output=True, text=True,
-        encoding='utf-8', errors='replace', check=False)  # noqa: S607 系统自带命令
+        encoding='utf-8', errors='replace', check=False)
     text = proc.stdout or ''
     for rid, level in INTEGRITY_LABELS.items():
         sid = f'S-1-16-{rid}'
@@ -130,7 +133,8 @@ def integrity_level() -> str:
     for probe in (_integrity_from_token, _integrity_from_whoami):
         try:
             level = probe()
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.debug('完整性级别探测失败：%s', probe.__name__, exc_info=True)
             continue
         if level != 'unknown':
             return level
@@ -164,7 +168,7 @@ def create_package_folder(parent: str | Path, name: str) -> str:
     except OSError as exc:
         raise StudioError(
             f'无法创建文件夹：{target}（{exc}）\n{privilege_summary()}\n'
-            f'请用管理员/高完整性启动工坊（双击 start.bat），或换一个可写目录。')
+            f'请用管理员/高完整性启动工坊（双击 start.bat），或换一个可写目录。') from exc
     return str(target)
 
 
@@ -176,8 +180,8 @@ def _read_manifest(root: Path) -> dict:
 
     try:
         data = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
-    except Exception as exc:  # noqa: BLE001
-        raise StudioError(f'manifest.yaml 解析失败：{exc}')
+    except Exception as exc:
+        raise StudioError(f'manifest.yaml 解析失败：{exc}') from exc
     if not isinstance(data, dict):
         raise StudioError('manifest.yaml 顶层必须是对象')
     return data
@@ -246,7 +250,7 @@ def create_workspace(path: str | Path) -> dict:
     except OSError as exc:
         raise StudioError(
             f'目录不可写或无法创建：{root}（{exc}）\n{privilege_summary()}\n'
-            f'请在 UAC 窗口选「是」以管理员身份运行，或换一个目录。')
+            f'请在 UAC 窗口选「是」以管理员身份运行，或换一个目录。') from exc
 
 
 MAX_ZIP_FILES = 5000
@@ -306,11 +310,11 @@ def _plugin_constants(source: str) -> dict:
         return {}
     try:
         from bcm_plugin_sdk.validate import _literal_constants  # type: ignore
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
     try:
         return _literal_constants(tree) or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
 
 
@@ -488,11 +492,11 @@ def _validate_plugin_source(source: str, name: str) -> list[str]:
     """用 plugin-sdk 的静态校验卡住结构错误（拿不到 SDK 时跳过）。"""
     try:
         from bcm_plugin_sdk.validate import validate_source  # type: ignore
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     try:
         return validate_source(source, name)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return [f'校验器异常：{exc}']
 
 
@@ -542,7 +546,7 @@ def write_text(path: str | Path, file: str, content: str) -> None:
         try:
             json.loads(content or '{}')
         except ValueError as exc:
-            raise StudioError(f'JSON 不合法：{exc}')
+            raise StudioError(f'JSON 不合法：{exc}') from exc
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding='utf-8')
 
@@ -596,7 +600,7 @@ def list_sheets(path: str | Path) -> list[dict]:
                     'file': f'sheets/{file.name}',
                     'sheets': read_workbook(file),
                 })
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 files.append({'file': f'sheets/{file.name}', 'error': str(exc), 'sheets': {}})
     present = {entry['file'] for entry in files}
     for name in PACKAGE_SHEET_FILES:
@@ -604,7 +608,7 @@ def list_sheets(path: str | Path) -> list[dict]:
             continue
         try:
             files.append({'file': name, 'sheets': read_workbook(root / name)})
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             files.append({'file': name, 'error': str(exc), 'sheets': {}})
     return files
 
@@ -674,7 +678,7 @@ def repair_permissions(path: str | Path) -> str:
         raise StudioError(f'目录不存在，无法修复：{target}')
 
     who = subprocess.run(
-        ['whoami'], capture_output=True, text=True, check=False).stdout.strip()  # noqa: S607 系统自带命令
+        ['whoami'], capture_output=True, text=True, check=False).stdout.strip()
     if not who:
         raise StudioError('无法确定当前 Windows 用户（whoami 失败）')
 
@@ -683,7 +687,7 @@ def repair_permissions(path: str | Path) -> str:
     def run(command: list[str]) -> int:
         proc = subprocess.run(
             command, capture_output=True, text=True,
-            encoding='utf-8', errors='replace', check=False)  # noqa: S603 命令由本模块构造
+            encoding='utf-8', errors='replace', check=False)
         logs.append('$ ' + ' '.join(command))
         logs.append((proc.stdout or '') + (proc.stderr or ''))
         return proc.returncode
@@ -717,7 +721,7 @@ def repair_permissions(path: str | Path) -> str:
         return '\n'.join(logs) + '\n\n目录权限修复完成。'
     except OSError as exc:
         raise StudioError(
-            '权限修复后仍不可写：' + str(exc) + '\n\n' + '\n'.join(logs))
+            '权限修复后仍不可写：' + str(exc) + '\n\n' + '\n'.join(logs)) from exc
 
 
 def validate(path: str | Path) -> tuple[bool, str]:

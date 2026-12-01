@@ -84,7 +84,7 @@ def _parse_decimal(raw, field, *, min_value=None):
     try:
         value = Decimal(str(raw))
     except (InvalidOperation, ValueError, TypeError):
-        raise StockError(f'{field} 不是合法数值')
+        raise StockError(f'{field} 不是合法数值') from None
     if not value.is_finite():
         raise StockError(f'{field} 不是合法数值')
     if min_value is not None and value < min_value:
@@ -542,7 +542,7 @@ def _apply_stock_fields(stock, data: dict, *, creating: bool):
             try:
                 setattr(stock, model_field, float(data.get(api_key)))
             except (TypeError, ValueError):
-                raise StockError(f'{api_key} 不是合法数值')
+                raise StockError(f'{api_key} 不是合法数值') from None
     for api_key, model_field in _STOCK_TEXT_FIELDS.items():
         if api_key in data:
             setattr(stock, model_field, str(data.get(api_key) or ''))
@@ -556,7 +556,7 @@ def _apply_stock_fields(stock, data: dict, *, creating: bool):
         try:
             setattr(stock, model_field, int(raw))
         except (TypeError, ValueError):
-            raise StockError(f'{api_key} 不是合法整数')
+            raise StockError(f'{api_key} 不是合法整数') from None
     if 'companyId' in data:
         stock.company_id = data.get('companyId') or None
     if creating:

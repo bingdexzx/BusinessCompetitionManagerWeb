@@ -49,7 +49,7 @@ class Command(BaseCommand):
                     ids = list(old_qs.order_by('pk').values_list('pk', flat=True)[:batch])
                     if not ids:
                         break
-                    BroadcastEvent.objects.filter(pk__in=ids).delete()
+                    BroadcastEvent.objects.filter(pk__in=ids).hard_delete()
                     deleted += len(ids)
 
         if keep and BroadcastEvent.objects.count() > keep:
@@ -61,7 +61,7 @@ class Command(BaseCommand):
                     .values_list('pk', flat=True)[:extra])
                 for start in range(0, len(ids), batch):
                     chunk = ids[start:start + batch]
-                    BroadcastEvent.objects.filter(pk__in=chunk).delete()
+                    BroadcastEvent.objects.filter(pk__in=chunk).hard_delete()
                     deleted += len(chunk)
 
         remaining = BroadcastEvent.objects.count()

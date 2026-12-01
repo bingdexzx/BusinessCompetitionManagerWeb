@@ -154,7 +154,7 @@ def _timeline(contract: Contract, company_ids=None) -> list:
             key = role.get('role')
             if key:
                 role_labels[key] = role.get('label') or key
-    except Exception:  # noqa: BLE001
+    except Exception:
         role_labels = {}
 
     value_logs = list(FieldLog.objects.filter(
@@ -217,13 +217,6 @@ def _timeline(contract: Contract, company_ids=None) -> list:
                 'type': 'MOD_REVIEW', 'at': mod.updated_at.isoformat(),
                 'title': f'超级管理员审核：{mod.get_status_display()}',
                 'actor': user_label(mod.reviewed_by), 'detail': mod.review_note,
-            })
-        for a in (mod.other_party_approvals or []):
-            nodes.append({
-                'type': 'MOD_OTHER_PARTY',
-                'at': a.get('at') or mod.updated_at.isoformat(),
-                'title': f'其他方 {a.get("username")} {"通过" if a.get("approved") else "驳回"}',
-                'actor': a.get('username', ''), 'detail': a.get('note', ''),
             })
     for log in value_logs:
         nodes.append({

@@ -6,17 +6,18 @@ keyset 分页与可见性裁剪统一由 build_sync_payload 负责。
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from decimal import Decimal
 
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+logger = logging.getLogger(__name__)
+
 SYNC_DEFAULT_LIMIT = 500
 SYNC_MAX_LIMIT = 2000
 
-# 业务错误统一用 engine.StockError；engine 延迟导入本模块，故此处导入不成环。
-from .engine import StockError  # noqa: E402,F401
 
 
 def broadcast_stock_updated(competition_id, round_no: int) -> None:
@@ -27,7 +28,7 @@ def broadcast_stock_updated(competition_id, round_no: int) -> None:
     try:
         from apps.global_.memberships.models import CompetitionMembership
         from apps.global_.messages.services import _push
-    except Exception:  # noqa: BLE001 - 推送依赖缺失时静默
+    except Exception:
         return
     payload = {
         'type': 'stock-updated',
@@ -40,13 +41,13 @@ def broadcast_stock_updated(competition_id, round_no: int) -> None:
             .filter(competition_id=competition_id, is_active=True)
             .values_list('user_id', flat=True)
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         return
     for uid in user_ids:
         try:
             _push(uid, dict(payload))
-        except Exception:  # noqa: BLE001 - 单个推送失败静默
-            pass
+        except Exception:
+            logger.debug('股票更新推送失败 user_id=%s', uid, exc_info=True)
 
 
 def _iso(dt) -> "str | None":

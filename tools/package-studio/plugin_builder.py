@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ast
+import logging
 import re
 
 import tkinter as tk
@@ -15,6 +16,8 @@ from tkinter import messagebox, ttk
 import core
 import plugin_source
 import plugin_templates
+
+logger = logging.getLogger(__name__)
 
 APP_TITLE = 'BCM 比赛包工坊'
 FONT_MONO = ('Consolas', 10)
@@ -36,7 +39,7 @@ INDUSTRY_TABLES = (('entity', '实体信息 entity'), ('finance', '财务报表 
 def _pinyin(text: str) -> str:
     try:
         from pypinyin import lazy_pinyin  # type: ignore
-    except Exception:  # noqa: BLE001
+    except Exception:
         return ''
     return ''.join(lazy_pinyin(text))
 
@@ -459,14 +462,14 @@ class _Builder(tk.Toplevel):
         try:
             source = path.read_text(encoding='utf-8')
         except OSError as exc:
-            raise core.StudioError(f'读取插件失败：{exc}')
+            raise core.StudioError(f'读取插件失败：{exc}') from exc
         self._original_source = source
         try:
             return plugin_source.parse_plugin_source(source, self.kind)
         except plugin_source.PluginParseError as exc:
             raise core.StudioError(
                 f'{rel} 里含有动态表达式，无法可视化编辑：{exc}\n'
-                '请在「插件」页签用代码编辑器修改。')
+                '请在「插件」页签用代码编辑器修改。') from exc
 
     def _adopt(self, spec: dict) -> None:
         self._loading_plugin = True
@@ -594,7 +597,7 @@ class _Builder(tk.Toplevel):
         try:
             self._collect()
             code = self._generate()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._set_preview(f'# 生成失败：{exc}')
             return
         self._set_preview(code)
@@ -616,7 +619,7 @@ class _Builder(tk.Toplevel):
         try:
             self._collect()
             problems = self._problems()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
             return
         if problems:
@@ -628,7 +631,7 @@ class _Builder(tk.Toplevel):
         if edit_mode and getattr(self, '_original_source', ''):
             try:
                 code = _merge_spec_source(self._original_source, code, self.kind)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 messagebox.showerror(
                     APP_TITLE,
                     f'无法把改动合并进原插件（{exc}）。\n'
@@ -640,12 +643,12 @@ class _Builder(tk.Toplevel):
                 self.app.summary['path'], self.kind, self.spec['key'],
                 self.spec['name'], code,
                 overwrite=edit_mode, rel_path=self.source_file if edit_mode else None)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
             return
         try:
             self.app.sync_package(silent=True)
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.app.refresh(('manifest', 'plugins'))
         self.app.plugin_tab.select_file(rel)
         self.destroy()
@@ -803,7 +806,7 @@ class ContractBuilder(_Builder):
                   foreground='#6b7280').pack(side='left')
         try:
             self.catalog = core.plugin_catalog(self.app.summary['path'])
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.catalog = {'fields': []}
         self._region_party_map: dict[str, str] = {}
         self._region_field_map: dict[str, str] = {}
@@ -931,7 +934,7 @@ class ContractBuilder(_Builder):
             self.clipboard_clear()
             self.clipboard_append(code)
             self.update_idletasks()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             messagebox.showerror(APP_TITLE, f'复制失败：{exc}', parent=self)
             return
         messagebox.showinfo(APP_TITLE, f'已复制：\n{code}\n\n粘到 check(ctx) / apply(ctx) 里即可。',
@@ -1391,7 +1394,7 @@ class IndustryBuilder(_Builder):
         self.var_field_type = tk.StringVar(value=INDUSTRY_TYPES[0][1])
         try:
             self.catalog = core.plugin_catalog(self.app.summary['path'])
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.catalog = {'groups': []}
         self.var_field_table = tk.StringVar(value=INDUSTRY_TABLES[0][1])
         self.var_default = tk.StringVar()
@@ -1834,8 +1837,8 @@ class FormulaEditor(tk.Toplevel):
         self.transient(master.winfo_toplevel())
         try:
             self.grab_set()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            logger.debug('grab_set 失败', exc_info=True)
         self.geometry('860x580')
         self.minsize(780, 520)
 
@@ -2035,8 +2038,8 @@ class SubFieldDialog(tk.Toplevel):
         self.transient(master.winfo_toplevel())
         try:
             self.grab_set()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            logger.debug('grab_set 失败', exc_info=True)
         self.resizable(False, False)
 
         body = ttk.Frame(self, padding=12)
@@ -2094,8 +2097,8 @@ class TemplateDialog(tk.Toplevel):
         self.transient(master.winfo_toplevel())
         try:
             self.grab_set()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            logger.debug('grab_set 失败', exc_info=True)
         self.geometry('720x460')
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)
@@ -2164,8 +2167,8 @@ class PasteDialog(tk.Toplevel):
         self.transient(master.winfo_toplevel())
         try:
             self.grab_set()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            logger.debug('grab_set 失败', exc_info=True)
         self.geometry('700x480')
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)

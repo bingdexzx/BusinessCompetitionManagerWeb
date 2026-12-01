@@ -1,23 +1,14 @@
 <script setup lang="ts">
 // 站内信（系统级，独立于比赛）：收件箱 / 发件箱
 // 消息中心只读，管理员与参赛选手均不可发信。
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Check, EditPen, Refresh } from '@element-plus/icons-vue'
-import {
-  getAddressBook,
-  getInbox,
-  getSentInmails,
-  readAllInmails,
-  readInmail,
-  sendInmail,
-} from '@/api'
-import { uploadMessageImage } from '@/api/filesApi'
-import type { AddressBook, InmailKind, InmailMessage, SendInmailPayload } from '@/api/types'
+import { Check, Refresh } from '@element-plus/icons-vue'
+import { getInbox, getSentInmails, readAllInmails, readInmail } from '@/api'
+import type { InmailKind, InmailMessage } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
-import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import {
   setUnread,
@@ -25,10 +16,7 @@ import {
   useResourceRefresh,
 } from '@/composables/useNotifications'
 
-const auth = useAuthStore()
 const router = useRouter()
-// 发送功能已关闭（任何角色均不可发信），代码保留便于后续恢复
-const canSend = false
 const activeTab = ref<'inbox' | 'sent'>('inbox')
 
 // ---------- 收件箱 ----------
@@ -150,118 +138,6 @@ async function load(): Promise<void> {
   await Promise.all([loadInbox(), loadSent()])
 }
 
-// ---------- 写站内信（收件人多选：比赛 + 个人） ----------
-const composeVisible = ref(false)
-const submitting = ref(false)
-const addressBook = ref<AddressBook | null>(null)
-const form = ref({ title: '', body: '' })
-const selected = ref<string[]>([]) // 'comp-<id>' | 'user-<id>'
-
-// ---------- 图片附件（最多 9 张，随消息 payload.images 提交） ----------
-const MAX_IMAGES = 9
-const images = ref<string[]>([])
-const imageUploading = ref(false)
-const imageFileInput = ref<HTMLInputElement | null>(null)
-
-function pickImages(): void {
-  imageFileInput.value?.click()
-}
-
-/** 选择图片并逐张上传（调 uploadMessageImage），收集返回 url 到 images。 */
-async function onImagesSelected(e: Event): Promise<void> {
-  const input = e.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = '' // 允许重复选择同一文件
-  if (!files.length) return
-  const remain = MAX_IMAGES - images.value.length
-  if (remain <= 0) {
-    ElMessage.warning(`最多上传 ${MAX_IMAGES} 张图片`)
-    return
-  }
-  const accepted = files.slice(0, remain)
-  if (files.length > remain) {
-    ElMessage.warning(`最多上传 ${MAX_IMAGES} 张图片，已忽略多出的 ${files.length - remain} 张`)
-  }
-  imageUploading.value = true
-  try {
-    for (const file of accepted) {
-      const { url } = await uploadMessageImage(file)
-      images.value.push(url)
-    }
-  } catch (err) {
-    ElMessage.error(errorMessage(err, '图片上传失败'))
-  } finally {
-    imageUploading.value = false
-  }
-}
-
-function removeImage(index: number): void {
-  images.value.splice(index, 1)
-}
-
-const canBulkSend = computed(() => auth.isSuperuser || auth.memberships.length > 0)
-
-async function openCompose(): Promise<void> {
-  composeVisible.value = true
-  if (!addressBook.value) {
-    try {
-      addressBook.value = await getAddressBook()
-    } catch (e) {
-      ElMessage.error(errorMessage(e, '通讯录加载失败'))
-    }
-  }
-}
-
-async function submitCompose(): Promise<void> {
-  if (!form.value.title.trim()) {
-    ElMessage.warning('请输入标题')
-    return
-  }
-  const competitionIds = selected.value
-    .filter((v) => v.startsWith('comp-'))
-    .map((v) => Number(v.slice(5)))
-  const recipientUserIds = selected.value
-    .filter((v) => v.startsWith('user-'))
-    .map((v) => Number(v.slice(5)))
-  if (!competitionIds.length && !recipientUserIds.length) {
-    ElMessage.warning('请选择接收人（比赛或个人）')
-    return
-  }
-  if (competitionIds.length && !auth.isSuperuser) {
-    const allowed = new Set(
-      auth.memberships
-        .filter((m) => m.identity === 'ADMIN')
-        .map((m) => m.id),
-    )
-    if (competitionIds.some((cid) => !allowed.has(cid))) {
-      ElMessage.warning('按比赛发送公告需要你是该比赛的管理员或超级管理员')
-      return
-    }
-  }
-  // 图片 url 收集为 payload.images 随消息提交（payload 结构以页面现状为准，最小侵入）
-  const payload: SendInmailPayload & { images: string[] } = {
-    title: form.value.title.trim(),
-    body: form.value.body,
-    competitionIds,
-    recipientUserIds,
-    images: [...images.value],
-  }
-  submitting.value = true
-  try {
-    await sendInmail(payload)
-    ElMessage.success('消息已发送')
-    composeVisible.value = false
-    form.value = { title: '', body: '' }
-    selected.value = []
-    images.value = []
-    await loadSent()
-  } catch (e) {
-    ElMessage.error(errorMessage(e, '发送失败'))
-  } finally {
-    submitting.value = false
-  }
-}
-
 // ---------- 初始化 ----------
 async function switchTab(tab: 'inbox' | 'sent'): Promise<void> {
   activeTab.value = tab
@@ -289,7 +165,6 @@ useResourceRefresh(['messages'], () => {
         <el-button :icon="Refresh" @click="activeTab === 'inbox' ? loadInbox() : loadSent()">
           刷新
         </el-button>
-        <el-button v-if="canSend" type="primary" :icon="EditPen" @click="openCompose">写消息</el-button>
       </template>
     </PageHeader>
 
@@ -399,82 +274,6 @@ useResourceRefresh(['messages'], () => {
         <el-empty v-else description="暂无发送记录"  :image-size="72" />
       </el-tab-pane>
     </el-tabs>
-
-    <!-- ===== 写站内信 ===== -->
-    <el-dialog v-if="canSend" v-model="composeVisible" title="写站内信" width="720px">
-      <el-form label-width="96px">
-        <el-form-item label="标题" required>
-          <el-input v-model="form.title" maxlength="200" placeholder="消息标题" />
-        </el-form-item>
-        <el-form-item label="内容">
-          <el-input v-model="form.body" type="textarea" :rows="5" maxlength="2000" placeholder="消息内容" />
-        </el-form-item>
-        <el-form-item label="图片">
-          <div v-loading="imageUploading" class="image-uploader">
-            <div v-for="(img, idx) in images" :key="img" class="image-thumb">
-              <img :src="img" class="thumb-img" alt="消息图片" />
-              <button type="button" class="thumb-remove" title="删除" @click="removeImage(idx)">×</button>
-            </div>
-            <button
-              v-if="images.length < MAX_IMAGES"
-              type="button"
-              class="image-add"
-              title="上传图片"
-              @click="pickImages"
-            >
-              ＋
-            </button>
-          </div>
-          <input
-            ref="imageFileInput"
-            type="file"
-            accept="image/png,image/jpeg,image/gif,image/webp"
-            multiple
-            style="display: none"
-            @change="onImagesSelected"
-          />
-          <div class="image-tip">最多 9 张，单张 ≤5MB（png/jpg/jpeg/gif/webp）</div>
-        </el-form-item>
-        <el-form-item label="接收人" required>
-          <el-select
-            v-model="selected"
-            multiple
-            filterable
-            clearable
-            collapse-tags
-            collapse-tags-tooltip
-            :max-collapse-tags="4"
-            placeholder="按比赛（全员）或个人多选"
-            class="recipient-select"
-          >
-            <el-option-group v-if="addressBook?.competitions.length" label="按比赛（选中 = 该比赛全体成员）">
-              <el-option
-                v-for="comp in addressBook.competitions"
-                :key="`comp-${comp.id}`"
-                :label="`${comp.name}（${comp.memberCount} 人）`"
-                :value="`comp-${comp.id}`"
-              />
-            </el-option-group>
-            <el-option-group v-if="addressBook?.users.length" label="个人">
-              <el-option
-                v-for="user in addressBook.users"
-                :key="`user-${user.id}`"
-                :label="user.displayName ? `${user.displayName}（${user.username}）` : user.username"
-                :value="`user-${user.id}`"
-              />
-            </el-option-group>
-          </el-select>
-          <div class="recipient-tip">
-            选中比赛＝发全员（仅超级管理员）
-            <span v-if="!canBulkSend">；当前身份仅可发个人</span>
-          </div>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="composeVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitCompose">发送</el-button>
-      </template>
-    </el-dialog>
 
     <!-- ===== 消息详情（抽屉，不打断列表上下文） ===== -->
     <el-drawer v-model="detailVisible" title="消息详情" size="min(420px, 92vw)" append-to-body>
@@ -652,74 +451,6 @@ useResourceRefresh(['messages'], () => {
   color: var(--color-text-secondary);
   font-size: 12px;
 }
-.recipient-select {
-  width: 100%;
-}
-.recipient-tip {
-  width: 100%;
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-  margin-top: 4px;
-}
-/* 图片附件（缩略图 + 删除 + 添加） */
-.image-uploader {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
-  min-height: 32px;
-}
-.image-thumb {
-  position: relative;
-  width: 72px;
-  height: 72px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.thumb-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.thumb-remove {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-  font-size: 12px;
-  line-height: 18px;
-  cursor: pointer;
-}
-.image-add {
-  width: 72px;
-  height: 72px;
-  border: 1px dashed var(--color-border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--color-text-tertiary, var(--color-text-tertiary));
-  font-size: 20px;
-  cursor: pointer;
-}
-.image-add:hover {
-  color: var(--color-primary, var(--color-primary));
-  border-color: var(--color-primary, var(--color-primary));
-}
-.image-tip {
-  width: 100%;
-  color: var(--color-text-tertiary, var(--color-text-tertiary));
-  font-size: 12px;
-  margin-top: 4px;
-}
-
 /* ===== 消息详情抽屉 ===== */
 .detail-head {
   display: flex;

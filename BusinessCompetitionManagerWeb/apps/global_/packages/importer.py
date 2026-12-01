@@ -6,6 +6,7 @@
 失败策略：任一阶段出错 → 全局库/比赛库整体回滚（新建的比赛库直接删除），并持久化 FAILED 报告。"""
 
 import json
+import logging
 import re
 import tempfile
 
@@ -30,6 +31,8 @@ from plugins_runtime import loader
 
 from django.conf import settings
 
+logger = logging.getLogger(__name__)
+
 MAX_PACKAGE_BYTES = settings.PACKAGE_MAX_BYTES
 
 
@@ -50,7 +53,7 @@ def _load_manifest(root: Path) -> dict:
     try:
         manifest = yaml.safe_load(path.read_text(encoding='utf-8'))
     except yaml.YAMLError as exc:
-        raise ImportFailure({'errors': [f'manifest.yaml 解析失败：{exc}']})
+        raise ImportFailure({'errors': [f'manifest.yaml 解析失败：{exc}']}) from exc
     if not isinstance(manifest, dict):
         raise ImportFailure({'errors': ['manifest.yaml 格式错误']})
     return manifest
@@ -133,7 +136,7 @@ def _extract_package(zip_path, dest: Path):
                     raise ImportFailure({'errors': [f'非法压缩包路径：{member.filename}']})
             zf.extractall(dest)
     except BadZipFile as exc:
-        raise ImportFailure({'errors': [f'压缩包无法读取：{exc}']})
+        raise ImportFailure({'errors': [f'压缩包无法读取：{exc}']}) from exc
 
 
 _DASHBOARD_TYPES = {'number', 'gauge', 'table', 'text'}
@@ -186,7 +189,7 @@ def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
         return
     try:
         doc = json.loads(path.read_text(encoding='utf-8'))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         report['dashboard'].update(status='INVALID')
         report['warnings'].append(f'{rel}：JSON 解析失败（{exc}），仪表盘未更新')
         return
@@ -281,7 +284,7 @@ def import_package(*, competition, zip_path, file_name, user):
                              {}, status=Package.Status.FAILED)
         raise
 
-    except Exception as exc:  # noqa: BLE001 —— 兜底：任何未预期异常也按失败持久化，不吞异常
+    except Exception as exc:
         report['errors'].append(f'未预期异常：{exc}')
         _rollback_plugins(created_plugins)
         report['status'] = 'FAILED'
@@ -303,13 +306,13 @@ def _rollback_plugins(created: dict) -> None:
     if ids:
         try:
             PluginRegistry.objects.filter(pk__in=ids).delete()
-        except Exception:  # noqa: BLE001 —— 回滚尽力而为，不掩盖原始错误
-            pass
+        except Exception:
+            logger.debug('回滚删除插件记录失败', exc_info=True)
     for name in created.get('files') or []:
         try:
             default_storage.delete(name)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            logger.debug('回滚删除插件文件失败 %s', name, exc_info=True)
 
 
 def _load_plugins(root: Path, manifest: dict, report: dict, user, created=None) -> dict:
@@ -588,7 +591,7 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
         return
     try:
         doc = json.loads(path.read_text(encoding='utf-8'))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         report['regionFields'].update(status='INVALID')
         report['errors'].append(f'{rel}：JSON 解析失败（{exc}）')
         return
@@ -636,7 +639,7 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
             try:
                 from apps.competition.industries.formula_graph import formula_references
                 formula_references(formula)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 problems.append(f'{where}：formula 无法解析：{formula!r}')
                 continue
         cleaned.append({

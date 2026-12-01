@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -70,7 +70,7 @@ def _read_layers(qgs_path: Path) -> list[dict]:
     if qgs_path.stat().st_size > 64 * 1024 * 1024:
         raise GeoJSONError('QGIS 工程文件超过 64MB，拒绝解析')
     try:
-        tree = ET.parse(qgs_path)  # noqa: S314 本地导入文件，已限制大小
+        tree = ET.parse(qgs_path)
     except ET.ParseError as exc:
         raise GeoJSONError(f'QGIS 工程 XML 解析失败：{exc}') from exc
     root = tree.getroot()

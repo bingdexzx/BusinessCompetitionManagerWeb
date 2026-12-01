@@ -125,13 +125,17 @@ class Command(BaseCommand):
         """回填主键后把自增序列拨到 max(id)，避免后续新建撞主键。"""
         from django.db import connections
 
+        from psycopg2 import sql as psql
+
         for table in tables:
             if table not in ('map_nodes', 'map_edges'):
                 raise CommandError(f'未知表：{table}')
+            query = psql.SQL(
+                "SELECT setval(pg_get_serial_sequence(%s, 'id'), "
+                'GREATEST(COALESCE((SELECT MAX(id) FROM {}), 0), 1))'
+            ).format(psql.Identifier(table))
             with connections[alias].cursor() as cursor:
-                cursor.execute(  # noqa: S608 表名已限定为内部常量
-                    f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "  # noqa: S608 表名已限定
-                    f"GREATEST(COALESCE((SELECT MAX(id) FROM {table}), 0), 1))")
+                cursor.execute(query, [table])
 
     # ------------------------------------------------------------------ 主流程
     def handle(self, *args, **options):
@@ -165,7 +169,7 @@ class Command(BaseCommand):
                     report = map_rebuild.rebuild_topology(
                         apply=True, tolerance=options.get('tolerance'))
                 self._print(competition, report, before_nodes, before_edges, backup_path)
-            except Exception as exc:  # noqa: BLE001 - 命令要跑完全部比赛
+            except Exception as exc:
                 failures += 1
                 self.stderr.write(self.style.ERROR(f'[{competition.db_name}] 失败：{exc}'))
             finally:

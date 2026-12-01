@@ -92,7 +92,7 @@ def _parse_transform(raw):
         try:
             raw = json.loads(raw)
         except ValueError:
-            raise ValueError('transform 需为 JSON 对象（{scale, x, y}）')
+            raise ValueError('transform 需为 JSON 对象（{scale, x, y}）') from None
     if raw is None:
         return None
     if not isinstance(raw, dict):
@@ -102,7 +102,7 @@ def _parse_transform(raw):
         x = float(raw.get('x', 0))
         y = float(raw.get('y', 0))
     except (TypeError, ValueError):
-        raise ValueError('transform 的 scale/x/y 需为数字')
+        raise ValueError('transform 的 scale/x/y 需为数字') from None
     return {'scale': scale, 'x': x, 'y': y}
 
 

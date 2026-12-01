@@ -140,7 +140,7 @@ class PostgresChannelLayer(BaseChannelLayer):
                     for stmt in _DDL:
                         cur.execute(stmt)
                 return
-            except Exception:  # noqa: BLE001 —— 另一进程正并发建表
+            except Exception:
                 if attempt:
                     raise
                 time.sleep(0.2)
@@ -160,8 +160,8 @@ class PostgresChannelLayer(BaseChannelLayer):
         if conn is not None:
             try:
                 conn.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.debug('关闭旧数据库连接失败', exc_info=True)
         self._tls.conn = None
 
     def _shutdown(self, timeout: float = 2.0):
@@ -182,8 +182,8 @@ class PostgresChannelLayer(BaseChannelLayer):
         for conn in conns:
             try:
                 conn.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.debug('关闭数据库连接失败', exc_info=True)
 
     def _channel_state(self, channel: str) -> _ChannelState:
         loop = asyncio.get_running_loop()
@@ -246,7 +246,7 @@ class PostgresChannelLayer(BaseChannelLayer):
                 if now - last_sweep > 60:  # 孤儿消息 / 过期成员清扫
                     last_sweep = now
                     self._sweep(conn)
-            except Exception:  # noqa: BLE001 —— DB 抖动：重连继续，绝不打死 WS 进程
+            except Exception:
                 logger.exception('channel layer 拉取失败，稍后重连')
                 self._reconnect()
                 self._stop.wait(1.0)
@@ -293,7 +293,7 @@ class PostgresChannelLayer(BaseChannelLayer):
                 conn = self._conn()
                 with conn.cursor() as cur:
                     return func(cur)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 self._reconnect()
                 if attempt:
                     raise
