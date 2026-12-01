@@ -376,8 +376,14 @@ def parse_plugin_source(source: str, kind: str) -> dict:
         name = str(values.get('CONTRACT_NAME') or key)
         roles, fields = _normalize_contract(
             values.get('PARTY_ROLES') or [], values.get('INPUT_SCHEMA') or [])
+        region = values.get('MATERIAL_REGION')
+        material_region = None
+        if isinstance(region, dict) and region.get('party') and region.get('field'):
+            material_region = {'party': str(region['party']),
+                               'field': str(region['field'])}
         return {'key': key, 'name': name, 'roles': roles, 'fields': fields,
-                'initial': None, 'raw_initial': None}
+                'initial': None, 'raw_initial': None,
+                'material_region': material_region}
     key = str(values.get('INDUSTRY_KEY') or '')
     name = str(values.get('INDUSTRY_NAME') or key)
     fields = _normalize_industry(values.get('FIELDS') or [])

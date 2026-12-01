@@ -522,7 +522,8 @@ def _safe_ident(text: str) -> str:
     return re.sub(r'\W', '_', str(text or '')) or 'input'
 
 
-def resolve_output_names(fields: list[dict]) -> list[list[dict]]:
+def resolve_output_names(fields: list[dict],
+                         material_region: dict | None = None) -> list[list[dict]]:
     """按输入项顺序给输出字段分配唯一名字（同名时追加输入项 key）。
 
     旧引擎每个输入节点各自有 ``MATERIAL_TOTAL_QTY`` 这类输出；同一份合同里放两个
@@ -535,7 +536,7 @@ def resolve_output_names(fields: list[dict]) -> list[list[dict]]:
         key = str(field.get('key') or '')
         suffix = safe_ident(key).upper() or 'INPUT'
         outputs: list[dict] = []
-        for output in input_output_presets(field, fields):
+        for output in input_output_presets(field, fields, material_region):
             name = str(output['name'])
             if name in used:
                 candidate = f'{name}_{suffix}'
@@ -580,7 +581,21 @@ def _location_input_key(fields: list[dict], exclude_key: str = '') -> tuple[str,
     return fallback
 
 
-def input_output_presets(field: dict, all_fields: list[dict] | None = None) -> list[dict]:
+def _party_region_parts(key: str, material_region: dict | None):
+    """参与方字段 → 区域：返回 (前置代码行, 区域变量名) 或 None。"""
+    if not material_region:
+        return None
+    party = str(material_region.get('party') or '').strip()
+    field_key = str(material_region.get('field') or '').strip()
+    if not party or not field_key:
+        return None
+    var = f'_material_region_{safe_ident(key)}'
+    prelude = [f"{var} = _material_region_of_value(ctx, ctx.company_field({party!r}, {field_key!r}, ''))"]
+    return prelude, var
+
+
+def input_output_presets(field: dict, all_fields: list[dict] | None = None,
+                         material_region: dict | None = None) -> list[dict]:
     """某个输入项（按类型/key/table）的预设输出字段。
 
     返回 ``[{name, label, note, expr, kind}]``：
@@ -641,8 +656,21 @@ def input_output_presets(field: dict, all_fields: list[dict] | None = None) -> l
                             'kind': 'value', 'note': note,
                             'expr': expr.replace('{rows}', rows)})
         if table == 'materials':
+            party_region = _party_region_parts(key, material_region)
             location = _location_input_key(all_fields or [], key)
-            if location:
+            if party_region:
+                prelude, region_var = party_region
+                party = str(material_region.get('party'))
+                field_key = str(material_region.get('field'))
+                note = (f'总价 = Σ数量 × 区域单价（区域取参与方「{party}」字段 '
+                        f'「{field_key}」的值；空值/映射不到时按全国均价）')
+                price_expr = (f"sum(ctx.number(row.get('quantity')) * "
+                              f"ctx.number(ctx.price(row.get('item'), {region_var}, 0)) "
+                              f"for row in {rows})")
+                outputs.append({'name': 'MATERIAL_PRICE', 'label': '原料清单总价',
+                                'kind': 'value', 'note': note, 'expr': price_expr,
+                                'prelude': prelude})
+            elif location:
                 loc_key, loc_label, is_list = location
                 if is_list:
                     region_expr = (f"ctx.node_region((ctx.input_list({loc_key!r})"
@@ -655,13 +683,14 @@ def input_output_presets(field: dict, all_fields: list[dict] | None = None) -> l
                               f"ctx.number(ctx.price(row.get('item'), {region_expr}, 0)) "
                               f"for row in {rows})")
             else:
-                note = ('总价 = Σ数量 × 全国均价（合同里没有地点输入项；'
-                        '加一个地点下拉可按区域精确算价）')
+                note = ('总价 = Σ数量 × 全国均价（没指定参与方字段、也没有地点输入项；'
+                        '在上方选一个参与方字段可按区域精确算价）')
                 price_expr = (f"sum(ctx.number(row.get('quantity')) * "
                               f"ctx.number(ctx.price(row.get('item'), default=0)) "
                               f"for row in {rows})")
-            outputs.append({'name': 'MATERIAL_PRICE', 'label': '原料清单总价',
-                            'kind': 'value', 'note': note, 'expr': price_expr})
+            if not party_region:
+                outputs.append({'name': 'MATERIAL_PRICE', 'label': '原料清单总价',
+                                'kind': 'value', 'note': note, 'expr': price_expr})
         for name, note in LIST_TODO.get(table, []):
             outputs.append({'name': name, 'label': note.split('（')[0],
                             'kind': 'todo', 'note': note, 'expr': ''})

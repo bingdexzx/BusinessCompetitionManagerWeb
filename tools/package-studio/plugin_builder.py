@@ -112,8 +112,13 @@ def _comment(text) -> str:
 
 MERGE_NAMES = {
     'CONTRACT': ['CONTRACT_KEY', 'CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA',
-                 'input_outputs'],
+                 'MATERIAL_REGION', '_material_region_of_value', 'input_outputs'],
     'INDUSTRY': ['INDUSTRY_KEY', 'INDUSTRY_NAME', 'FIELDS', 'initial_values'],
+}
+
+MERGE_MARKERS = {
+    'input_outputs': '输入项输出字段',
+    '_material_region_of_value': '参与方字段值',
 }
 
 
@@ -152,8 +157,9 @@ def _merge_spec_source(original: str, generated: str, kind: str) -> str:
     for name in names:
         if name not in orig or name not in gen:
             continue
-        if name == 'input_outputs' and '输入项输出字段' not in orig[name][2]:
-            continue  # 作者自己的同名函数，保持不动
+        marker = MERGE_MARKERS.get(name)
+        if marker and marker not in orig[name][2]:
+            continue  # 作者自己的同名函数/常量，保持不动
         o_start, o_end, _ = orig[name]
         g_start, g_end, _ = gen[name]
         replacements.append((o_start, o_end, gen_lines[g_start:g_end]))
@@ -166,6 +172,15 @@ def _merge_spec_source(original: str, generated: str, kind: str) -> str:
             g_start, g_end, _ = gen[name]
             insertions.extend(['', ''] + gen_lines[g_start:g_end])
 
+    # 生成结果里已没有的定义（比如取消区域来源）→ 从原文件删掉
+    deletions: list[tuple[int, int]] = []
+    for name in names:
+        if name in orig and name not in gen:
+            marker = MERGE_MARKERS.get(name)
+            if marker and marker not in orig[name][2]:
+                continue
+            deletions.append((orig[name][0], orig[name][1]))
+
     anchor = max((span[1] for name, span in orig.items() if name in names), default=None)
     if insertions:
         if anchor is None:
@@ -177,7 +192,15 @@ def _merge_spec_source(original: str, generated: str, kind: str) -> str:
              end + shift if end > anchor else end, lines)
             for start, end, lines in replacements
         ]
-    for start, end, lines in sorted(replacements, reverse=True):
+        deletions = [
+            (start + shift if start >= anchor else start,
+             end + shift if end > anchor else end)
+            for start, end in deletions
+        ]
+    ops: list[tuple[int, int, list[str]]] = [
+        (start, end, lines) for start, end, lines in replacements
+    ] + [(start, end, []) for start, end in deletions]
+    for start, end, lines in sorted(ops, key=lambda item: item[0], reverse=True):
         orig_lines[start:end] = lines
     return '\n'.join(orig_lines).rstrip() + '\n'
 
@@ -185,7 +208,10 @@ def _merge_spec_source(original: str, generated: str, kind: str) -> str:
 def _contract_outputs_helper(spec: dict) -> list[str]:
     """生成 ``input_outputs(ctx)``：每个输入项的预设输出字段（与旧引擎同名）。"""
     fields = [field for field in spec.get('fields') or [] if field.get('key')]
-    named = plugin_templates.resolve_output_names(fields)
+    material_region = spec.get('material_region') or None
+    if not any(str(field.get('type') or '').upper() == 'LIST:MATERIALS' for field in fields):
+        material_region = None
+    named = plugin_templates.resolve_output_names(fields, material_region)
     presets = [(field, outputs) for field, outputs in zip(fields, named) if outputs]
     if not presets:
         return []
@@ -208,6 +234,8 @@ def _contract_outputs_helper(spec: dict) -> list[str]:
             lines.append(f'    {rows} = ctx.input_list({key!r})')
         for output in outputs:
             if output['kind'] == 'value':
+                for prelude_line in output.get('prelude') or []:
+                    lines.append(f'    {prelude_line}')
                 lines.append(f"    out[{output['name']!r}] = {output['expr']}")
             else:
                 lines.append(
@@ -266,6 +294,37 @@ def generate_contract_code(spec: dict) -> str:
         else:
             lines.append(f'    {_dict_item(pairs)},')
     lines += [']']
+    has_material_list = any(
+        str(field.get('type') or '').upper() == 'LIST:MATERIALS'
+        for field in spec.get('fields') or [])
+    material_region = spec.get('material_region') or {}
+    if has_material_list and material_region.get('party') and material_region.get('field'):
+        body = ', '.join(
+            f'{_py(k)}: {_py(v)}' for k, v in material_region.items()
+            if k in ('party', 'field'))
+        lines += [
+            '',
+            '# 原料清单总价的区域来源：参与方该字段的值 → ctx.node_region() → 区域价',
+            f'MATERIAL_REGION = {{{body}}}',
+            '',
+            '',
+            'def _material_region_of_value(ctx, value) -> str:',
+            '    """把参与方字段值（区域名 / 城市节点名 / 列表 / 逗号分隔）换成区域名。"""',
+            "    if value is None or value == '':",
+            "        return ''",
+            '    if isinstance(value, (list, tuple)):',
+            "        tokens = [str(item).strip() for item in value]",
+            '    else:',
+            '        text = str(value)',
+            "        for sep in ('，', '、', '；', ';', '|', '/'):",
+            "            text = text.replace(sep, ',')",
+            "        tokens = [part.strip() for part in text.split(',')]",
+            '    tokens = [token for token in tokens if token]',
+            "    if not tokens:",
+            "        return ''",
+            "    return ctx.node_region(tokens[0]) or tokens[0]",
+            '',
+        ]
     lines += _contract_outputs_helper(spec)
     lines += [
         '',
@@ -727,10 +786,35 @@ class ContractBuilder(_Builder):
         ttk.Button(tools_row, text='从 Excel 粘贴…', command=self._paste_fields).pack(
             side='left', padx=(6, 0))
 
+        region_frame = ttk.LabelFrame(
+            form, text='原料清单总价 · 区域来源（参与方字段 → 区域 → 按区域价算总价）', padding=4)
+        region_frame.grid(row=14, column=0, columnspan=2, sticky='ew', pady=(8, 0))
+        region_row = ttk.Frame(region_frame)
+        region_row.pack(fill='x')
+        ttk.Label(region_row, text='参与方').pack(side='left')
+        self.var_region_party = tk.StringVar(value='（不指定）')
+        self.region_party_box = ttk.Combobox(
+            region_row, textvariable=self.var_region_party, state='readonly', width=18)
+        self.region_party_box.pack(side='left', padx=(4, 10))
+        ttk.Label(region_row, text='区域字段').pack(side='left')
+        self.var_region_field = tk.StringVar(value='（不指定）')
+        self.region_field_box = ttk.Combobox(
+            region_row, textvariable=self.var_region_field, state='readonly', width=26)
+        self.region_field_box.pack(side='left', padx=(4, 8))
+        ttk.Label(region_row, text='（不选 = 全国均价；选了 = 取该参与方这个字段的值定区域）',
+                  foreground='#6b7280').pack(side='left')
+        try:
+            self.catalog = core.plugin_catalog(self.app.summary['path'])
+        except Exception:  # noqa: BLE001
+            self.catalog = {'fields': []}
+        self._region_party_map: dict[str, str] = {}
+        self._region_field_map: dict[str, str] = {}
+        self._refresh_region_options()
+
         outputs_frame = ttk.LabelFrame(
             form, text='输出字段（选中输入项后显示；与旧引擎输入节点同名，生成代码里可 out[...] 取）',
             padding=4)
-        outputs_frame.grid(row=14, column=0, columnspan=2, sticky='ew', pady=(8, 0))
+        outputs_frame.grid(row=15, column=0, columnspan=2, sticky='ew', pady=(8, 0))
         self.output_tree = ttk.Treeview(
             outputs_frame, columns=('name', 'label', 'kind'), show='headings', height=4)
         for column, title, width in (('name', '输出字段', 190), ('label', '说明', 250),
@@ -746,8 +830,57 @@ class ContractBuilder(_Builder):
             var.trace_add('write', lambda *a: self._schedule_preview())
         for var in (self.var_role_opt, self.var_field_optional):
             var.trace_add('write', lambda *a: self._schedule_preview())
+        for var in (self.var_region_party, self.var_region_field):
+            var.trace_add('write', lambda *a: (self._schedule_preview(),
+                                               self._refresh_outputs()))
         self.kind_box.bind('<<ComboboxSelected>>', lambda e: self._on_kind())
         self._on_kind()
+
+    # -- 原料总价区域来源 ------------------------------------------
+    def _refresh_region_options(self):
+        """参与方下拉 = 当前角色；字段下拉 = 包里所有产业字段。"""
+        party_map = {'（不指定）': ''}
+        for role in getattr(self, 'roles', []) or []:
+            label = str(role.get('label') or role.get('role') or '').strip()
+            role_key = str(role.get('role') or '').strip()
+            if not label and not role_key:
+                continue
+            party_map[f'{label or role_key}（{role_key or label}）'] = role_key or label
+        field_map = {'（不指定）': ''}
+        for field in (getattr(self, 'catalog', {}) or {}).get('fields') or []:
+            key = str(field.get('key') or '')
+            if not key or key in field_map.values():
+                continue
+            field_map[f'{field.get("name") or key}（{key}）'] = key
+        self._region_party_map = party_map
+        self._region_field_map = field_map
+        if hasattr(self, 'region_party_box'):
+            self.region_party_box.configure(values=list(party_map))
+            if self.var_region_party.get() not in party_map:
+                self.var_region_party.set('（不指定）')
+        if hasattr(self, 'region_field_box'):
+            self.region_field_box.configure(values=list(field_map))
+            if self.var_region_field.get() not in field_map:
+                self.var_region_field.set('（不指定）')
+
+    def _material_region(self):
+        party = self._region_party_map.get(self.var_region_party.get(), '')
+        field_key = self._region_field_map.get(self.var_region_field.get(), '')
+        if party and field_key:
+            return {'party': party, 'field': field_key}
+        return None
+
+    def _apply_material_region(self, region):
+        region = region or {}
+        party, field_key = str(region.get('party') or ''), str(region.get('field') or '')
+        for display, value in self._region_party_map.items():
+            if value and value == party:
+                self.var_region_party.set(display)
+                break
+        for display, value in self._region_field_map.items():
+            if value and value == field_key:
+                self.var_region_field.set(display)
+                break
 
     # -- 模板 / 粘贴 / 回填 ----------------------------------------
     def _insert_templates(self):
@@ -809,6 +942,8 @@ class ContractBuilder(_Builder):
         self.roles = [dict(role) for role in spec.get('roles') or []]
         self.fields = [dict(field) for field in spec.get('fields') or []]
         self._refresh_roles()
+        self._refresh_region_options()
+        self._apply_material_region(spec.get('material_region'))
         self._refresh_fields()
         if self.roles:
             self.role_tree.selection_set('0')
@@ -880,6 +1015,7 @@ class ContractBuilder(_Builder):
         for index, role in enumerate(self.roles):
             self.role_tree.insert('', 'end', iid=str(index), values=(
                 role['role'], role['label'], '是' if role.get('optional') else ''))
+        self._refresh_region_options()
 
     # -- 输入项 ----------------------------------------------------
     def _load_field(self):
@@ -973,7 +1109,7 @@ class ContractBuilder(_Builder):
             return
         merged = [dict(item) for item in self.fields]
         merged[index] = field
-        named = plugin_templates.resolve_output_names(merged)
+        named = plugin_templates.resolve_output_names(merged, self._material_region())
         for output in named[index]:
             tree.insert('', 'end', values=(
                 output['name'],
@@ -1041,6 +1177,8 @@ class ContractBuilder(_Builder):
                 field['key'] = self._next_key(
                     slug_key(str(field.get('label') or '')) or 'input',
                     self.fields, 'key', None)
+        if hasattr(self, 'region_party_box'):
+            self._refresh_region_options()
         if not hasattr(self, 'roles'):
             self.roles = []
             self.fields = []
@@ -1089,6 +1227,7 @@ class ContractBuilder(_Builder):
             'name': self.var_name.get().strip(),
             'roles': self.roles,
             'fields': self.fields,
+            'material_region': self._material_region(),
         }
 
     def _generate(self):
@@ -1111,6 +1250,10 @@ class ContractBuilder(_Builder):
             seen.add(role.get('role'))
             if not role.get('label'):
                 problems.append(f'参与方 {role.get("role")} 缺显示名')
+        party_selected = self._region_party_map.get(self.var_region_party.get(), '')
+        field_selected = self._region_field_map.get(self.var_region_field.get(), '')
+        if bool(party_selected) != bool(field_selected):
+            problems.append('原料区域来源：参与方和字段要么都选，要么都不选')
         seen_fields = set()
         for field in self.spec['fields']:
             key = field.get('key')
@@ -1179,7 +1322,7 @@ class IndustryBuilder(_Builder):
         self.var_field_name = tk.StringVar()
         self.var_field_type = tk.StringVar(value=INDUSTRY_TYPES[0][1])
         try:
-            self.catalog = core.plugin_catalog(app.summary['path'])
+            self.catalog = core.plugin_catalog(self.app.summary['path'])
         except Exception:  # noqa: BLE001
             self.catalog = {'groups': []}
         self.var_field_table = tk.StringVar(value=INDUSTRY_TABLES[0][1])
