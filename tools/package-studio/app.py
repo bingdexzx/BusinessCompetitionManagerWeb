@@ -9,8 +9,6 @@ from __future__ import annotations
 import argparse
 import copy
 import ctypes
-import json
-import re
 import os
 import subprocess
 import sys
@@ -353,10 +351,9 @@ class PluginTab(ttk.Frame):
 
 
 class SheetTab(ttk.Frame):
-    def __init__(self, master, app, mode='core'):
+    def __init__(self, master, app):
         super().__init__(master, padding=12)
         self.app = app
-        self.mode = mode
         self.files = []
         self.headers = []
         self.rows = []
@@ -382,15 +379,6 @@ class SheetTab(ttk.Frame):
         ttk.Button(top, text='添加列', command=self.add_column).pack(side='left', padx=(6, 0))
         ttk.Button(top, text='删除行', command=self.delete_row).pack(side='left', padx=(6, 0))
 
-        self.new_table_var = tk.StringVar()
-        self.new_table_box = ttk.Combobox(top, textvariable=self.new_table_var,
-                                          state='readonly', width=18)
-        self.new_table_button = ttk.Button(top, text='新建基础表', command=self.create_basedata)
-        if self.mode == 'basedata':
-            ttk.Label(top, text='缺失表').pack(side='left', padx=(18, 4))
-            self.new_table_box.pack(side='left')
-            self.new_table_button.pack(side='left', padx=(6, 0))
-
         body = ttk.Frame(self)
         body.pack(fill='both', expand=True)
         self.tree = ttk.Treeview(body, show='headings', height=18)
@@ -415,27 +403,16 @@ class SheetTab(ttk.Frame):
         except Exception:  # noqa: BLE001
             self.catalog, self.plugin_files = {}, []
         files = [item['file'] for item in self.files]
-        if self.mode == 'basedata':
-            files = [item for item in files if Path(item).stem in core.BASEDATA_TABLES]
         self.file_box['values'] = files
-        if self.mode == 'basedata':
-            present = {Path(f).stem for f in files}
-            missing = [key for key in core.BASEDATA_TABLES if key not in present]
-            self.new_table_box['values'] = missing
-            self.new_table_var.set(missing[0] if missing else '')
         if not files:
             self.current_file = ''
             self.current_sheet = ''
             self.headers, self.rows = [], []
             self.render()
-            self.hint.configure(
-                text='还没有基础数据表：在上面选「缺失表」后点「新建基础表」创建。'
-                if self.mode == 'basedata' else '')
+            self.hint.configure(text='')
             return
-        preferred = ''
-        if self.mode == 'core':
-            preferred = next((f for f in files if f.endswith('industries.xlsx')), '')
-            preferred = preferred or next((f for f in files if f.endswith('contracts.xlsx')), '')
+        preferred = next((f for f in files if f.endswith('industries.xlsx')), '')
+        preferred = preferred or next((f for f in files if f.endswith('contracts.xlsx')), '')
         preferred = preferred or self.current_file or files[0]
         if preferred not in files:
             preferred = files[0]
@@ -461,10 +438,7 @@ class SheetTab(ttk.Frame):
 
     def _update_hint(self, file):
         name = Path(file).name
-        if self.mode == 'basedata':
-            text = ('基础数据：code/name 必填、code 唯一；fuelCode→fuels、regionCode/adjacentCodes→maps、'
-                    'prerequisiteCodes→tech_tree 必须存在；inputs/outputs 必须合法 JSON。')
-        elif name.endswith('contracts.xlsx'):
+        if name.endswith('contracts.xlsx'):
             text = ('合同实例由系统在比赛期产生（组队/落账后生成），这里通常留空；'
                     '确需预置时按 partiesJSON=[{"role","companyName"}]、inputsJSON={key:value} 填。')
         elif name.endswith('industries.xlsx'):
@@ -586,12 +560,6 @@ class SheetTab(ttk.Frame):
             return ['true', 'false', 'True', 'False']
         elif header == 'timerTrigger':
             return ['FY_START', 'FY_END']
-        elif header == 'fuelCode':
-            return self._table_codes('fuels')
-        elif header in ('regionCode', 'adjacentCodes'):
-            return self._table_codes('maps')
-        elif header == 'prerequisiteCodes':
-            return self._table_codes('tech_tree')
         if not pairs:
             return []
         maps = getattr(self, '_cell_maps', None)
@@ -612,87 +580,6 @@ class SheetTab(ttk.Frame):
         maps[header] = mapping
         return displays
 
-    def _table_codes(self, table: str) -> list[str]:
-        """取同包某张基础表的 code 列值（用于引用列下拉）。"""
-        for item in getattr(self, 'files', []) or []:
-            stem = Path(item['file']).stem
-            if stem != table:
-                continue
-            sheets = item.get('sheets') or {}
-            data = sheets.get(table) or next(iter(sheets.values()), None)
-            if not data:
-                return []
-            headers = [str(value) for value in data.get('headers') or []]
-            if 'code' not in headers:
-                return []
-            index = headers.index('code')
-            codes = []
-            for row in data.get('rows') or []:
-                if index < len(row) and str(row[index] or '').strip():
-                    codes.append(str(row[index]).strip())
-            return codes
-        return []
-
-    def _basedata_problems(self) -> list[str]:
-        """基础数据保存前检查：code/name 必填、code 唯一、引用存在、JSON 合法。"""
-        problems: list[str] = []
-        table = self.sheet_var.get() or Path(self.current_file).stem
-        headers = self.headers
-        try:
-            code_index = headers.index('code')
-        except ValueError:
-            return [f'{table} 缺少 code 列']
-        name_index = headers.index('name') if 'name' in headers else -1
-        ref_columns = {
-            'fuelCode': ('fuels', False),
-            'regionCode': ('maps', False),
-            'adjacentCodes': ('maps', True),
-            'prerequisiteCodes': ('tech_tree', True),
-        }
-        seen: set[str] = set()
-        for row_no, row in enumerate(self.rows, start=2):
-            code = str(row[code_index] if code_index < len(row) else '').strip()
-            if not code:
-                problems.append(f'第 {row_no} 行：code 不能为空')
-                continue
-            if code in seen:
-                problems.append(f'第 {row_no} 行：code 重复（{code}）')
-            seen.add(code)
-            if name_index >= 0:
-                name = str(row[name_index] if name_index < len(row) else '').strip()
-                if not name:
-                    problems.append(f'第 {row_no} 行（{code}）：name 不能为空')
-            for header, (target, multi) in ref_columns.items():
-                if header not in headers:
-                    continue
-                index = headers.index(header)
-                raw = str(row[index] if index < len(row) else '').strip()
-                if not raw:
-                    continue
-                tokens = ([token.strip() for token in re.split(r'[,，、;；/|]+', raw)
-                           if token.strip()] if multi else [raw])
-                codes = self._table_codes(target)
-                if not codes:
-                    problems.append(
-                        f'第 {row_no} 行（{code}）：引用了 {target} 表，但包里没有 sheets/{target}.xlsx')
-                    continue
-                unknown = [token for token in tokens if token not in codes]
-                if unknown:
-                    problems.append(
-                        f'第 {row_no} 行（{code}）：{header} 引用了不存在的 {target} 条目 {unknown}')
-            for header in ('inputs', 'outputs'):
-                if header not in headers:
-                    continue
-                index = headers.index(header)
-                raw = str(row[index] if index < len(row) else '').strip()
-                if not raw:
-                    continue
-                try:
-                    json.loads(raw)
-                except ValueError as exc:
-                    problems.append(f'第 {row_no} 行（{code}）：{header} 不是合法 JSON（{exc}）')
-        return problems
-
     def _cell_storage(self, header, text):
         """把下拉里选的显示名换回要写入表格的键值。"""
         mapping = (getattr(self, '_cell_maps', None) or {}).get(header) or {}
@@ -702,17 +589,10 @@ class SheetTab(ttk.Frame):
         if not self.current_file or not self.current_sheet:
             messagebox.showwarning(APP_TITLE, '请先选择文件和 sheet')
             return
-        if self.mode == 'basedata':
-            problems = self._basedata_problems()
-            if problems:
-                messagebox.showerror(
-                    APP_TITLE, '保存前请先修正：\n\n' + '\n'.join(problems[:20])
-                    + ('\n…' if len(problems) > 20 else ''))
-                return
         try:
             core.save_sheet(self.app.summary['path'], self.current_file,
                             self.current_sheet, self.headers, self.rows)
-            self.app.refresh(('basedata',) if self.mode == 'basedata' else ('sheets',))
+            self.app.refresh(('sheets',))
             messagebox.showinfo(APP_TITLE, '表格已保存')
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
@@ -738,20 +618,6 @@ class SheetTab(ttk.Frame):
         if 0 <= index < len(self.rows):
             self.rows.pop(index)
             self.render()
-
-    def create_basedata(self):
-        key = self.new_table_var.get()
-        if not key:
-            return
-        try:
-            core.save_sheet(
-                self.app.summary['path'], f'sheets/{key}.xlsx', key,
-                core.BASEDATA_HEADERS.get(key, ['code', 'name']), [])
-            self.app.refresh(('sheets',))
-            messagebox.showinfo(APP_TITLE, f'已创建 sheets/{key}.xlsx')
-        except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, str(exc))
-
 
 
 class BuildTab(ttk.Frame):
@@ -850,14 +716,13 @@ class App:
         self.notebook.pack(fill='both', expand=True, padx=12, pady=(0, 12))
         self.manifest_tab = ManifestTab(self.notebook, self)
         self.plugin_tab = PluginTab(self.notebook, self)
-        self.sheet_tab = SheetTab(self.notebook, self, mode='core')
-        self.basedata_tab = SheetTab(self.notebook, self, mode='basedata')
+        self.sheet_tab = SheetTab(self.notebook, self)
         self.dashboard_tab = editors.DashboardTab(self.notebook, self)
         self.regions_tab = editors.RegionsTab(self.notebook, self)
         self.build_tab = BuildTab(self.notebook, self)
         for tab, title in (
             (self.manifest_tab, '包信息'), (self.plugin_tab, '插件'),
-            (self.sheet_tab, '产业 / 合同表'), (self.basedata_tab, '基础数据'),
+            (self.sheet_tab, '产业表'),
             (self.dashboard_tab, '仪表盘'), (self.regions_tab, '区域字段'),
             (self.build_tab, '校验 / 打包'),
         ):
@@ -1060,7 +925,7 @@ class App:
             messagebox.showerror(APP_TITLE, str(exc))
             return
         wanted = set(parts) if parts else {
-            'manifest', 'plugins', 'sheets', 'basedata', 'dashboard', 'regions'}
+            'manifest', 'plugins', 'sheets', 'dashboard', 'regions'}
         self.summary = data
         self.path_var.set(data['path'])
         if 'manifest' in wanted:
@@ -1069,8 +934,6 @@ class App:
             self.plugin_tab.load(data)
         if 'sheets' in wanted:
             self.sheet_tab.load(data)
-        if 'basedata' in wanted:
-            self.basedata_tab.load(data)
         if 'dashboard' in wanted:
             self.dashboard_tab.load(data)
         if 'regions' in wanted:
@@ -1085,7 +948,6 @@ class App:
         self.manifest_tab.load(data)
         self.plugin_tab.load(data)
         self.sheet_tab.load(data)
-        self.basedata_tab.load(data)
         self.dashboard_tab.load(data)
         self.regions_tab.load(data)
         role = role_text()

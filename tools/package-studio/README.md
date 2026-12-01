@@ -44,8 +44,7 @@ uv run python app.py
 |---|---|
 | 包信息 | manifest 表单、插件清单、哈希状态 |
 | 插件 | 左侧插件列表，右侧 Python 编辑器；**可视化新建合同/产业插件**（填表生成代码）；保存/删除 |
-| 产业 / 合同表 | 选择 `industries.xlsx` / `contracts.xlsx`，双击单元格编辑，增删行列 |
-| 基础数据 | 10 类基础表创建与网格编辑 |
+| 产业表 | 选 `industries.xlsx`（industries 与 fields 两个工作表），双击单元格编辑、增删行列；新建包不含 `contracts.xlsx` |
 | 仪表盘 | **可视化**：页签（通用 + 产业）→ 组件列表 → 属性表单 → 预览；另有 JSON 源码子页签 |
 | 区域字段 | **可视化**：字段列表 + 属性/条件表单 + 预览；另有 JSON 源码子页签 |
 | 校验 / 打包 | 一键校验，`打包并另存为…` 生成 zip |
@@ -150,10 +149,8 @@ key 与已有插件（含另一类）重复会直接拒绝。
 
 - **插件版本可改**：「包信息」页签里选插件 → `修改插件版本…`；manifest 的 version 决定重导入时是否作为新版本
   （`key+version+sha256` 唯一，旧版本保留、已导入合同锁定旧版本）。
-- **基础数据**：`fuelCode`（→fuels）、`regionCode`/`adjacentCodes`（→maps）、`prerequisiteCodes`（→tech_tree）
-  双击是下拉；保存前校验 code/name 必填、code 唯一、引用必须存在、`inputs/outputs` 必须是合法 JSON。
 - **最近打开**：工具栏「最近打开」列出最近 6 个比赛包，点一下直接打开。
-- **合同实例页签**只作查看/兜底：合同实例由系统在比赛期产生，通常留空。
+- **合同表（旧包兼容）**：新建的包不含 `contracts.xlsx`（合同实例由系统在比赛期产生）；打开含合同的旧包时仍可查看/编辑。
 - **包信息只随包记录**：`competition` 段（名称/封面/主席团）导入时系统不读取，名称请在系统里维护。
 - **自动同步清单**：保存/删除插件、或点顶部「同步清单/表格」时，工坊会
   1) 把 `plugins/*.py` 与 `manifest.yaml` 对齐（补登记、按源码里的 KEY/NAME 更新、sha256 重算、
@@ -178,11 +175,10 @@ key 与已有插件（含另一类）重复会直接拒绝。
     插件改完点「刷新字段」重新读取；
   - 区域字段：类型、条件来源、条件字段（COMPANY→产业实体字段名；REGION→其它区域字段名）、比较符、
     默认值（BOOL 固定 `true/false`）；
-  - 产业/合同表：`industryKey`（显示产业名）/ `contractTypeKey`（显示合同名）/ `pluginFile` / `fieldKey`（显示字段名）/
+  - 产业表（旧包的合同表同样支持）：`industryKey` / `contractTypeKey` / `pluginFile` / `fieldKey` / `type` / `table` / `isCalculated` / `timerEnabled` / `timerTrigger` 列双击后是下拉；
     `type` / `table` / `isCalculated` / `timerEnabled` / `timerTrigger` 列双击后是下拉；
   - 包信息：仪表盘文件、区域字段文件（包内 `*.json`）；
   - 插件创建器：类型、数据表、分组、开关字段的默认值。
-- **显示名 → 字段键自动生成**：插件创建器里输入「显示名/名称」时，key 自动按它生成
   （空格和标点换成下划线，中英文都保留，如「产能利用率」→ `产能利用率`）；
   手动改过 key 之后就只保留你的写法，不会再被覆盖。
 - 表格是轻量网格，不计算 Excel 公式；公式写在产业插件 `FIELDS.formula`；

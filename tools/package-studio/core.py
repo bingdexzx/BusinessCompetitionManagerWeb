@@ -26,26 +26,6 @@ for extra in (str(TOOLS / 'package-tools'), str(TOOLS / 'plugin-sdk')):
 import package_tools  # noqa: E402
 
 TEMPLATES = TOOLS / 'plugin-sdk' / 'templates'
-BASEDATA_TABLES = (
-    'fuels', 'warehouses', 'vehicles', 'maps', 'materials',
-    'products', 'parts', 'infrastructures', 'tech_tree', 'production_lines',
-)
-BASEDATA_HEADERS = {
-    'fuels': ['code', 'name', 'unit', 'energyValue', 'price', 'notes'],
-    'warehouses': ['code', 'name', 'capacity', 'regionCode', 'notes'],
-    'vehicles': ['code', 'name', 'vehicleType', 'loadCapacity', 'speed',
-                 'fuelCode', 'fuelConsumption', 'notes'],
-    'maps': ['code', 'name', 'regionType', 'adjacentCodes', 'distance', 'notes'],
-    'materials': ['code', 'name', 'unit', 'basePrice', 'notes'],
-    'products': ['code', 'name', 'unit', 'basePrice', 'notes'],
-    'parts': ['code', 'name', 'unit', 'basePrice', 'compatibleTypes', 'notes'],
-    'infrastructures': ['code', 'name', 'infraType', 'buildCost',
-                        'maintenanceCost', 'effect', 'notes'],
-    'tech_tree': ['code', 'name', 'prerequisiteCodes', 'researchCost', 'effect', 'notes'],
-    'production_lines': ['code', 'name', 'inputs', 'outputs', 'capacity',
-                         'buildCost', 'notes'],
-}
-
 
 class StudioError(Exception):
     pass
@@ -275,6 +255,7 @@ def create_workspace(path: str | Path) -> dict:
             code = package_tools.cmd_init(argparse.Namespace(directory=str(root)))
         if code != 0:
             raise StudioError(out.getvalue().strip() or '创建失败')
+        _strip_contracts_sheet(root)
         return summary(root)
     except StudioError:
         raise
@@ -983,3 +964,23 @@ def set_plugin_version(path: str | Path, file: str, version: str) -> None:
             _write_manifest(root, manifest)
             return
     raise StudioError(f'manifest 里没有这个插件：{file}')
+
+
+
+def _strip_contracts_sheet(root: Path) -> None:
+    """工坊新建的包不含 contracts.xlsx（合同实例由系统在比赛期产生）。"""
+    target = root / 'sheets' / 'contracts.xlsx'
+    if target.exists():
+        try:
+            target.unlink()
+        except OSError:
+            return
+    manifest_path = root / 'manifest.yaml'
+    if not manifest_path.exists():
+        return
+    manifest = _read_manifest(root)
+    sheets = [entry for entry in manifest.get('sheets') or []
+              if str(entry.get('file')) != 'sheets/contracts.xlsx']
+    if sheets != (manifest.get('sheets') or []):
+        manifest['sheets'] = sheets
+        _write_manifest(root, manifest)
