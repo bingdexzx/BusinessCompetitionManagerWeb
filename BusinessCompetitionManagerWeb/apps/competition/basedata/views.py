@@ -817,7 +817,7 @@ class MapSettingsView(APIView):
 class MapImportView(APIView):
     """POST .../basedata/map-import —— 导入 QGIS 工程（点→节点、线→边、面→区域）。
 
-    请求：multipart `file`，只接受 `.qgz` 工程（内含 shp 数据源；`.zip` 内含 `.qgz` 也兼容）；
+    请求：multipart `file`，接受 `.zip`（QGIS 工程 + 同目录 Shapefile 打包）或 `.qgz`；
     `replace=true` 时先清空现有地图节点/边再导入（幂等：同名节点复用、重复边跳过）。
     """
 
@@ -836,11 +836,11 @@ class MapImportView(APIView):
         upload = request.FILES.get('file')
         replace = str(request.data.get('replace', '') or '').lower() in ('1', 'true', 'yes', 'on')
         if upload is None:
-            return _error('请上传 QGIS 工程文件（.qgz）', 400)
+            return _error('请上传 QGIS 地图压缩包（.zip）或 .qgz 工程文件', 400)
 
         name = (upload.name or '').lower()
         if not name.endswith(('.qgz', '.zip')):
-            return _error('请上传 QGIS 工程文件（.qgz）', 400)
+            return _error('只支持 .zip / .qgz 文件', 400)
 
         try:
             if name.endswith('.qgz'):
@@ -851,7 +851,7 @@ class MapImportView(APIView):
                             handle.write(chunk)
                     report = import_qgis_project(target, replace=replace)
             else:
-                # 兼容「.qgz + 同目录 shp 一起打成 ZIP」的包（qgz 本身不含图层数据源）
+                # ZIP：解压后优先找 .qgz，其次 .qgs（工程与 Shapefile 一起打包的常见形式）
                 with tempfile.TemporaryDirectory(prefix='qgis_zip_') as tmp:
                     target = Path(tmp) / 'project.zip'
                     with target.open('wb') as handle:
@@ -860,9 +860,13 @@ class MapImportView(APIView):
                     with zipfile.ZipFile(target) as archive:
                         archive.extractall(tmp)
                     projects = list(Path(tmp).rglob('*.qgz'))
-                    if not projects:
-                        return _error('压缩包中没有 .qgz 工程文件', 400)
-                    report = import_qgis_project(projects[0], replace=replace)
+                    if projects:
+                        report = import_qgis_project(projects[0], replace=replace)
+                    else:
+                        qgs_files = list(Path(tmp).rglob('*.qgs'))
+                        if not qgs_files:
+                            return _error('压缩包中没有 .qgz / .qgs 工程文件', 400)
+                        report = import_qgis_project(qgs_files[0], replace=replace)
         except GeoJSONError as exc:
             return _error(str(exc), 400)
         return Response(report, status=201)

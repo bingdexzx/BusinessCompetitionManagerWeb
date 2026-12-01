@@ -73,7 +73,7 @@ export const mapNodeApi = tableApi<MapNodeRow, MapNodePayload>('map_nodes')
 /** 地图边（MapEdge：distance + nodeAId/nodeBId/pathTypeId） */
 export const mapEdgeApi = tableApi<MapEdgeRow, MapEdgePayload>('map_edges')
 
-// ---------- QGIS 地图（.qgz 工程导入 + 经纬度坐标模式） ----------
+// ---------- QGIS 地图（.zip / .qgz 工程导入 + 经纬度坐标模式） ----------
 
 /** 地图坐标模式：PIXEL=画布像素（手绘），GEO=经纬度（QGIS 导入） */
 export type MapMode = 'PIXEL' | 'GEO'
@@ -110,7 +110,7 @@ export function getMapSettings(cid: number | string): Promise<MapSettings> {
   return http.get<MapSettings>(`/competitions/${cid}/basedata/map-settings`)
 }
 
-/** 导入 QGIS 工程文件 .qgz（点→节点、线→边、面→区域） */
+/** 导入 QGIS 工程压缩包 .zip / .qgz（点→节点、线→边、面→区域） */
 export function importQGISMap(
   cid: number | string,
   file: File,

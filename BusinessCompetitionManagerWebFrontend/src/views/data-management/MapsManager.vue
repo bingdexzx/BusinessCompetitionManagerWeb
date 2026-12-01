@@ -65,17 +65,17 @@
     <el-dialog
       append-to-body
       v-model="mapImportVisible"
-      title="导入 QGIS 地图（.qgz）"
+      title="导入 QGIS 地图（.zip / .qgz）"
       width="560px"
     >
       <el-form label-width="96px" class="map-import-form">
         <el-form-item label="地图文件">
-          <el-button :loading="importingMap" @click="pickMapFile">选择 .qgz 工程文件</el-button>
+          <el-button :loading="importingMap" @click="pickMapFile">选择 .zip / .qgz 文件</el-button>
           <span v-if="importFileName" class="bg-file-name">{{ importFileName }}</span>
           <input
             ref="importFileInput"
             type="file"
-            accept=".qgz"
+            accept=".zip,.qgz"
             style="display: none"
             @change="onMapFileSelected"
           />
@@ -84,6 +84,9 @@
           <el-checkbox v-model="importReplace">先清空现有地图节点/边（整体重建）</el-checkbox>
         </el-form-item>
       </el-form>
+      <div class="map-import-tip">
+        支持 ZIP（QGIS 工程 + 同目录 Shapefile 一起打包）或单个 .qgz 工程文件。
+      </div>
       <div v-if="importReport" class="map-import-report">
         <div class="map-import-report__title">导入结果</div>
         <div class="map-import-report__grid">
@@ -1200,7 +1203,7 @@ function toStorage(x: number, y: number): { x: number; y: number } {
   };
 }
 
-// ---------- QGIS 地图导入（.qgz 工程：点→节点、线→边、面→区域） ----------
+// ---------- QGIS 地图导入（.zip / .qgz 工程：点→节点、线→边、面→区域） ----------
 const mapImportVisible = ref(false);
 const importingMap = ref(false);
 const importReplace = ref(false);
@@ -1228,8 +1231,9 @@ function onMapFileSelected(e: Event) {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   if (file) {
-    if (!file.name.toLowerCase().endsWith(".qgz")) {
-      ElMessage.warning("请选择 QGIS 工程文件（.qgz）");
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith(".zip") && !lower.endsWith(".qgz")) {
+      ElMessage.warning("请选择 QGIS 地图压缩包（.zip）或 .qgz 工程文件");
       input.value = "";
       return;
     }
@@ -4100,6 +4104,12 @@ onBeforeUnmount(() => {
 /* QGIS 地图导入 */
 .map-import-form {
   margin-top: 14px;
+}
+
+.map-import-tip {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
 }
 
 .map-import-report {
