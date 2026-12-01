@@ -1,8 +1,7 @@
-"""M1 单测：AST 护栏、插件接口校验、表格解析（§5.4、§8、《比赛包格式规范》）。"""
+"""AST 护栏、插件接口校验、表格解析单测。"""
 
 from django.test import SimpleTestCase
 
-from apps.global_.packages import parsers
 from plugins_runtime import ast_guard, loader
 
 

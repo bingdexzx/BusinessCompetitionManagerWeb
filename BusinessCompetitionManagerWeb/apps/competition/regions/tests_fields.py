@@ -1,4 +1,4 @@
-"""区域字段（2026-11）：定义由比赛包提供（比赛级），值按区域存；超级管理员可手工改值。"""
+"""区域字段：定义由比赛包提供（比赛级），值按区域存；超级管理员可手工改值。"""
 
 from django.test import TestCase
 from rest_framework.test import APIClient

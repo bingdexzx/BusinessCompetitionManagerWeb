@@ -1,4 +1,4 @@
-"""角色权限矩阵 API（2026-11）：只配置「参赛代表 / 管理员」能看什么、能操作什么。"""
+"""角色权限矩阵 API：只配置「参赛代表 / 管理员」能看什么、能操作什么。"""
 
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response

@@ -1,8 +1,7 @@
-"""结算、评分与获奖（§11、决策 D11；2026-10 需求变更）。
+"""结算、评分与获奖。
 
 - **结算只算分**：输入 = 各公司**每财年财务报表**（finance 表字段值），
-  按评分准则（指标/聚合/权重/方向）min-max 归一求总分 → 名次；
-  **不再按名次自动评奖**。
+  按评分准则（指标/聚合/权重/方向）min-max 归一求总分 → 名次；不按名次自动评奖。
 - **奖项人工设定 + 人工发放**：超级管理员维护「奖项定义」（个人奖 / 集体奖，可选奖牌等级），
   再对**具体人**（个人奖）或**具体公司**（集体奖 = 该公司队伍全员）发放；
   发放结果写入个人档案 AwardRecord（可撤销）。
@@ -12,7 +11,7 @@ from django.db import models
 
 
 class ScoringCriterion(models.Model):
-    """评分准则（可配置框架，决策 D11）。"""
+    """评分准则（可配置框架）。"""
 
     class Aggregation(models.TextChoices):
         SUM = 'SUM', '各财年求和'
@@ -123,7 +122,7 @@ class SettlementRun(models.Model):
 
 
 class AwardResult(models.Model):
-    """单个公司的结算名次与得分（结算输出；奖项改为人工发放，不再自动评级）。"""
+    """单个公司的结算名次与得分（结算输出；不自动评级）。"""
 
     settlement_run = models.ForeignKey(SettlementRun, on_delete=models.CASCADE, related_name='awards')
     company = models.ForeignKey('companies.Company', on_delete=models.CASCADE, related_name='awards')

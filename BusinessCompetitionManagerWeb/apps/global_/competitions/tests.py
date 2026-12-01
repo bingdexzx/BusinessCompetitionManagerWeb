@@ -1,4 +1,4 @@
-"""比赛生命周期状态机单测（§10.1）。"""
+"""比赛生命周期状态机单测。"""
 
 from django.test import TestCase
 

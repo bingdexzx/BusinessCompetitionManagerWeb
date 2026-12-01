@@ -42,8 +42,7 @@ class UserSerializer(serializers.Serializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    """注册：真实姓名（``display_name``）**必填**——全站展示（顶栏/队伍成员/
-    站内信通讯录/结算候选人）用的就是这个字段，缺名会让通知与名单无法辨认。"""
+    """注册：真实姓名（``display_name``）必填，全站展示与各类名单都依赖它。"""
 
     password = serializers.CharField(write_only=True, min_length=8, max_length=128)
     email = serializers.EmailField(required=True)
@@ -83,7 +82,7 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 
 class GipfelTokenObtainPairSerializer(TokenObtainPairSerializer):
-    """签发 JWT 并携带 tokenVersion / 用户名（§14.1 用户（系统级））。"""
+    """签发 JWT，附带 tokenVersion / 用户名（供令牌校验与前端使用）。"""
 
     @classmethod
     def get_token(cls, user):

@@ -65,8 +65,7 @@ def gipfel_exception_handler(exc, context):
     if response is None:
         return None
     data = response.data
-    # 认证/权限类异常形如 {"detail": "..."}；序列化器校验错误则是 {字段: [消息]}。
-    # 旧实现一律取 .get('detail')，字段级错误被丢成 details=None，这里按结构分别处理。
+    # 认证/权限类异常形如 {"detail": "..."}；序列化器校验错误形如 {字段: [消息]}，按结构分别处理。
     if isinstance(data, dict) and set(data.keys()) == {'detail'}:
         detail = data['detail']
     else:

@@ -1,4 +1,4 @@
-"""地图节点归属区域（2026-11）：文本归一、建缺失 Region、显式映射、只补空值。"""
+"""地图节点归属区域：文本归一、建缺失 Region、显式映射、只补空值。"""
 
 from django.test import TestCase
 

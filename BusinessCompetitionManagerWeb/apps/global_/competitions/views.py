@@ -1,4 +1,4 @@
-"""比赛 API（§12：创建比赛（图片/名称/办赛学校/地点/人员安排）、meta、生命周期）。"""
+"""比赛 API：创建比赛（图片/名称/办赛学校/地点/人员安排）、meta、生命周期。"""
 
 from django.conf import settings
 from django.core.cache import cache
@@ -19,7 +19,7 @@ from apps.global_.schools.models import School
 
 
 def _school_ids_from(data) -> list:
-    """办赛学校 ID 列表：优先 hostSchoolIds（数组），兼容旧的单值 hostSchoolId。"""
+    """办赛学校 ID 列表：优先 hostSchoolIds（数组），兼容单值 hostSchoolId。"""
     raw = data.get('hostSchoolIds')
     if raw is None:
         raw = data.get('hostSchoolId')
@@ -113,7 +113,7 @@ class CompetitionListCreateView(APIView):
                 code=code,
             )
         except IntegrityError:
-            # 自动生成的比赛代码撞车（如删除后序号复用）：重试一次新代码
+            # 自动生成的比赛代码撞车（如删除后序号复用）：提示用户指定代码后重试
             return Response(
                 {'code': 400, 'message': '比赛代码已存在，请指定一个比赛代码后重试', 'details': ''},
                 status=400,
@@ -139,7 +139,7 @@ class CompetitionDetailView(APIView):
 
 
 class CompetitionMetaView(APIView):
-    """完善比赛信息（§2.2 阶段四）：系统超级管理员 / 本比赛超级管理员（§15.2）。"""
+    """完善比赛信息：仅系统超级管理员。"""
 
     permission_classes = [IsSystemOrCompetitionSuperAdmin]
 
@@ -178,7 +178,7 @@ class CompetitionMetaView(APIView):
 
 
 class CompetitionTransitionView(APIView):
-    """生命周期转移（§10.1）：完善比赛信息+激活码 → 开赛 → 结束比赛 → 结算 → 关闭。"""
+    """生命周期转移：完善比赛信息+激活码 → 开赛 → 结束比赛 → 结算 → 关闭。"""
 
     permission_classes = [IsSystemOrCompetitionSuperAdmin]
 
@@ -193,7 +193,7 @@ class CompetitionTransitionView(APIView):
 
 
 class DashboardLayoutView(APIView):
-    """仪表盘布局（比赛包 dashboard.json，2026-10 决策）。
+    """仪表盘布局（比赛包 dashboard.json）。
 
     组件只声明样式与**产业字段绑定**（bind.table/fieldKey/aggregate）：
     - `components`：通用区（「全部」页签，聚合全部可操作公司）；

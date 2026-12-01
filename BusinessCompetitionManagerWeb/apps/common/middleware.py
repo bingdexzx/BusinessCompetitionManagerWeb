@@ -1,4 +1,4 @@
-"""中间件：比赛上下文解析 + 网络日志（§14.3）+ 数据库背压（过载保护）。"""
+"""中间件：比赛上下文解析、网络日志、数据库背压（过载保护）。"""
 
 import re
 import threading
@@ -82,7 +82,7 @@ class ApiErrorHtmlMiddleware(MiddlewareMixin):
 class CompetitionContextMiddleware(MiddlewareMixin):
     """解析比赛上下文（URL 参数 / X-Competition-Id 头），注册比赛库 alias。
 
-    比赛域模型由 CompetitionDatabaseRouter 依此路由到 comp_<id>（§5.2）。"""
+    比赛域模型由 CompetitionDatabaseRouter 依此路由到 comp_<id>。"""
 
     def process_request(self, request):
         competition_id = None
@@ -118,7 +118,7 @@ class CompetitionContextMiddleware(MiddlewareMixin):
 
 
 class NetworkLogMiddleware(MiddlewareMixin):
-    """记录每次 API 交互：方法/路径/状态码/耗时/IP/设备/用户 + 脱敏摘要（§14.3）。"""
+    """记录每次 API 交互：方法/路径/状态码/耗时/IP/设备/用户 + 脱敏摘要。"""
 
     def process_request(self, request):
         trace_id = request.META.get('HTTP_X_TRACE_ID') or uuid.uuid4().hex

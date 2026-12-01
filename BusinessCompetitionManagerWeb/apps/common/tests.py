@@ -1,4 +1,4 @@
-"""公共层单测：脱敏（§14.3）、设备解析（§14.4）。"""
+"""公共层单测：脱敏、设备解析。"""
 
 from django.test import SimpleTestCase
 
@@ -48,5 +48,5 @@ class DeviceParseTests(SimpleTestCase):
         self.assertEqual(parsed['os'], UNKNOWN_DEVICE)
         self.assertEqual(parsed['browser'], UNKNOWN_DEVICE)
         self.assertEqual(UNKNOWN_DEVICE, '未知')
-        # 历史数据里存的 'Unknown' 展示时也要变成中文
+        # 存量数据里的 'Unknown' 展示时也要变成中文
         self.assertEqual(localize_snapshot({'os': 'Unknown', 'browser': ''})['browser'], '未知')

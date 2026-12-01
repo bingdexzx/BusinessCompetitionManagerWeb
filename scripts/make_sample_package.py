@@ -1,6 +1,7 @@
 """生成示例比赛包（《比赛包格式规范》配套交付物）。
 
-输出：dist/sample_competition_package.zip（含 manifest.yaml、dashboard.json、3 个插件、产业/合同/基础数据表）
+输出：dist/sample_competition_package.zip（含 manifest.yaml、dashboard.json、3 个插件、
+产业/合同/基础数据表）
 
 运行：.venv\\Scripts\\python.exe scripts\\make_sample_package.py [--out <目录>]
 """

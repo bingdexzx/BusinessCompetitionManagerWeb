@@ -1,23 +1,17 @@
 """bcm-plugin-sdk：编写比赛包插件时的类型提示与开发辅助（运行时不依赖）。
 
 提供：
-- ``ContractContext`` / ``IndustryContext`` / ``Effect``：ctx 方法、参数说明与补全；
-- ``INPUT_SCHEMA`` / ``PARTY_ROLES`` / ``FIELDS`` 的类型与**构造函数**（自动补全、少写错）；
-- ``validate_source`` / ``validate_file``：静态校验插件源码，终端可直接跑；
-- ``TableName`` / ``FieldType``：表名、输入类型的字面量约束。
+- ContractContext / IndustryContext / Effect：ctx 方法、参数说明与补全；
+- INPUT_SCHEMA / PARTY_ROLES / FIELDS 的类型与构造函数（自动补全、少写错）；
+- validate_source / validate_file：静态校验插件源码，终端可直接跑；
+- TableName / FieldType：表名、输入类型的字面量约束。
 
-插件里推荐写法：
+插件里推荐用 TYPE_CHECKING 导入（运行时不需要本包）：
 
-    from __future__ import annotations
     from typing import TYPE_CHECKING
-
     if TYPE_CHECKING:
         from bcm_plugin_sdk import ContractContext, Effect, InputSchema, PartyRoles
         from bcm_plugin_sdk import number_field, list_field, party_role
-
-或者直接用构造函数的运行时导入（它们只返回 dict/list，不依赖 Django）：
-
-    from bcm_plugin_sdk import InputSchema, number_field
 
 校验：
 

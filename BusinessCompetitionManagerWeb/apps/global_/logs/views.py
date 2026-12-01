@@ -1,7 +1,7 @@
-"""日志中心 API（§12：GET /api/logs/network、/api/logs/devices、导出）。
+"""日志中心 API：网络日志查询、设备列表与导出。
 
-权限（§15.2）：查看网络日志 / 设备管理 / 导出日志 仅**系统超级管理员**。
-只增不删（决策 D20）：日志无修改/删除接口；导出动作本身也入网络日志。
+权限：查看网络日志 / 设备管理 / 导出日志仅**系统超级管理员**。
+只增不删：日志无修改/删除接口；导出动作本身也入网络日志。
 """
 
 import hashlib
@@ -90,7 +90,7 @@ class NetworkLogListView(APIView):
 
 
 class DeviceListView(APIView):
-    """设备管理（仅系统超级管理员，§15.2）。"""
+    """设备管理（仅系统超级管理员）。"""
 
     permission_classes = [IsSystemSuperAdmin]
 
@@ -117,7 +117,7 @@ class DeviceListView(APIView):
 
 
 class NetworkLogExportView(APIView):
-    """导出网络日志（仅系统超级管理员；导出动作本身也入日志，§14.3）。M0 返回 JSON 流。"""
+    """导出网络日志（仅系统超级管理员；导出动作本身也入日志），返回 JSON。"""
 
     permission_classes = [IsSystemSuperAdmin]
 

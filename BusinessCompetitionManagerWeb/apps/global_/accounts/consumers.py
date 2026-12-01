@@ -1,8 +1,7 @@
-"""WebSocket 实时通知（§5.1 Channels、§13 消息中心、§14.3 WS 入网络日志）。
+"""WebSocket 实时通知：端点 ``/ws/notifications?token=<access>``（JWT + tokenVersion 校验）。
 
-端点 ``/ws/notifications?token=<access>``（JWT + tokenVersion 校验）。连上后入 ``user_<id>``
-（个人通知）与 ``global``（系统级资源变更）分组；按比赛订阅 ``comp_<cid>`` 后收该比赛的资源
-变更。连接/断开按 §14.3 写网络日志（method=WS）。"""
+连上后入 ``user_<id>``（个人通知）与 ``global``（系统级资源变更）分组；按比赛订阅
+``comp_<cid>`` 后收该比赛资源变更。连接/断开写网络日志（method=WS）。"""
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -40,7 +39,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         if isinstance(content, dict) and content.get('type') == 'ping':
             await self.send_json({'type': 'pong'})
             return
-        # 资源变更订阅（2026-10：实时广播 + 断线 seq 重放）：scope=global 或 competitionId=<cid>
+        # 资源变更订阅：scope=global 或 competitionId=<cid>
         if isinstance(content, dict) and content.get('type') == 'subscribe':
             cid = int(content.get('competitionId') or 0)
             if _is_global_scope(content, cid):
@@ -73,7 +72,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
     async def _subscribe(self, competition_id: int):
         """订阅某比赛的资源变更广播（须有读权限：成员 / 可操作公司 / 系统超级管理员）。
 
-        与 HTTP 读接口的成员门禁口径一致，否则「能读但订阅被拒」会让页面读得到、实时刷不动。"""
+        门禁口径必须与 HTTP 读接口一致，否则能读却订阅被拒，页面读得到、实时刷不动。"""
         if not competition_id:
             return
 

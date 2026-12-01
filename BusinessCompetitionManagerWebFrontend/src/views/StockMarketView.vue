@@ -117,8 +117,8 @@ const { flashing: quoteFlashing, flash: flashQuote } = useFlash()
 
 const overviewRound = computed(() => round.value || market.value?.round || 0)
 const roundShown = useCountUp(overviewRound, { precision: 0 })
-// 轮次 0 是**合法值**（股票已发行但还没推进过），只有「概览未加载」才算未知；
-// 之前用 `roundShown || '—'` 把 0 也当成未知，导致行情页一直显示「—」。
+// 轮次 0 是合法值（股票已发行但还没推进过），只有「概览未加载」才算未知；
+// 不能用 `roundShown || '—'` 判空，否则 0 会被显示成「—」。
 const roundReady = computed(() => market.value !== null || round.value > 0)
 const stockCount = computed(() => market.value?.stockCount ?? stocks.value.length)
 const stockCountShown = useCountUp(stockCount, { precision: 0 })
@@ -252,7 +252,7 @@ function renderChart(): void {
   const maxVisible = 30
   const defaultStart = total > maxVisible ? Math.round((1 - maxVisible / total) * 100) : 0
 
-  // 暗色主题配色（沿用旧系统行情图视觉）
+  // 暗色主题配色（行情图刻意用深色底）
   const bg = CHART_THEME.bg
   const gridColor = CHART_THEME.grid
   const textColor = CHART_THEME.axisText

@@ -1,8 +1,7 @@
-// WS 跨进程推送冒烟：验证「HTTP worker 进程发出的推送，经跨进程通道层到达 WS 进程」。
+// WS 跨进程推送冒烟：验证 HTTP worker 进程的推送经跨进程通道层到达 WS 进程。
 //
-// 拓扑：scripts/run_servers.py 同时拉起 N 个 HTTP worker（waitress）+ 1 个 WS 进程（daphne），
-// 站内信在 HTTP 进程内 group_send，推送必须跨进程到达 WS 进程的客户端——这正是
-// apps/common/pg_channel_layer.py 存在的原因。
+// 拓扑：run_servers.py 拉起 N 个 HTTP worker（waitress）+ 1 个 WS 进程（daphne）；
+// 站内信在 HTTP 进程内 group_send，必须跨进程送达客户端（apps/common/pg_channel_layer.py）。
 //
 // 用法（另开终端用 Django shell 给该账号发一封站内信，title 用 SMOKE_TITLE）：
 //   node scripts\ws_push_smoke.mjs

@@ -1,17 +1,13 @@
 """吞吐压测（多核对照）：单接口并发压测，输出 QPS + P50/P95/P99 + 错误分布。
 
-测量方法自检（重要，别让测量端骗了你）：
-- **长连接 + TCP_NODELAY**：Python http.client 默认受 Nagle/延迟 ACK 影响，
-  小包请求每请求可虚增 ~80ms（实测 curl 4ms vs urllib 80ms）；
-- 本脚本复用同一连接发请求（keep-alive），并显式打开 TCP_NODELAY。
+测量方法自检：Python http.client 默认受 Nagle/延迟 ACK 影响，小包请求每请求可虚增
+~80ms（实测 curl 4ms vs urllib 80ms）；本脚本复用同一连接（keep-alive）并显式打开 TCP_NODELAY。
 
 用法：
     .venv\\Scripts\\python.exe scripts\\load_throughput.py --users 32 --duration 15
     .venv\\Scripts\\python.exe scripts\\load_throughput.py --path /api/health --users 1 --duration 10
 
-多核对照：
-    python scripts\\run_servers.py --workers 1 --no-reload   → 压一轮（基线，单核）
-    python scripts\\run_servers.py --workers 8 --no-reload   → 压一轮（多核）
+多核对照：run_servers.py --workers 1（单核基线）与 --workers 8（多核）各压一轮。
 """
 
 from __future__ import annotations

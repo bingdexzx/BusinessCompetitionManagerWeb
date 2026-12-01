@@ -1,4 +1,4 @@
-"""比赛内审计（§6.2 audit_logs）。M0 建表占位，M6 完整审计流水。"""
+"""比赛内审计（audit_logs）。"""
 
 from django.db import models
 

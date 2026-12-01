@@ -1,11 +1,9 @@
-"""合同引擎（§3 合同状态机、§7 落账设计、§14.2 字段日志）。
+"""合同引擎：状态机流转、检查、落账与回滚。
 
-主链（§3.3）：create(DRAFT) → submit(运行 check) → 各方按序 confirm → 编号 → 自动 execute →
-再次 check → 落账(POSTED)；修改链 T6→T7→T8→T9/T10（回滚旧落账 + 重检查 + 重执行），驳回回 POSTED。
-冻结口径（2026-11 调整）：**仅当公司有合同处于修改流程（申请中/修改中）时，冻结该公司全部资源**，
-此时只允许该合同自身的修改流程改字段；修改完成或驳回后自动解冻，平时手工修改不受影响。
-补录（决策 D14）：以所补录财年末备份快照为执行基准，落账后非财年定时器字段自动同步（BACKFILL_SYNC）。
-执行 = apply 改写 + check + 落账；回滚 = 逆序重放（ADD↔SUB、SET 恢复 beforeRaw，§7.2）。
+主链：create(DRAFT) → submit(check) → 各方按序 confirm → 编号 → 自动 execute → 再次 check → 落账。
+修改链：回滚旧落账 → 重检查 → 重执行，驳回回 POSTED；执行 = apply 改写 + check + 落账。
+冻结：仅合同修改流程（申请中/修改中）期间冻结参与方公司全部资源，完成或驳回后解冻。
+补录：以所补录财年末备份快照为执行基准，落账后非财年定时器字段同步到当前值。
 """
 
 from django.conf import settings
@@ -37,15 +35,14 @@ __all__ = [
 
 
 def comp_atomic():
-    """比赛库事务（多库架构下事务必须落在比赛库连接上，§5.2）。"""
+    """比赛库事务：多库架构下事务必须落在比赛库连接上。"""
     return transaction.atomic(using=(ctx.get_competition_alias() or 'default'))
 
 
 def lock_contract(contract: Contract) -> Contract:
     """取同一张合同的行锁（须在 comp_atomic() 内调用）。
 
-    并发确认 / 重复点提交 / 同时执行时，只有拿到锁的请求能看到并改写最新状态，
-    避免「读-判-写」被两个请求同时穿过，造成重复确认或重复落账。
+    并发确认 / 重复提交 / 同时执行时，只有持锁请求能改写最新状态，避免「读-判-写」被两个请求同时穿过。
     """
     locked = (type(contract).objects
               .select_for_update()
@@ -66,7 +63,7 @@ def run_locked(contract: Contract, fn):
 
 
 def load_contract_module(contract: Contract):
-    """按合同锁定的插件版本加载合同类型插件（§5.4 版本化）。"""
+    """按合同锁定的插件版本加载合同类型插件。"""
     from apps.competition.contracts.services import contract_module_for
     return contract_module_for(contract.contract_type_key, contract.plugin_version)
 
@@ -121,7 +118,7 @@ def _pick_value(rows, fiscal_year):
 
 
 def _basis_value(company, field_key, basis):
-    """补录合同执行基准（所补录财年末备份快照，§3.4）。"""
+    """效果计算基准值：补录用所补录财年末快照（basis），非补录直接读当前值。"""
     if basis is None:
         return _read_value(company, field_key, None)
     snap = basis.get(company.id) or {}
@@ -165,25 +162,13 @@ def node_city_map() -> dict:
 
 
 def basedata_item_details(table: str) -> dict:
-    """基础数据表 → ``{名称: {字段: 值}}``：**该条目的全部字段**（除 id / 创建 / 更新时间）。
+    """基础数据表 → ``{名称: {字段: 值}}``：该条目的全部字段（除 id / 创建 / 更新时间）。
 
-    字段名与基础数据模型一致（下划线命名）；``Decimal`` 统一转 float，外键取关联对象名称
-    （如地图节点的 ``node_type`` 返回「城市点位」）。另外补上关系型数据，方便插件直接用：
-
-    - ``materials``: 另有 ``origin``（产地名称列表，兼容老数据 JSON 字符串）、
-      ``node_prices``（按地点价格 ``{地图节点ID: 价格}``）
-    - ``parts``: 另有 ``materials`` 原料配比 ``{原料: 比例}``
-    - ``products``: 另有 ``parts`` 零件配比 ``{零件: 比例}``
-    - ``tech_nodes``: 另有 ``prerequisites`` 前置科技名称列表
-
-    另外还支持：
-    - ``vehicles``（载具全部字段，含 ``price`` / 三类载货上限 / 百公里油耗）
-    - ``cities``（仅「城市点位」节点，字段同 map_nodes）
-    - ``companies``（按公司名取 ``industry`` 产业 key）
-
-    覆盖合同清单可引用的十二张表：``materials`` / ``parts`` / ``products`` / ``map_nodes`` /
-    ``cities`` / ``vehicles`` / ``companies`` / ``fuels`` / ``tech_nodes`` / ``infrastructures`` /
-    ``warehouses`` / ``production_lines``。
+    字段名与模型一致（下划线命名）；``Decimal`` 转 float，外键取关联对象名称（如 ``node_type`` 返回「城市点位」）。
+    另补关系型数据：``materials`` 加 ``origin``（产地列表）与 ``node_prices``，``parts`` 加原料配比，
+    ``products`` 加零件配比，``tech_nodes`` 加 ``prerequisites``。
+    覆盖 12 张表：materials / parts / products / map_nodes / cities / vehicles / companies /
+    fuels / tech_nodes / infrastructures / warehouses / production_lines。
     """
     from decimal import Decimal
 
@@ -196,7 +181,7 @@ def basedata_item_details(table: str) -> dict:
             return default
 
     def origin_list(value):
-        """产地：老数据是 JSON 数组字符串，新数据可能直接是列表/逗号分隔。"""
+        """产地字段：支持 JSON 数组字符串、列表/元组、逗号分隔字符串。"""
         if not value:
             return []
         if isinstance(value, (list, tuple)):
@@ -210,7 +195,7 @@ def basedata_item_details(table: str) -> dict:
         return [part.strip() for part in str(value).split(',') if part.strip()]
 
     def dict_map(value):
-        """JSON 对象字符串 → dict（节点价格这类老数据）。"""
+        """JSON 对象字符串 → dict（节点价格等字段可能是字符串）。"""
         if isinstance(value, dict):
             return value
         try:
@@ -246,7 +231,7 @@ def basedata_item_details(table: str) -> dict:
 
     if table == 'materials':
         details = rows_of(basedata.Material)
-        for name, row in details.items():
+        for row in details.values():
             row['origin'] = origin_list(row.get('origin'))
             row['node_prices'] = dict_map(row.get('node_prices'))
             row['carbon_emission_coefficient'] = as_float(
@@ -322,12 +307,8 @@ def basedata_item_details(table: str) -> dict:
 def material_region_prices(regions: dict | None = None) -> dict:
     """原料「按地点价格」→ ``{原料: {区域: 参考价}}``（ctx.material_price 的数据源）。
 
-    ``Material.node_prices`` 是 ``{地图节点 ID: 价格}``：建库时按城市点位建条目、
-    价格先留空（0）。这里把每个节点的价格换算成它**所在区域**的价格：
-
-    - 同一区域有多个城市时取算术平均；
-    - 空价 / 非数字（<=0）视为「还没填价」，不参与平均；
-    - 没有区域归属的节点直接跳过。
+    ``Material.node_prices`` 是 ``{地图节点 ID: 价格}``，这里换算成节点所在区域的参考价：
+    同一区域多个城市取算术平均；空价/非数字（<=0）视为未填价；无区域归属的节点跳过。
     """
     from apps.competition.basedata.models import Material
 
@@ -361,10 +342,9 @@ def material_region_prices(regions: dict | None = None) -> dict:
 
 
 def build_context(contract: Contract, *, basis=None):
-    """构造插件 ctx（§8.1：参与方解析、输入参数、公司字段读取，不暴露 ORM）。
+    """构造插件 ctx：参与方解析、输入参数、公司字段读取，不暴露 ORM。
 
-    批量预取（消 N+1）：产业字段全表一次、参与方公司字段值一次，
-    取值优先级与 ``_read_value`` 完全一致（精确财年 → 最新财年 → 无财年行 → 0）。
+    批量预取（消 N+1）：产业字段全表一次、参与方公司字段值一次；取值优先级同 ``_read_value``。
     """
     from plugins_runtime.api import ContractContext
 
@@ -417,7 +397,7 @@ def _call_plugin(fn, context, label: str):
         return fn(context)
     except ContractError:
         raise
-    except Exception as exc:  # noqa: BLE001 —— 插件异常统一转业务错误（§5.4）
+    except Exception as exc:  # noqa: BLE001 —— 插件异常统一转业务错误
         raise ContractError(
             f'合同插件执行失败（{label}）：{type(exc).__name__}: {exc}') from exc
 
@@ -459,12 +439,12 @@ def run_apply(module, contract: Contract, *, basis=None) -> list:
     return list(effects)
 
 
-# 兼容旧引用（tests_engine）：算子计算统一在 contracts.values.effect_after
+# 兼容别名（tests_engine 引用）：算子计算统一在 contracts.values.effect_after
 _effect_after = effect_after
 
 
 def _write_value(company, field_key, value, fiscal_year):
-    """写字段值（财报按财年行、实体信息表按无财年行，乐观锁 version+1）；fiscal_year=None 时财报取最新财年行。"""
+    """写字段值：财报写财年行、实体信息表写无财年行（version+1 供前端 CAS）；fiscal_year=None 时财报取最新财年行。"""
     definition = IndustryField.objects.filter(field_key=field_key).first()
     if definition and definition.data_table == IndustryField.DataTable.FINANCE:
         if fiscal_year is not None:
@@ -491,15 +471,11 @@ def _write_value(company, field_key, value, fiscal_year):
 
 
 def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
-    """落账引擎（§7.2）：单事务内读当前值 → 计算后值 → 写字段值 + 不可变审计 + 字段日志。
+    """落账：单事务内读当前值 → 计算后值 → 写字段值 + 不可变审计 + 字段日志。
 
-    效果目标有两种：公司字段（默认）与**区域字段**（``effect.region`` 非空）。
-    区域字段落账前先校验该字段配置的修改条件（针对发起效果的公司）。
-
-    补录（``basis`` 非空）时：
-    - 同一合同内多个效果按内存叠加计算（不依赖已写库值）；
-    - **财年计时器实体字段**（如产能/开采上限）只写历史审计，不回写当前值，
-      否则会把所补录财年的结果污染到当前财年（当前值已由 FY 计时器重置）。
+    区域字段（``effect.region`` 非空）先校验修改条件再落账。
+    补录（``basis`` 非空）：同一合同内多个效果按内存叠加；财年计时器实体字段（产能/开采上限等）
+    只写历史审计、不回写当前值，避免污染当前财年（当前值已由 FY 计时器重置）。
     """
     companies = party_company_map(contract)
     fiscal_year = contract.fiscal_year
@@ -550,7 +526,7 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
 
 
 def rollback_round(contract: Contract, *, operator, round_no=None):
-    """回滚旧落账 = 按效果审计逆序重放（§3.4 修改 = 回滚 + 重做）。"""
+    """回滚旧落账 = 按效果审计逆序重放（修改 = 回滚 + 重做）。"""
     fiscal_year = contract.fiscal_year
     target_round = contract.round_no if round_no is None else round_no
     effects = list(contract.effects.filter(round_no=target_round).order_by('-created_at', '-id'))
@@ -607,7 +583,7 @@ def generate_unified_number(contract: Contract, competition) -> str:
 
 ALL_FIELDS = '*'  # ContractFreeze.field_key 哨兵：整公司全部资源
 
-# 审批超时提醒（2026-11）：修改申请/补录审核超过这个时长仍未处理就催办
+# 审批超时：修改申请/补录审核超过该小时数仍未处理即催办
 OVERDUE_HOURS = settings.CONTRACT_OVERDUE_HOURS
 OVERDUE_STATUSES = ('MOD_APPLYING', 'BACKFILL_REVIEW')
 
@@ -685,10 +661,9 @@ def expire_stale_freezes() -> int:
 
 
 def freeze_contract(contract: Contract):
-    """合同进入修改流程：冻结参与方公司的**全部资源**（哨兵 ``field_key='*'``）。
+    """合同进入修改流程：冻结参与方公司的全部资源（哨兵 ``field_key='*'``）。
 
-    2026-11 口径：落账本身不再冻结；冻结只覆盖"该合同修改期间"，
-    修改完成或被驳回时由 ``unfreeze_contract`` 解除。
+    落账本身不冻结，仅覆盖该合同修改期间；修改完成或驳回由 ``unfreeze_contract`` 解除。
     """
     label = contract.unified_number or contract.id
     companies = {p.get('companyId') for p in contract.parties if p.get('companyId')}
@@ -705,10 +680,9 @@ def unfreeze_contract(contract: Contract, reason: str = ''):
 
 
 def assert_field_writable(company_id, field_key):
-    """手工/非合同写入路径守卫：公司有合同正在修改时，全部资源禁止修改（§7.4）。
+    """手工/非合同写入路径守卫：公司有合同正在修改时，全部资源禁止修改。
 
-    冻结是**整公司**的：只要存在未解除的冻结行（``field_key='*'`` 或该字段本身），
-    就说明该公司有合同处于修改流程中，等修改完成/驳回解冻后才能手工修改。
+    只要存在未解除的冻结行（``field_key='*'`` 或该字段本身）就说明修改流程进行中。
     """
     expire_stale_freezes()
     freeze = (
@@ -785,7 +759,7 @@ LIST_ITEM_KEY = 'item'
 
 
 def _ref_exists(table: str, value) -> bool:
-    """LIST 行里的引用是否真的存在于基础数据（按名称或编码）。"""
+    """LIST 行里的引用是否存在于基础数据（按名称）。"""
     text = str(value or '').strip()
     if not text:
         return False
@@ -929,7 +903,7 @@ def _validate_inputs(module, parties, inputs, *, require_party_roles: bool = Tru
             continue
         if isinstance(value, str):
             value = value.strip()
-        # REF:<表> 输入项：填的是条目名称，提交前校验存在（以前只校验非空）
+        # REF:<表> 输入项填条目名称，提交前校验存在
         raw_type = str(s.get('type') or '')
         if raw_type.upper().startswith('REF') and value not in (None, ''):
             table = raw_type.split(':', 1)[1].strip().lower() if ':' in raw_type else ''
@@ -937,7 +911,7 @@ def _validate_inputs(module, parties, inputs, *, require_party_roles: bool = Tru
                 problems.append(
                     f'输入项「{s.get("label") or s["key"]}」的取值「{value}」不存在')
                 continue
-        # 2026-11 决策：合同输入项一律必填，不再区分 required/min
+        # 合同输入项一律必填（LIST 的 optional 例外见 _validate_list_input）
         if s.get('type') == 'BOOLEAN':
             if value is None:
                 problems.append(f'缺少输入项 {s.get("label") or s["key"]}')
@@ -1035,10 +1009,9 @@ def reject_party(contract: Contract, *, user, reason: str = ''):
 
 
 def _reject_party(contract: Contract, *, user, reason: str = ''):
-    """T3'：任一参与方拒绝确认 → 退回草稿，发起方可修改后重新提交。
+    """任一参与方拒绝确认 → 退回草稿，发起方可修改后重新提交。
 
-    与确认相对的出口：合同停在待确认时，任一方都能表态；拒绝后清空整条确认链，
-    并把拒绝人/原因记在参与方 JSON 上（详情页时间线可追溯）。
+    拒绝后清空整条确认链，拒绝人/原因记在参与方 JSON 上（时间线可追溯）。
     """
     from apps.common.authority import can_act_for_company
 
@@ -1154,7 +1127,7 @@ def retry_execute(contract: Contract, *, user):
 
 
 def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
-    """执行 = apply 改写 + 再次检查 + 落账（须在调用方事务内执行，§7.5）。
+    """执行 = apply 改写 + 再次检查 + 落账（须在调用方事务内执行）。
 
     ``recheck_error`` 为再次检查未通过时的错误前缀（首落账 / 修改后重落账文案不同）。
     """
@@ -1188,7 +1161,7 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
 
 
 def execute_and_post(contract: Contract, *, operator=None):
-    """PENDING_EXEC → EXECUTED(apply) → 再次检查 → POSTED(落账)；整体一个事务，失败不落半账（§7.5）。"""
+    """PENDING_EXEC → EXECUTED(apply) → 再次检查 → POSTED(落账)；整体一个事务，失败不落半账。"""
     source = FieldLog.Source.CONTRACT_REPOST if contract.round_no else FieldLog.Source.CONTRACT_POST
     operator = operator or _actor(contract)
     original = contract  # 调用方持有的实例：执行完把最新状态同步回去
@@ -1226,8 +1199,8 @@ def _backup_basis(contract: Contract):
 def _contract_basis(contract: Contract):
     """补录合同的历史基准（所补录财年末快照）；非补录返回 None。
 
-    同一财年可能有多张已落账的补录合同：快照是财年末的原始状态，需按时间顺序
-    重放这些补录的历史效果，得到「截至当前」的有效历史基准（否则会重复使用同一份产能）。
+    同一财年可能有多张已落账补录：快照是财年末原始状态，需按时间顺序重放这些补录效果，
+    得到「截至当前」的有效历史基准（否则会重复使用同一份产能）。
     """
     if not (contract.is_backfill and contract.fiscal_year_id):
         return None
@@ -1254,7 +1227,7 @@ def _contract_basis(contract: Contract):
 
 
 def _backfill_sync(contract: Contract, effects, operator):
-    """补录落账后：非财年定时器字段自动同步到当前数据（§2.2 阶段五 / BACKFILL_SYNC）；财年定时器字段不向后同步。"""
+    """补录落账后：非财年定时器字段同步到当前数据（BACKFILL_SYNC）；财年定时器字段不向后同步。"""
     companies = party_company_map(contract)
     timer_keys = set(IndustryField.objects.filter(timer_enabled=True)
                      .values_list('field_key', flat=True))
@@ -1278,7 +1251,7 @@ def _backfill_sync(contract: Contract, effects, operator):
 
 
 def terminate_contract(contract: Contract, *, user, reason: str = ''):
-    """终止合同（2026-11）：回滚当前轮次恢复字段值 → 置已终止 → 解冻 → 通知各方。"""
+    """终止合同：回滚当前轮次恢复字段值 → 置已终止 → 解冻 → 通知各方。"""
     return run_locked(
         contract, lambda c: _terminate_contract(c, user=user, reason=reason))
 
@@ -1286,10 +1259,6 @@ def terminate_contract(contract: Contract, *, user, reason: str = ''):
 def _terminate_contract(contract: Contract, *, user, reason: str = ''):
     if contract.status == Contract.Status.CANCELLED:
         raise ContractError('合同已终止，无需重复操作')
-    if contract.status == Contract.Status.PENDING_EXEC:
-        # 待执行还没落账，直接终止即可（不需要回滚）
-        pass
-
     # 首轮落账的 round_no 是 0，不能拿它当真假判断，只看当前轮次有没有效果
     if contract.effects.filter(round_no=contract.round_no).exists():
         rollback_round(contract, operator=user, round_no=contract.round_no)
@@ -1328,9 +1297,9 @@ def _terminate_contract(contract: Contract, *, user, reason: str = ''):
 
 
 def recompute_contract_companies(contract: Contract, *, operator=None, log_source=None):
-    """重算合同涉及公司的公式字段，并在有变化时通知前端刷新公司页。
+    """重算合同涉及公司的公式字段，有变化时通知前端刷新公司页。
 
-    补录是历史账，重算会用当前值口径污染历史，故不触发。
+    补录是历史账，用当前值口径重算会污染历史，故不触发。
     """
     if contract.is_backfill:
         return 0
@@ -1375,7 +1344,7 @@ def _notify_companies_changed(competition_id):
 
 
 def recompute_after_post(contract: Contract, *, operator=None):
-    """落账后重算受影响公司的公式字段（2026-11：不等财年定时器，落账即自洽）。"""
+    """落账后重算受影响公司的公式字段：不等财年定时器，落账即自洽。"""
     return recompute_contract_companies(contract, operator=operator)
 
 
@@ -1502,16 +1471,16 @@ def submit_changes(contract: Contract, *, user, inputs=None, parties=None):
 
 
 def _submit_changes(contract: Contract, *, user, inputs=None, parties=None):
-    """T9/T10：修改定稿 → 回滚旧落账 → 运行新的检查 → 自动执行 → 根据新的内容修改落账。"""
+    """T9/T10：修改定稿 → 回滚旧落账 → 新检查 → 自动执行 → 重新落账。"""
     if contract.status != Contract.Status.MOD_EDITING:
         raise ContractError(f'当前状态 {contract.status} 不允许提交修改')
     mod = contract.mod_requests.filter(status=ContractModRequest.Status.EDITING).first()
     if mod is None:
         raise ContractError('没有进行中的修改流程')
 
-    # 2026-11 决策：取消「其他方逐一同意」这一环，超级管理员审核通过后即可直接修改并提交。
+    # 修改无需其他方逐一同意：超级管理员审核通过后即可修改并提交
 
-    # 运行新的检查（§3.3 T9 守卫）
+    # 运行新的检查（T9 守卫）
     new_inputs = inputs if inputs is not None else contract.inputs
     new_parties = parties if parties is not None else contract.parties
     module = load_contract_module(contract)

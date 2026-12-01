@@ -1,6 +1,6 @@
-"""结算服务（§11；2026-10 需求变更）：结算只算分——各公司每财年财务报表字段 + 评分准则
-（聚合/方向/权重）min-max 归一求总分 → 名次（并列同名次、跳号），不再自动评奖/写档案；奖项改人工
-发放（个人奖记一人、集体奖记队伍全员），落 AwardGrant + 按 grant_id 写全局 AwardRecord 以便精确回收。
+"""结算服务：结算只算分——各公司每财年财务报表字段 + 评分准则（聚合/方向/权重）min-max
+归一求总分 → 名次（并列同名次、跳号），不自动评奖/写档案；奖项人工发放（个人奖记一人、
+集体奖记队伍全员），落 AwardGrant + 按 grant_id 写全局 AwardRecord 以便精确回收。
 """
 
 from django.db.models import Q
@@ -32,7 +32,7 @@ def _company_metric(company: Company, field_key: str, aggregation: str):
         except (TypeError, ValueError):
             continue
     if not values:
-        # 无财年行时回退到无财年行（实体值）或 0
+        # 无财年行时回退到实体字段值（fiscal_year 为空的行），没有则 0
         row = CompanyFieldValue.objects.filter(
             company=company, field_key=field_key, fiscal_year__isnull=True,
         ).first()
@@ -95,7 +95,7 @@ def _entries_payload(scored) -> list:
 
 
 def preview_settlement() -> dict:
-    """试算（2026-11）：只算分排名、不写任何记录，供结算前预演。"""
+    """试算：只算分排名、不写任何记录，供结算前预演。"""
     criteria, scored = _compute_settlement()
     return {
         'criteria': [
@@ -207,7 +207,7 @@ def _write_profile_records(*, grant, award, competition, medal, recipients) -> i
     from apps.global_.profiles.models import AwardRecord
 
     written = 0
-    for user_id, user_name, company_name in recipients:
+    for user_id, _user_name, company_name in recipients:
         AwardRecord.objects.update_or_create(
             user_id=user_id, competition_id=competition.id, grant_id=grant.id,
             defaults={

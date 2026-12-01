@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
+
+# ruff: noqa: S311  # 模拟/压测用伪随机，无需密码学强度
 """独立压测工具（不依赖 Django / 第三方库）。
 
-用超管账号登录后，自动探测可访问的只读接口，按指定并发与思考时间发压，
-最后输出控制台汇总 + Markdown/HTML 报告。
+用超管账号登录后自动探测可访问的只读接口，按指定并发与思考时间发压，
+输出控制台汇总 + Markdown/HTML 报告；不带参数则交互式询问。
 
-用法示例：
-    python tools/loadtest/loadtest.py \
-        --base-url http://127.0.0.1:8000 \
-        --username full_admin --password '***' \
-        --users 20 --duration 30 --think 1
-
-不带参数则交互式询问网址 / 账号 / 密码。
+用法：
+    python tools/loadtest/loadtest.py --base-url http://127.0.0.1:8000 --username full_admin
+        --password '***' --users 20 --duration 30 --think 1
 """
 
 from __future__ import annotations
@@ -25,7 +23,6 @@ import random
 from pathlib import Path
 import socket
 import ssl
-import statistics
 import sys
 import threading
 import time
@@ -219,10 +216,8 @@ def discover_samples(client: HttpClient, token: str, cid: int) -> dict:
 
 
 def build_endpoints(cid: int | None, samples: dict | None = None) -> list[dict]:
-    """候选只读接口（探测后只保留可用的）。
-
-    覆盖全局域、比赛域、数据管理、股票、结算、日志等 GET 接口；
-    详情类接口用列表第一条作为样本（samples 由 discover_samples 提供）。
+    """候选只读接口（探测后只保留可用的）：覆盖全局域 / 比赛域 / 数据管理 / 股票 / 结算 / 日志，
+    详情类接口用列表第一条作为样本。
     """
     samples = samples or {}
     endpoints = [

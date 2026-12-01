@@ -1,4 +1,4 @@
-"""区域域服务：消费者需求变更后的联动重算。"""
+"""区域域服务：消费者需求联动重算、区域字段条件求值与公式重算。"""
 
 from __future__ import annotations
 
@@ -10,14 +10,11 @@ LOCATION_FIELD_KEY = 'location'
 
 
 def recompute_region_demands(region_id: int | None) -> int:
-    """消费者需求变更后重算该区域公司的公式字段（旧 `_recompute_dependent_fields` 语义）。
+    """消费者需求变更后重算该区域公司的公式字段，返回受影响公司数。
 
-    公式可引用 `consumerDemand` 特殊键（该区域需求总量，见 industries.services）。
-    返回受影响公司数。区域不存在/无公司时返回 0。
-
-    回归约定（Decision 4.3）：`consumerDemand` 取值为该区域全部 ConsumerDemand
-    的 `quantity` 求和（industries.services._consumer_demand_total，缺省 0），
-    而非需求条数；变更任一需求后都按区域触发一次公司公式重算。
+    公式可引用 `consumerDemand` 特殊键 = 该区域全部 ConsumerDemand 的 `quantity` 之和
+    （见 industries.services._consumer_demand_total，缺省 0，不是需求条数）；
+    变更任一需求后按区域触发一次公司公式重算，区域不存在/无公司时返回 0。
     """
     if not region_id:
         return 0

@@ -107,9 +107,6 @@ def apply(ctx):
     return []
 '''
 
-FIELDS_SCHEMA_REPR = None
-
-
 def render(slug, label, kind, item_label=None, with_quantity=False):
     key = f'testinput_{slug}'
     schema = schema_for(kind, label, item_label, with_quantity)
@@ -155,10 +152,10 @@ def main():
             fh.write(source)
 
         module, problems = loader.load_plugin(default_storage.path(rel_path))
-        assert not problems, (key, problems)
-        assert not loader.validate_contract_plugin(module), (key, loader.validate_contract_plugin(module))
-        assert module.apply(None) == []
-        assert module.check(None) == []
+        if problems or loader.validate_contract_plugin(module):
+            raise SystemExit(f'生成插件校验失败：{key}')
+        if module.apply(None) != [] or module.check(None) != []:
+            raise SystemExit(f'生成插件返回值不符合预期：{key}')
 
         registry_rows.append(
             (key, display, rel_path, loader.sha256_file(default_storage.path(rel_path))))
@@ -169,7 +166,8 @@ def main():
 
     package = (Package.objects.using('default')
                .filter(competition_id=args.register).order_by('-id').first())
-    assert package is not None, f'比赛 {args.register} 没有比赛包，无法关联'
+    if package is None:
+        raise SystemExit(f'比赛 {args.register} 没有比赛包，无法关联')
     for key, display, rel_path, sha in registry_rows:
         row, _ = PluginRegistry.objects.using('default').get_or_create(
             kind='CONTRACT', key=key, version='1.0.0', sha256=sha,

@@ -1,4 +1,4 @@
-"""审批超时提醒（2026-11）：超过 24h 未处理 → 催办超管与申请方，且只催一次。"""
+"""审批超时提醒：超过 CONTRACT_OVERDUE_HOURS（默认 24h）未处理 → 催办超管与申请方，且只催一次。"""
 
 from datetime import timedelta
 

@@ -69,7 +69,7 @@ export interface RequestOptions {
   /** 覆盖 X-Competition-Id（不传则使用全局选中的比赛） */
   competitionId?: number | string | null
   skipAuth?: boolean
-  /** 公开接口但有 token 就带上：计入本人额度，而非同机标签页共享的「匿名（按 IP）」额度；token 失效自动降级匿名重试，不报错也不登出 */
+  /** 公开接口有 token 就带上：计入本人额度而非同机共享的匿名（按 IP）额度；token 失效降级匿名重试，不报错也不登出 */
   optionalAuth?: boolean
   skipRefresh?: boolean
 }

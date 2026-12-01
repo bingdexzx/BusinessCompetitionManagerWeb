@@ -1,6 +1,6 @@
-"""合同审计信息可见性：确认时间线 / 检查记录 / 效果审计 / 资金账本链只给超级管理员。
+"""合同审计信息可见性：确认时间线 / 检查记录 / 效果审计 / 资金账本链的可见范围。
 
-这些内容含重演值、检查依据与跨公司资金流，参赛代表（含队长）与主席团一律不可见。
+参赛代表（含队长）完全不可见；主席团按所辖公司可见；系统超级管理员看全部。
 """
 
 from django.contrib.auth import get_user_model
@@ -89,7 +89,7 @@ class ContractLedgerPermissionTests(TestCase):
 
 
 class ContractAuditVisibilityTests(TestCase):
-    """合同详情：时间线/检查记录只对超级管理员返回；效果审计接口也只对超级管理员开放。"""
+    """合同详情：时间线/检查记录按审计可见范围返回；效果审计接口同样按范围过滤。"""
 
     databases = {'default', ALIAS}
 

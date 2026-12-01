@@ -1,14 +1,10 @@
 """系统设置 — 流量限制配置测试（apps.global_.sysconfig）。
 
-- 不依赖根路由挂载：本模块自带 urlpatterns 模拟
-  ``path('api/', include('apps.global_.sysconfig.urls'))``（登录限流用例另挂
-  accounts 登录路由），用 ``override_settings(ROOT_URLCONF=__name__)`` 生效；
-- 中间件用例直接实例化 ``RateLimitMiddleware`` 调用 process_request，
-  不依赖 MIDDLEWARE 注册；
-- 鉴权用 ``rest_framework.test.APIClient.force_authenticate``，不走真实 JWT；
-- settings 里真实注册的 RateLimitMiddleware 会计数每个 /api/ 请求，故
-  **计数/清空类断言前先保存 api.enabled=false 的配置**（配置带 5 秒缓存，
-  保存后立即失效），让断言精确到本用例自建的记录。
+- 自带 urlpatterns 模拟根路由挂载，用 ``override_settings(ROOT_URLCONF=__name__)`` 生效；
+- 中间件用例直接实例化 ``RateLimitMiddleware``，不依赖 MIDDLEWARE 注册；
+- 鉴权用 ``APIClient.force_authenticate``，不走真实 JWT；
+- settings 里真实注册的中间件也会计数每个 /api/ 请求，故计数/清空类断言前先保存
+  api.enabled=false 的配置（保存后缓存立即失效），让断言只统计本用例自建的记录。
 """
 
 import copy
@@ -36,7 +32,7 @@ from apps.global_.sysconfig.service import (
 
 User = get_user_model()
 
-# 模拟根路由挂载（生产中由根路由以 path('api/', include('apps.global_.sysconfig.urls')) 引入）
+# 模拟根路由挂载（生产由根路由 include 引入）
 urlpatterns = [
     path('api/', include('apps.global_.sysconfig.urls')),
     path('api/', include('apps.global_.accounts.urls')),  # /api/auth/login（登录限流用例）

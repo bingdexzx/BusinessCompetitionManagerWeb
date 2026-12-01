@@ -2,7 +2,7 @@
 
 配置读取带 **5 秒缓存**（中间件与登录限流每请求都要读，避免每请求查库），PUT/reset 后立即
 失效。PUT 严格校验：只允许 login/api 两段且字段不多不少；数值必须**正整数**（bool / float /
-数字字符串一律拒绝）；``api.perMinute`` 固定五角色键。"""
+数字字符串一律拒绝）；``api.perMinute`` 固定四角色键。"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ DEFAULT_RATE_LIMIT_CONFIG = {
             'admin': 200,
             'player': 120,
             # 匿名按**客户端 IP** 计数：同机多标签页 / 同一 NAT 出口共享额度，
-            # 30 太低会误伤正常浏览（实测多标签页 + 学校搜索即 429），取 120（2 req/s）。
+            # 120（2 req/s）兼顾正常浏览，过低会误伤多标签页与搜索。
             'anonymous': 120,
         },
     },

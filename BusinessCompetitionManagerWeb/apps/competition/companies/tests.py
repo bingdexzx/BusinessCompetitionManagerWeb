@@ -31,7 +31,7 @@ class CompanyFieldUpdateTests(TestCase):
             username='req_admin', password='x' * 12, email='req_admin@test.local',
             is_superuser=True)
         self.company = Company.objects.create(name='必填公司')
-        # 手工改字段现在要求字段已定义（2026-11）
+        # 手工改字段要求字段已定义
         IndustryField.objects.create(
             field_key='capacity', name='产能', field_type=IndustryField.FieldType.NUMBER,
             data_table=IndustryField.DataTable.ENTITY)

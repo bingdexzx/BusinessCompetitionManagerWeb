@@ -1,7 +1,7 @@
 """区域 / 消费者需求 / 总览卡片视图（比赛域，路由挂 /api 前缀下）。
 
 权限：读 = 本比赛成员；写 = can_manage_competition（对齐 basedata）。
-区域总览（2026-10 需求）：区域在地图管理里创建（MapNode.region），总览页只做展示与卡片配置；
+区域在地图管理里创建（MapNode.region），总览页只做展示与卡片配置；
 map-overview 的区域 = MapNode.region 去重 ∪ 已有 Region 实体，卡片值由服务端算好；
 by-name 接口按区域名存卡片（无 Region 行时自动建）。
 """
@@ -20,7 +20,7 @@ from apps.common.authority import can_manage_competition, can_read_competition
 from apps.competition.regions import services as region_services
 from apps.competition.regions.models import ConsumerDemand, Region
 
-# 公司「所在地」字段键：与地图节点名匹配，决定公司属于哪个区域（旧系统口径）
+# 公司「所在地」字段键：与地图节点名匹配，决定公司属于哪个区域
 LOCATION_FIELD_KEY = 'location'
 
 
@@ -73,7 +73,7 @@ def _parse_location_value(raw) -> str:
 
 
 def _local_companies(region_name: str) -> list:
-    """该区域内的公司：公司 ``location`` 字段值 == 该区域下某个地图节点名（旧系统口径）。"""
+    """该区域内的公司：公司 ``location`` 字段值 == 该区域下某个地图节点名。"""
     from apps.competition.basedata.models import MapNode
     from apps.competition.industries.models import CompanyFieldValue, IndustryField
 
@@ -105,7 +105,10 @@ def _local_companies(region_name: str) -> list:
 
 
 def _resolve_cards(cards: list) -> list:
-    """补全卡片并算好当前值（公司/字段缺失 → valid=False）；取值优先最新财年行，其次无财年行，最后初始值。"""
+    """补全卡片并算好当前值（公司/字段缺失 → valid=False）。
+
+    取值优先最新财年行，其次无财年行，无行时用字段初始值。
+    """
     from apps.competition.companies.models import Company
     from apps.competition.industries.models import CompanyFieldValue, IndustryField
 
@@ -319,7 +322,7 @@ class RegionDetailView(APIView):
 class RegionOverviewCardsView(APIView):
     """GET/PUT/PATCH /regions/{pk}/overview-cards（整表替换）。
 
-    卡片键为 industryFieldKey；提交兼容旧键 industryFieldId（写库时复制，旧配置迁移）。
+    卡片按 industryFieldId 取值；PUT 时缺 industryFieldKey 会用 industryFieldId 补齐。
     """
 
     permission_classes = [IsAuthenticated]
@@ -471,7 +474,7 @@ class ConsumerDemandDetailView(APIView):
         return Response({'ok': True})
 
 
-# ---------------------------------------------------------------- 区域字段（2026-11）
+# ---------------------------------------------------------------- 区域字段
 # 定义由比赛包提供（比赛级，所有区域共用一套）；值按区域存。
 
 def _region_field_data(field, value=None) -> dict:

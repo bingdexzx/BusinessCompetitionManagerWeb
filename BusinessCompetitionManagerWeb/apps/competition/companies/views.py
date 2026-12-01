@@ -1,4 +1,4 @@
-"""公司 API（§12：GET .../companies/{id}/tables/{entity|finance}、字段手工修改）。"""
+"""公司 API：GET .../companies/{id}/tables/{entity|finance}、字段手工修改。"""
 
 from django.conf import settings
 
@@ -80,12 +80,12 @@ def _company_list(cid, ids, assigned: bool) -> list:
 
 
 class CompanyTableView(APIView):
-    """实体信息表 / 财务报表（§6.3：按字段定义的 dataTable 归属展开）。"""
+    """实体信息表 / 财务报表（按字段定义的 dataTable 归属展开）。"""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request, cid, pk, table):
-        # 只读：队长与队员都能看本公司（2026-10 决策：队员只读、操作仅队长）
+        # 只读：队长与队员都能看本公司（队员只读、操作仅队长）
         if not can_view_company(request.user, pk):
             return Response({'code': 403, 'message': '无权查看该公司', 'details': ''}, status=403)
         company = Company.objects.get(pk=pk)
@@ -158,7 +158,7 @@ def _coerce_field_value(definition, raw):
 
 
 class CompanyFieldUpdateView(APIView):
-    """手工修改字段值（§14.2 source=MANUAL）；被冻结字段拒绝（§7.4）。"""
+    """手工修改字段值（source=MANUAL）；被冻结字段拒绝。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -248,8 +248,8 @@ class CompanyFieldUpdateView(APIView):
 class CompanyIndustryFieldsView(APIView):
     """GET /api/competitions/{cid}/companies/{pk}/industry-fields：该公司可选的产业字段元数据。
 
-    区域总览「添加数据框」的字段下拉用它（旧系统走产业类型字段接口）：
-    优先该公司的产业插件字段；公司没绑产业（或插件字段缺失）时退回全部字段，避免下拉为空。
+    区域总览「添加数据框」的字段下拉用它：优先该公司的产业插件字段；
+    公司没绑产业（或插件字段缺失）时退回全部字段，避免下拉为空。
     """
 
     permission_classes = [IsAuthenticated]

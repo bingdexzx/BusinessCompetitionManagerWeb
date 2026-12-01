@@ -1,15 +1,13 @@
 """从品牌原图重新生成网站图标与页面 logo。
 
 输出：
-- public/favicon.ico（16/32/48/64，PNG 压缩，多尺寸分别渲染，避免缩放后贴边）
-- public/favicon-32.png、apple-touch-icon.png、icon-192.png、icon-512.png
-- src/assets/logo.png（登录/注册/侧栏）
+    public/favicon.ico（16/32/48/64，PNG 压缩多尺寸分别渲染，避免缩放后贴边）
+    public/favicon-32.png、apple-touch-icon.png、icon-192.png、icon-512.png
+    src/assets/logo.png（登录/注册/侧栏）
 
-所有尺寸都按「非白内容包围盒」居中，favicon 额外留 12% 边距，
-保证 16px 标签页图标也不会顶到边。
+所有尺寸按「非白内容包围盒」居中，favicon 额外留 12% 边距，保证 16px 标签页图标不顶边。
 
-用法：
-    python scripts/make_brand_icons.py
+用法：python scripts/make_brand_icons.py
 """
 
 import io

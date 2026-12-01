@@ -1,11 +1,8 @@
-"""基础数据域服务：区域总览兼容实现（旧系统 apps.regions.views._get_map_overview）。
+"""基础数据域服务：区域总览实现（按 MapNode.region 聚合）。
 
-旧结构 MapRegion → 新结构 MapNode/MapEdge 口径：按地图节点所属区域（MapNode.region）
-聚合，返回与旧调用方兼容的形状 ``[{region, cards: [...]}]``。旧「区域总览卡片」概念
-在新结构中不存在（cards 恒为空，调用方按「区域服务不可用」分支回落静态值，语义一致）。
-
-被 apps.competition.stock.engine._load_map_overview 以可插拔入口调用：
-``apps.competition.basedata.services.get_map_overview``。
+返回 ``[{region, nodeCount, edgeCount, cards: []}]``：cards 恒为空（新结构无区域总览卡片），
+调用方按「区域服务不可用」分支回落静态值。被 stock.engine 以可插拔入口
+``apps.competition.basedata.services.get_map_overview`` 调用。
 """
 
 from apps.common.context import get_competition_id

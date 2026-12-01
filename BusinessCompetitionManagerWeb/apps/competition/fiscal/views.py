@@ -1,4 +1,4 @@
-"""财年 API（§12：开启/结束财年、备份记录、补录合同入口）。"""
+"""财年 API：开启/结束财年、备份记录。"""
 
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -34,7 +34,7 @@ class FiscalYearListView(APIView):
 
 
 class FiscalYearOpenView(APIView):
-    """开启财年（超级管理员，§10.2）。"""
+    """开启财年（超级管理员）。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -49,7 +49,7 @@ class FiscalYearOpenView(APIView):
 
 
 class FiscalYearCloseView(APIView):
-    """结束财年（自动备份各公司字段数据表，§2.2 阶段五）。"""
+    """结束财年（自动备份各公司字段数据表）。"""
 
     permission_classes = [IsAuthenticated]
 

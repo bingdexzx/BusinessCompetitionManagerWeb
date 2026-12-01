@@ -278,9 +278,8 @@ watch(viewMode, async (v) => {
 });
 
 /**
- * 行内关联归一化：新契约 tech_nodes 行带 relations.prerequisites
- * （items 形如 [{ id, prerequisiteNodeId, prerequisiteName }]）；
- * 展示层沿用旧页面的 prerequisites / prerequisite.name 结构。
+ * 行内关联归一化：tech_nodes 行带 relations.prerequisites（items 形如
+ * [{ id, prerequisiteNodeId, prerequisiteName }]），展示层转为 prerequisites / prerequisite.name 结构。
  */
 function normalizeTechNode(row: BasedataRow): any {
   const rel = (row?.relations ?? {}) as Record<string, any>;
@@ -576,10 +575,7 @@ async function handleDelete(row: any) {
 </script>
 
 <style scoped>
-/* ------------------------------------------------------------------
-   数据管理统一骨架（9 个管理器共用同一约定）：
-   工具条（标题 + 视图切换 + 新建）→ 提示 / 表格（或移动端卡片）；间距统一 16px
-   ------------------------------------------------------------------ */
+/* 数据管理统一骨架（9 个管理器共用）：工具条（标题 + 搜索 + 新建 + 视图切换）→ 提示 / 表格（或移动端卡片），间距统一 16px */
 .techtree-manager {
   display: flex;
   flex-direction: column;

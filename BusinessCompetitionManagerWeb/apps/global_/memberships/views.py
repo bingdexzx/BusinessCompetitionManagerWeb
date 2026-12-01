@@ -1,8 +1,4 @@
-"""比赛内身份 API（§12：GET .../members、POST .../members/assign）。
-
-- 指派管理员（主席团）并设置所辖公司（§2.2 阶段三，由**超级管理员**操作）；
-- 2026-11 决策：取消「比赛超级管理员」身份，其权限并入系统超级管理员。
-"""
+"""比赛内身份 API：GET .../members、POST .../members/assign（仅系统超级管理员）。"""
 
 from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404

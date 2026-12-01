@@ -66,7 +66,7 @@ function timelineMeta(type: string): { label: string; type: TagType } {
 }
 const contract = ref<Contract | null>(null)
 const effects = ref<ContractEffect[]>([])
-/** 效果与账本只展示当前生效链：已回滚轮次不进表格 */
+/** 效果只展示当前生效链：已回滚轮次不进表格 */
 const currentEffects = computed(() => effects.value.filter((e) => e.isCurrent))
 const loading = ref(false)
 const effectsLoading = ref(false)
@@ -213,7 +213,7 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null
 useNotifications((message) => {
   const payload = message.payload || {}
   if (payload.contractId !== Number(props.id)) return
-  if (refreshTimer) return // 去抖：1s 内多条信号合并为一次刷新
+  if (refreshTimer) return
   refreshTimer = setTimeout(() => {
     refreshTimer = null
     void load()
@@ -611,7 +611,7 @@ function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
   showChangesDialog.value = true
 }
 function submitChanges(): void {
-  // 2026-11 决策：合同输入项一律必填，缺一项都不让提交
+  // 合同输入项一律必填，缺一项都不让提交
   const inputs: Record<string, unknown> = {}
   for (const f of editFields.value) {
     const label = f.label ?? f.key

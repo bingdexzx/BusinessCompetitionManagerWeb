@@ -1,7 +1,6 @@
-// 基础数据 API（数据管理页）。契约：表键 table ∈ fuels/warehouses/vehicles/materials/products/parts/
-// infrastructures/tech_nodes/production_lines/map_nodes/map_node_types/path_types；
-// GET/POST/PATCH/DELETE /api/competitions/{cid}/basedata/{table}[/{id}]（另加 /{id}/impact）
-// 行字段 = 旧项目模型字段 camelCase；POST/PATCH 的 relations 同名数组整体替换；写操作仅超级管理员
+// 基础数据 API（数据管理页）：GET/POST/PATCH/DELETE /api/competitions/{cid}/basedata/{table}[/{id}]
+// （另加 /{id}/impact）。行字段 camelCase，relations 同名数组整体替换，写操作仅系统超级管理员。
+// table ∈ fuels/warehouses/vehicles/materials/products/parts/infrastructures/tech_nodes/production_lines/map_nodes/map_node_types/path_types
 import { http } from './client'
 
 export type BasedataTable =
@@ -122,8 +121,7 @@ export const pathTypesApi = basedataTableApi('path_types')
 
 // 地图节点列表（原料「产地 / 按地点价格」编辑用）；行字段 { id, name, region, x, y, relations: { edgesCount } }
 export async function listMapNodes(cid: string | number): Promise<BasedataRow[]> {
-  // 地图节点早就超过 500 个（打断后 800+），只取第一页会让「按地点价格」显示成 节点#id，
-  // 产地/价格表也就对不上城市名——这里必须翻页取全。
+  // 地图节点超过 500 个（分页上限），只取第一页会让「按地点价格」显示成 节点#id，必须翻页取全。
   const pageSize = 500
   const first = await mapNodesApi.list(cid, { page: 1, pageSize })
   const items = [...(first.items ?? [])]

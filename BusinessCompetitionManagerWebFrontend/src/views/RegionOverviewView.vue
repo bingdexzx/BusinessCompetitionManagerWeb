@@ -253,7 +253,7 @@ import { errorMessage } from "@/utils/errors";
 const props = defineProps<{ cid: string }>();
 const auth = useAuthStore();
 
-// 权限：系统超级管理员（比赛超级管理员身份已取消，2026-11）
+// 权限：仅系统超级管理员
 const canEdit = computed(() => auth.isSuperuser);
 
 const regions = ref<RegionMapOverview[]>([]);

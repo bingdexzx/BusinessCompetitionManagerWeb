@@ -1,4 +1,4 @@
-"""统一编号（2026-11）：比赛内唯一；流水键用比赛 ID，改比赛代码不重号。"""
+"""统一编号：比赛内唯一；流水键用比赛 ID，改比赛代码不重号。"""
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction

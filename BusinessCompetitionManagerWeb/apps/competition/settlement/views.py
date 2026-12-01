@@ -1,4 +1,4 @@
-"""结算与获奖 API（§12；2026-10 需求变更）。
+"""结算与获奖 API。
 
 - **结算只算分**：``POST .../settlement/run`` → 各公司得分 + 名次；
 - **奖项人工设定**：``GET/POST .../settlement/config``（kind=criterion|award）、
@@ -7,8 +7,8 @@
   个人奖 → 一个人；集体奖 → 所选公司对应队伍全员；
 - 个人奖候选人：``GET .../settlement/candidates?q=``（本比赛全部成员）。
 
-权限口径（需求方确认）：**结算与获奖仅超级管理员可见**（系统超级管理员 / 比赛超级管理员，含读取）；
-参赛代表与管理员的获奖记录与电子奖牌经 ``/api/me/awards``、``/api/me/medals`` 在个人档案查看。
+权限：**结算与获奖仅超级管理员可见**（系统超级管理员，含读取）；
+个人获奖记录与电子奖牌经 ``/api/me/awards``、``/api/me/medals`` 在个人档案查看。
 """
 
 from django.contrib.auth import get_user_model
@@ -114,8 +114,7 @@ class ScoringConfigView(APIView):
             return _err('奖项名称必填')
         if len(name) > 100:
             return _err('奖项名称最长 100 个字符')
-        # 注意：请求体里 `kind` 是「配置项种类」判别字段（criterion|award），
-        # 奖项自身的类型用 `awardKind`（INDIVIDUAL|COLLECTIVE），两者不可同名。
+        # 请求体 `kind` 是配置项种类（criterion|award），奖项类型用 `awardKind`，两者不可同名。
         award_kind = request.data.get('awardKind') or AwardDefinition.Kind.INDIVIDUAL
         if award_kind not in AwardDefinition.Kind.values:
             return _err('奖项类型必须是个人奖或集体奖')
@@ -232,7 +231,7 @@ class SettlementResultView(APIView):
 
 
 class AwardListView(APIView):
-    """本比赛结算名次（仅超级管理员；奖项改为人工发放，这里只给名次与得分）。"""
+    """本比赛结算名次（仅超级管理员；奖项人工发放，这里只给名次与得分）。"""
 
     permission_classes = [IsAuthenticated]
 

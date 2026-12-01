@@ -43,7 +43,7 @@ function pluginLabel(row: { name?: string; key?: string; kind?: string }): strin
 const competition = ref<Competition | null>(null)
 const loading = ref(false)
 const activeTab = ref('package')
-// 可编辑信息/推进生命周期/激活码/成员管理：系统超级管理员（比赛超级管理员身份已取消，2026-11）
+// 可编辑信息/推进生命周期/激活码/成员管理：仅系统超级管理员
 const canManage = computed(() => auth.isSuperuser)
 const isSystemAdmin = computed(() => auth.isSuperuser)
 const STATUS_LABELS: Record<string, string> = {
@@ -148,7 +148,7 @@ const ticketImageUploading = ref(false)
 async function onTicketImageSelected(file: UploadFile): Promise<void> {
   const raw = file.raw
   if (!raw) return
-  if (!/^image\//.test(raw.type)) {
+  if (!raw.type.startsWith('image/')) {
     ElMessage.warning('请选择图片文件')
     return
   }
@@ -167,7 +167,7 @@ async function onTicketImageSelected(file: UploadFile): Promise<void> {
 async function onCoverSelected(file: UploadFile): Promise<void> {
   const raw = file.raw
   if (!raw) return
-  if (!/^image\//.test(raw.type)) {
+  if (!raw.type.startsWith('image/')) {
     ElMessage.warning('请选择图片文件')
     return
   }
@@ -1130,7 +1130,7 @@ onMounted(() => {
   justify-content: center;
   overflow: visible;
 }
-/* 预览按入场券的实际尺寸（组件里 min(560px, 100%)）显示，不再额外放大 */
+/* 预览按入场券实际尺寸（组件里 min(560px, 100%)）显示，不额外放大 */
 // 首屏骨架：比赛信息未返回前先占位，避免空白页与布局跳动
 .detail-skeleton {
   display: flex;

@@ -1,4 +1,4 @@
-"""地图节点归属区域（2026-11）：把 MapNode.region 文本对到 Region 记录上。
+"""地图节点归属区域：把 MapNode.region 文本对到 Region 记录上。
 
 用法：
     python manage.py assign_map_regions                  # 全部比赛

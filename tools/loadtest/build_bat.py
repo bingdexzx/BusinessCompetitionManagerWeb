@@ -1,7 +1,7 @@
 """把 loadtest.py 打包成独立的 loadtest.bat（Windows 双击/任意目录可运行）。
 
-原理：.bat 前段是批处理（找 Python、把自身内嵌的 Python 源码抽到临时文件再执行），
-       后段是完整 Python 源码；批处理用 `exit /b` 提前结束，不会被 cmd 执行到。
+原理：.bat 前段是批处理（找 Python、把自身内嵌的 Python 源码抽到临时文件执行），
+后段是完整 Python 源码；批处理用 exit /b 提前结束，不会执行到 Python。
 修改 loadtest.py 后重新运行本脚本即可更新 .bat。
 """
 

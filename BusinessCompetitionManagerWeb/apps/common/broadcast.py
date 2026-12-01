@@ -1,7 +1,7 @@
-"""资源变更广播（2026-10 决策：实时广播 + 断线 seq 重放）。
+"""资源变更广播：写接口成功后落 BroadcastEvent（seq 单调递增）并推送对应分组。
 
-写接口成功后落 BroadcastEvent（seq 单调递增）并推送 ``comp_<cid>`` 分组（**推送只当信号**，
-不带业务数据）；断线带 ``lastSeq`` 由 ``events_since`` 补发遗漏后自行增量重拉。失败静默。"""
+**推送只当信号**，不带业务数据；断线带 ``lastSeq`` 由 ``events_since`` 补发遗漏后自行增量重拉。
+失败静默。"""
 
 from __future__ import annotations
 

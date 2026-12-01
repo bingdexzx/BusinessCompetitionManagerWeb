@@ -1,4 +1,4 @@
-"""文件读取鉴权与白名单测试（Decision 2.2）。"""
+"""文件读取鉴权与白名单目录测试。"""
 
 import gc
 import shutil

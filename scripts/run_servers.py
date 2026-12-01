@@ -1,22 +1,18 @@
-"""一键启动（多核多进程）：HTTP（waitress WSGI，N 个 worker 共享监听套接字） + WebSocket（daphne ASGI）。
+"""一键启动（多核多进程）：HTTP（waitress WSGI，N 个 worker 共享监听套接字）+ WebSocket（daphne ASGI）。
 
-背景（压测实测，见 docs/数据库优化.md §1.0）：
-- Django 同步视图在 ASGI（daphne）下按「线程敏感」单线程执行，32 并发仅 ~71 QPS；
-  WSGI 多线程（waitress）同场景 ~910 QPS。故 **HTTP 与 WS 分端口部署**：
-  - HTTP API：waitress，127.0.0.1:8000（--workers × --threads，见下）
-  - WebSocket：daphne，127.0.0.1:8001（/ws/notifications 实时推送）
-- **单进程 Python 受 GIL 限制，只能吃满一个 CPU 核**：吞吐天花板 ≈ 单核算力。
-  本脚本默认按 CPU 核数拉起 N 个 HTTP worker，**共享同一个监听套接字**（prefork），
-  内核把连接分发给不同进程 → 多核 CPU 直接换成吞吐；WS 为信号型推送（I/O 密集），
-  单进程即可，不吃 CPU。
+HTTP 与 WS 分端口部署（压测实测）：Django 同步视图在 ASGI（daphne）下按线程敏感单线程执行，
+32 并发仅 ~71 QPS；WSGI 多线程（waitress）同场景 ~910 QPS。故：
+- HTTP API：waitress，127.0.0.1:8000（--workers × --threads）
+- WebSocket：daphne，127.0.0.1:8001（/ws/notifications 实时推送）
 
-前端开发代理：vite `/api` → 8000、`/ws` → 8001（生产 nginx 同样分流）。
+单进程 Python 受 GIL 限制只能吃满一个 CPU 核；HTTP worker 按 CPU 核数拉起并共享同一监听
+套接字（prefork），由内核分发连接。WS 为信号型推送（I/O 密集），单进程即可。
 
-**代码热重载**：默认监控 *.py 变更自动重启（waitress/daphne 自身不热重载，
-改后端代码不重启会一直跑旧逻辑）；生产部署加 --no-reload。
+前端开发代理：vite /api → 8000、/ws → 8001（生产 nginx 同样分流）。
+代码热重载：默认监控 *.py 变更自动重启（waitress/daphne 自身不热重载）；生产部署加 --no-reload。
 
 用法：
-    .venv\\Scripts\\python.exe scripts\\run_servers.py                    # 全自动（worker 数 = CPU 核数）
+    .venv\\Scripts\\python.exe scripts\\run_servers.py                    # worker 数 = CPU 核数
     .venv\\Scripts\\python.exe scripts\\run_servers.py --workers 4 --threads 8
     .venv\\Scripts\\python.exe scripts\\run_servers.py --no-reload       # 生产
 
@@ -69,10 +65,10 @@ def snapshot() -> dict:
 
 
 def build_http_listener(host: str, port: int) -> socket.socket:
-    """创建并 ``listen()`` 监听套接字（只此一次；worker 只 accept）。
+    """创建并 listen() 监听套接字（只此一次；worker 只 accept）。
 
-    Windows 实测：多个 worker 对同一共享套接字**并发 listen() 会竞态**
-    （部分拿到 WSAEINVAL），故监听状态只由启动器置好。
+    Windows 实测：多个 worker 对同一共享套接字并发 listen() 会竞态（部分拿到 WSAEINVAL），
+    故监听状态只由启动器置好。
     """
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -104,7 +100,7 @@ class Supervisor:
             self._spawn_http_worker(i) for i in range(self.args.workers)
         ]
         if not self.args.no_ws:
-            self.ws_proc = subprocess.Popen(
+            self.ws_proc = subprocess.Popen(  # noqa: S603 固定命令
                 [PYTHON, '-m', 'daphne', '-b', self.args.host, '-p', str(self.args.ws_port),
                  'BusinessCompetitionManagerWeb.asgi:application'],
                 cwd=BACKEND, env=self.env)
@@ -152,7 +148,7 @@ class Supervisor:
                 self.http_workers[i] = self._spawn_http_worker(i)
         if self.ws_proc is not None and self.ws_proc.poll() is not None:
             problems.append(f'ws(daphne) 退出（code={self.ws_proc.returncode}），自动重启')
-            self.ws_proc = subprocess.Popen(
+            self.ws_proc = subprocess.Popen(  # noqa: S603 固定命令
                 [PYTHON, '-m', 'daphne', '-b', self.args.host, '-p', str(self.args.ws_port),
                  'BusinessCompetitionManagerWeb.asgi:application'],
                 cwd=BACKEND, env=self.env)
@@ -160,11 +156,11 @@ class Supervisor:
 
 
 def db_connection_budget_check(workers: int, threads: int) -> None:
-    """连接预算自检（压测实测教训）：**连接峰值 ≈ workers × threads × 2 + 后台**。
+    """连接预算自检（压测实测教训）：连接峰值 ≈ workers × threads × 2 + 后台。
 
-    多库路由下每线程最多同时持有 全局库 + 比赛库 2 条连接；`CONN_MAX_AGE=60`
-    会让连接随线程滞留，故峰值按「线程总数 × 2」估算。超过 PostgreSQL
-    `max_connections` 就是 `too many clients` 500 雪崩（压测已复现），这里提前拦住。
+    多库路由下每线程最多同时持有 全局库 + 比赛库 2 条连接；CONN_MAX_AGE=60 会让连接随线程滞留，
+    故峰值按「线程总数 × 2」估算。超过 PostgreSQL max_connections 就是 too many clients 500 雪崩
+    （压测已复现），这里提前拦住。
     """
     need = workers * threads * 2 + 20
     try:
@@ -194,8 +190,8 @@ def db_connection_budget_check(workers: int, threads: int) -> None:
           f'/ PostgreSQL max_connections = {max_conn}')
     if need > max_conn:
         safe_threads = max(1, (max_conn - 20) // (2 * workers))
-        print(f'[警告] 连接预算超限！超过 max_connections 会在压测/高峰触发 '
-              f'`too many clients` 500 雪崩。')
+        print('[警告] 连接预算超限！超过 max_connections 会在压测/高峰触发 '
+              '`too many clients` 500 雪崩。')
         print(f'       建议 --workers {workers} --threads {safe_threads}，'
               f'或调高 PostgreSQL max_connections，或上 PgBouncer（transaction pooling）。')
 

@@ -429,7 +429,7 @@ export interface Contract {
   cancelledBy?: string
   cancelReason?: string
   timeline?: TimelineNode[]
-  /** §7.3 四检查点落库；修改后按轮次回放当时的检查内容 */
+  /** 四检查点落库；修改后按轮次回放当时的检查内容 */
   checks?: ContractCheck[]
 }
 

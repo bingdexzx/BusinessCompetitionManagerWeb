@@ -1,4 +1,4 @@
-"""产业字段只读视图（比赛域）：给前端做 key → 中文名 的展示映射。"""
+"""产业字段视图（比赛域）：字段元数据展示映射与字段治理（分组/顺序/启用）。"""
 
 from django.conf import settings
 
@@ -11,7 +11,7 @@ from apps.competition.industries.models import IndustryField
 
 
 def _is_active(field) -> bool:
-    """字段是否启用：meta.active 缺省视为启用（2026-11 新增，不动表结构）。"""
+    """字段是否启用：meta.active 缺省视为启用（不改表结构）。"""
     meta = field.meta if isinstance(field.meta, dict) else {}
     return meta.get('active', True) is not False
 
@@ -125,7 +125,9 @@ class IndustryFieldGroupView(APIView):
                 changed_ops.append('SET_ORDER')
 
         if 'active' in request.data:
-            active = bool(request.data.get('active'))
+            raw_active = request.data.get('active')
+            active = (raw_active if isinstance(raw_active, bool)
+                      else str(raw_active).strip().lower() in ('1', 'true', 'yes', 'on'))
             meta['active'] = active
             if active != before['active']:
                 changed_ops.append('SET_ACTIVE')

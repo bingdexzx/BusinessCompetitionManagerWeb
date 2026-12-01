@@ -1,17 +1,14 @@
-"""把旧版 SQLite 库（dist/db.sqlite3）中的 产业类型 / 合同类型 / 合同实例 转换为新版比赛包。
+"""把旧版 SQLite 库（dist/db.sqlite3）中的产业类型 / 合同类型 / 合同实例转换为新版比赛包。
 
-旧版合同是可视化 DSL（conditions + effects + graph），本脚本把 DSL 忠实翻译为
-新版合同的 Python 插件（check/apply + 内嵌求值器），并生成 industries.xlsx / contracts.xlsx。
-
-范围（2026-11 决策）：包含不依赖「清单聚合」的合同类型（18 类）；依赖 basedata 聚合
-（仓库容量/路线距离/载具/基建/科技/物料清单等）的 16 类列入报告，需后续移植。
+旧版合同 DSL（conditions + effects + graph）翻译为新版 Python 插件（check/apply + 内嵌求值器），
+并生成 industries.xlsx / contracts.xlsx；依赖 basedata 清单聚合的合同类型跳过并写入报告。
 
 用法：
     .venv\\Scripts\\python.exe scripts\\convert_old_db_to_package.py
 输出：
-    dist/old_backup_package/                     （包目录）
-    dist/old_backup_competition_package.zip      （可直接导入的比赛包）
-    dist/old_backup_package/CONVERSION_REPORT.md （转换报告）
+    dist/old_backup_package/                     包目录
+    dist/old_backup_competition_package.zip      可直接导入的比赛包
+    dist/old_backup_package/CONVERSION_REPORT.md 转换报告
 """
 
 import hashlib
@@ -416,13 +413,6 @@ INPUT_SCHEMA = {pl(input_schema)}
 _DEFINITION = {pl(definition)}
 {EVALUATOR}'''
     return src
-
-
-def collect_field_types(fields):
-    types = {}
-    for f in fields:
-        types[f['field_key']] = FIELD_TYPE_MAP.get((f['field_type'] or 'STRING').upper(), 'TEXT')
-    return types
 
 
 def main():

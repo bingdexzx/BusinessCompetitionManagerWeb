@@ -25,7 +25,7 @@ User = get_user_model()
 
 
 def register_device(user, request) -> Device:
-    """登录时登记/更新设备实体（决策 D19）。"""
+    """登录时登记/更新设备实体。"""
     snap = device_snapshot(request)
     device_key = hashlib.sha256(
         f'{snap["ua"]}|{snap["screen"]}|{snap["os"]}|{snap["browser"]}'.encode()
@@ -56,15 +56,14 @@ class RegisterView(APIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         register_device(user, request)
-        ctx.set_log_user(user)  # 网络日志归属（§14.1）
+        ctx.set_log_user(user)  # 网络日志归属当前用户
         return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
 
 
 class LoginView(APIView):
     """登录并登记设备；返回 JWT + 用户信息（含各比赛身份）。
 
-    带**登录失败限流**（旧系统等价能力）：同一 用户名|IP 5 分钟内失败 N 次 → 锁定，
-    锁定期间即使密码正确也拒绝（429），防止爆破。
+    带登录失败限流：同一 用户名|IP 在窗口内失败达上限即锁定，锁定期间密码正确也返回 429，防爆破。
     """
 
     permission_classes = [AllowAny]
@@ -137,7 +136,7 @@ class ChangePasswordView(APIView):
 
 
 class VersionView(APIView):
-    """版本下发（旧系统 /api/version 等价）：前端轮询比对，不一致硬封锁。"""
+    """版本下发：前端轮询比对，不一致硬封锁。"""
 
     permission_classes = [AllowAny]
 
@@ -191,7 +190,7 @@ class MeView(APIView):
 
 
 class MyDevicesView(APIView):
-    """个人档案可查看**本人**登录设备列表（§14.4）。"""
+    """个人档案可查看**本人**登录设备列表。"""
 
     permission_classes = [IsAuthenticated]
 

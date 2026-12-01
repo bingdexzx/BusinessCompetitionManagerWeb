@@ -1,4 +1,4 @@
-"""个人档案 API（§12：GET /api/me/awards、GET /api/me/medals/{id}）。"""
+"""个人档案 API：获奖记录、纪念票与电子奖牌。"""
 
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
@@ -18,7 +18,7 @@ def _award_data(a: AwardRecord) -> dict:
         'competitionId': a.competition_id,
         'competitionName': a.competition_name,
         'teamName': a.team_name,
-        # 人工发放的奖项（2026-10 需求变更）
+        # 人工发放的奖项
         'awardName': a.award_name,
         'awardKind': a.award_kind,
         'awardKindLabel': _AWARD_KIND_LABELS.get(a.award_kind, ''),
@@ -107,7 +107,7 @@ class MyTicketsView(APIView):
 
 
 class MedalDetailView(APIView):
-    """电子奖牌在线展示（仅在线展示，不提供下载，决策 D12）。"""
+    """电子奖牌在线展示（仅在线展示，不提供下载）。"""
 
     permission_classes = [IsAuthenticated]
 

@@ -1,10 +1,7 @@
 """把地图路网重建成「节点—弧段」图（端点吸附 + T 型接头 + 交点打断）。
 
-- 导入新地图后调用：``rebuild_topology(apply=True)``；
-- 老数据用管理命令 ``renode_map`` 重建（支持 --dry-run）。
-
-只改 ``MapEdge`` 与「自动生成的 默认节点」：**有业务名的节点、点图层节点一律不删**，
-它们的 id / 区域 / 类型保持不变；新产生的交点用 ``节点(lon,lat)`` 自动命名。
+只改 ``MapEdge`` 与自动生成的默认节点：有业务名的节点、点图层节点一律不删，
+id / 区域 / 类型不变；新产生的交点用 ``节点(lon,lat)`` 自动命名。
 """
 from __future__ import annotations
 
@@ -102,9 +99,8 @@ def _node_spurs(nodes: list[MapNode], groups: dict[str, list[SourceLine]],
                 tolerance: float, span: float = 0.0) -> list[tuple[str, SourceLine]]:
     """点位节点压在线上（码头落在河道上、高速口压在公路上）时，补一条极短的接入线。
 
-    这类节点是独立绘制出来的「点图层」，谁都没把它跟经过它的线连起来：地图上看是在线上，
-    路网里却是个孤点。补一条「节点 → 线上投影点」的短线，平面化就会把那条线在该点切开，
-    节点也就真正接上了。
+    补一条「节点 → 线上投影点」的短线，平面化时那条线在该点被切开，
+    孤点节点才真正接入路网。
     """
     connected: dict[str, set[int]] = {}
     for family, lines in groups.items():
@@ -196,7 +192,7 @@ def build_plan(tolerance: float | None = None, geo: bool | None = None):
         groups.setdefault(family, []).append(spur)
         lines.append(spur)
     # 距离口径按「坐标本身」判断，而不是 MapSettings.mode：
-    # 早期 QGIS 导入会把像素坐标的工程也标成 GEO，照 mode 走会把 158 单位算成 1.5 万公里。
+    # 像素坐标的工程也可能被标成 GEO，照 mode 走会把 158 单位算成 1.5 万公里。
     if geo is None:
         geo = _looks_like_lonlat(nodes)
     return {
@@ -258,8 +254,7 @@ class _Row:
 def _plan_rows(plan, by_id) -> tuple[list[_Row], int]:
     """弧段 1:1 落库：一段路对应一条边——不合并、不补点、不丢弃。
 
-    并行路段和回环都是真实路面，`map_edges` 已放开「起终点唯一」约束，
-    所以这里不需要为它们做任何取舍。
+    并行路段和回环都是真实路面，`map_edges` 已放开「起终点唯一」约束。
     """
     target = {key: _pick_node(node.node_ids, by_id) for key, node in plan.nodes.items()}
     rows: list[_Row] = []
@@ -331,8 +326,7 @@ def rebuild_topology(*, apply: bool = False, tolerance: float | None = None,
                      geo: bool | None = None, max_passes: int = 4) -> dict:
     """端点吸附 + T 型接头 + 交点打断；apply=False 时只算不写。
 
-    焊接会改变几何，从而牵动下一轮的吸附（合并后在别处又产生新交点）。单轮跑不干净，
-    所以这里按「跑到没有变化」迭代，最多 ``max_passes`` 轮。dry-run 只算第一轮。
+    焊接会改变几何并牵动下一轮吸附，故按「跑到没有变化」迭代，最多 ``max_passes`` 轮；dry-run 只算第一轮。
     """
     first = None
     report = None
@@ -409,9 +403,8 @@ def _rebuild_once(*, apply: bool, tolerance: float | None, geo: bool | None) -> 
             for row in rows
         ])
 
-        # 3) 清理被并掉、且不再被任何边引用的自动节点（业务节点永不删除）
-        # 同一个节点可能同时出现在两个网络的聚类里，用 id 去重并走 queryset 删除，
-        # 避免对同一个对象 delete 两次（第二次会因为 pk 已被清空而报错）。
+        # 3) 清理被并掉、且不再被任何边引用的自动节点（业务节点永不删除）；
+        # 同一节点可能出现在两个网络的聚类里，用 id 去重并走 queryset 删除，避免重复 delete 报错。
         removed = 0
         seen_deleted: set[int] = set()
         for planar_node in plan.nodes.values():

@@ -1,4 +1,4 @@
-"""导入报告契约测试：报告结构对齐《比赛包格式规范》§8。"""
+"""导入报告契约测试：校验报告结构。"""
 
 from django.test import SimpleTestCase
 

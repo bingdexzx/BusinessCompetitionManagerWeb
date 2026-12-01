@@ -11,8 +11,10 @@ import ast
 import sys
 from pathlib import Path
 
-# 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py（导入期扫描）保持一致：
-# 这里通过 = 导入也一定通过，避免「编辑器校验过、导入被拒」。
+from . import schema as _schema
+
+# 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py（导入期扫描）保持一致，
+# 确保这里通过 ⇒ 导入也通过（避免「编辑器校验过、导入被拒」）。
 FORBIDDEN_MODULES = {
     'os', 'sys', 'subprocess', 'socket', 'shutil', 'pathlib', 'importlib',
     'ctypes', 'pickle', 'builtins', 'requests', 'urllib', 'http',
@@ -41,8 +43,6 @@ VALID_TABLES = {
 }
 
 
-from . import schema as _schema
-
 _BUILDERS = {
     name: getattr(_schema, name)
     for name in ('number_field', 'text_field', 'bool_field', 'ref_field',
@@ -62,7 +62,7 @@ def _safe_eval(node):
     if isinstance(node, ast.Tuple):
         return tuple(_safe_eval(item) for item in node.elts)
     if isinstance(node, ast.Dict):
-        return {_safe_eval(k): _safe_eval(v) for k, v in zip(node.keys, node.values)}
+        return {_safe_eval(k): _safe_eval(v) for k, v in zip(node.keys, node.values, strict=False)}
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
         return -_safe_eval(node.operand)
     if isinstance(node, ast.Constant):

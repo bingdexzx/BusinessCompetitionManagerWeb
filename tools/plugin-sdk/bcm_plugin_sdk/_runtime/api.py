@@ -1,4 +1,4 @@
-"""插件可见的受控 API（§8：插件只拿 ctx，不暴露 Django ORM）。"""
+"""插件可见的受控 API：插件只拿 ctx，不暴露 Django ORM。"""
 
 from dataclasses import dataclass
 from typing import Any
@@ -8,7 +8,7 @@ from . import ops
 
 @dataclass(frozen=True)
 class Effect:
-    """落账效果（§7.2）：``Effect(company, field, op, value, region='')``。
+    """落账效果：``Effect(company, field, op, value, region='')``。
 
     - ``company``：参与方角色（``'买方'``）或公司名；两者都匹配不到时，执行阶段报
       「效果指向未知公司/角色」；
@@ -54,7 +54,7 @@ class Effect:
 
 
 class ContractContext:
-    """合同插件执行上下文（M1 定义接口，M3 满实现数据读写）。"""
+    """合同插件执行上下文：读取参与方、字段、基础数据与区域价格。"""
 
     def __init__(self, parties=None, inputs=None, fields=None, basedata=None,
                  industries=None, node_regions=None, node_cities=None,
@@ -307,7 +307,7 @@ class ContractContext:
 
 
 class IndustryContext:
-    """产业插件上下文（M1 定义接口）。"""
+    """产业插件上下文：插件读取本产业字段的当前值。"""
 
     def __init__(self, fields=None):
         self._fields = fields or {}

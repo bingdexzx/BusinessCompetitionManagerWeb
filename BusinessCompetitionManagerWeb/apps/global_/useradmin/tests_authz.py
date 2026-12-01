@@ -1,4 +1,4 @@
-"""用户管理权限收窄保护 + 顶号测试（Decision 2.3）。"""
+"""用户管理权限收窄保护 + 顶号测试。"""
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase

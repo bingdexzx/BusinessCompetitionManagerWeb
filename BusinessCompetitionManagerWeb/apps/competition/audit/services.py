@@ -1,4 +1,4 @@
-"""比赛内审计（§6.2 audit_logs）：关键动作留痕（人、时间、对象、详情、traceId）。"""
+"""比赛内审计（audit_logs）：关键动作留痕（人、时间、对象、详情、traceId）。"""
 
 from apps.common import context as ctx
 from apps.competition.audit.models import AuditLog

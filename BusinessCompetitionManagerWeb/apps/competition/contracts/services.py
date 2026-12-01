@@ -1,4 +1,4 @@
-"""合同类型暴露与合同实例导入（§9.2）；重导入按「类型+名称+参与方+输入」指纹幂等去重。"""
+"""合同类型暴露与合同实例导入；重导入按「类型+名称+参与方+输入」指纹幂等去重。"""
 
 from django.conf import settings
 
@@ -31,7 +31,7 @@ def _contract_registry(competition, contract_type_key, plugin_version=None):
 
 
 def contract_module_for(contract_type_key: str, plugin_version: str = ''):
-    """按 (类型, 版本) 加载合同插件模块（§5.4 合同实例锁定执行时的插件版本）。"""
+    """按 (类型, 版本) 加载合同插件模块（合同实例锁定执行时的插件版本）。"""
     from apps.common.context import get_competition_id
     from apps.global_.competitions.models import Competition
 
@@ -48,8 +48,8 @@ def contract_module_for(contract_type_key: str, plugin_version: str = ''):
 def contract_types_for_competition(competition) -> list:
     """合同类型列表（含 inputSchema）。
 
-    每个合同类型都要读插件文件 + AST 扫描 + exec，49 个类型 × 每次页面加载很贵；
-    按「比赛包版本指纹」缓存：指纹（数量 + 最大 id）变化时自动换 key，导入新包立即生效。
+    每个类型都要读插件文件 + AST 扫描 + exec，开销大；按「比赛包版本指纹」（数量 + 最大 id）缓存，
+    导包后指纹变化 → key 变化 → 立即生效。
     """
     from django.db.models import Count, Max
 
@@ -93,8 +93,8 @@ def _build_contract_types(competition) -> list:
     return out
 
 
-def _resolve_company(name: str, created_by: int = 0) -> Company | None:
-    """只按名称查找已有公司；比赛包不再导入/自动创建公司。"""
+def _resolve_company(name: str) -> Company | None:
+    """只按名称查找已有公司；导入不自动创建公司。"""
     name = str(name).strip()
     if not name:
         return None
@@ -102,10 +102,9 @@ def _resolve_company(name: str, created_by: int = 0) -> Company | None:
 
 
 def import_contract_instances(rows, contract_modules, *, user=None):
-    """导入合同实例（草稿态）。rows 为 contracts.xlsx 解析行。
+    """导入合同实例（草稿态），rows 为 contracts.xlsx 解析行。
 
-    幂等：按合同指纹（类型+名称+参与方+输入）跳过已存在的合同——同一份包内的重复行，
-    以及此前导入过（哪怕已软删除）的同一条，避免重导入产生重复合同。
+    幂等：按合同指纹（类型+名称+参与方+输入）跳过已存在的合同（含同包重复行与已软删除记录）。
     """
     errors, created, skipped, skip_notes = [], 0, 0, []
     seen_in_run: set[str] = set()
@@ -136,7 +135,7 @@ def import_contract_instances(rows, contract_modules, *, user=None):
                 row_errors.append(f'未知参与方角色 {role}')
                 continue
             company_name = p.get('companyName') or p.get('company') or ''
-            company = _resolve_company(company_name, getattr(user, 'id', None))
+            company = _resolve_company(company_name)
             if company is None:
                 row_errors.append(f'公司不存在：{company_name or "（空）"}')
                 continue
@@ -146,7 +145,7 @@ def import_contract_instances(rows, contract_modules, *, user=None):
         if bad_inputs:
             row_errors.append(f'未知输入项：{", ".join(bad_inputs)}')
         else:
-            # 2026-11 决策：合同输入项一律必填（导入同样校验）
+            # 合同输入项一律必填（导入同样校验）
             from apps.competition.contracts.engine import _validate_inputs
             row_errors.extend(_validate_inputs(
                 module, party_entries, inputs or {}, require_party_roles=False))

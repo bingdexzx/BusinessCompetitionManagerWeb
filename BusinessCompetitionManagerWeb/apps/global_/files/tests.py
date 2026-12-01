@@ -1,9 +1,8 @@
-"""文件上传服务测试（apps.global_.files）。
+"""文件上传服务测试。
 
-- 本 app 模型在全局库（default），`databases={'default'}` 即可；
-- Competition/Membership 的创建方式对齐 apps/competition/regions/tests.py，
-  但比赛上下文中间件会按 Competition.db_name 注册比赛库 alias，故 db_name
-  仍须带 `comp_` 前缀（alias 仅注册不连接，测试不触碰比赛库）；
+- 模型在全局库（default），测试只用 `databases={'default'}`；
+- 比赛上下文中间件会按 Competition.db_name 注册比赛库 alias，故 db_name 须带 `comp_` 前缀
+  （alias 仅注册不连接，测试不触碰比赛库）；
 - MEDIA_ROOT 用临时目录（override_settings），不污染真实 media。
 """
 
@@ -25,14 +24,10 @@ from apps.global_.files import views as files_views
 from apps.global_.files.models import MapBackground
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 
-# 本 app 全部模型走全局库 default，测试本身不需要比赛库；但 /api/competitions/{cid}/...
-# 的 CompetitionContextMiddleware 会在请求期按 Competition.db_name 注册比赛库 alias。
-# Django 的 SimpleTestCase._add/_remove_databases_failures 会在类开始/结束时对
-# 「不在 cls.databases 里的连接」包装/还原连接方法——若 alias 首次出现在类运行期间，
-# 两遍遍历的 alias 集合不一致，类清理时会报
-# `AttributeError: 'function' object has no attribute 'wrapped'`。
-# 故与 apps/competition/regions/tests.py 一致：**导入期**注册 alias（仅注册不连接），
-# 保证包装/还原对称；databases 仍只声明 {'default'}，不建比赛测试库。
+# 模型都在全局库 default，但文件接口的 CompetitionContextMiddleware 会按 db_name 注册比赛库
+# alias；alias 若首次出现在测试类运行期间，Django 的数据库失败包装在类清理时会因 alias 集合
+# 不对称而报 AttributeError。故与 regions/tests.py 一致：导入期注册 alias（仅注册不连接），
+# databases 仍只声明 {'default'}，不建比赛测试库。
 COMP_ALIAS = 'comp_files_unittest'
 register_competition_db(COMP_ALIAS)
 
@@ -40,7 +35,7 @@ PNG_BYTES = b'\x89PNG\r\n\x1a\n' + b'fake-png-body' * 8
 
 
 class MediaRootTestCase(TestCase):
-    """测试基类：每个测试类用独立临时 MEDIA_ROOT（类清理必跑，不污染真实 media）。"""
+    """测试基类：每个测试类用独立临时 MEDIA_ROOT，不污染真实 media。"""
 
     @classmethod
     def setUpClass(cls):
@@ -143,7 +138,7 @@ class FileUploadTests(MediaRootTestCase):
         self.assertEqual(resp.json()['code'], 401)
 
     def test_view_rejects_path_traversal(self):
-        # 真实上传一份文件作对照（正常读取已在 test_upload_success 覆盖）
+        # 路径穿越的编码变体也须拒绝（正常读取已在 test_upload_success 覆盖）
         for bad in (
             '/api/files/view/../secret.txt',
             '/api/files/view/uploads/../../secret.txt',

@@ -335,7 +335,8 @@ class PostgresChannelLayer(BaseChannelLayer):
             lambda cur: cur.execute('DELETE FROM gipfel_channel_group'))
 
     async def send(self, channel, message):
-        assert isinstance(message, dict), 'message is not a dict'
+        if not isinstance(message, dict):
+            raise TypeError('message 必须是 dict')
         self.require_valid_channel_name(channel)
         self._ensure_drainer()
         # 注意：**不**注册到 _states——channel 归属已由 new_channel/group_add/receive 注册，
@@ -367,7 +368,8 @@ class PostgresChannelLayer(BaseChannelLayer):
         await self._run_sync(self._group_discard_sync, group, channel)
 
     async def group_send(self, group, message):
-        assert isinstance(message, dict), 'message is not a dict'
+        if not isinstance(message, dict):
+            raise TypeError('message 必须是 dict')
         self.require_valid_group_name(group)
         self._ensure_drainer()
         await self._run_sync(

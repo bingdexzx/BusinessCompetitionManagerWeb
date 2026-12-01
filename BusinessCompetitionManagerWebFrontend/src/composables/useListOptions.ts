@@ -17,10 +17,8 @@ import {
 import { http } from '@/api/client'
 
 /**
- * 合同 LIST 输入的行选项（按 `LIST:<table>` 里的引用表取基础数据）。
- *
- * 支持 materials / parts / products / map_nodes 四张表（引擎 `_ref_exists` 同口径），
- * 同一张表在一个页面里只拉一次。
+ * 合同 LIST 输入的行选项（按 `LIST:<table>` 的引用表取基础数据）。
+ * 支持 materials / parts / products / map_nodes（引擎 `_ref_exists` 同口径），同页同表只拉一次。
  */
 export interface ListOption {
   id: number

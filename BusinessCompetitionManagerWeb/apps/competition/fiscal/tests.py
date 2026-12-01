@@ -1,4 +1,4 @@
-"""财年编排：从第 0 财年开始（2026-11 口径）。"""
+"""财年编排：从第 0 财年开始。"""
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase

@@ -1,4 +1,4 @@
-"""比赛库供给管理命令：建库 + 迁移（决策 D1「建库即迁移」）。"""
+"""比赛库供给管理命令：建库 + 迁移（建库即迁移）。"""
 
 from django.core.management.base import BaseCommand
 

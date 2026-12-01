@@ -1,15 +1,14 @@
-// 实时同步「资源矩阵」端到端验证：
-//   HTTP 写入各业务域 → 断言 WS 收到对应 resource:changed（资源名 + 作用域）
-//   另验证：断线 seq 重放（global / 比赛）、站内信 notification 定向推送
+// 实时同步「资源矩阵」端到端验证：HTTP 写入各业务域 → 断言 WS 收到对应 resource:changed
+// （资源名 + 作用域）；另验证断线 seq 重放（global / 比赛）与站内信 notification 定向推送。
 //
 // 前置：HTTP 8000（waitress/runserver）+ WS 8001（daphne）
 // 用法：node scripts\verify_realtime_matrix.mjs
 //   环境变量：HTTP_BASE / WS_BASE / SYNC_USER / SYNC_PASSWORD / SYNC_CID
-//             PROBE_USER_TOKEN（可选：另一个用户的 access，用于验证站内信定向推送）
+//             PROBE_USER_TOKEN（可选：另一用户的 access，验证站内信定向推送）
 //
-// 说明：所有探针数据（用户/学校/区域/需求/燃料/准则）创建后删除，失败也会清理。
-//      合同走 DELETE 接口是**软删除**（deleted_at），列表已过滤故界面不可见；
-//      如需彻底清除，用仓库根的清理脚本或 ORM 按 name 前缀 rt_contract_ 删除。
+// 说明：探针数据（用户/学校/区域/需求/燃料/准则）创建后删除，失败也会清理。
+// 合同 DELETE 为软删除（deleted_at），列表已过滤；
+// 彻底清除用清理脚本或 ORM 按 name 前缀 rt_contract_ 删除。
 
 const HTTP = process.env.HTTP_BASE || 'http://127.0.0.1:8000'
 const WS = process.env.WS_BASE || 'ws://127.0.0.1:8001'

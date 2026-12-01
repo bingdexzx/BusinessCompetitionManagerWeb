@@ -999,15 +999,15 @@ const props = defineProps<{
   navigationOnly?: boolean;
 }>();
 const authStore = useAuthStore();
-// 手机断点 ≤640px，与旧 useBreakpoint().isPhone 对齐
+// 手机断点 ≤640px，与 useBreakpoint() 的 isPhone 一致
 const isPhone = ref(false);
 let phoneMq: MediaQueryList | null = null;
 function onPhoneChange() {
   isPhone.value = phoneMq?.matches ?? false;
 }
-// 写权限：系统超级管理员（比赛超级管理员身份已取消，2026-11）
+// 写权限：仅系统超级管理员
 const canImport = computed(() => authStore.isSuperuser);
-// 地图数据完全由 QGIS 导入生成，页面不再提供手工增删改
+// 地图数据完全由 QGIS 导入生成，页面不提供手工增删改
 const canEdit = computed(() => false);
 const legendCollapsed = ref(false);
 
@@ -1053,7 +1053,7 @@ const mapPathTypeColumns = [
 ];
 const mapRegionColumns = [{ prop: "name", label: "名称" }];
 
-// 区域只在地图管理维护，区域总览页不再新建/重命名/删除
+// 区域只在地图管理维护，区域总览页只读
 const regionDialogVisible = ref(false);
 const newRegionName = ref("");
 const regionFormRef = ref();
@@ -1168,7 +1168,7 @@ const geoView = computed(() => {
 const isGeo = computed(() => !!geoView.value);
 
 /** 距离口径：只有「真的是经纬度」的地图才用球面距离。
- *  早期 QGIS 导入会把像素坐标系的项目也标成 GEO，照 isGeo 走会把里程放大近百倍。 */
+ *  像素坐标系项目可能被标成 GEO，只照 isGeo 走会把里程放大近百倍。 */
 const geoMetric = computed(() => {
   if (!isGeo.value) return false;
   const sample = nodes.value.slice(0, 200);
@@ -1662,11 +1662,8 @@ function pointSegmentDistance(px: number, py: number, ax: number, ay: number,
 
 /**
  * 路网接入分析：标出没接上「主路网」的节点（孤立体系）。
- *
- * 判定口径 = **连通性**，不是「离公路多远」：
- * 只要一个点顺着任意路线（公路/铁路/航空/水运都算）能走到主路网上的点，它就不算孤立——
- * 中间经过多少个点、绕多远都不影响。锚定按连通块传播：块里只要有一个港口/车站够得着
- * 主路网、或者块内线路本身贴着主公路（折线接触），整块都算已接入。
+ * 判定口径是连通性而非距离：点顺任意路线（公路/铁路/航空/水运）能到主路网即不算孤立；
+ * 锚定按连通块传播，块内任一点接入或线路贴着主公路，整块都算已接入。
  */
 function computeIsolation(): void {
   const groundTypes = new Set(
@@ -1684,8 +1681,7 @@ function computeIsolation(): void {
   }
 
   const parent = new Map<number, number>();
-  // 带路径压缩的并查集：之前用固定次数的循环找根，连通链一长就会找错根，
-  // 主连通块会被算小、孤立节点被误标。
+  // 并查集带路径压缩：固定次数循环找根在长连通链上会找错根，导致主块算小、孤立节点误标。
   const find = (id: number): number => {
     let root = id;
     while ((parent.get(root) ?? root) !== root) {
@@ -1774,9 +1770,8 @@ function computeIsolation(): void {
     if (nearest <= limit) withinAccess.add(node.id);
   }
 
-  // 锚定是按「连通块」算的：块里只要有一个点接上了主路网（在主连通块里，或在接驳范围内
-  // 能开到主路网），整块都算已接入——水运/铁路子网络靠一个港口、一个车站就能连上陆地，
-  // 不能因为其余站点离公路远就把整条水系标成孤立。
+  // 锚定按连通块算：块内任一点接入主路网（或能开到），整块都算已接入——水运/铁路子网靠一个港口就能连上，
+  // 不因其余站点离公路远而判孤立。
   const anchored = new Set<number>();
   for (const id of parent.keys()) {
     if (connected.has(id) || withinAccess.has(id)) anchored.add(find(id));
@@ -1785,8 +1780,7 @@ function computeIsolation(): void {
     if (!parent.has(id)) anchored.add(-id);
   }
 
-  // 还有一种「看着就是连着」的情况：水路线/铁路线本身贴着公路跑（折线压到公路上）。
-  // 只按港口节点算距离会漏掉它，于是整条水系被判成孤立，和地图上看到的不一致。
+  // 线路本身贴着主公路（折线接触）也算接入，否则整条水系会被误判孤立。
   const contactLimit = Math.max(1e-6, limit * 0.1);
   const pointTouchesMainRoad = (x: number, y: number): boolean => {
     const gx = Math.floor(x / cell);
@@ -2100,9 +2094,8 @@ function computeRoute(): void {
     adjacency.get(to)?.push({ to: from, groupId, pathTypeId, distance, path: [...path].reverse() });
   };
 
-  // 路网 = 地图边本身。导入/重建时已经做过「端点吸附 + T 型接头 + 交点打断」，
-  // 每条边就是两个节点之间的一段路，距离直接用服务端存的公里数——
-  // 不再对折线采样、也不再靠 20×15 网格猜连通（那会把里程算短、路线跳线）。
+  // 路网 = 地图边本身：导入/重建时已做端点吸附、T 型接头与交点打断，
+  // 每条边即两点间一段路，距离直接用服务端存的公里数。
   interface NavEdge {
     id: number;
     from: MapNode;
@@ -2113,8 +2106,7 @@ function computeRoute(): void {
     cumulative: number[];
     pathTypeId: number | null;
   }
-  // 接驳只能走「陆路」：机场/码头是靠节点接入航空线/水路线的，
-  // 不能把城市点位、高速口直接投影到一条航线上（那会造出半路换乘）。
+  // 接驳只能走陆路：机场/码头靠节点接入航空线/水运线，不能把城市点位直接投影到航线上（会造出半路换乘）。
   const groundTypes = new Set(
     pathTypes.value.filter((item) => /公路|陆路/.test(item.name)).map((item) => item.id),
   );
@@ -2159,8 +2151,7 @@ function computeRoute(): void {
     ensureVertex(nodeKey(item.to.id), item.to.x, item.to.y).node = item.to;
   }
 
-  // 接驳：起终点不在路网上（机场/码头/城市点位没有连线）时，投影到最近的一条路，
-  // 并在投影处把那条边切开，接驳里程按真实垂直距离计。
+  // 接驳：起终点不在路网上时投影到最近一条路并在投影处切开该边，接驳里程按真实垂直距离计。
   interface EdgeSplit {
     position: number;
     point: number[];
@@ -2563,7 +2554,7 @@ function getPolygonLabelConfig(
   feature: MapLayerSetting["features"][number],
   layer: MapLayerSetting,
 ) {
-  // 省份只保留整块背景，不再显示细分城市小区域名称
+  // 省份只保留整块背景，不显示细分城市小区域名称
   if (layer.role === "REGION") return { text: "" };
   const ring = feature.rings[0] || [];
   if (!ring.length || !feature.name) return { text: "" };
@@ -2662,17 +2653,15 @@ async function loadData() {
     hiddenLayers.value = mapLayers.value
       .filter((layer) => layer.kind === "POLYGON" && !layer.visible)
       .map((layer) => layer.name);
-    // 矿点、行政区域划分只是背景信息（不参与运输、导航也选不到），默认不显示；
-    // 城市点位默认也不显示（车站/机场/码头等按需在图例里勾开）；
-    // 想看的时候在图例里勾上即可，刷新后会回到默认隐藏。
+    // 矿点、行政区域划分只是背景信息（不参与运输、导航不可选），城市点位默认也不显示；
+    // 车站/机场/码头等按需在图例里勾开，刷新后回到默认隐藏。
     for (const name of ["矿点", "行政区域划分", "城市点位"]) {
       const type = nodeTypes.value.find((item) => item.name === name);
       if (type && !hiddenNodeTypes.value.includes(type.id)) {
         hiddenNodeTypes.value = [...hiddenNodeTypes.value, type.id];
       }
     }
-    // 多图层工程 / 打断后的路网会产生大量「默认节点」（交点、线路端点），
-    // 数量一多就默认隐藏，避免把城市/机场淹没在一片小圆点里
+    // 多图层工程/打断后的路网会产生大量「默认节点」（交点、线路端点），数量多时默认隐藏，避免淹没城市/机场。
     const endpointType = nodeTypes.value.find((type) => type.name === "默认节点");
     const autoNodeCount = endpointType
       ? nodes.value.filter((node) => node.nodeTypeId === endpointType.id).length
@@ -2818,8 +2807,7 @@ function handleStageMouseDown(e: any) {
     isPanning = false;
     return;
   }
-  // 其余情况「按在哪都能拖图」：以前只在空白处（target === stage）才平移，
-  // 而这张地图几乎被省份面图层盖满，鼠标一落在面上就拖不动了。
+  // 其余情况「按在哪都能拖图」：地图几乎被省份面图层盖满，只在空白处平移会拖不动。
   panMoved = false;
   startGpuPanAt(e.evt.clientX, e.evt.clientY);
 }

@@ -274,9 +274,8 @@ class UserDetailView(APIView):
         user = User.objects.filter(pk=pk).first()
         if user is None:
             return _error('用户不存在', 404)
-        # 两条删除保护都强制生效；顺序仅影响命中哪条中文提示：
-        # 1) 目标是最后一个系统超级管理员（含「唯一超级管理员删除自己」的场景，此时先命中本条）；
-        # 2) 目标是当前登录账号（不能删自己）。
+        # 两条删除保护都生效，顺序仅影响命中哪条提示：
+        # 1) 最后一个系统超级管理员（含「唯一超管删自己」，先命中本条）；2) 当前登录账号。
         if user.is_superuser and User.objects.filter(is_superuser=True).count() <= 1:
             return _error('不能删除最后一个超级管理员')
         if user.pk == request.user.pk:

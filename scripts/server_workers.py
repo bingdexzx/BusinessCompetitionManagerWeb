@@ -1,19 +1,13 @@
 """多进程 worker 进程入口（prefork 共享监听套接字，吃满多核 CPU）。
 
-由 ``scripts/run_servers.py`` 用 ``multiprocessing``（spawn 上下文）拉起：
+由 scripts/run_servers.py 用 multiprocessing（spawn）拉起：父进程 bind() + listen() 一次，
+把套接字随 Process 参数传给 N 个 worker（multiprocessing.reduction 复制进子进程，Windows/Linux 通用）；
+每个 worker 用 waitress 的 create_server(sockets=[sock], _start=False) 在同一套接字上 accept()，内核分发连接。
 
-- 父进程 ``bind() + listen()`` 一次监听套接字，把它随 ``Process`` 参数传给 N 个 worker
-  （``multiprocessing.reduction`` 会把套接字复制进子进程，Windows/Linux 通用）；
-  **listen 只由父进程做一次**——Windows 上多进程对同一共享套接字并发 ``listen()``
-  会竞态（实测 WSAEINVAL），worker 只按 ``SO_ACCEPTCONN`` 判定是否已监听（见
-  ``_ensure_listening``）；
-- 每个 worker 用 waitress 官方的 ``Adjustments(sockets=[...])``（systemd socket
-  activation 同款机制）在**同一个套接字**上 ``accept()``，内核把新连接分发给
-  不同进程 → HTTP 后端可以真正用满多核（单进程受 GIL 限制只能吃一个核）；
-- 无需代理层、无需额外转发跳数，连接建立与业务处理都在 worker 内完成。
+Windows 上多进程对同一共享套接字并发 listen() 会竞态（实测 WSAEINVAL），故 worker 只按
+SO_ACCEPTCONN 判定是否已监听（见 _ensure_listening）。
 
-本模块**只在 worker 进程内**使用；顶层不导入 Django，保证启动器轻量、
-子进程按需初始化。
+本模块只在 worker 进程内使用；顶层不导入 Django，保证启动器轻量、子进程按需初始化。
 """
 
 from __future__ import annotations
@@ -44,10 +38,9 @@ def _bootstrap_django(env: dict | None = None) -> None:
 def _ensure_listening(sock, backlog: int, attempts: int = 50) -> None:
     """确保共享监听套接字处于 listen 状态（幂等，跨 worker 安全）。
 
-    背景（Windows 实测）：同一个监听套接字被复制进多个 worker 进程后，
-    **并发调用 ``listen()`` 会竞态**——部分进程拿到 WSAEINVAL，谁先谁成。
-    因此由启动器只 ``listen()`` 一次，worker 先用 ``SO_ACCEPTCONN`` 判定：
-    已监听就直接用；否则才补一次 ``listen()``，失败时稍候重试。
+    Windows 实测：套接字复制进多个 worker 进程后，并发调用 listen() 会竞态（部分进程拿到 WSAEINVAL）。
+    因此启动器只 listen() 一次，worker 先用 SO_ACCEPTCONN 判定：已监听直接用，否则补一次
+    listen()，失败时稍候重试。
     """
     def _is_listening() -> bool:
         try:
@@ -72,16 +65,9 @@ def _ensure_listening(sock, backlog: int, attempts: int = 50) -> None:
 def http_worker(sock, threads: int = 8, worker_id: int = 0, env: dict | None = None) -> None:
     """单个 HTTP worker：在共享监听套接字上跑 waitress（WSGI 多线程）。
 
-    参数
-    ----
-    sock:
-        父进程已 ``bind() + listen()`` 的监听套接字（各 worker 在其上 ``accept()``）。
-    threads:
-        本 worker 的处理线程数（I/O 等待用；CPU 密集吞吐靠 worker 数量堆核）。
-    worker_id:
-        仅用于日志区分。
-    env:
-        附加环境变量（如 ``WEB_CONCURRENCY``、``DJANGO_SETTINGS_MODULE``）。
+    sock=父进程已 bind + listen 的监听套接字（各 worker 在其上 accept()）；
+    threads=本 worker 处理线程数（I/O 等待用；CPU 密集吞吐靠 worker 数量堆核）；
+    worker_id 仅用于日志区分；env 为附加环境变量（WEB_CONCURRENCY / DJANGO_SETTINGS_MODULE）。
     """
     _bootstrap_django(env)
 

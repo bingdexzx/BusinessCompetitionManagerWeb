@@ -1,8 +1,8 @@
-"""队伍与组队码 API（§12：组队 / 产业志愿 / 管理员调整）。
+"""队伍与组队码 API：组队 / 产业志愿 / 管理员调整。
 
 - ``POST .../teams``：队长建队（选产业 + 接受调剂的产业）；
 - ``POST .../teams/join``：参赛代表凭**组队码**完成组队；
-- ``PATCH .../teams/{id}/industry``：**比赛管理员手动调整**队伍产业（最终定夺），
+- ``PATCH .../teams/{id}/industry``：管理员手动调整队伍产业（最终定夺），
   并在比赛库创建/更新公司（一队一公司）与产业字段初始值。
 """
 
@@ -50,8 +50,7 @@ def _team_data(t: Team, company_name: str = '') -> dict:
 def _company_name_map(competition, company_ids) -> dict:
     """读取比赛库中这些公司的名称（临时切换比赛上下文，用完**还原**）。
 
-    组队列表要显示已分配的公司名，而公司表在比赛库；请求本身的上下文是比赛级的，
-    这里切换后必须还原（清空会影响同一请求的后续处理）。
+    组队列表要显示已分配的公司名，而公司表在比赛库；切换后必须还原，否则影响同一请求的后续处理。
     """
     ids = [cid for cid in company_ids if cid]
     if not ids:
@@ -82,8 +81,7 @@ def _industry_available(competition, industry_key: str) -> bool:
 def _require_player(request, competition):
     """组队前提：**已进入本比赛**（有效成员身份）。
 
-    队伍归属于比赛，所以没进比赛就不能建队/进队；未加入与被停用分别给明确提示。
-    返回 ``(membership, error)``。
+    没进比赛就不能建队/进队；未加入与被停用分别给明确提示。返回 ``(membership, error)``。
     """
     membership = get_membership(request.user, competition.id)
     if membership is None:
@@ -107,7 +105,7 @@ class TeamListCreateView(APIView):
         return Response([_team_data(t, names.get(t.company_id, '')) for t in teams])
 
     def post(self, request, cid):
-        """队长建队：录入想要的产业与接受调剂的产业（§2.2 阶段三）。"""
+        """队长建队：录入想要的产业与接受调剂的产业。"""
         competition = get_object_or_404(Competition, pk=cid)
         membership, error = _require_player(request, competition)
         if error is not None:
@@ -133,6 +131,8 @@ class TeamDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, cid, tid):
+        if not (request.user.is_superuser or get_membership(request.user, cid)):
+            return Response({'code': 403, 'message': '无权查看该比赛', 'details': ''}, status=403)
         team = get_object_or_404(Team, pk=tid, competition_id=cid)
         return Response(_team_data(team))
 
@@ -163,7 +163,7 @@ class TeamJoinCodeView(APIView):
 
 
 class TeamJoinView(APIView):
-    """参赛代表凭组队码完成组队（§2.2 阶段三入口二）。"""
+    """参赛代表凭组队码完成组队。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -187,7 +187,7 @@ class TeamJoinView(APIView):
 
 
 class TeamIndustryAdjustView(APIView):
-    """比赛管理员手动调整队伍产业（§2.2 阶段三：最终产业分配由管理员定夺）。
+    """管理员手动调整队伍产业（最终产业分配由管理员定夺）。
 
     同时在比赛库创建/更新公司（一队一公司）并按产业插件回填初始字段值。
     """
@@ -210,12 +210,12 @@ class TeamIndustryAdjustView(APIView):
 
 
 class TeamCompanyAssignView(APIView):
-    """分配/修改队伍公司（§2.2 阶段三；2026-10 决策）。
+    """分配/修改队伍公司（仅系统超级管理员）。
 
-    管理员（系统超级管理员 / 比赛超级管理员）**选择产业 + 填写公司名称**为队伍分配公司：
+    管理员**选择产业 + 填写公司名称**为队伍分配公司：
     - 在比赛库创建/更新对应公司（一队一公司），按产业插件回填初始字段值；
     - 分配后**队长**获得该公司权限（可操作股票与合同），队员只读
-      （见 apps.common.authority：user_company_ids 可查看 / user_operable_company_ids 仅队长）。
+      （apps.common.authority：user_company_ids 可查看 / user_operable_company_ids 仅队长）。
     """
 
     permission_classes = [IsSystemOrCompetitionSuperAdmin]
@@ -249,7 +249,7 @@ class TeamCompanyAssignView(APIView):
 def _sync_team_company(team: Team, operator, company_name: str = ''):
     """队伍 → 公司（比赛库）：创建/更新公司并初始化产业字段值。
 
-    ``company_name`` 为空时退回队伍名（兼容旧的「调整产业」入口）。
+    ``company_name`` 为空时退回队伍名（兼容「调整产业」入口）。
     """
     from apps.competition import provisioning
     from apps.competition.companies.models import Company

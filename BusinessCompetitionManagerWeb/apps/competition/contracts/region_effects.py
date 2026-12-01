@@ -1,7 +1,4 @@
-"""区域字段落账（从 contracts.engine 抽出，降低引擎体积与耦合）。
-
-落账顺序：校验公司所属区域 → 字段附加条件 → 读写区域值 → 不可变审计 + 字段日志。
-"""
+"""区域字段落账：校验公司所属区域/字段条件 → 读写区域值 → 不可变审计 + 字段日志。"""
 
 from apps.competition.contracts.audit import write_field_log
 from apps.competition.contracts.errors import ContractError
@@ -38,7 +35,7 @@ def apply_region_effect(contract: Contract, effect, companies, *, source, operat
         raise ContractError(
             f'区域字段「{field.name}」由公式计算，不能通过合同修改：{field.formula}')
 
-    # 2026-11 口径：公司「所在区域」包含该区域名时，才允许通过合同修改该区域字段
+    # 公司「所在区域」包含该区域名时才允许通过合同修改该区域字段
     if not company_belongs_to_region(acting_company, region):
         raise ContractError(
             f'公司「{acting_company.name}」的所在区域不是「{region.name}」，不能修改该区域字段')

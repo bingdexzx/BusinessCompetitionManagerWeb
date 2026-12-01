@@ -1,15 +1,13 @@
 """QGIS GeoJSON 地图导入（点→节点、线→边、面→区域）。
 
-约定（QGIS「导出 → 要素另存为 → GeoJSON，CRS 选 EPSG:4326」）：
-- **点要素** → 地图节点；`properties.name`（或 `名称`）为节点名，
-  `nodeType`（`节点类型`）为节点类型（缺省「默认节点」），`region`（`区域`）为所属区域。
-- **线要素** → 地图边；首尾坐标为端点，自动建点/复用同名节点；
-  距离优先 `properties.distance`（`距离`），否则按经纬度球面距离（km）。
-- **面要素** → 区域；`properties.name`（`名称`）为区域名，
-  面内节点自动归入该区域（已显式指定区域的不覆盖）。
+约定（QGIS 导出 GeoJSON，CRS 选 EPSG:4326）：
+- 点要素 → 节点；`properties.name`/`名称` 为节点名，`nodeType`/`节点类型` 为类型（缺省「默认节点」），
+  `region`/`区域` 为所属区域。
+- 线要素 → 边；首尾坐标为端点，自动建点/复用同名节点；距离优先 `properties.distance`/`距离`，
+  否则按经纬度球面距离（km）。
+- 面要素 → 区域；`properties.name`/`名称` 为区域名，面内节点自动归入，已指定区域的不覆盖。
 
-导入成功后写 `MapSettings(mode='GEO', bounds=整体经纬度范围, regions=区域环)`，
-前端据此把经纬度等比投影到画布渲染。
+导入后写 `MapSettings(mode='GEO', bounds=整体经纬度范围, regions=区域环)`，前端据此等比投影渲染。
 """
 
 import json
@@ -260,8 +258,8 @@ class _Importer:
             distance = sum(
                 distance_between(points[i], points[i + 1]) for i in range(len(points) - 1)
             )
-        # 同一对节点之间允许多条边（并行路段），所以只跳过「同类型 + 同长度」的重复要素，
-        # 这样重复导入同一个文件仍然幂等，但不会把真正的并行路吞掉。
+        # 同一对节点允许多条边（并行路段），只跳过「同类型 + 同长度」的重复要素：
+        # 重复导入仍幂等，也不会吞掉真正的并行路。
         path_type = self.path_type(_prop(props, _PATH_TYPE_KEYS, ''))
         rounded = round(distance, 3)
         duplicated = False
@@ -290,8 +288,8 @@ def import_geojson(payload, *, replace=False):
     """导入 QGIS GeoJSON，返回导入报告（幂等：同名/同坐标节点复用，重复边跳过）。"""
     points, lines, polygons = collect(payload)
 
-    all_points = [p for p in points]
-    for start, end, _props, path in lines:
+    all_points = list(points)
+    for _start, _end, _props, path in lines:
         all_points.extend(path)
     for polygon in polygons:
         for ring in polygon['rings']:

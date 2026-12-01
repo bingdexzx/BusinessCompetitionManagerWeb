@@ -206,13 +206,13 @@ def _merge_spec_source(original: str, generated: str, kind: str) -> str:
 
 
 def _contract_outputs_helper(spec: dict) -> list[str]:
-    """生成 ``input_outputs(ctx)``：每个输入项的预设输出字段（与旧引擎同名）。"""
+    """生成 ``input_outputs(ctx)``：每个输入项的预设输出字段。"""
     fields = [field for field in spec.get('fields') or [] if field.get('key')]
     material_region = spec.get('material_region') or None
     if not any(str(field.get('type') or '').upper() == 'LIST:MATERIALS' for field in fields):
         material_region = None
     named = plugin_templates.resolve_output_names(fields, material_region)
-    presets = [(field, outputs) for field, outputs in zip(fields, named) if outputs]
+    presets = [(field, outputs) for field, outputs in zip(fields, named, strict=False) if outputs]
     if not presets:
         return []
     lines = [
@@ -402,7 +402,6 @@ def generate_industry_code(spec: dict) -> str:
 
 class _Builder(tk.Toplevel):
     kind = 'CONTRACT'
-    file_prefix = 'contract'
 
     def __init__(self, master, app, source_file: str | None = None):
         super().__init__(master)
@@ -656,7 +655,6 @@ class _Builder(tk.Toplevel):
 
 class ContractBuilder(_Builder):
     kind = 'CONTRACT'
-    file_prefix = 'contract'
 
     def _build_form(self):
         self.roles: list[dict] = []
@@ -1164,7 +1162,7 @@ class ContractBuilder(_Builder):
             self._refresh_outputs()
 
     def _refresh_outputs(self):
-        """按当前输入项类型列出预设输出字段（旧引擎输入节点的输出）。"""
+        """按当前输入项类型列出预设输出字段。"""
         tree = getattr(self, 'output_tree', None)
         if tree is None:
             return
@@ -1236,11 +1234,6 @@ class ContractBuilder(_Builder):
                                          sub.get('min', ''), sub.get('max', '')))
 
     # -- 数据 ------------------------------------------------------
-    def _build_state(self):
-        self.roles = []
-        self.fields = []
-        self.subs = []
-
     def _collect(self):
         # 模板/粘贴生成的行可能没有 key，按显示名补上（重名自动 _2）
         for role in getattr(self, 'roles', []) or []:
@@ -1349,7 +1342,6 @@ class ContractBuilder(_Builder):
 
 class IndustryBuilder(_Builder):
     kind = 'INDUSTRY'
-    file_prefix = 'industry'
 
     def _build_form(self):
         self.fields: list[dict] = []
@@ -1551,14 +1543,6 @@ class IndustryBuilder(_Builder):
         else:
             self._clear_form()
 
-    def _field_keys(self) -> list[str]:
-        keys = []
-        for field in self.fields:
-            key = str(field.get('key') or '').strip()
-            if key and key not in keys:
-                keys.append(key)
-        return keys
-
     def _open_formula(self):
         keys = [{'key': str(field.get('key') or ''),
                  'name': str(field.get('name') or ''),
@@ -1587,9 +1571,9 @@ class IndustryBuilder(_Builder):
             self.var_field_name.set(field.get('name', ''))
         finally:
             self._loading_row = False
-        self.var_field_type.set({value: label for value, label in INDUSTRY_TYPES}.get(
+        self.var_field_type.set(dict(INDUSTRY_TYPES).get(
             field.get('type', 'NUMBER'), '数值'))
-        self.var_field_table.set({value: label for value, label in INDUSTRY_TABLES}.get(
+        self.var_field_table.set(dict(INDUSTRY_TABLES).get(
             field.get('table', 'entity'), '实体信息 entity'))
         self.var_default.set(core_text_default(field.get('default')))
         self.var_formula.set(field.get('formula', ''))

@@ -1,7 +1,7 @@
-"""股票模块单测（契约 §3 纯函数引擎 + §4.2 同步协议序列化）。
+"""股票模块单测：纯函数引擎 + 同步协议序列化。
 
-口径（任务 6）：**不依赖数据库**——撮合/定价/K 线/精度走纯函数，
-同步协议走纯序列化函数（鸭子类型 stub），数据库组装路径不在此测。
+**不依赖数据库**——撮合/定价/K 线/精度走纯函数，同步协议走纯序列化函数（鸭子类型 stub），
+数据库组装路径不在此测。
 """
 
 from datetime import datetime, timezone as dt_timezone
@@ -32,11 +32,11 @@ def _stub_stock(**kw):
     return SimpleNamespace(**base)
 
 
-# ================================================================ 撮合（§3 compute_match）
+# ================================================================ 撮合（compute_match）
 
 
 class ComputeMatchTests(SimpleTestCase):
-    """撮合预检：成交价=(最高买+最低卖)/2，是否成交=最高买>=最低卖（旧 engine.ts 语义）。"""
+    """撮合预检：成交价=(最高买+最低卖)/2，是否成交=最高买>=最低卖。"""
 
     def test_matched_trade_price_is_midpoint(self):
         result = engine.compute_match([
@@ -85,11 +85,11 @@ class ComputeMatchTests(SimpleTestCase):
         self.assertEqual(result['totalBuyQty'], 0)
 
 
-# ================================================================ 定价（§3 compute_price）
+# ================================================================ 定价（compute_price）
 
 
 class ComputePriceTests(SimpleTestCase):
-    """最终价：限幅（含防连板非对称限幅 S10）、净买压力、成交价加权。"""
+    """最终价：限幅（含防连板非对称限幅）、净买压力、成交价加权。"""
 
     def _cfg(self, **overrides):
         cfg = engine.resolve_stock_config(None)
@@ -147,7 +147,7 @@ class ComputePriceTests(SimpleTestCase):
         self.assertEqual(result['final'], Decimal('90.00'))
 
     def test_anti_streak_asymmetric_limit(self):
-        """防连板 S10：上轮封板 → 本轮同侧限幅收紧（96% 且 ≤9.6%），对称侧不受影响。"""
+        """防连板：上轮封板 → 本轮同侧限幅收紧（96% 且 ≤9.6%），对称侧不受影响。"""
         cfg = self._cfg(upperLimitPct=engine._ANTI_STREAK_CAP_PCT)
         result = engine.compute_price(self._factors(tradePrice=1000.0), cfg)
         self.assertEqual(result['final'], Decimal('109.60'))
@@ -177,7 +177,7 @@ class ComputePriceTests(SimpleTestCase):
         self.assertEqual(engine.compute_carbon_drift(100.0, 0.0), 0.0)
 
 
-# ================================================================ K 线 / 初始价（§3）
+# ================================================================ K 线 / 初始价
 
 
 class CandleTests(SimpleTestCase):
@@ -220,8 +220,9 @@ class InitPriceTests(SimpleTestCase):
 
 
 class Round2PrecisionTests(SimpleTestCase):
-    """旧事故回归：默认 context 28 位对 10^26+ 数值 quantize 抛 InvalidOperation
-    被吞成 0（现金清零）；round2 在 localcontext(prec=70) 下必须精确保留。"""
+    """事故回归：默认 context 28 位对 10^26+ 数值 quantize 抛 InvalidOperation
+    被吞成 0（现金清零）；round2 在 localcontext(prec=70) 下必须精确保留。
+    """
 
     def test_huge_decimal_not_zeroed(self):
         v = Decimal('1234567890123456789012345678.5555')
@@ -233,7 +234,7 @@ class Round2PrecisionTests(SimpleTestCase):
         self.assertEqual(result, Decimal('1E+30'))
 
     def test_cash_flow_no_float_drift(self):
-        """万笔成交累加场景：Decimal 累加精确（旧浮点漂移回归）。"""
+        """万笔成交累加场景：Decimal 累加精确（浮点漂移回归）。"""
         cent = Decimal('0.01')
         total = sum((cent for _ in range(10000)), Decimal('0'))
         self.assertEqual(engine.round2(total), Decimal('100.00'))
@@ -247,12 +248,12 @@ class Round2PrecisionTests(SimpleTestCase):
         self.assertEqual(engine.round2(None), Decimal('0'))
 
 
-# ================================================================ 同步协议序列化（§4.2，纯函数）
+# ================================================================ 同步协议序列化（纯函数）
 
 
 class SyncSerializationTests(SimpleTestCase):
     def test_stock_thin_fields(self):
-        """薄字段（§4.1/§4.2）：code/name/currentPrice/initPrice/round/updatedAt/涨跌幅。"""
+        """薄字段：code/name/currentPrice/initPrice/round/updatedAt/涨跌幅。"""
         data = services.serialize_stock_thin(_stub_stock(), change_pct=1.23)
         self.assertEqual(
             set(data),
@@ -323,7 +324,7 @@ class SyncSerializationTests(SimpleTestCase):
 
 
 class SyncProtocolTests(SimpleTestCase):
-    """§4.2 协议语义：mode/serverTime/round/hasMore + 五集合、游标解析、limit 截断。"""
+    """协议语义：mode/serverTime/round/hasMore + 五集合、游标解析、limit 截断。"""
 
     def test_envelope_keys(self):
         payload = services.build_sync_envelope(
@@ -344,7 +345,7 @@ class SyncProtocolTests(SimpleTestCase):
         self.assertEqual(services.sync_mode(services.parse_sync_since('2025-01-02T09:30:00Z')), 'delta')
 
     def test_bad_since_falls_back_to_snapshot(self):
-        """失败恢复（§4.2）：游标过期/异常 → 客户端回退 snapshot（解析失败视作空游标）。"""
+        """失败恢复：游标过期/异常 → 客户端回退 snapshot（解析失败视作空游标）。"""
         self.assertIsNone(services.parse_sync_since('not-a-time'))
         self.assertEqual(services.sync_mode(services.parse_sync_since('not-a-time')), 'snapshot')
 
@@ -369,7 +370,7 @@ class SyncProtocolTests(SimpleTestCase):
 
 
 class OwnerVisibilityTests(SimpleTestCase):
-    """§4.2 可见性裁剪：orders/holdings/accounts 只回本人的（USER=本人 / COMPANY=所辖）。"""
+    """可见性裁剪：orders/holdings/accounts 只回本人的（USER=本人 / COMPANY=所辖）。"""
 
     def test_user_account_only_self(self):
         user = SimpleNamespace(id=42)
@@ -392,7 +393,7 @@ class OwnerVisibilityTests(SimpleTestCase):
 
 
 class SyncCursorTests(SimpleTestCase):
-    """续拉游标语义（修复截断漏行）：截断时游标=已交付行边界回拨 1µs。"""
+    """续拉游标语义：截断时游标=已交付行边界回拨 1µs（防漏行）。"""
 
     def test_no_truncation_uses_now(self):
         from django.utils import timezone

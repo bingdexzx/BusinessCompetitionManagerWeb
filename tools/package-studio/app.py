@@ -763,6 +763,7 @@ class App:
         self.status = ttk.Label(
             root, text=f'{role_text()} · 请选择或新建一个比赛包目录', padding=(12, 4))
         self.status.pack(fill='x')
+        root.protocol('WM_DELETE_WINDOW', self.on_close)
 
     def set_busy(self, busy):
         self.root.config(cursor='watch' if busy else '')

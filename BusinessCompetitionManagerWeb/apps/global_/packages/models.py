@@ -1,4 +1,4 @@
-"""比赛包上传与导入报告（§6.1 packages）。"""
+"""比赛包上传与导入报告。"""
 
 from django.db import models
 

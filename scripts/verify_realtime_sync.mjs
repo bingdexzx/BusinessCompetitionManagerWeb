@@ -1,13 +1,12 @@
 // 实时同步端到端验证：登录 → WS 订阅（global + 某比赛）→ HTTP 写入 → 断言收到 resource:changed。
-//
-// 用途：确认「写接口 → 广播 → WS 推送 → 前端可按资源增量重拉」整条链路在真实部署下通。
+// 用途：确认「写接口 → 广播 → WS 推送 → 前端可按资源增量重拉」整条链路可用。
 // 前置：scripts/run_servers.py 已启动（HTTP 8000 / WS 8001）。
 //
 // 用法：
 //   node scripts\verify_realtime_sync.mjs
 //   环境变量：HTTP_BASE / WS_BASE / SYNC_USER / SYNC_PASSWORD / SYNC_CID
 //
-// 说明：会把探针数据（一个临时用户 + 一个临时区域）创建后删除，不污染业务数据。
+// 说明：临时用户 + 临时区域创建后删除，不污染业务数据。
 
 const HTTP = process.env.HTTP_BASE || 'http://127.0.0.1:8000'
 const WS = process.env.WS_BASE || 'ws://127.0.0.1:8001'

@@ -2,9 +2,6 @@
 
 推荐写法：
 
-    from bcm_plugin_sdk import (InputSchema, PartyRoles, InputField,
-                                number_field, list_field, party_role)
-
     INPUT_SCHEMA: InputSchema = [
         number_field("quantity", "数量", min=1),
         list_field("materials", "原料清单", table="materials",
@@ -12,7 +9,7 @@
     ]
     PARTY_ROLES: PartyRoles = [party_role("buyer", "买方"), party_role("seller", "卖方")]
 
-所有构造函数都会在**编辑器里校验参数名/类型**；运行时不依赖本包（这些常量只是普通 dict/list）。
+所有构造函数都会在编辑器里校验参数名/类型；运行时不依赖本包（常量只是普通 dict/list）。
 """
 
 from __future__ import annotations

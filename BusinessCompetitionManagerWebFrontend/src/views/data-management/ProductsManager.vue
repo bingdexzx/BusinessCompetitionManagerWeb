@@ -317,9 +317,9 @@ const pagedRows = computed(() => {
 useResourceRefresh(["basedata"], loadData);
 
 /**
- * 行内关联归一化：新契约 products 行带 relations.parts / relations.techRequirements
- * （items 形如 [{ id, partId, partName, ratio }] / [{ id, techNodeId, techNodeName }]）；
- * 展示层沿用旧页面的 productParts / techRequirements 结构。
+ * 行内关联归一化：products 行带 relations.parts / relations.techRequirements（items 形如
+ * [{ id, partId, partName, ratio }] / [{ id, techNodeId, techNodeName }]），
+ * 展示层转为 productParts / techRequirements 结构。
  */
 function normalizeProduct(row: BasedataRow): ProductItem {
   const rel = (row?.relations ?? {}) as Record<string, any>;
@@ -512,10 +512,7 @@ function resetForm() {
 </script>
 
 <style scoped>
-/* ------------------------------------------------------------------
-   数据管理统一骨架（9 个管理器共用同一约定）：
-   工具条（标题 + 搜索 + 新建）→ 提示 / 表格（或移动端卡片）；间距统一 16px
-   ------------------------------------------------------------------ */
+/* 数据管理统一骨架（9 个管理器共用）：工具条（标题 + 搜索 + 新建）→ 提示 / 表格（或移动端卡片），间距统一 16px */
 .products-manager {
   display: flex;
   flex-direction: column;
@@ -539,7 +536,7 @@ function resetForm() {
   flex-wrap: wrap;
   flex-shrink: 0;
 }
-/* 关系列为空时的占位「-」/「无」：统一弱化色（不再写死 #c0c4cc） */
+/* 关系列为空时的占位「-」/「无」：统一弱化色 */
 .cell-empty {
   color: var(--color-text-tertiary);
 }

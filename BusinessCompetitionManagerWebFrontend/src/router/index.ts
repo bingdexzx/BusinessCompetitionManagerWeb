@@ -123,7 +123,7 @@ const router = createRouter({
     },
     {
       path: '/competitions/:cid/maps',
-      // 地图管理已挂回数据管理枢纽（页内切换，顶部数据域菜单常驻）；旧链接/深链转发
+      // 地图管理挂在数据管理枢纽下（页内切换，顶部数据域菜单常驻），旧链接转发至此
       redirect: (to) => ({
         path: `/competitions/${to.params.cid}/basedata`,
         query: { type: 'maps' },
@@ -255,7 +255,7 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.manager) {
-    // 比赛超级管理员身份已取消（2026-11）：比赛管理页仅系统超级管理员可见
+    // 比赛管理页仅系统超级管理员可见
     if (!auth.isSuperuser) {
       return { name: 'competitions' }
     }

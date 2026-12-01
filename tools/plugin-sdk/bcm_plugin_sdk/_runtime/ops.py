@@ -1,10 +1,9 @@
-"""落账算子（Effect op）的唯一事实源（§7.2 效果审计 / §8.1 插件协议）。
+"""落账算子（Effect op）的唯一事实源。
 
 插件的 ``Effect(company, field, op, value)`` 里的 op 是**数据**而不是代码：
 落账审计、账本重演（ledger）、回滚（engine.rollback_round）、展示词表都只依赖
 本模块的纯函数，禁止再在其他地方重复实现同一套算子语义。
 
-约定（与历史行为完全一致，改动需同步迁移与测试）：
 - ``ADD``/``SUB``：数值增量（非数值按 0 计）；
 - ``SET``：直接覆盖为给定值，无算术逆（回滚 = 恢复落账前快照 before_raw）。
 """
@@ -34,10 +33,7 @@ def _num(value) -> float:
 
 
 def apply(before, op, value):
-    """把 value 按算子落到 before 上，返回变更后值。
-
-    未知算子按 SET 处理（与历史实现一致，便于旧审计数据重演）。
-    """
+    """把 value 按算子落到 before 上，返回变更后值（未知算子按 SET 处理，兼容旧审计数据）。"""
     if op == ADD:
         return _num(before) + _num(value)
     if op == SUB:

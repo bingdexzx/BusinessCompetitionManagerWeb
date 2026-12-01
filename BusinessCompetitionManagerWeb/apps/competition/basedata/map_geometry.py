@@ -1,9 +1,6 @@
-"""地图几何工具（纯函数，不依赖 Django/ORM）。
+"""地图几何纯函数（不依赖 Django/ORM）：距离、线段投影/相交。
 
-从 ``map_import`` 抽出，供导入、拓扑重建、单元测试共用：
-- 距离：经纬度走球面（haversine），非经纬度的平面地图坐标按欧氏（1 单位≈1km）；
-- 点在环内（面图层归区）；
-- 线段投影 / 相交（路网平面化用）。
+距离：经纬度走球面（haversine），平面地图坐标按欧氏（1 单位≈1km）。
 """
 from __future__ import annotations
 
@@ -13,10 +10,6 @@ Point = tuple[float, float]
 POINT_EPS = 1e-9
 
 EARTH_RADIUS_KM = 6371.0088
-
-
-def _looks_like_lonlat(point) -> bool:
-    return -180 <= point[0] <= 180 and -90 <= point[1] <= 90
 
 
 def haversine_km(a, b) -> float:
@@ -30,23 +23,6 @@ def haversine_km(a, b) -> float:
     return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(min(1.0, h)))
 
 
-def is_lonlat(a, b) -> bool:
-    """两端点都在经纬度范围内时视为地理坐标。"""
-    return _looks_like_lonlat(a) and _looks_like_lonlat(b)
-
-
-def distance_between(a, b) -> float:
-    """地理坐标用球面距离；非经纬度的平面地图坐标用欧氏距离（1 单位≈1km）。"""
-    if is_lonlat(a, b):
-        return haversine_km(a, b)
-    return math.hypot(b[0] - a[0], b[1] - a[1])
-
-
-def path_length(points) -> float:
-    """折线长度（按坐标类型自动选球面/欧氏）。"""
-    return sum(distance_between(points[i], points[i + 1]) for i in range(len(points) - 1))
-
-
 def drop_repeated_points(points, eps: float = 1e-12) -> list[Point]:
     """去掉连续重复点（导入数据里常见 0 长度分段，会让拓扑计算出错）。"""
     clean: list[Point] = []
@@ -56,24 +32,6 @@ def drop_repeated_points(points, eps: float = 1e-12) -> list[Point]:
             continue
         clean.append((x, y))
     return clean
-
-
-def point_in_ring(lon, lat, ring) -> bool:
-    """射线法判断点是否在多边形环内（环为 [lon, lat] 列表，不要求闭合）。"""
-    inside = False
-    n = len(ring)
-    if n < 3:
-        return False
-    j = n - 1
-    for i in range(n):
-        xi, yi = ring[i][0], ring[i][1]
-        xj, yj = ring[j][0], ring[j][1]
-        if (yi > lat) != (yj > lat):
-            cross = (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi
-            if lon < cross:
-                inside = not inside
-        j = i
-    return inside
 
 
 def lerp(a, b, t: float) -> Point:

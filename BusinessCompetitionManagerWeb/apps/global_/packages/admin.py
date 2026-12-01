@@ -15,4 +15,4 @@ class PackageAdmin(admin.ModelAdmin):
     inlines = [PackagePluginInline]
 
     def has_delete_permission(self, request, obj=None):
-        return False  # 上传审计留存（§9.4）
+        return False  # 上传审计留存

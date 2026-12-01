@@ -1,14 +1,14 @@
-"""合同管理压测（perf-loadtest-db-opt 方法论）：2000+ 合同 × 50 管理员。
+"""合同管理压测：2000+ 合同 × 50 管理员，覆盖合同列表 / 合同详情 / 增量同步。
 
 用法：
   .venv\\Scripts\\python.exe scripts\\run_servers.py      # 另开
   .venv\\Scripts\\python.exe scripts\\load_contract_mgmt.py --seconds 20 --think 1.5
 
-阶段：
-  1) setup：seed 2000 合同（parties/inputs/效果）+ 20 公司 + 50 管理员账号（--seed-override 可调）
-  2) load：50 线程并发拉 合同列表 / 合同详情 / 增量同步（TCP_NODELAY + 长连接 + 思考时间）
-  3) 报告：稳态 P50/P95/P99 + 预热分列（测量自检：勿用 urllib 裸客户端）
+阶段：setup 造数（--contracts / --users 可调）→ load 并发拉取（TCP_NODELAY + 长连接）
+→ 报告稳态 P50/P95/P99，并单列预热阶段。
 """
+
+# ruff: noqa: S311  # 模拟/压测用伪随机，无需密码学强度
 
 import argparse
 import http.client
@@ -161,7 +161,8 @@ def worker(token, base_url, seconds, stats, barrier, warm, phase, think, cid):
         except (OSError, http.client.HTTPException) as exc:
             bucket[name].setdefault('errors', []).append(str(exc)[:120])
             try:
-                conn.close(); conn.connect()
+                conn.close()
+                conn.connect()
                 conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError:
                 pass

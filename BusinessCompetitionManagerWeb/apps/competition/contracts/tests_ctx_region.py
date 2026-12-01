@@ -1,4 +1,4 @@
-"""合同插件把城市节点换成区域名（2026-11）：ctx.region_of / node_region_map。"""
+"""合同插件把城市/节点换成区域名：ctx.region_of 与 ctx.city_of。"""
 
 from django.test import TestCase
 

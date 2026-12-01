@@ -337,7 +337,7 @@ def resolve_industry_formulas(fields: list[dict], all_fields: list[dict]) -> tup
         item = dict(field)
         formula = str(item.get('formula') or '').strip()
         if formula:
-            def _replace(match):
+            def _replace(match, item=item):
                 label = match.group(1).strip()
                 key = by_name.get(label)
                 if not key:
@@ -359,27 +359,9 @@ def resolve_industry_formulas(fields: list[dict], all_fields: list[dict]) -> tup
 
 # ---------------------------------------------------------------- 输入项预设输出字段
 #
-# 旧引擎合同类型可视化编辑器里，每个输入项节点都带一组固定「输出节点」：
-# 数值/文本/开关输出本身；下拉输出条目名称与衍生信息；清单输出条目列表 + 聚合值
-# （MATERIAL_TOTAL_QTY / INFRA_PRICE / TECH_RESEARCH_COST …，名字沿用旧引擎常量）。
-# 这里按输入项类型给出预设；``expr`` 是可生成代码的取值表达式，``kind='todo'`` 的
-# 只作注释提示（旧引擎语义/参数还不确定的，例如原料区域价、载具载货上限）。
-
-LIST_TABLE_LABELS = {
-    'materials': '原料',
-    'parts': '零件',
-    'products': '产品',
-    'fuels': '燃料',
-    'vehicles': '载具',
-    'warehouses': '仓库',
-    'production_lines': '生产线',
-    'infrastructures': '基建',
-    'tech_nodes': '科技',
-    'map_nodes': '地点',
-    'cities': '城市',
-    'regions': '区域',
-    'companies': '公司',
-}
+# 每个输入项对应固定输出字段：值本身、下拉条目名/衍生信息、清单条目列表 + 聚合值
+# （数量/价格/研发成本等名字沿用旧引擎常量）；``expr`` 可生成取值代码，
+# ``kind='todo'`` 只作注释提示。
 
 # ctx.item() 支持的 12 张表（regions 不在其中，不能取条目字段）
 CTX_ITEM_TABLES = {
@@ -484,7 +466,7 @@ LIST_COMPUTED = {
     ],
 }
 
-# 旧引擎有、但新引擎语义/参数还不确定 → 只生成 TODO 注释
+# 旧引擎有、但语义/参数还不确定 → 只生成 TODO 注释
 LIST_TODO = {
     'materials': [
         ('MATERIAL_CARBON', '碳排放，用 ctx.item(\'materials\', 原料名) 里的碳排系数计算'),
@@ -526,9 +508,8 @@ def resolve_output_names(fields: list[dict],
                          material_region: dict | None = None) -> list[list[dict]]:
     """按输入项顺序给输出字段分配唯一名字（同名时追加输入项 key）。
 
-    旧引擎每个输入节点各自有 ``MATERIAL_TOTAL_QTY`` 这类输出；同一份合同里放两个
-    原料清单时，生成的 ``input_outputs()`` 里第二个会自动变成
-    ``MATERIAL_TOTAL_QTY_YUANLIAO2``，不会互相覆盖。
+    同一份合同里放两个原料清单时，第二个 MATERIAL_TOTAL_QTY 会自动变成
+    MATERIAL_TOTAL_QTY_YUANLIAO2，不会互相覆盖。
     """
     used: set[str] = set()
     result: list[list[dict]] = []

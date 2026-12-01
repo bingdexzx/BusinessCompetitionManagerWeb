@@ -1,7 +1,7 @@
-"""股票服务层：快照 + 增量同步协议序列化（契约 §4.2）+ 推送信号（§4.3）。
+"""股票服务层：快照 + 增量同步协议序列化 + 推送信号。
 
-字段与旧 views.py::_serialize_stock 对齐（camelCase）。约束：列表/增量只带薄字段、详情才给
-全字段；序列化函数纯函数（不触库）；keyset 分页与可见性裁剪统一由 build_sync_payload 负责。
+字段 camelCase。约束：列表/增量只带薄字段、详情才给全字段；序列化函数纯函数（不触库）；
+keyset 分页与可见性裁剪统一由 build_sync_payload 负责。
 """
 
 from __future__ import annotations
@@ -15,14 +15,14 @@ from django.utils.dateparse import parse_datetime
 SYNC_DEFAULT_LIMIT = 500
 SYNC_MAX_LIMIT = 2000
 
-# 业务错误统一用 engine.StockError（§3 适配点 1）；engine 延迟导入本模块，故此处导入不成环。
+# 业务错误统一用 engine.StockError；engine 延迟导入本模块，故此处导入不成环。
 from .engine import StockError  # noqa: E402,F401
 
 
 def broadcast_stock_updated(competition_id, round_no: int) -> None:
     """轮次推进/成交后广播 ``{'type': 'stock-updated', 'round', 'serverTime'}``。
 
-    §4.3 防风暴：推送只当信号不带数据（客户端去抖后拉 /stock/sync）；逐个推给本比赛成员，失败静默。
+    防风暴：推送只当信号不带数据（客户端去抖后拉 /stock/sync）；逐个推给本比赛成员，失败静默。
     """
     try:
         from apps.global_.memberships.models import CompetitionMembership
@@ -45,7 +45,7 @@ def broadcast_stock_updated(competition_id, round_no: int) -> None:
     for uid in user_ids:
         try:
             _push(uid, dict(payload))
-        except Exception:  # noqa: BLE001 - 单个推送失败静默（§4.3）
+        except Exception:  # noqa: BLE001 - 单个推送失败静默
             pass
 
 
@@ -54,9 +54,7 @@ def _iso(dt) -> "str | None":
 
 
 def serialize_stock_thin(stock, change_pct=0.0) -> dict:
-    """股票薄字段（§4.1 列表 / §4.2 stocks 集合）：code/name/currentPrice/initPrice/round/
-    updatedAt/涨跌幅 + id（§5.2 客户端按 code/id 幂等覆盖需要稳定键）。
-    """
+    """股票薄字段：code/name/currentPrice/initPrice/round/updatedAt/涨跌幅 + id（客户端按 id 幂等覆盖需稳定键）。"""
     return {
         'id': stock.id,
         'code': stock.code,
@@ -70,7 +68,7 @@ def serialize_stock_thin(stock, change_pct=0.0) -> dict:
 
 
 def serialize_stock_detail(stock, *, field_map=None, pb_map=None, candle=None) -> dict:
-    """股票详情（§4.1 /stock/stocks/{code}：含指标全字段，对齐旧 _serialize_stock）。"""
+    """股票详情（/stock/stocks/{code}：含指标全字段）。"""
     from .engine import (
         effective_carbon,
         effective_happiness,
@@ -129,7 +127,7 @@ def round2_like(v) -> Decimal:
 
 
 def serialize_candle(candle, *, stock_code: "str | None" = None) -> dict:
-    """K 线（§4.1 candles / §4.2 candles 集合，薄字段）。"""
+    """K 线（candles 集合，薄字段）。"""
     return {
         'id': candle.id,
         'stockCode': stock_code if stock_code is not None else getattr(candle, 'stock_code', None),
@@ -145,7 +143,7 @@ def serialize_candle(candle, *, stock_code: "str | None" = None) -> dict:
 
 
 def serialize_order(order, *, stock_code: "str | None" = None) -> dict:
-    """委托（§4.1 /stock/orders、§4.2 orders 集合：我的订单变更）。"""
+    """委托（/stock/orders、orders 集合：我的订单变更）。"""
     return {
         'id': order.id,
         'stockId': order.stock_id,
@@ -166,7 +164,7 @@ def serialize_holding(
     holding, *, stock_code: "str | None" = None, stock_name: "str | None" = None,
     current_price=None,
 ) -> dict:
-    """持仓（§4.1 /stock/book、§4.2 holdings 集合：我的持仓变更）。"""
+    """持仓（/stock/book、holdings 集合：我的持仓变更）。"""
     market_value = None
     if current_price is not None:
         market_value = round2_like(Decimal(str(holding.shares)) * Decimal(str(current_price)))
@@ -185,7 +183,7 @@ def serialize_holding(
 
 
 def serialize_account(account, *, field_balance=None) -> dict:
-    """资金账户（§4.1 /stock/book、§4.2 accounts）：fieldBalance 为绑定产业字段的实时现金。"""
+    """资金账户（/stock/book、accounts）：fieldBalance 为绑定产业字段的实时现金。"""
     return {
         'id': account.id,
         'name': account.name,
@@ -201,14 +199,14 @@ def serialize_account(account, *, field_balance=None) -> dict:
 
 
 def parse_sync_since(raw) -> "object | None":
-    """游标解析：ISO 时间字符串 → datetime；空/非法 → None（回退 snapshot，§4.2 失败恢复）。"""
+    """游标解析：ISO 时间字符串 → datetime；空/非法 → None（回退 snapshot）。"""
     if not raw:
         return None
     return parse_datetime(str(raw).strip()) or None
 
 
 def sync_mode(since) -> str:
-    """since 为空 → snapshot（全量薄字段）；带 since → delta（§4.2）。"""
+    """since 为空 → snapshot（全量薄字段）；带 since → delta。"""
     return 'snapshot' if since is None else 'delta'
 
 
@@ -222,15 +220,13 @@ def parse_sync_limit(raw, default: int = SYNC_DEFAULT_LIMIT) -> int:
 
 
 def clip_sync_rows(rows: list, limit: int) -> tuple[list, bool]:
-    """keyset 截断：取前 limit 条，超出置 hasMore（§4.2「limit 截断置 hasMore」）。"""
+    """keyset 截断：取前 limit 条，超出置 hasMore。"""
     rows = list(rows)
     return rows[:limit], len(rows) > limit
 
 
 def resolve_sync_server_time(*, now, truncated_boundaries, has_more) -> str:
-    """同步游标（修复续拉漏行）：无截断=响应时刻；有截断=已交付行的 keyset 边界（各集合取
-    最小）回拨 1µs，保证未交付的尾部行续拉能取到；重复投递由客户端按 id 幂等合并。
-    """
+    """同步游标（修复续拉漏行）：无截断=响应时刻；有截断=已交付行的 keyset 边界（各集合取最小）回拨 1µs，保证未交付的尾部行续拉能取到；重复投递由客户端按 id 幂等合并。"""
     if not has_more:
         return now.isoformat()
     boundaries = [b for b in (truncated_boundaries or []) if b is not None]
@@ -243,10 +239,10 @@ def build_sync_envelope(
     *, mode: str, server_time: str, round_: int, has_more: bool,
     stocks: list, candles: list, orders: list, holdings: list, accounts: list,
 ) -> dict:
-    """同步响应信封（§4.2 全字段语义：mode/serverTime/round/hasMore + 五集合）。"""
+    """同步响应信封：mode/serverTime/round/hasMore + 五集合。"""
     return {
         'mode': mode,
-        'serverTime': server_time,   # 下次游标（永远用上一响应的 serverTime，§4.2）
+        'serverTime': server_time,   # 下次游标（永远用上一响应的 serverTime，规避客户端时钟偏差）
         'round': round_,
         'hasMore': has_more,
         'stocks': stocks,
@@ -258,8 +254,9 @@ def build_sync_envelope(
 
 
 def owner_account_q(user, competition_id=None):
-    """owner 可见性（§4.2）：accounts/orders/holdings 只回我的——USER=本人、COMPANY=可查看的
-    所辖/本队公司（user_company_ids）。读口径；写（下单/撤单）另用 user_operable_company_ids。
+    """owner 可见性：accounts/orders/holdings 只回我的。
+
+    USER=本人；COMPANY=可查看的所辖/本队公司（user_company_ids）。读口径；写（下单/撤单）用 user_operable_company_ids。
     """
     from django.db.models import Q
 
@@ -293,8 +290,7 @@ def account_owned_by_user(account, user, company_ids) -> bool:
 def build_last_candle_map(stock_ids) -> dict:
     """批量获取每只股票的最后一根 K 线（涨跌幅用），返回 {stock_id: candle}。
 
-    性能：DISTINCT ON 单次索引扫描走 unique(stock, round)；原 Subquery 每股票一个子计划
-    （500 股 ~200ms+），此版 ~5ms。
+    性能：DISTINCT ON 单次索引扫描走 unique(stock, round)；对比逐股 Subquery（500 股 ~200ms+），此版 ~5ms。
     """
     from .models import StockCandle
 
@@ -310,8 +306,8 @@ def build_last_candle_map(stock_ids) -> dict:
 
 
 def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=None) -> dict:
-    """组装 §4.2 同步响应：snapshot=全量薄字段（仍按 limit 分页）；delta=各集合
-    updated_at > since 的 keyset 分页（不用 OFFSET，§1）；orders/holdings/accounts 按可见性裁剪。
+    """组装同步响应：snapshot=全量薄字段（仍按 limit 分页）；delta=各集合
+    updated_at > since 的 keyset 分页（不用 OFFSET）；orders/holdings/accounts 按可见性裁剪。
     """
     from django.db.models import Max
 
@@ -322,7 +318,7 @@ def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=N
     mode = sync_mode(since)
 
     def _keyset(qs):
-        """§4.2 keyset：ORDER BY updated_at, id LIMIT n（不用 OFFSET）。"""
+        """keyset：ORDER BY updated_at, id LIMIT n（不用 OFFSET）。"""
         return qs.order_by('updated_at', 'id')
 
     def _fetch(qs):

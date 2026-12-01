@@ -1,4 +1,4 @@
-"""后台任务 API（2026-11）：提交任务 + 轮询进度（结算 / 财年开启结束）。"""
+"""后台任务 API：提交任务 + 轮询进度（结算 / 财年开启结束）。"""
 
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response

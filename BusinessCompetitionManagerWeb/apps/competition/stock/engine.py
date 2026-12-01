@@ -1,13 +1,15 @@
-"""股票撮合 / 定价引擎（契约 §3；从旧系统 backend/apps/stock/engine.py 移植）。
+"""股票撮合 / 定价引擎。
 
-纯函数（compute_match/compute_price/build_candle/compute_init_price）对齐原 engine.ts；
-advance_round 是 ORM 编排入口。撮合=最高买 vs 最低卖，成交价须夹在 [卖价, 买价] 内
-（全市场中点价会越出单笔限价）；未成交走平盘/趋势漂移但 round 照常推进，K 线无空洞。
+纯函数（compute_match/compute_price/build_candle/compute_init_price）；advance_round 是 ORM 编排入口。
+撮合=最高买 vs 最低卖，成交价须夹在 [卖价, 买价] 内（全市场中点价会越出单笔限价）；
+未成交走平盘/趋势漂移但 round 照常推进，K 线无空洞。
 
-多库适配（§3「适配点」）：competition_id 仅对外参数，ORM 不按比赛过滤（一个比赛一个库，
-比赛归属即库归属）；事务一律 comp_atomic() 落比赛库连接；字段值走 field_key 口径
-（IndustryField pk 解析）；推送只当信号（§4.3），轮次末尾广播一次 stock-updated。
+多库：competition_id 仅对外参数，ORM 不按比赛过滤（一个比赛一个库，归属即库归属）；
+事务经 comp_atomic() 落比赛库连接；字段值走 field_key 口径（IndustryField pk 解析）；
+推送只当信号，轮次末尾广播一次 stock-updated。
 """
+
+# ruff: noqa: S311  # 模拟/压测用伪随机，无需密码学强度
 from __future__ import annotations
 
 import importlib
@@ -29,7 +31,7 @@ EPS = Decimal("1e-9")
 
 
 class StockError(Exception):
-    """股票业务错误（契约 §3：旧 BusinessError 的本地替代，code/status 供视图层统一包装）。"""
+    """股票业务错误：code/status 供视图层统一包装。"""
 
     def __init__(self, message, code=400, status_code=None):
         super().__init__(message)
@@ -38,7 +40,7 @@ class StockError(Exception):
 
 
 def comp_atomic():
-    """比赛库事务（契约 §3 适配点 2：多库下事务必须落比赛库连接）。"""
+    """比赛库事务：多库下事务必须落比赛库连接。"""
     return transaction.atomic(using=(get_competition_alias() or 'default'))
 
 
@@ -172,7 +174,7 @@ def compute_price(factors: dict, config: dict) -> dict:
         factors["lastClose"], pressure, drift, config["maxMovePct"]
     )
 
-    # 非对称限幅（防连板 S10）：upper/lowerLimitPct 可分别覆盖涨跌侧，缺省回落 limitPct。
+    # 非对称限幅（防连板）：upper/lowerLimitPct 可分别覆盖涨跌侧，缺省回落 limitPct。
     upper_pct = config.get("upperLimitPct", config["limitPct"])
     lower_pct = config.get("lowerLimitPct", config["limitPct"])
     upper = factors["lastClose"] * (1 + upper_pct)
@@ -258,7 +260,7 @@ def build_candle(
         up_wick = base_wick * random_factor_a
         down_wick = base_wick * random_factor_b
     else:
-        wick = range_ * 0.05  # 5%的涨跌停区间
+        wick = range_ * 0.05  # 影线取涨跌停区间的 5%
         up_wick = wick * candle_noise(round_, open_)
         down_wick = wick * candle_noise(round_ * 3 + 7, open_)
 
@@ -377,8 +379,7 @@ _field_key_cache: dict[int, "str | None"] = {}
 def _field_key_of(industry_field_id) -> "str | None":
     """产业字段 ID（IndustryField pk，pb_field_id/bind_field_id 口径）→ field_key。
 
-    旧系统按 (company_id, industry_field_id) 存取，新系统 CompanyFieldValue 按
-    (company, field_key, fiscal_year) 存取（§3 适配点 4）。
+    CompanyFieldValue 按 (company, field_key, fiscal_year) 存取，不是 (company_id, industry_field_id)。
     """
     try:
         fid = int(industry_field_id)
@@ -423,9 +424,8 @@ def resolve_field_value_or_default(
     return None
 
 
-# 区域总览数据源候选（旧 apps.regions.views._get_map_overview）。MapRegion 已改为
-# MapNode/MapEdge，旧「区域总览卡片」不存在时 cards 为空；找不到入口回退空映射
-# （effective_* 随即回落 stock 静态值）。
+# 区域总览数据源候选：MapRegion 已改为 MapNode/MapEdge，区域总览卡片不存在时 cards 为空；
+# 找不到入口回退空映射（effective_* 随即回落 stock 静态值）。
 _MAP_OVERVIEW_SOURCES = (
     "apps.competition.basedata.services.get_map_overview",
     "apps.competition.basedata.views.get_map_overview",
@@ -438,7 +438,7 @@ def _load_map_overview(competition_id: int) -> list:
         module_path, _, name = dotted.rpartition(".")
         try:
             fn = getattr(importlib.import_module(module_path), name, None)
-        except Exception:  # noqa: BLE001 - 数据源不可用按旧逻辑回退
+        except Exception:  # noqa: BLE001 - 数据源不可用回退
             continue
         if callable(fn):
             try:
@@ -556,8 +556,7 @@ def clamp_pb(v: float) -> float:
 def resolve_effective_pbs(stocks: list) -> dict[int, float]:
     """批量计算股票的有效 PE：字段值 → 字段默认值 → industry_pe 逐级回退。
 
-    非法值仍按旧行为静默 fallback（避免拖崩列表渲染），但逐条 logger.warning 留据，
-    便于排查「PE 与公司字段值对不上」。
+    非法值静默 fallback（避免拖崩列表渲染），但逐条 logger.warning 留据，便于排查「PE 与公司字段值对不上」。
     """
     result: dict[int, float] = {}
     linked = [s for s in stocks if getattr(s, "pb_company_id", None) and getattr(s, "pb_field_id", None)]
@@ -621,7 +620,7 @@ def resolve_effective_pbs(stocks: list) -> dict[int, float]:
 def apply_pb_round(stock, pb_value_map: dict | None = None) -> None:
     """推进一轮时更新 PE，并据最新有效 PE 实时重算初始价。
 
-    pb_value_map 由 _build_pb_value_map 批量构建；不传则逐股查库（原实现的 N+1 查询）。
+    pb_value_map 由 _build_pb_value_map 批量构建；不传则逐股查库。
     """
     pb_company_id = getattr(stock, "pb_company_id", None)
     pb_field_id = getattr(stock, "pb_field_id", None)
@@ -648,10 +647,9 @@ def apply_pb_round(stock, pb_value_map: dict | None = None) -> None:
 
 
 def _build_pb_value_map(stocks: list) -> dict[tuple[int, int], float | None]:
-    """批量构建 {(company_id, field_id): 有效PE值}（联动模式用），消除 N+1 查库（H4）。
+    """批量构建 {(company_id, field_id): 有效PE值}（联动模式用），消除 N+1 查库。
 
-    口径同 resolve_field_value_or_default；内部按 field_key 查，键仍为
-    (company_id, pb_field_id) 供调用方原样使用。
+    口径同 resolve_field_value_or_default；内部按 field_key 查，键仍为 (company_id, pb_field_id)。
     """
     linked = [s for s in stocks if getattr(s, "pb_company_id", None) and getattr(s, "pb_field_id", None)]
     result: dict[tuple[int, int], float | None] = {}
@@ -697,7 +695,7 @@ def _build_pb_value_map(stocks: list) -> dict[tuple[int, int], float | None]:
 def write_field_value_in_tx(
     company_id: int, industry_field_id: int, value: str
 ) -> None:
-    """事务内写入单个字段值（version 乐观锁 + 冲突重试一次，同旧 _write_field_value）。"""
+    """事务内写入单个字段值（version 乐观锁 + 冲突重试一次）。"""
     from apps.competition.industries.models import CompanyFieldValue
 
     field_key = _field_key_of(industry_field_id)
@@ -1232,7 +1230,7 @@ def _advance_round_flat(
             else:
                 keep_ids.append(order.id)
 
-        # 多库适配点 5：旧 emit_resource_changed 逐条广播改为 §4.3「推送只当信号」，轮末统一发
+        # 推送只当信号：轮末统一发，避免逐条广播。
         if cancel_ids:
             StockOrder.objects.filter(id__in=cancel_ids).update(status="CANCELLED")
 
@@ -1360,8 +1358,8 @@ def advance_one_stock(
         cfg = dict(stock_config)
         cfg["limitPct"] = limit_pct
 
-        # 防连板硬约束（S10）：上轮封板则本轮同侧限幅收紧到 min(96%, 9.6%)，
-        # 单轮变动恒 < 9.9% 判板线 —— 任意挂单/任意 limitPct 下连板都不可能（两侧各自生效）。
+        # 防连板硬约束：上轮封板则本轮同侧限幅收紧到 min(96%, 9.6%)，单轮变动恒 < 9.9% 判板线——
+        # 任意挂单/任意 limitPct 下连板都不可能（两侧各自生效）。
         upper_pct = limit_pct
         lower_pct = limit_pct
         if consecutive_up >= 1:
@@ -1604,8 +1602,8 @@ def advance_one_stock(
             if acc is not None:
                 StockFundsAccount.objects.filter(pk=acc_id).update(cash_balance=rounded_cash)
         if touched_field_companies:
-            # 现金常被计算字段引用（如「总资产 = 现金 + 持仓市值」），不重算会一直停在旧值
-            # （多库适配点 5：旧 emit_resource_changed 广播改为 §4.3 推送只当信号）。
+            # 现金常被计算字段引用（如「总资产 = 现金 + 持仓市值」），不重算会一直停在旧值；
+            # 推送只当信号，轮末统一广播。
             _recompute_calc_after_cash_write(touched_field_companies)
 
         for acc_id in touched_accounts:
@@ -1706,7 +1704,7 @@ _advance_locks_guard = threading.Lock()
 
 
 def _try_acquire_advance_lock(competition_id: int) -> bool:
-    """尝试获取推进锁（非阻塞）。进程内 threading.Lock，不跨进程（H6）。
+    """尝试获取推进锁（非阻塞）。进程内 threading.Lock，不跨进程。
 
     单进程 ASGI 足够；扩到多 worker 需换跨进程互斥（Redis / Postgres 咨询锁）。
     """
@@ -1719,7 +1717,7 @@ def _try_acquire_advance_lock(competition_id: int) -> bool:
 
 
 def _release_advance_lock(competition_id: int) -> None:
-    """释放推进锁（只释放一次：旧实现重复 release 会误释放他人刚获取的锁）。"""
+    """释放推进锁（只释放一次：重复 release 会误释放他人刚获取的锁）。"""
     with _advance_locks_guard:
         lock = _advance_locks.get(competition_id)
         if lock is not None:
@@ -1745,9 +1743,9 @@ def advance_round(
     stock_config: dict | None = None,
     operator=None,
 ) -> dict:
-    """推进一轮：对比赛内（或指定）股票逐只撮合、定价、生成 K 线（契约 §3 编排入口）。
+    """推进一轮：对比赛内（或指定）股票逐只撮合、定价、生成 K 线。
 
-    撮合→定价→K线→做市商→推进 round 全在单事务内，异常整体回滚不落半账（§1/§3）；
+    撮合→定价→K线→做市商→推进 round 全在单事务内，异常整体回滚不落半账；
     比赛库 alias 由 thread-local get_competition_alias() 提供，事务经 comp_atomic 落库。
     """
     from .models import Stock, StockCandle
@@ -1769,8 +1767,8 @@ def advance_round(
 
         total_mm_orders = 0
 
-        # 整轮一个事务（H6）：要么全部成功要么整体回滚，避免半场崩溃的脏写；
-        # 事务内对 Stock 行加 select_for_update，与进程内锁形成「进程内 + DB」双重防护（#16）。
+        # 整轮一个事务：要么全部成功要么整体回滚，避免半场崩溃的脏写；
+        # 事务内对 Stock 行加 select_for_update，与进程内锁形成「进程内 + DB」双重防护。
         with comp_atomic():
             qs = Stock.objects.all()
             if stock_ids:
@@ -1779,7 +1777,7 @@ def advance_round(
                 qs = qs.select_for_update()
             stocks = list(qs.order_by("code"))
             field_map = resolve_field_value_map(competition_id)
-            # 一次性批量构建 PE 联动值映射，避免推进轮次时对每只股票逐一查库（H4）
+            # 一次性批量构建 PE 联动值映射，避免推进轮次时对每只股票逐一查库
             pb_value_map = _build_pb_value_map(stocks)
 
             # 批量获取每只股票的最近K线（避免 N+1 查询）
@@ -1819,7 +1817,7 @@ def advance_round(
 
         advanced = sum(1 for x in results if not x.get("skipped"))
 
-        # 审计留痕（多库适配点 7：旧 apps.common.audit.log_write → 比赛内审计服务）。
+        # 审计留痕：写比赛内审计服务。
         try:
             from apps.competition.audit import services as audit_services
 
@@ -1836,13 +1834,13 @@ def advance_round(
         except Exception:  # noqa: BLE001 - 审计失败不阻断推进结果
             logger.warning("[stock] advance_round 审计写入失败", exc_info=True)
 
-        # 推送信号（契约 §4.3：轮次推进后广播 {type:'stock-updated'}，只当信号不带数据）
+        # 推送信号：轮次推进后广播 {type:'stock-updated'}，只当信号不带数据
         new_round = max((x.get("round") or 0 for x in results), default=0)
         try:
             from .services import broadcast_stock_updated
 
             broadcast_stock_updated(competition_id, new_round)
-        except Exception:  # noqa: BLE001 - 推送失败静默（§4.3 防风暴，失败不影响业务）
+        except Exception:  # noqa: BLE001 - 推送失败静默（防风暴，失败不影响业务）
             logger.warning("[stock] advance_round 广播失败", exc_info=True)
 
         return {

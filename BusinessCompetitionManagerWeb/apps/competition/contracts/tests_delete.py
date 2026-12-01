@@ -111,7 +111,7 @@ class ContractDeleteTests(TestCase):
         contract.refresh_from_db()
         self.assertIsNotNone(contract.deleted_at)
         self.assertTrue(Contract.objects.filter(pk=contract.id).exists())
-        # 效果行保留（软删除不再级联删除效果）
+        # 效果行保留（软删除不级联删除效果）
         self.assertEqual(ContractFieldEffect.objects.filter(contract=contract).count(), 1)
         # 字段值恢复：ADD 50 被回滚
         row = CompanyFieldValue.objects.get(

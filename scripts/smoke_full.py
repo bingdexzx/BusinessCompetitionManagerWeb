@@ -1,4 +1,5 @@
-"""M2–M5 端到端冒烟：组队/激活码 → 合同状态机 → 修改流程 → 财年/补录 → 结算/奖牌。
+"""端到端冒烟：组队/激活码 → 合同状态机 → 修改流程 → 财年/补录 → 结算/奖牌
+→ 数据管理 → 股票管理 → 站内信/权限。
 
 运行：.venv\\Scripts\\python.exe scripts\\smoke_full.py
 （会真实写开发库与比赛库；用 scripts\\cleanup_smoke.py 清理冒烟残留）
@@ -94,7 +95,7 @@ def main():
     cid = resp.json().get('id')
     check('创建比赛（含比赛代码）', resp.status_code == 201 and resp.json().get('code') == 'SMOKE')
 
-    # 导入示例比赛包（合同/产业插件 + 产业/合同表格；基础数据不再随包）
+    # 导入示例比赛包（合同/产业插件 + 产业/合同表格）
     zip_path = build_sample(tmp_root)
     upload = SimpleUploadedFile('sample.zip', zip_path.read_bytes(), content_type='application/zip')
     resp = client.post(f'/api/competitions/{cid}/package', {'file': upload}, **admin)
@@ -211,7 +212,7 @@ def main():
     check('字段日志（CONTRACT_POST）', logs.get('total', 0) >= 3
           and any(i['source'] == 'CONTRACT_POST' for i in logs['items']), str(logs.get('total')))
 
-    # 冻结守卫（§7.4，决策 D10）：被冻结合同字段拒绝其他途径修改
+    # 冻结守卫：被冻结合同字段拒绝其他途径修改
     resp = client.patch(f'/api/competitions/{cid}/companies/{comp1["id"]}/fields',
                         data=json.dumps({'fieldKey': 'cash', 'value': 1}),
                         content_type='application/json', **admin)
@@ -376,7 +377,7 @@ def main():
     else:
         check('电子奖牌在线展示（D12）', False, '无奖牌记录')
 
-    # ====== 数据管理（基础数据改由系统维护，导入方式变更；字段照旧项目口径） ======
+    # ====== 数据管理（基础数据维护） ======
     print('\n== 数据管理（基础数据维护） ==')
     resp = post(client, f'/api/competitions/{cid}/basedata/fuels',
                 {'name': '测试燃料', 'pricePerLiter': 7.5}, admin, raw=True)
@@ -472,7 +473,7 @@ def main():
                 {'name': 'x', 'pricePerLiter': 1}, p1, raw=True)
     check('数据管理写入仅超管', resp.status_code == 403, str(resp.status_code))
 
-    # ====== 股票管理（新增股票/资金账户，旧系统能力补齐） ======
+    # ====== 股票管理（股票与资金账户维护） ======
     print('\n== 股票管理（股票与账户维护） ==')
     resp = post(client, f'/api/competitions/{cid}/stock/stocks',
                 {'code': 'S-TEST', 'name': '测试股票', 'totalShares': 10000,

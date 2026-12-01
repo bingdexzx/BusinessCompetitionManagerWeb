@@ -1,4 +1,4 @@
-"""基础数据管理路由（统一通用契约，见 views 模块 docstring）。"""
+"""基础数据管理路由（通用接口约定见 views 模块 docstring）。"""
 
 from django.urls import path
 

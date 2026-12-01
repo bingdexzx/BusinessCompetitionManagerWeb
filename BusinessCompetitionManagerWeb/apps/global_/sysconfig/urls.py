@@ -1,7 +1,4 @@
-"""系统设置 — 流量限制配置路由。
-
-由根路由以 path('api/', include('apps.global_.sysconfig.urls')) 引入。
-"""
+"""系统设置 — 流量限制配置路由：由根路由挂载到 /api 前缀。"""
 
 from django.urls import path
 

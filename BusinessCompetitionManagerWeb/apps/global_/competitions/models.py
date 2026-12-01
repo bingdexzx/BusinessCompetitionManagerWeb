@@ -1,6 +1,6 @@
-"""比赛元数据与生命周期（§6.1 competitions、§10.1 比赛状态机）。
+"""比赛元数据与生命周期状态机。
 
-比赛详情页承载信息（§2.2 阶段一）：展示图片、名称、办赛学校、比赛地点、人员安排。
+详情页展示：图片、名称、办赛学校、地点、人员安排。
 """
 
 from django.conf import settings
@@ -16,7 +16,7 @@ class Competition(models.Model):
         SETTLING = 'SETTLING', '结算中'
         CLOSED = 'CLOSED', '已结束'
 
-    # §10.1 生命周期转移表
+    # 生命周期转移表：状态 → 允许的下一状态
     TRANSITIONS = {
         Status.CREATED: {Status.PACKAGE_IMPORTED},
         Status.PACKAGE_IMPORTED: {Status.ENROLLING},
@@ -38,7 +38,7 @@ class Competition(models.Model):
     )
     location = models.CharField('比赛地点', max_length=200, blank=True)
     staffing_info = models.TextField('人员安排信息', blank=True)
-    # 仪表盘布局（比赛包 dashboard.json，2026-10 决策：样式文件 + 绑定产业字段值）
+    # 仪表盘布局（比赛包 dashboard.json：样式文件 + 绑定产业字段值）
     dashboard_layout = models.JSONField('仪表盘布局', default=dict, blank=True)
     # 角色权限矩阵：{"PLAYER": ["view.contracts", ...], "ADMIN": [...]}；空 = 用默认值
     permissions = models.JSONField('角色权限矩阵', default=dict, blank=True)

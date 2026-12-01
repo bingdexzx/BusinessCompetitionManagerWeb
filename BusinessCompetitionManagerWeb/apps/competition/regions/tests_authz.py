@@ -1,4 +1,4 @@
-"""区域/公司/财年 权限与数据语义补充测试（Decision 2 / 4 后端部分）。
+"""区域/公司/财年 权限与数据语义补充测试。
 
 多库：比赛域模型走 comp_unittest（导入期注册）；URL 一律用 self.cid 拼接。
 """
@@ -58,7 +58,7 @@ class CompetitionSemanticsTests(TestCase):
     def _url(self, suffix: str) -> str:
         return f'/api/competitions/{self.cid}{suffix}'
 
-    # -------------------------------------------------- Decision 2.1：读 = 成员
+    # -------------------------------------------------- 读权限：成员可读
 
     def test_region_read_requires_member(self):
         region = Region.objects.create(name='华东')
@@ -92,7 +92,7 @@ class CompetitionSemanticsTests(TestCase):
         # 成员读财年列表 → 200（空列表）
         self.assertEqual(self.player_client.get(self._url('/fiscal-years')).status_code, 200)
 
-    # -------------------------------------------------- Decision 4.4：字段键归一
+    # -------------------------------------------------- 卡片字段键归一
 
     def test_overview_cards_normalize_industry_field_key(self):
         region = Region.objects.create(name='华南')
@@ -114,7 +114,7 @@ class CompetitionSemanticsTests(TestCase):
         self.assertEqual(
             region.overview_cards[0], {'id': 2, 'displayName': 'X', 'industryFieldKey': 9})
 
-    # ------------------------------------------- Decision 4.3：consumerDemand = 求和
+    # ------------------------------------------- consumerDemand = 需求量求和
 
     def test_consumer_demand_total_sums_quantity(self):
         region = Region.objects.create(name='R')
@@ -136,7 +136,7 @@ class CompetitionSemanticsTests(TestCase):
             company=company, field_key='demandTotal', fiscal_year__isnull=True)
         self.assertEqual(float(row.value), 7.0)
 
-    # --------------------------------- Decision 4.1/4.2：公司 region FK + 删除 SET_NULL
+    # --------------------------------- 公司 region FK + 删除 SET_NULL
 
     def test_company_region_endpoint_and_delete_set_null(self):
         region_a = Region.objects.create(name='A')

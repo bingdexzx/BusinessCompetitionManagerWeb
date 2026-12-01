@@ -1,4 +1,4 @@
-"""根路由（§12 API 设计概览）。"""
+"""根路由。"""
 
 from django.contrib import admin
 from django.http import JsonResponse
@@ -39,11 +39,11 @@ urlpatterns = [
     path('api/', include('apps.competition.fieldlogs.urls')),
     path('api/', include('apps.competition.audit.urls')),
     path('api/', include('apps.competition.settlement.urls')),
-    # 数据管理（10 类基础数据维护；不再随比赛包导入）
+    # 数据管理（10 类基础数据维护）
     path('api/', include('apps.competition.basedata.urls')),
-    # 股票模块（契约：股票模块与同步优化.md §4 /api/competitions/{cid}/stock/...）
+    # 股票模块（/api/competitions/{cid}/stock/...）
     path('api/', include('apps.competition.stock.urls')),
-    # 区域与消费者需求（2026-10 决策补齐；区域总览卡片）
+    # 区域与消费者需求（区域总览卡片）
     path('api/', include('apps.competition.regions.urls')),
     # 工具箱（计时器）
     path('api/', include('apps.competition.tools.urls')),

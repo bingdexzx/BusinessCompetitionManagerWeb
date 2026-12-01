@@ -1,7 +1,6 @@
 """比赛包 dashboard.json（仪表盘样式文件）导入测试。
 
-2026-10 决策：仪表盘 = 比赛包内前端样式文件 + 绑定产业字段值（非自定义控件）。
-这里直接单测 importer._load_dashboard（完整导入链路涉及建库，另有端到端冒烟）。
+直接单测 importer._load_dashboard（完整导入链路涉及建库，另有端到端冒烟）。
 """
 
 import json
@@ -67,7 +66,7 @@ class DashboardImportTests(TestCase):
             self.assertEqual(report['dashboard']['file'], 'board.json')
 
     def test_invalid_dashboard_warns_and_keeps_old_layout(self):
-        """2026-12 决策：仪表盘非法只告警，不阻断导入，也不覆盖旧布局。"""
+        """仪表盘非法只告警：不阻断导入，也不覆盖旧布局。"""
         old = {'title': '旧看板', 'components': [], 'industries': {}}
         self.competition.dashboard_layout = old
         self.competition.save(update_fields=['dashboard_layout'])

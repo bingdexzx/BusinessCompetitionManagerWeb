@@ -114,7 +114,7 @@ class SupplyPurchaseContractTests(TestCase):
         return row.value if row else None
 
     def test_schema_only_quantity(self):
-        """清单里不再有单价；地点/科技树连数量都没有。"""
+        """清单只含数量；地点/科技树清单无字段（只有条目）。"""
         by_key = {item['key']: item for item in self.module.INPUT_SCHEMA}
         for key in ('原料清单', '零件清单', '产品清单', '燃料清单', '基建清单', '仓库清单',
                     '生产线清单'):

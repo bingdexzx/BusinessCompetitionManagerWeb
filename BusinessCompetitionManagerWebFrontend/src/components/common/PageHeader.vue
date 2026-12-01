@@ -1,8 +1,5 @@
 <script setup lang="ts">
-/**
- * 页面头部（2026-11 统一骨架）：左侧 h1 标题 + 可选说明，右侧动作区。
- * 所有列表/详情页统一用它，不再各写 page-toolbar / page-head / mm-toolbar。
- */
+/** 页面头部：左侧 h1 标题 + 可选说明，右侧动作区；列表/详情页统一使用。 */
 withDefaults(
   defineProps<{
     title: string
@@ -49,8 +46,7 @@ withDefaults(
   font-size: var(--font-xs);
 }
 
-/* 右侧动作区：global.scss 已把相邻按钮的 margin-left 归零，
-   这里必须用 gap 提供间距，否则按钮会贴在一起。 */
+/* 右侧动作区：global.scss 已把相邻按钮 margin-left 归零，必须用 gap 提供间距。 */
 .page-actions {
   display: flex;
   align-items: center;

@@ -65,8 +65,9 @@ class Command(BaseCommand):
                 if dry_run:
                     continue
                 temp = f'{name}_tmp'
-                cur.execute(f'DROP TABLE IF EXISTS {temp}')
-                cur.execute(f'CREATE TABLE {temp} (LIKE logs_networklog INCLUDING DEFAULTS)')
+                cur.execute(f'DROP TABLE IF EXISTS {temp}')  # noqa: S608 分区名为日期生成
+                cur.execute(  # noqa: S608 分区名为日期生成
+                    f'CREATE TABLE {temp} (LIKE logs_networklog INCLUDING DEFAULTS)')  # noqa: S608 分区名为日期生成
                 # 把 DEFAULT 分区里落在该月的行先搬出来（否则 ATTACH 会因约束重叠失败）
                 cur.execute(
                     f'INSERT INTO {temp} SELECT * FROM logs_networklog_default '
@@ -80,7 +81,7 @@ class Command(BaseCommand):
                     f'ALTER TABLE logs_networklog ATTACH PARTITION {temp} '
                     'FOR VALUES FROM (%s) TO (%s)',
                     [month_start, month_end])
-                cur.execute(f'ALTER TABLE {temp} RENAME TO {name}')
+                cur.execute(f'ALTER TABLE {temp} RENAME TO {name}')  # noqa: S608 分区名为日期生成
             created += 1
 
         self.stdout.write(self.style.SUCCESS(

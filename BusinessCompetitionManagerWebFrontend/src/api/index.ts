@@ -964,7 +964,7 @@ export interface RegionCardConfig {
   zone?: string
 }
 
-// 区域已改由地图节点 region 字段维护；接口保留仅为兼容旧调用方
+// 区域实体：地图页新建/删除，节点 region 字段按名称引用；区域总览只读
 export interface RegionItem {
   id: number
   name: string

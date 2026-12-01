@@ -1,18 +1,12 @@
 """区域字段定义（region-fields.json）的类型与构造函数。
 
-区域字段是**比赛级**定义（所有区域共用），值按区域存；`region-fields.json` 格式：
+区域字段是比赛级定义（所有区域共用），值按区域存。格式：
 
-    {
-      "fields": [
-        region_field("market_capacity", "市场容量", "NUMBER", default=100,
-                     condition=region_condition("license", True)),
-        region_field("level", "等级", "TEXT"),
-      ]
-    }
+    {"fields": [region_field("market_capacity", "市场容量", "NUMBER", default=100,
+                             condition=region_condition("license", True))]}
 
-条件（可选）表示“合同修改该区域字段时的附加条件”：
-- 默认 ``source=COMPANY``：引用公司实体字段；
-- ``source=REGION``：引用目标区域的其他区域字段。
+条件（可选）表示合同修改该区域字段时的附加条件：source=COMPANY（默认）引用公司实体字段，
+source=REGION 引用目标区域的其他区域字段。
 """
 
 from __future__ import annotations

@@ -1,7 +1,4 @@
-"""文件上传服务路由（相对 /api 前缀）。
-
-由根路由以 path('api/', include('apps.global_.files.urls')) 引入。
-"""
+"""文件服务路由：由根路由挂载到 /api 前缀。"""
 
 from django.urls import path
 

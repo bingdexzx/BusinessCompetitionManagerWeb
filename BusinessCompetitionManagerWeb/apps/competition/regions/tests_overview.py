@@ -1,4 +1,4 @@
-"""区域总览（2026-10 需求：与旧系统一致）测试。
+"""区域总览测试。
 
 - 区域来自**地图管理**（`MapNode.region`）∪ 已有 Region 实体 → map-overview；
 - 区域内的公司按**公司 location 字段值 == 该区域下某个地图节点名**匹配；
@@ -94,7 +94,7 @@ class RegionOverviewTests(TestCase):
         self.assertIn('华南', self._overview())
 
     def test_delete_region_blocked_while_map_nodes_use_it(self):
-        """区域名下仍有地图节点时不允许删除（旧系统口径）。"""
+        """区域名下仍有地图节点时不允许删除。"""
         ctx.set_competition_context(self.cid, ALIAS)
         region = Region.objects.create(name='华北')  # 地图节点「北京」的 region = 华北
         resp = self.client.delete(self._url(f'/regions/{region.id}'))

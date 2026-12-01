@@ -197,7 +197,7 @@ const dateText = computed(() => {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`
 })
-/** 票号：比赛内自增，展示成 5 位（00001）；拿不到后端号时退回旧的时间戳编号 */
+/** 票号：比赛内自增，展示成 5 位（00001）；无后端号时用比赛 + 时间戳兜底 */
 const ticketNo = computed(() => {
   const raw = props.ticketNo
   if (raw !== null && raw !== undefined && String(raw).trim() !== '') {

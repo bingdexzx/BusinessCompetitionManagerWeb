@@ -1,4 +1,4 @@
-"""一次性脚手架清库脚本：备份旧表 → 重置 schema（重构 D7：历史数据不迁移）。"""
+"""一次性脚手架清库脚本：备份旧表 → 重置 schema（历史数据不迁移，执行后原数据不可恢复）。"""
 import json
 import os
 
@@ -21,7 +21,8 @@ print('old tables:', tables)
 
 backup = {}
 for t in tables:
-    cur.execute('SELECT * FROM "' + t + '"')
+    quoted = t.replace('"', '""')
+    cur.execute('SELECT * FROM "' + quoted + '"')  # noqa: S608 表名来自 information_schema 且已转义
     cols = [d[0] for d in cur.description]
     backup[t] = {'columns': cols, 'rows': [[str(v) for v in row] for row in cur.fetchall()]}
 

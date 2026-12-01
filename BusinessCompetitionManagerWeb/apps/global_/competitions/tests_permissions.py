@@ -1,4 +1,4 @@
-"""角色权限矩阵（2026-11）：不新增角色，只配置参赛代表 / 管理员能看什么、能操作什么。"""
+"""角色权限矩阵：不新增角色，只配置参赛代表 / 管理员能看什么、能操作什么。"""
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase

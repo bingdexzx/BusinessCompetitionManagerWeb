@@ -1,4 +1,4 @@
-"""通用权限（§15.2 权限矩阵）。"""
+"""通用权限。"""
 
 from rest_framework.permissions import BasePermission
 
@@ -7,7 +7,7 @@ from apps.global_.memberships.models import CompetitionMembership
 
 
 class IsSystemSuperAdmin(BasePermission):
-    """超级管理员（§15.1：系统级只有超级管理员与用户）。"""
+    """仅系统超级管理员可访问。"""
 
     message = '仅超级管理员可操作'
 

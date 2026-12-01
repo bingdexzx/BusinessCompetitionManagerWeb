@@ -1,17 +1,11 @@
 """路网平面化：端点吸附 + T 型接头 + 交点打断。
 
-导入的线图层通常只是「一堆互相压盖的折线」：它们视觉上交叉，但彼此不共享端点，
-QGIS/Shapefile 也不会替我们打断。前端导航此前只能靠 20×15 网格把相近的采样点硬凑成
-同一个顶点——既不准也不稳定（里程会缩水、路线会跳线）。
+把「互相压盖、彼此不共享端点的折线」变成真正的节点—弧段图：
+1. 交点打断：两条线真正相交（含自交）时在交点处切开；
+2. T 型接头：端点落在另一条线内部（距离 ≤ 容差）时，在投影处切开后者；
+3. 端点吸附：距离 ≤ 容差的所有端点并成同一节点；同一 MapNode 的端点必然合并。
 
-这里按经典 GIS 做法把线路变成真正的「节点—弧段」图：
-
-1. **交点打断**：两条线真正相交（含同一条线自交）时，在交点处把两条线都切开；
-2. **T 型接头**：某条线的端点落在另一条线内部（距离 ≤ 容差）时，把后者在投影处切开；
-3. **端点吸附**：距离 ≤ 容差的所有端点并成同一个节点；同一 MapNode 的端点必然合并。
-
-输出只是「新图应该长什么样」（节点坐标 + 弧段 + 归属的原节点 id），落库由
-``map_rebuild`` 负责——算法本身不依赖 Django，可以单独单测。
+只输出「新图应该长什么样」，落库由 ``map_rebuild`` 负责；算法不依赖 Django，可单独单测。
 """
 from __future__ import annotations
 
@@ -270,7 +264,7 @@ def planarize(lines: list[SourceLine], *, tolerance: float, geo: bool = False) -
         endpoints.append((line_index, 1))
         endpoint_points.append(points[-1])
 
-    find_endpoint, union_endpoint, endpoint_merges = _union_find(len(endpoints))
+    find_endpoint, union_endpoint, _endpoint_merges = _union_find(len(endpoints))
     geometric_endpoint_merges = 0
 
     endpoint_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
@@ -288,9 +282,8 @@ def planarize(lines: list[SourceLine], *, tolerance: float, geo: bool = False) -
                         if union_endpoint(index, other):
                             geometric_endpoint_merges += 1
 
-    # 2b) 焊接：同一组端点统一到同一个坐标。
-    #     只靠「容差内算一个节点」是不够的——相邻顶点也会被同一容差吸进去，
-    #     整段路被压缩成自环。焊成精确同一点后，聚类可以用很小的阈值。
+    # 2b) 焊接：同一组端点统一到同一坐标。只靠「容差内算一个节点」不够——
+    #     相邻顶点也会被吸进去，整段路压成自环；焊成精确同一点后聚类可用很小阈值。
     representative: dict[int, int] = {}
     for index, (line_index, which) in enumerate(endpoints):
         root = find_endpoint(index)
@@ -350,9 +343,8 @@ def planarize(lines: list[SourceLine], *, tolerance: float, geo: bool = False) -
         cuts[(other_line, other_seg)].add(t)
         t_junction_count += 1
 
-    # 2c) 顶点吸附：线的**内部顶点**压在另一条线上时，两边都要打断。
-    # 路网常按折线顶点对齐绘制，交叉点恰好落在某条线的内部顶点上：只判「线段真交叉」
-    # 会漏掉它们（这张图实测漏了 529 处），前端因此绕远路。
+    # 2c) 顶点吸附：线的内部顶点压在另一条线上时，两边都要打断。
+    # 路网常按折线顶点对齐绘制，只判「线段真交叉」会漏掉它们，前端因此绕远路。
     vertex_junction_count = 0
     for line_index, points in enumerate(points_by_line):
         for vertex_index in range(1, len(points) - 1):
@@ -427,15 +419,14 @@ def planarize(lines: list[SourceLine], *, tolerance: float, geo: bool = False) -
 
     find_break, union_break, break_merges = _union_find(len(break_points))
 
-    # 合并前的合法性检查：同一条线上「紧挨着」的两个切点不能被（哪怕是间接地）并进
-    # 同一个节点——那会把两点之间那一小段路缩成自环，路段在导航里直接失效，
-    # 还会把相邻的几个路口粘成一团。
+    # 合并前合法性检查：同一条线上「紧挨着」的两个切点不能并进同一节点——
+    # 会把中间那段路缩成自环，路段在导航里直接失效，相邻路口也会粘成一团。
     cluster_members: dict[int, list[int]] = {i: [i] for i in range(len(break_points))}
 
     def collapses_line(left_index: int, right_index: int) -> bool:
         """同一条线上的两个**不同位置**不能并成一个节点。
 
-        并了就会把两点之间那段路缩成自环（回环），路段在导航里直接失效。
+        并了会把两点之间那段路缩成自环（回环），路段在导航里直接失效。
         只有「几乎完全重合」的情况放行：自交回到同一点、首尾相接的闭环。
         """
         left = break_points[left_index]
@@ -473,8 +464,7 @@ def planarize(lines: list[SourceLine], *, tolerance: float, geo: bool = False) -
         for other in indices[1:]:
             merge_breaks(indices[0], other)
 
-    # 3b) 容差内的切点合并
-    # 几何已经焊接过，这里只合并「精确重合」的点（1e-6 量级）：
+    # 3b) 容差内的切点合并：几何已经焊接过，这里只合并「精确重合」的点（1e-6 量级）；
     # 用容差当聚类半径会把相距一两公里的相邻路口也粘在一起。
     merge_eps = 1e-6
     break_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
@@ -534,9 +524,8 @@ def planarize(lines: list[SourceLine], *, tolerance: float, geo: bool = False) -
 
         deduped: list[tuple[tuple[int, float], _BreakPoint | None]] = []
         for stop, record in stops:
-            # 只合并「参数位置相同」的切点（相邻线段交界的 t=1 / t=0）。
-            # 注意不能按坐标判重：自交回到同一点的线（8 字型）会有两个真实切点，
-            # 按坐标去重会把中间那段回环整段吞掉。
+            # 只合并「参数位置相同」的切点（相邻线段交界的 t=1 / t=0）；
+            # 不能按坐标判重：自交回到同一点的线（8 字型）有两个真实切点，按坐标去重会吞掉中间的回环。
             if deduped and abs((stop[0] + stop[1]) - (deduped[-1][0][0] + deduped[-1][0][1])) <= 1e-9:
                 if deduped[-1][1] is None and record is not None:
                     deduped[-1] = (deduped[-1][0], record)
@@ -567,9 +556,8 @@ def planarize(lines: list[SourceLine], *, tolerance: float, geo: bool = False) -
                            for k in range(len(arc_points) - 1)),
             ))
 
-    # 注意：这里**不**按节点对去重。并行弧段（两条路连同一对节点）和回环（起点=终点）
-    # 都是真实路面，丢掉就等于从地图上抹掉一段路；落库时由 map_rebuild 在中点补一个
-    # 节点把它们切开放进去，几何一段都不丢。
+    # 注意：这里**不**按节点对去重。并行弧段（两条路连同一对节点）和回环都是真实路面，
+    # 丢掉等于从地图上抹掉一段路；落库时由 map_rebuild 在中点补节点切开，几何一段不丢。
 
     stats = dict(empty_stats)
     stats.update({

@@ -1,4 +1,4 @@
-"""JWT 认证（§12：REST + JWT；tokenVersion 顶号失效，§17 风险对策）。"""
+"""JWT 认证：在标准校验外比对 tokenVersion，顶号/改密后旧令牌立即失效。"""
 
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken
@@ -18,6 +18,5 @@ class GipfelJWTAuthentication(JWTAuthentication):
         token_version = validated_token.get('tv')
         if token_version is not None and int(token_version) != user.token_version:
             raise InvalidToken('令牌已失效（tokenVersion 不匹配）')
-        # 网络日志归属当前请求用户（§14.1）
         ctx.set_log_user(user)
         return user

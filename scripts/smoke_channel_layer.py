@@ -1,12 +1,10 @@
 """Channel Layer 自检：验证跨进程消息总线（PostgreSQL）可用。
 
-用法：``.venv\\Scripts\\python.exe scripts\\smoke_channel_layer.py``
+用法：.venv\\Scripts\\python.exe scripts\\smoke_channel_layer.py
 （需能连到 .env 配置的 PostgreSQL；会在全局库建 2 张 gipfel_channel_* 表）
 
-验证内容：
-1. group_add / group_send / receive 组内投递（含往返延迟）；
-2. send / receive 点对点投递；
-3. 跨进程投递：另起一个子进程 group_send，本进程 receive 能收到（多核部署的关键）。
+验证：group_add / group_send / receive 组内投递（含往返延迟）、send / receive 点对点投递、
+子进程 group_send → 本进程 receive 的跨进程投递（多核部署的关键）。
 """
 
 from __future__ import annotations

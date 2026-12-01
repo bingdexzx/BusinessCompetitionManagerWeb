@@ -1,4 +1,4 @@
-"""冻结超时、股票写入守卫、插件异常包装（2026-11）。"""
+"""冻结超时与插件异常包装：超时自动解冻，插件异常转业务错误。"""
 
 from datetime import timedelta
 from unittest import mock

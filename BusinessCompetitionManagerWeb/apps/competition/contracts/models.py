@@ -1,11 +1,8 @@
-"""合同与状态机（§3 合同状态机、§6.2 contracts 系列表）。比赛库模型。
+"""合同与状态机模型（比赛库）。
 
-状态（§3.2）：DRAFT → PENDING_PARTY_1..N → PENDING_EXEC → EXECUTED → POSTED
-修改环：POSTED → MOD_APPLYING → MOD_EDITING → PENDING_EXEC（回滚旧落账后重新执行）
-补录：BACKFILL_REVIEW（超级管理员审核，§3.4）→ DRAFT 确认链
-执行失败：EXEC_FAILED（§7.5，不落半账）
-
-业务引擎（M3/M4）在 plugins_runtime + ledger 中实现；本模块先落数据模型。
+状态：DRAFT → PENDING_PARTY_1..N → PENDING_EXEC → EXECUTED → POSTED
+修改环：POSTED → MOD_APPLYING → MOD_EDITING → PENDING_EXEC（回滚旧落账后重执行）
+补录：BACKFILL_REVIEW → DRAFT 确认链；执行失败：EXEC_FAILED（不落半账）
 """
 
 from django.contrib.postgres.indexes import GinIndex
@@ -37,12 +34,12 @@ class Contract(models.Model):
         # [{"role": "buyer", "companyId": 1, "confirmOrder": 0, "confirmAt": null}, ...]
     )
     inputs = models.JSONField('合同输入', default=dict, blank=True)
-    unified_number = models.CharField('统一编号', max_length=64, blank=True)  # 类别前缀-比赛代码-财年-流水号（D13）
+    unified_number = models.CharField('统一编号', max_length=64, blank=True)  # 比赛代码-FY财年-5位流水号
     numbered_at = models.DateTimeField('编号时间', null=True, blank=True)
     executed_at = models.DateTimeField('执行时间', null=True, blank=True)
     posted_at = models.DateTimeField('落账时间', null=True, blank=True)
-    round_no = models.PositiveIntegerField('落账轮次', default=0)  # 修改一次 +1（§7.2）
-    is_backfill = models.BooleanField('补录合同', default=False)  # 决策 D14
+    round_no = models.PositiveIntegerField('落账轮次', default=0)  # 每次修改 +1
+    is_backfill = models.BooleanField('补录合同', default=False)
     # 比赛包重导入去重：同一条合同（类型+名称+参与方+输入）的指纹，已存在则跳过
     import_fingerprint = models.CharField(
         '导入指纹（重导入去重）', max_length=64, blank=True, db_index=True,
@@ -86,7 +83,7 @@ class Contract(models.Model):
 
 
 class ContractConfirmation(models.Model):
-    """逐方确认链记录（§6.2 contract_confirmations）：**谁在什么时候点击了确认**。"""
+    """逐方确认链记录：谁在什么时候点击了确认。"""
 
     contract = models.ForeignKey(Contract, on_delete=models.CASCADE, related_name='confirmations')
     party_role = models.CharField('参与方角色', max_length=64)
@@ -105,7 +102,7 @@ class ContractConfirmation(models.Model):
 
 
 class ContractModRequest(models.Model):
-    """修改流程（§6.2 contract_mod_requests、状态机 T6–T9）。"""
+    """修改流程（状态机 T6–T9）。"""
 
     class Status(models.TextChoices):
         APPLYING = 'APPLYING', '申请中'
@@ -134,7 +131,7 @@ class ContractModRequest(models.Model):
 
 
 class ContractFieldEffect(models.Model):
-    """不可变落账审计（§7.2）：回滚 = 逆序重放；修改合同时 roundNo+1 开新一轮。"""
+    """不可变落账审计：回滚 = 逆序重放；修改合同时 ``round_no`` +1 开新一轮。"""
 
     # 算子词表唯一事实源：plugins_runtime.ops（api 校验 / 引擎计算 / 账本重演 / 中文名）
     class Op(models.TextChoices):
@@ -171,7 +168,7 @@ class ContractFieldEffect(models.Model):
 
 
 class NumberSequence(models.Model):
-    """统一编号流水（D13：类别前缀-比赛代码-财年-流水号，按 比赛+财年+类型 分段）。"""
+    """统一编号流水：按 比赛+财年 分段发放（见 ``engine.generate_unified_number``）。"""
 
     key = models.CharField('序列键（前缀-比赛代码-财年）', max_length=64, unique=True)
     last_value = models.PositiveIntegerField('当前流水', default=0)
@@ -182,11 +179,7 @@ class NumberSequence(models.Model):
 
 
 class ContractCheck(models.Model):
-    """检查记录（§7.3 四个检查点）——**落库留痕**，修改后按轮次展示当时的检查内容。
-
-    为什么落库：check(ctx) 结果原先瞬时返回即丢弃，合同修改后界面无法还原
-    「当时检查了什么、结果如何」；落库后每轮次的检查内容可追溯、与效果审计对齐。
-    """
+    """检查记录（四个检查点）：落库留痕，修改后可按轮次回看当时的检查内容。"""
 
     class Checkpoint(models.TextChoices):
         SUBMIT = 'SUBMIT', '提交草稿检查'

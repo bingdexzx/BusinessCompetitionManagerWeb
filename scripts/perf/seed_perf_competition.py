@@ -2,11 +2,10 @@
 
 用法：
     python scripts/perf/seed_perf_competition.py --rebuild
-    python scripts/perf/seed_perf_competition.py --companies 400 --contracts 2000 \
-        --stocks 30 --rounds 200
+    python scripts/perf/seed_perf_competition.py --companies 400 --contracts 2000 --stocks 30 --rounds 200
 
-默认规模按「后期峰值」：400 家公司、2000+ 合同、30 支股票 × 200 轮 K 线。
-脚本会创建/复用比赛 ``PERFDB``（库名 comp_perfdb），并给 full_admin 建管理员成员关系。
+默认按后期峰值规模：400 家公司、2000 合同、30 支股票 × 200 轮 K 线。
+脚本会创建/复用比赛 PERFDB（库名 comp_perfdb），并给 full_admin 建管理员成员关系。
 """
 
 import argparse

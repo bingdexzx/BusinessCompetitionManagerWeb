@@ -2,20 +2,17 @@
 
 - 收件箱 / 发件箱 / 已读 / 全部已读；
 - **发送已关闭**：管理员与参赛选手均不可发信，仅保留历史查看；
-- 通讯录（`GET /api/messages/address-book`）：保留给历史/运维查询，前端不再使用。
+- 通讯录（`GET /api/messages/address-book`）：只读，供选人/历史查询。
 """
 
 from django.contrib.auth import get_user_model
 from django.utils import timezone
-from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.common.authority import can_manage_competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.messages.models import Message, MessageRecipient
-from apps.global_.messages.services import send_inmail
 
 User = get_user_model()
 
@@ -88,7 +85,7 @@ class SentView(APIView):
 
 
 class SendView(APIView):
-    """发送站内信（2026-11 需求变更：消息中心只读，任何角色均不可发信）。"""
+    """发送站内信：消息中心只读，任何角色都返回 403。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -98,55 +95,6 @@ class SendView(APIView):
              'details': ''},
             status=403,
         )
-
-        # 以下为旧发送逻辑，保留以便后续按需恢复；当前不可达。
-        title = (request.data.get('title') or '').strip()
-        body = request.data.get('body') or ''
-        if not title:
-            return Response({'code': 400, 'message': '标题必填', 'details': ''}, status=400)
-
-        user_ids = {int(u) for u in (request.data.get('recipientUserIds') or []) if str(u).isdigit()}
-        competition_ids = {int(c) for c in (request.data.get('competitionIds') or []) if str(c).isdigit()}
-
-        # 按比赛批量 = 公告：仅超级管理员（系统超级管理员或所选比赛的比赛超级管理员，逐个校验）
-        if competition_ids:
-            if not request.user.is_superuser:
-                for cid in competition_ids:
-                    if not can_manage_competition(request.user, cid):
-                        return Response(
-                            {'code': 403,
-                             'message': '仅超级管理员可按比赛批量发送公告',
-                             'details': ''},
-                            status=403)
-            for cid in competition_ids:
-                user_ids.update(
-                    CompetitionMembership.objects.filter(
-                        competition_id=cid, is_active=True,
-                    ).values_list('user_id', flat=True))
-
-        if not user_ids:
-            return Response({'code': 400, 'message': '请选择接收人', 'details': ''}, status=400)
-
-        # 消息图片（2026-10 缺口补齐）：≤9 张，只接受本服务上传的图片 URL
-        images = [str(u) for u in (request.data.get('images') or []) if isinstance(u, str)]
-        if len(images) > 9:
-            return Response({'code': 400, 'message': '图片最多 9 张', 'details': ''}, status=400)
-        for url in images:
-            if not url.startswith('/api/files/view/messages/') or len(url) > 2048:
-                return Response(
-                    {'code': 400, 'message': '图片地址非法（请先用图片上传接口上传）', 'details': ''},
-                    status=400)
-
-        kind = Message.Kind.ANNOUNCE if competition_ids else Message.Kind.PERSONAL
-        message = send_inmail(
-            sender=request.user, title=title, body=body,
-            recipient_ids=user_ids, kind=kind,
-            payload={'images': images} if images else None,
-            competition_id=sorted(competition_ids)[0] if competition_ids else None,
-        )
-        if message is None:
-            return Response({'code': 400, 'message': '接收人无效（不能只发给自己）', 'details': ''}, status=400)
-        return Response(_message_data(message), status=status.HTTP_201_CREATED)
 
 
 class ReadView(APIView):

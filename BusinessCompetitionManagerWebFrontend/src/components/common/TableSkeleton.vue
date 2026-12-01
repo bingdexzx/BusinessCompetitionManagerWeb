@@ -1,8 +1,5 @@
 <script setup lang="ts">
-/**
- * 列表首屏骨架（2026-11 统一）：首屏加载显示骨架，二次刷新用 v-loading。
- * 用法：<TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
- */
+/** 列表首屏骨架：首屏加载显示骨架，二次刷新用 v-loading。 */
 withDefaults(
   defineProps<{
     /** 骨架行数，默认 6 */

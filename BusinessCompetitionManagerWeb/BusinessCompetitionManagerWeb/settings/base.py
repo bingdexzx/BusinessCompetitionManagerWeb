@@ -1,4 +1,4 @@
-"""全局域 / 公共设置（重构方案 §5.3）。"""
+"""全局域 / 公共设置。"""
 
 from pathlib import Path
 
@@ -20,6 +20,7 @@ if not SECRET_KEY or len(SECRET_KEY) < 32 or SECRET_KEY.startswith('django-insec
         warnings.warn(
             'SECRET_KEY 未设置或为弱密钥：仅限本地开发，切勿用于生产环境',
             RuntimeWarning,
+            stacklevel=2,
         )
     else:
         raise ImproperlyConfigured(
@@ -65,7 +66,7 @@ if os.getenv('TRUST_X_FORWARDED_PROTO', '').strip().lower() in ('1', 'true', 'ye
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 INSTALLED_APPS = [
-    # daphne 置顶：接管 runserver，提供 ASGI/WebSocket（§5.1）
+    # daphne 置顶：接管 runserver，提供 ASGI/WebSocket
     'daphne',
     'apps.global_.accounts',
     'apps.global_.useradmin',
@@ -94,8 +95,8 @@ INSTALLED_APPS = [
     'apps.competition.messages',
     'apps.competition.audit',
     'apps.competition.settlement',
-    'apps.competition.stock',  # 股票模块（契约：股票模块与同步优化.md §2）
-    'apps.competition.regions',  # 区域与消费者需求（2026-10 决策：补齐旧功能）
+    'apps.competition.stock',  # 股票模块
+    'apps.competition.regions',  # 区域与消费者需求
     'apps.competition.tools',  # 工具箱（计时器等）
     'corsheaders',
     'rest_framework',
@@ -108,7 +109,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
 ]
 
-# 自定义用户模型（§6.1 users：一账号一学校，身份在 membership）
+# 自定义用户模型：一账号一学校，比赛内身份在 membership
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
@@ -151,10 +152,8 @@ WSGI_APPLICATION = 'BusinessCompetitionManagerWeb.wsgi.application'
 ASGI_APPLICATION = 'BusinessCompetitionManagerWeb.asgi.application'
 
 # ---------------------------------------------------------------- 缓存层（进程内）
-# 决策（2026-11）：不引入 Redis，用 Django 进程内缓存。
-# 代价：每个 waitress worker 各一份缓存（N 个 worker 各有一份，命中率按 worker 摊薄）；
-# 收益：零外部依赖、零运维，且目录型接口的冷启动开销被完全消除。
-# 缓存内容仅限「读多写少」的目录数据（合同类型 schema、公司列表），实时数据不缓存。
+# 不引入 Redis：零外部依赖，但每个 worker 各一份缓存，命中率按 worker 摊薄。
+# 只缓存「读多写少」的目录数据（合同类型 schema、公司列表），实时数据不缓存。
 CACHE_DEFAULT_TIMEOUT = int(os.getenv('CACHE_DEFAULT_TIMEOUT', '300'))
 
 CACHES = {
@@ -165,9 +164,8 @@ CACHES = {
     },
 }
 
-# 通道层（跨进程推送）：**多进程/多核下内存层不可用**——HTTP worker 与 WS 进程各自独立，
-# InMemoryChannelLayer 的 group_send 只在本进程有效。默认 PG 实现（apps/common/pg_channel_layer.py，
-# 零新增中间件）；可选 CHANNEL_LAYER_BACKEND=redis|memory。
+# 通道层（跨进程推送）：**多进程下内存层不可用**（worker 与 WS 进程各自独立），默认用 PG 实现
+# （apps/common/pg_channel_layer.py，零新增依赖）；可选 CHANNEL_LAYER_BACKEND=redis|memory。
 CHANNEL_LAYER_BACKEND = os.getenv('CHANNEL_LAYER_BACKEND', 'postgres').strip().lower()
 
 if CHANNEL_LAYER_BACKEND == 'memory':
@@ -209,7 +207,7 @@ USE_TZ = True
 STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# 上传文件（比赛包、插件文件留存，§9.4 审计）
+# 上传文件（比赛包、插件文件留存，供审计）
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
@@ -318,7 +316,7 @@ NETWORK_LOG_ASYNC = os.getenv('NETWORK_LOG_ASYNC', '1') == '1' and not TESTING
 BROADCAST_EVENT_RETENTION_DAYS = _env_int('BROADCAST_EVENT_RETENTION_DAYS', 7)
 BROADCAST_EVENT_KEEP_ROWS = _env_int('BROADCAST_EVENT_KEEP_ROWS', 100000)
 
-# 脱敏字段黑名单（决策 D18：密码/token/邀请码原文一律不入日志）
+# 脱敏字段黑名单：密码/token/邀请码原文一律不入日志
 LOG_REDACTED_KEYS = {
     'password', 'new_password', 'old_password', 'token', 'refresh', 'access',
     'authorization', 'cookie', 'secret', 'secret_key',
@@ -339,13 +337,13 @@ DB_MAX_CONCURRENT_REQUESTS_PER_WORKER = max(1, DB_MAX_CONCURRENT_REQUESTS // WEB
 # 超出并发的请求最长排队秒数；超时 503 + Retry-After（快速失败，前端退避重试）
 DB_BACKPRESSURE_TIMEOUT = float(os.getenv('DB_BACKPRESSURE_TIMEOUT', '10'))
 
-# 日志留存（决策 D20：默认 3 年，只增不删；到期冷归档由运维脚本处理）
+# 日志留存：默认 3 年，只增不删；到期冷归档由运维脚本处理
 LOG_RETENTION_DAYS = 365 * 3
 
 # 服务端版本（前端启动 + 每 5 分钟轮询 /api/version 比对，不一致硬封锁）
 APP_VERSION = os.getenv('APP_VERSION', '1.0.0')
 
-# 登录失败限流：同一 用户名|IP 在窗口内失败 N 次 → 锁定 M 分钟（旧系统等价能力）
+# 登录失败限流：同一用户名|IP 在窗口内失败 N 次 → 锁定 M 分钟
 LOGIN_FAIL_LIMIT = int(os.getenv('LOGIN_FAIL_LIMIT', '10'))
 LOGIN_FAIL_WINDOW_SECONDS = int(os.getenv('LOGIN_FAIL_WINDOW_SECONDS', '300'))
 LOGIN_LOCK_SECONDS = int(os.getenv('LOGIN_LOCK_SECONDS', '900'))

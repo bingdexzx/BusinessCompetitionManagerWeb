@@ -1,4 +1,4 @@
-"""M1 冒烟验证：比赛包导入全流程（成功链路 + 失败回滚链路）。
+"""冒烟验证：比赛包导入全流程（成功链路 + 失败回滚链路）。
 
 运行：.venv\\Scripts\\python.exe scripts\\smoke_m1.py
 """
@@ -78,20 +78,20 @@ def main():
     call_command('bootstrap_superadmin', 'm1_admin', password=os.getenv('SMOKE_PASSWORD') or '', verbosity=0)
     client = Client()
 
-    # ---------------------------------------------------------- 0. 登录
+    # ---------------------------------------------------------- 登录
     resp = client.post('/api/auth/login', data=json.dumps(
         {'username': 'm1_admin', 'password': 'M1Admin12345!'}), content_type='application/json')
     auth = {'HTTP_AUTHORIZATION': f'Bearer {resp.json().get("access", "")}'}
     check('登录', resp.status_code == 200, f'status={resp.status_code}')
 
-    # ---------------------------------------------------------- 1. 建赛
+    # ---------------------------------------------------------- 建赛
     resp = client.post('/api/competitions', data=json.dumps({'name': 'M1冒烟导入赛'}),
                        content_type='application/json', **auth)
     cid = resp.json().get('id')
     db_name = resp.json().get('dbName')
     check('创建比赛', resp.status_code == 201 and db_name == f'comp_{cid}', f'id={cid} db={db_name}')
 
-    # ---------------------------------------------------------- 2. 生成并上传示例包
+    # ---------------------------------------------------------- 生成并上传示例包
     zip_path = build_sample(tmp_root)
     upload = SimpleUploadedFile('sample.zip', zip_path.read_bytes(), content_type='application/zip')
     resp = client.post(f'/api/competitions/{cid}/package', {'file': upload}, **auth)
@@ -105,7 +105,7 @@ def main():
     check('导入报告：字段迁移', len(report.get('fieldMigrations', [])) == 1
           and report['fieldMigrations'][0]['added'] == 3, str(report.get('fieldMigrations')))
 
-    # ---------------------------------------------------------- 3. 比赛库数据落地
+    # ---------------------------------------------------------- 比赛库数据落地
     tables = tables_in(db_name)
     check('比赛库含 basedata 表（旧字段口径表名）', 'fuels' in tables and 'production_lines' in tables)
 
@@ -114,7 +114,7 @@ def main():
     check('状态自动推进到 PACKAGE_IMPORTED', resp.json().get('status') == 'PACKAGE_IMPORTED',
           resp.json().get('status'))
 
-    # ---------------------------------------------------------- 4. 合同类型接口 + 插件管理
+    # ---------------------------------------------------------- 合同类型接口 + 插件管理
     resp = client.get(f'/api/competitions/{cid}/contract-types', **auth)
     types = resp.json() if resp.status_code == 200 else []
     keys = {t.get('key') for t in types}
@@ -130,7 +130,7 @@ def main():
     check('插件注册表（含审计）', len(plugins) == 3 and all(p.get('auditTrail') for p in plugins),
           f'条数={len(plugins)}')
 
-    # ---------------------------------------------------------- 5. 比赛库内数据核验（抽样）
+    # ---------------------------------------------------------- 比赛库内数据核验（抽样）
     from apps.common import context as ctx
     from apps.competition import provisioning
     from apps.competition.basedata.models import Fuel, ProductionLine
@@ -157,7 +157,7 @@ def main():
     finally:
         ctx.clear_request_context()
 
-    # ---------------------------------------------------------- 6. 失败链路：坏包 → 422 + 回滚
+    # ---------------------------------------------------------- 失败链路：坏包 → 422 + 回滚
     bad_zip = tmp_root / 'bad.zip'
     build_bad_package(bad_zip)
     upload = SimpleUploadedFile('bad.zip', bad_zip.read_bytes(), content_type='application/zip')
@@ -179,7 +179,7 @@ def main():
     finally:
         ctx.clear_request_context()
 
-    # ---------------------------------------------------------- 7. 权限：普通用户不可上传
+    # ---------------------------------------------------------- 权限：普通用户不可上传
     resp = client.post('/api/auth/register', data=json.dumps(
         {'username': 'm1_player', 'password': 'Player12345!', 'email': 'm1_player@example.com',
          'displayName': 'M1选手'}),  # 真实姓名必填
@@ -191,7 +191,7 @@ def main():
     resp = client.post(f'/api/competitions/{cid}/package', {'file': upload}, **player_auth)
     check('权限矩阵：普通用户不可导入比赛包', resp.status_code in (403, 404), f'status={resp.status_code}')
 
-    # ---------------------------------------------------------- 8. 清理
+    # ---------------------------------------------------------- 清理
     from apps.global_.competitions.models import Competition
     comp = Competition.objects.filter(pk=cid).first()
     if comp:

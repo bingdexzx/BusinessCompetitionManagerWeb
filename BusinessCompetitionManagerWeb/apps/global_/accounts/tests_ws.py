@@ -1,4 +1,4 @@
-"""WebSocket 通知通道测试（§5.1 实时推送、§14.3 WebSocket 入网络日志）。"""
+"""WebSocket 通知通道测试：鉴权、分组推送与资源变更断线重放。"""
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer

@@ -220,7 +220,7 @@ function clearCreateError(prefix: string): void {
   }
   createErrors.value = next
 }
-// 清单行选项按引用表取（原料/零件/产品/地图节点），不再写死原料
+// 清单行选项按引用表取（原料/零件/产品/地图节点）
 const { optionsFor, ensure: ensureListOptions } = useListOptions(Number(props.cid))
 
 function isListField(type: string | undefined): boolean {
@@ -335,7 +335,7 @@ async function submitCreate(): Promise<void> {
       return
     }
   }
-  // 2026-11 决策：合同输入项一律必填（`optional: true` 的清单除外，但整张合同至少要一行）
+  // 合同输入项一律必填（`optional: true` 的清单除外，但整张合同至少要一行）
   let listRowsTotal = 0
   for (const f of type.inputSchema) {
     if (isListField(f.type)) {

@@ -1,6 +1,6 @@
-"""合同实例导入幂等测试（比赛包重导入去重，2026-10 决策）。
+"""合同实例导入幂等测试：重导入比赛包不产生重复合同。
 
-同一份比赛包重复导入不得产生重复合同：按「类型 + 名称 + 参与方 + 输入」指纹跳过。
+按「类型 + 名称 + 参与方 + 输入」指纹跳过已存在的合同。
 """
 
 from django.test import TestCase
@@ -31,7 +31,7 @@ class ContractImportDedupeTests(TestCase):
 
     def setUp(self):
         ctx.set_competition_context(1, ALIAS)
-        # 比赛包不再自动建公司：先准备参与方公司
+        # 比赛包导入不自动建公司：先准备参与方公司
         Company.objects.create(name='买方公司', industry_key='')
         Company.objects.create(name='卖方公司', industry_key='')
         self.rows = [{
@@ -85,7 +85,7 @@ class ContractImportDedupeTests(TestCase):
         self.assertEqual(self._count(), 1)
 
         second = self._import()
-        self.assertEqual(second['created'], 0)   # 重导入不再重复建
+        self.assertEqual(second['created'], 0)   # 重导入跳过已存在
         self.assertEqual(second['skipped'], 1)
         self.assertTrue(any('已存在' in note for note in second['skipNotes']))
         self.assertEqual(self._count(), 1)

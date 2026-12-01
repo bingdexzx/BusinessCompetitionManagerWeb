@@ -1,4 +1,4 @@
-"""角色权限矩阵（2026-11）：不新增角色，只配置「参赛代表 / 管理员」各自能看什么、能操作什么。
+"""角色权限矩阵：不新增角色，只配置「参赛代表 / 管理员」各自能看什么、能操作什么。
 
 存储：``Competition.permissions``（全局库 JSON）形如 ``{"PLAYER": ["view.contracts", ...]}``；
 缺省值 = 系统当前默认行为，未配置时不改变任何现有表现。系统超级管理员始终拥有全部能力。
@@ -23,7 +23,7 @@ ROLES = [
     {'key': 'ADMIN', 'label': '管理员（主席团）'},
 ]
 
-# 默认 = 现有行为：两类角色都能看公司/合同，参赛代表能改本公司字段与做合同动作
+# 默认矩阵：两类角色权限相同（查看公司/合同、改字段、合同动作）
 DEFAULT_MATRIX = {
     'PLAYER': ['view.companies', 'view.contracts', 'act.companies',
                'act.contracts', 'act.contracts_modify'],

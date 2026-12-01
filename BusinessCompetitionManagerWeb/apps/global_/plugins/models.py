@@ -1,4 +1,4 @@
-"""Python 插件注册表（§6.1 plugin_registry、§5.4 版本化与审计）。
+"""Python 插件注册表：不可变版本与审计。
 
 不可变版本：kind + key + version + sha256 唯一；文件内容落盘 media/plugins/ 留存。
 """
@@ -37,10 +37,3 @@ class PluginRegistry(models.Model):
 
     def __str__(self):
         return f'{self.kind}:{self.key}@{self.version}'
-
-    def record_audit(self, event: str, actor: str = '', detail: dict = None):
-        """只增审计轨迹（§5.4 护栏 5：每次调用记录）。"""
-        self.audit_trail = [*self.audit_trail, {
-            'event': event, 'actor': actor, 'detail': detail or {},
-        }]
-        self.save(update_fields=['audit_trail'])

@@ -1,10 +1,8 @@
-"""财年编排（§10.2 财年编排、§6.2 fiscal_year_backups）。
+"""财年编排。
 
-| 步骤 | 行为 |
-|------|------|
-| 开启财年 | 创建 FiscalYear(OPEN)，触发产业字段**财年定时器**（FY_START） |
-| 结束财年 | FiscalYear(CLOSED) → **自动备份一次各公司字段数据表** + FY_END 定时器 |
-| 补录 | 以所补录财年末备份快照为执行基准（决策 D14，engine._backup_basis） |
+- 开启财年：创建 FiscalYear(OPEN)，触发产业字段**财年定时器**（FY_START）；
+- 结束财年：FiscalYear(CLOSED) → **自动备份一次各公司字段数据表** + FY_END 定时器；
+- 补录：以所补录财年末备份快照为执行基准（engine._backup_basis）。
 """
 
 from django.db import transaction
@@ -22,7 +20,7 @@ class FiscalError(Exception):
 
 
 def comp_atomic():
-    """比赛库事务（多库架构下事务必须落在比赛库连接上，§5.2）。"""
+    """比赛库事务（多库架构下事务必须落在比赛库连接上）。"""
     return transaction.atomic(using=(ctx.get_competition_alias() or 'default'))
 
 
@@ -32,7 +30,7 @@ def open_fiscal_year(*, user) -> FiscalYear:
         raise FiscalError('已有进行中的财年')
     last = FiscalYear.objects.order_by('-year').first()
     with comp_atomic():
-        # 财年从第 0 财年开始（2026-11 口径）：首个财年 year=0，之后 1、2…
+        # 财年从 0 开始：首个财年 year=0，之后 1、2…
         fy = FiscalYear.objects.create(year=(last.year + 1) if last else 0)
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_START, user=user)
     return fy
@@ -66,7 +64,7 @@ def _backup_all(fy: FiscalYear):
 
 
 def _run_timers(fy: FiscalYear, *, trigger, user):
-    """财年定时器字段（§6.2 timerEnabled/timerTrigger）：公式级联重算 + 字段日志 FY_TIMER。"""
+    """财年定时器字段（timerEnabled/timerTrigger）：公式级联重算 + 字段日志 FY_TIMER。"""
     from apps.competition.industries.services import recompute_company_fields
 
     fields = list(IndustryField.objects.filter(timer_enabled=True, timer_trigger=trigger))

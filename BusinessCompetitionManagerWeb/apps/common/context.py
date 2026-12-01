@@ -1,6 +1,6 @@
-"""请求级 / 线程级上下文（§5.2：thread-local 比赛上下文，兼容 Channels）。
+"""请求级 / 线程级上下文（asgiref Local，兼容 Channels 异步环境）。
 
-状态：比赛上下文（competition_id + 比赛库 alias）、traceId（§14.1）、设备快照（§14.4）。"""
+状态项：比赛上下文（competition_id + 比赛库 alias）、traceId、设备快照。"""
 
 from asgiref.local import Local
 
@@ -47,7 +47,7 @@ def get_device_snapshot():
 def clear_request_context():
     for attr in (
         'competition_id', 'competition_alias',
-        'trace_id', 'device_snapshot', 'log_user', 'log_extra',
+        'trace_id', 'device_snapshot', 'log_user',
     ):
         if hasattr(_state, attr):
             delattr(_state, attr)

@@ -1,8 +1,6 @@
 """用户管理 API 测试（apps.global_.useradmin）。
 
-- 不依赖根路由挂载：本模块自带 urlpatterns 模拟
-  ``path('api/', include('apps.global_.useradmin.urls'))``，用
-  ``override_settings(ROOT_URLCONF=__name__)`` 生效；
+- 不依赖根路由挂载：本模块自带 urlpatterns 模拟，用 ``override_settings(ROOT_URLCONF=__name__)`` 生效；
 - 鉴权用 ``rest_framework.test.APIClient.force_authenticate``，不走真实 JWT。
 """
 

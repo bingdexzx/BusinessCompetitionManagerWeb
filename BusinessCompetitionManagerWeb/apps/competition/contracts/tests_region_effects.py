@@ -1,4 +1,4 @@
-"""区域字段合同落账（2026-11）：按条件校验 → 写区域值 → 审计/日志 → 回滚。"""
+"""区域字段合同落账：按条件校验 → 写区域值 → 审计/日志 → 回滚。"""
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase

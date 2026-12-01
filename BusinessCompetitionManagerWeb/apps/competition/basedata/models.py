@@ -1,8 +1,8 @@
-"""基础数据模型（照旧项目字段结构重写：表名/字段名/choices/Decimal(60,4)/约束逐项照搬）。
+"""基础数据模型：表名/字段名/choices/Decimal(60,4)/约束照搬原结构。
 
-多库适配（§5.2，与 stock 同口径）：不建跨库外键——旧的 competition 外键整体去掉（一个比赛一个库，
-归属由库决定），指向公司/用户一律 BigIntegerField 存 ID；本 app 内部关联照旧用外键；主表保留
-created_at/updated_at 并按旧表名建 idx_<table>_updated 索引（delta 同步按 updated_at keyset 拉取）。
+多库适配：不建跨库外键（一个比赛一个库，归属由库决定），指向公司/用户一律 BigIntegerField 存 ID；
+本 app 内部关联用外键；主表保留 created_at/updated_at 并建 idx_<table>_updated 索引，
+供 delta 同步按 updated_at keyset 拉取。
 """
 
 from django.db import models
@@ -10,7 +10,7 @@ from django.db import models
 
 class Fuel(models.Model):
     name = models.CharField('名称', max_length=255)
-    # 燃料单价：玩家购买时累加到现金支出，浮点累计会漂。改 Decimal（旧口径）。
+    # 燃料单价：玩家购买时累加，浮点累计会漂，必须 Decimal。
     price_per_liter = models.DecimalField(
         '燃料单价', max_digits=60, decimal_places=4,
     )
@@ -41,7 +41,7 @@ class Warehouse(models.Model):
     ]
 
     name = models.CharField('名称', max_length=255)
-    # 容量 + 价格：玩家购买场景，必须 Decimal（旧口径）。
+    # 容量 + 价格：玩家购买场景，必须 Decimal。
     capacity = models.DecimalField('容量', max_digits=60, decimal_places=4)
     price = models.DecimalField('价格', max_digits=60, decimal_places=4)
     type = models.CharField('仓库类型', max_length=16, choices=TYPE_CHOICES)
@@ -64,7 +64,7 @@ class Warehouse(models.Model):
 
 
 class Vehicle(models.Model):
-    """载具主数据。fuel 用 PROTECT：被引用的燃料不允许直接删除（旧口径）。"""
+    """载具主数据。fuel 用 PROTECT：被引用的燃料不允许直接删除。"""
 
     name = models.CharField('名称', max_length=128)
     fuel = models.ForeignKey(
@@ -73,9 +73,9 @@ class Vehicle(models.Model):
         on_delete=models.PROTECT,
         related_name='vehicles',
     )
-    # 油耗/载货：均为比率/容量配置，可保留 Float（旧口径）
+    # 油耗/载货：比率/容量配置，Float 足够
     fuel_consumption_per_km = models.FloatField('每公里油耗')
-    # 原 max_cargo 拆分为三类载货量（旧 D16）：原料、零件、产品各限独立上限。
+    # 原 max_cargo 拆分为三类载货量：原料、零件、产品各限独立上限。
     max_material_cargo = models.FloatField('原料载货上限', default=0)
     max_part_cargo = models.FloatField('零件载货上限', default=0)
     max_product_cargo = models.FloatField('产品载货上限', default=0)
@@ -219,7 +219,7 @@ class Material(models.Model):
     name = models.CharField('名称', max_length=255)
     origin = models.CharField('产地', max_length=255)
     carbon_emission_coefficient = models.FloatField('碳排系数')
-    # 按地点（地图节点）价格：JSON 字符串 { [mapNodeId]: 价格 }（旧口径 TextField）
+    # 按地点（地图节点）价格：JSON 字符串 { [mapNodeId]: 价格 }
     node_prices = models.TextField('按地点价格', default="{}")
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
@@ -399,7 +399,7 @@ class PartTechRequirement(models.Model):
 
 class Infrastructure(models.Model):
     name = models.CharField('名称', max_length=255)
-    # footprint 是面积（可保留 Float：图形属性，非账目）
+    # footprint 是面积：图形属性非账目，Float 足够
     footprint = models.FloatField('占地面积')
     # bonus 系列：百分比系数（0.05=+5%），用 Float 保留（区间运算，精度足）
     employment_rate_bonus = models.FloatField('就业率加成', default=0)
@@ -483,7 +483,7 @@ class TechPrerequisite(models.Model):
 
 class ProductionLine(models.Model):
     name = models.CharField('名称', max_length=255)
-    # 价格 + 年产能：玩家购买场景，必须 Decimal（旧口径）。
+    # 价格 + 年产能：玩家购买场景，必须 Decimal。
     price = models.DecimalField('价格', max_digits=60, decimal_places=4)
     labor_count = models.IntegerField('用工数')
     max_per_year = models.DecimalField('年产能上限', max_digits=60, decimal_places=4)
@@ -506,7 +506,7 @@ class ProductionLine(models.Model):
 
 
 class VehiclePathType(models.Model):
-    """载具-路径类型关联：任一外键删除均级联删除本行；沿用旧约定自增 id 主键 + 复合唯一约束。"""
+    """载具-路径类型关联：任一外键删除级联删除本行；自增 id 主键 + 复合唯一约束。"""
 
     vehicle = models.ForeignKey(
         Vehicle,
@@ -538,9 +538,7 @@ class VehiclePathType(models.Model):
 class MapSettings(models.Model):
     """比赛地图配置（单例）：坐标模式 + 地理范围（QGIS 导入时写入）。
 
-    - ``PIXEL``：``map_nodes.x/y`` 为画布像素坐标（手绘模式 / 历史数据）；
-    - ``GEO``  ：``map_nodes.x/y`` 为经纬度（WGS84，QGIS 导出 GeoJSON 常用坐标系），
-                  前端按 ``bounds`` 等比投影到画布渲染。
+    PIXEL：map_nodes.x/y 为画布像素坐标；GEO：为经纬度（WGS84），前端按 bounds 等比投影渲染。
     """
 
     MODE_PIXEL = 'PIXEL'

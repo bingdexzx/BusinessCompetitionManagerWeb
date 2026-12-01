@@ -1,11 +1,4 @@
-"""
-BusinessCompetitionManagerWeb 项目的 WSGI 配置。
-
-它将 WSGI 可调用对象作为名为 ``application`` 的模块级变量暴露出来。
-
-有关此文件的更多信息，请参阅
-https://docs.djangoproject.com/en/6.1/howto/deployment/wsgi/
-"""
+"""WSGI 入口：暴露模块级 ``application`` 供部署服务器调用。"""
 
 import os
 

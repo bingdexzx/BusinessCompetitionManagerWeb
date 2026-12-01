@@ -1,10 +1,7 @@
-"""权限/主体解析（§15）：用户 ↔ 公司 的**可查看 / 可操作**关系。
+"""权限/主体解析：用户 ↔ 公司 的**可查看** / **可操作**关系。
 
-2026-10 决策：公司由管理员分配给队伍后——**可查看**（``user_company_ids`` / ``can_view_company``）
-队长与队员都能看本公司（合同、行情、公司表格等只读）；**可操作**（``user_operable_company_ids``
-/ ``can_act_for_company``）只有队长能操作（下单/撤单、合同创建/确认/申请修改等），队员只读。
-管理员（主席团）按所辖公司看/操作；比赛超级管理员身份已取消（2026-11），其权限并入**系统超级管理员**
-（``is_superuser``）。
+可查看：队长与队员都能看本队公司（队员只读）；可操作：仅队长。管理员按所辖公司，
+系统超级管理员不受限。比赛超级管理员身份已取消，权限并入系统超级管理员（``is_superuser``）。
 """
 
 from apps.common.context import get_competition_id
@@ -25,9 +22,8 @@ def user_membership(user, competition_id=None):
 def user_company_ids(user, competition_id=None) -> set:
     """用户在当前比赛**可查看**的公司 ID 集合（'*' = 全部）。
 
-    参赛代表取「本队公司」——**队长与队员都在内**（队员只读）；能否操作看 ``can_act_for_company``。
-    管理员（主席团）**兼任队长/队员**时，本队公司与此人所辖公司取并集——否则"既当裁判又参赛"
-    的人反而看不到自己队伍的公司。
+    参赛代表取本队公司（队长与队员都在内，队员只读）；管理员取所辖公司 ∪ 本队公司，
+    避免兼任队长的管理员看不到自己队伍。
     """
     competition_id = competition_id or get_competition_id()
     if not (user and user.is_authenticated and competition_id):
@@ -49,8 +45,8 @@ def user_company_ids(user, competition_id=None) -> set:
 def user_operable_company_ids(user, competition_id=None) -> set:
     """用户在当前比赛**可操作**的公司 ID 集合（'*' = 全部）。
 
-    2026-10 决策：公司分配给队伍后**只有队长**能操作本公司（下单/撤单、合同创建/确认/申请
-    修改等），队员只读。管理员按所辖公司操作（兼任队长时并上本队公司），系统超级管理员全部可操作。
+    仅队长能操作本队公司（下单/撤单、合同创建/确认/申请修改等），队员只读；
+    管理员按所辖公司操作（兼任队长时并上本队公司），系统超级管理员全部可操作。
     """
     competition_id = competition_id or get_competition_id()
     if not (user and user.is_authenticated and competition_id):
@@ -73,7 +69,7 @@ def user_operable_company_ids(user, competition_id=None) -> set:
 def can_read_competition(user, competition_id=None) -> bool:
     """能否读本比赛数据：本比赛成员（含只读队员）或系统超级管理员。
 
-    basedata / fiscal / regions / stock 原先各自复制了同一段判断，收敛到此处避免口径漂移。"""
+    各模块共用此口径，避免判断漂移。"""
     if user is None or not user.is_authenticated:
         return False
     competition_id = competition_id or get_competition_id()
@@ -107,10 +103,7 @@ def can_act_for_company(user, company_id, competition_id=None) -> bool:
 
 
 def can_manage_competition(user, competition_id=None) -> bool:
-    """比赛管理权限（审核修改申请、审核补录、调整产业与指派、数据管理写入等）。
-
-    2026-11 决策：比赛超级管理员身份取消，权限并入**超级管理员**。
-    """
+    """比赛管理权限（审核修改申请、审核补录、调整产业与指派、数据管理写入等）：仅系统超级管理员。"""
     if user is None or not user.is_authenticated:
         return False
     return bool(user.is_superuser)
@@ -135,7 +128,7 @@ def audit_company_ids(user, competition_id=None) -> set:
 
 
 def company_actor_ids(company_id) -> set:
-    """对某公司可表态的用户 ID 集（队长/队员 + 所辖管理员 + 系统超级管理员）。"""
+    """对某公司可表态的用户 ID 集（队长/队员 + 本比赛全部管理员）。"""
     competition_id = get_competition_id()
     ids = set()
     if not company_id or not competition_id:
@@ -152,10 +145,10 @@ def company_actor_ids(company_id) -> set:
 
 
 def company_strict_actor_ids(company_id) -> set:
-    """对某公司可**表态/操作**的**严格**用户 ID 集（**仅队长** + 所辖管理员）。
+    """对某公司可**表态/操作**的**严格**用户 ID 集（**仅队长** + 所辖该公司的管理员）。
 
-    与 ``company_actor_ids`` 相比两处都收紧：排除比赛/系统超级管理员——超级权限不自动替公司投票
-    （逐方确认按公司计票，§3.3 T8）；只取队长——队员只读，不能代公司表态（2026-10 决策）。
+    与 ``company_actor_ids`` 相比：不含队员（只读），不含系统超级管理员
+    （超级权限不自动替公司投票）。
     """
     competition_id = get_competition_id()
     ids = set()
@@ -177,7 +170,7 @@ def company_strict_actor_ids(company_id) -> set:
 
 
 def competition_super_admin_ids(competition_id=None) -> set:
-    """本比赛管理通知对象：系统超级管理员（比赛超级管理员身份已取消，2026-11）。"""
+    """管理通知对象：全部系统超级管理员（与具体比赛无关，故参数未使用）。"""
     ids = set()
     from django.contrib.auth import get_user_model
     ids.update(get_user_model().objects.filter(is_superuser=True, is_active=True)

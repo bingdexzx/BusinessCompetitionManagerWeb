@@ -263,7 +263,7 @@ const isEdit = ref(false);
 const editId = ref(0);
 const submitting = ref(false);
 
-/** nodePrices 兼容 JSON 字符串（旧项目形态）与对象两种形态 */
+/** nodePrices 兼容 JSON 字符串与对象两种形态 */
 function parseNodePrices(raw: any): Record<string, number | string> {
   if (!raw) return {};
   let p: any = raw;
@@ -516,7 +516,7 @@ async function handleDelete(row: any) {
   }
 }
 
-// ---------- 金额展示（照旧 utils/format 的 formatMoney：千分位、最多 2 位小数、大数安全） ----------
+// ---------- 金额展示（与 utils/format 的 formatMoney 口径一致：千分位、最多 2 位小数、大数安全） ----------
 const JS_MAX_SAFE = 9007199254740991n; // BigInt(2^53 - 1)
 
 function toBigIntSafe(s: string): bigint | null {
@@ -546,11 +546,6 @@ function groupThousands(s: string, prec: number): string {
   return (neg ? "-" : "") + grouped + frac;
 }
 
-/**
- * 金额格式化：中文千分位、最多 2 位小数；null/NaN 显示"—"。
- * 大数安全：超过 2^53 的字符串大数走 BigInt 分组（不经 Number，10^23+ 无损，
- * 小数截断到 2 位）；安全范围内的数值保持原有 Number.toLocaleString 行为（含四舍五入）。
- */
 /** 价格 0 / 空 = 还没填，列表里显示「未填价」而不是 0 */
 function isPriceUnset(n: number | string | null | undefined): boolean {
   if (n == null || n === "") return true;
@@ -558,6 +553,8 @@ function isPriceUnset(n: number | string | null | undefined): boolean {
   return !Number.isFinite(value) || value === 0;
 }
 
+/** 金额格式化：中文千分位、最多 2 位小数；null/NaN 显示"—"。
+ * 超过 2^53 的字符串大数走 BigInt 分组（不经 Number），小数截断到 2 位；安全范围内保持 Number.toLocaleString 行为。 */
 function formatMoney(n: number | string | null | undefined): string {
   if (n == null || n === "") return "—";
   const s = String(n).trim();
@@ -574,10 +571,7 @@ function formatMoney(n: number | string | null | undefined): string {
 </script>
 
 <style scoped>
-/* ------------------------------------------------------------------
-   数据管理统一骨架（9 个管理器共用同一约定）：
-   工具条（标题 + 搜索 + 新建）→ 提示 / 表格（或移动端卡片）；间距统一 16px
-   ------------------------------------------------------------------ */
+/* 数据管理统一骨架（9 个管理器共用）：工具条（标题 + 搜索 + 新建）→ 提示 / 表格（或移动端卡片），间距统一 16px */
 .materials-manager {
   display: flex;
   flex-direction: column;

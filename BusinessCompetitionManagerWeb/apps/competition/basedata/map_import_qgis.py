@@ -1,11 +1,8 @@
 """QGIS 工程（.qgz）多图层导入（纯 Python，无需 QGIS）。
 
-.qgz 本质是 ZIP，里含 .qgs 工程 XML；工程引用同目录/绝对路径的 Shapefile。
-读取 .qgs 的图层名与数据源，用 pyshp 读取点/线/面：
-- 点 → 地图节点（节点类型 = 图层名）
-- 线 → 地图边（路径类型 = 图层名，保留完整折线路径）
-- 面 → 区域面 / 装饰图层（MapSettings.layers）
-- 省级面图层（名称以“省”结尾）→ 创建 Region 实体并把点归入省份
+.qgz 是 ZIP，内含 .qgs 工程 XML 与 Shapefile 数据源（pyshp 读取）：点 → 节点（类型=图层名），
+线 → 边（路径类型=图层名，保留完整折线），面 → 区域面/装饰图层（MapSettings.layers），
+名称以「省」结尾的面图层 → Region 并把点归入省份。
 """
 from __future__ import annotations
 
@@ -30,8 +27,8 @@ _NAME_PRIORITY = (
 )
 _MAX_POLYGON_FEATURES = 4000
 
-# 点图层的省份属性：源文件（Shapefile 的 DBF 字段名常是大写、中文也可能是「省份名/所在省」）
-# 各种写法都认一下；读不到就退回到面图层的几何归属。
+# 点图层的省份属性：DBF 字段名常为大写、中文也可能是「省份名/所在省」，多种写法都认；
+# 读不到就退回按面图层几何归属。
 _PROVINCE_FIELDS = (
     'province', 'prov', 'province_name', 'provincename', 'prov_name', 'city_province',
     'provinceid', 'prov_id', '省份', '省', '省份名', '省名', '所在省', '所在省份',
@@ -70,8 +67,10 @@ def _local(tag: str) -> str:
 
 
 def _read_layers(qgs_path: Path) -> list[dict]:
+    if qgs_path.stat().st_size > 64 * 1024 * 1024:
+        raise GeoJSONError('QGIS 工程文件超过 64MB，拒绝解析')
     try:
-        tree = ET.parse(qgs_path)
+        tree = ET.parse(qgs_path)  # noqa: S314 本地导入文件，已限制大小
     except ET.ParseError as exc:
         raise GeoJSONError(f'QGIS 工程 XML 解析失败：{exc}') from exc
     root = tree.getroot()
@@ -115,8 +114,7 @@ def _resolve_source(source: str, project_dir: Path, original_dir: Path | None = 
     for item in candidates:
         if item is not None and item.exists():
             return item
-    # 工程里可能写了原作者的相对路径（如 ../../Documents/xxx.shp）；
-    # 优先按文件名在工程目录/上传目录内查找。
+    # 工程内数据源可能是相对路径（如 ../../Documents/xxx.shp），优先按文件名在工程目录/上传目录查找。
     file_name = Path(raw).name
     for base in (project_dir, original_dir):
         if base is None:
@@ -386,7 +384,7 @@ def _import_layers(layers: list[dict], *, replace: bool) -> dict:
             })
 
     # 2) 点/线
-    for order, item in enumerate(feature_layers):
+    for _order, item in enumerate(feature_layers):
         if item['kind'] not in ('POINT', 'MULTIPOINT', 'LINE'):
             continue
         if item['kind'] in ('POINT', 'MULTIPOINT'):
@@ -406,7 +404,7 @@ def _import_layers(layers: list[dict], *, replace: bool) -> dict:
                 'nodeTypeId': node_type.id, 'features': [],
             })
         else:
-            for index, (shape, props) in enumerate(item['features']):
+            for _index, (shape, props) in enumerate(item['features']):
                 for path in _parts(shape):
                     if len(path) < 2:
                         continue

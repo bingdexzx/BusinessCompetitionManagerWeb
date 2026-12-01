@@ -1,6 +1,7 @@
-"""用户（§6.1 users）：username 唯一、密码 bcrypt（Django 校验器）、displayName、邮箱、
-一账号一学校（schoolId）、isActive、tokenVersion；**不带 role**——比赛内身份在
-CompetitionMembership（§15.1）。"""
+"""系统用户：username 唯一、邮箱唯一、一账号一学校。
+
+不带 role：比赛内身份（选手/管理员等）在 CompetitionMembership 中。
+"""
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
@@ -31,16 +32,15 @@ class User(AbstractUser):
         return self.username
 
     def bump_token_version(self):
-        """顶号 / 改密 / 权限变更后使已发 JWT 失效（§17 风险对策）。"""
+        """顶号 / 改密 / 权限变更后使已发 JWT 失效。"""
         self.token_version += 1
         self.save(update_fields=['token_version'])
 
 
 class LoginThrottle(models.Model):
-    """登录失败限流（旧系统等价能力）：窗口内失败 N 次 → 锁定 M 分钟。
+    """登录失败限流：窗口内失败 N 次即锁定 M 分钟，登录成功清零。
 
-    键 = 用户名|客户端 IP（大小写不敏感用户名），逐键计数；
-    成功登录即清零。多进程部署下用数据库计数（进程内计数会被 worker 数摊薄）。
+    键 = 用户名|客户端 IP（用户名小写），逐键计数；多进程部署需落库计数，进程内计数会被 worker 摊薄。
     """
     key = models.CharField('限流键（用户名|IP）', max_length=220, unique=True)
     fail_count = models.PositiveIntegerField('窗口内失败次数', default=0)

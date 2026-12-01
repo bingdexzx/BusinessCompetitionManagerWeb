@@ -1,4 +1,4 @@
-"""引导超级管理员（§15.1：系统级只有超级管理员与用户；首个超级管理员由此命令指定）。"""
+"""创建或提升超级管理员；系统中首个超级管理员由此命令指定。"""
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError

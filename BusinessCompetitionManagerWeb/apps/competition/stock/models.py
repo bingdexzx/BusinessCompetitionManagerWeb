@@ -1,25 +1,24 @@
-"""股票领域模型（契约 §2 五张表：Stock / StockFundsAccount / StockHolding /
-StockOrder / StockCandle）；比赛库模型（多库架构 §5.2）。
+"""股票领域模型（Stock / StockFundsAccount / StockHolding / StockOrder / StockCandle）。
 
 多库适配：不建跨库外键（user_id/company_id/pb_company_id/pb_field_id/bind_field_id 存
 BigIntegerField 整数引用）；同库 FK 保留；不设 competition 外键（一个比赛一个库）。
 
 金额一律 DecimalField(max_digits=60, decimal_places=4)：浮点累计误差会让账户与账面余额对不上。
-所有表 updated_at 建索引，供 §4.2 delta 的 ORDER BY updated_at, id keyset 拉取。
+所有表 updated_at 建索引，供 delta 的 ORDER BY updated_at, id keyset 拉取。
 """
 
 from django.db import models
 
 
 class Stock(models.Model):
-    """股票（§2 Stock）：`unique(code)`。"""
+    """股票：`unique(code)`。"""
 
     code = models.CharField('股票代码', max_length=64)
     name = models.CharField('股票名称', max_length=255)
-    # 基础信息（万股 / 万元）——股本/净利润/价格必须精确（§2 Decimal 口径）
+    # 基础信息（万股 / 万元）——股本/净利润/价格必须精确（Decimal）
     total_shares = models.DecimalField('总股本', max_digits=60, decimal_places=4)
     init_net_profit = models.DecimalField('初始净利润', max_digits=60, decimal_places=4)
-    # PE / 碳排 / 幸福度：衍生指标（来自产业计算图），浮点足够（旧系统口径）
+    # PE / 碳排 / 幸福度：衍生指标（来自产业计算图），Float 足够
     industry_pe = models.FloatField('行业 PE')
     current_carbon = models.FloatField('当前碳排')
     industry_avg_carbon = models.FloatField('行业平均碳排')
@@ -64,7 +63,7 @@ class Stock(models.Model):
 
 
 class StockFundsAccount(models.Model):
-    """资金账户（§2 StockFundsAccount）：`unique(name)`。"""
+    """资金账户：`unique(name)`。"""
 
     OWNER_CHOICES = [('COMPANY', 'COMPANY'), ('USER', 'USER')]
 
@@ -99,7 +98,7 @@ class StockFundsAccount(models.Model):
 
 
 class StockHolding(models.Model):
-    """持仓（§2 StockHolding）：`unique(account, stock)`，shares ≥ 0。"""
+    """持仓：`unique(account, stock)`，shares ≥ 0。"""
 
     funds_account = models.ForeignKey(
         StockFundsAccount,
@@ -113,7 +112,7 @@ class StockHolding(models.Model):
         on_delete=models.CASCADE,
         related_name='holdings',
     )
-    # 持股数/成本价用 Decimal（撮合累加会漂）；shares 非负约束防撮合 bug 产生负持仓（P1-#6）
+    # 持股数/成本价用 Decimal（撮合累加会漂）；shares 非负约束防撮合 bug 产生负持仓
     shares = models.DecimalField('持股数', max_digits=60, decimal_places=4, default=0)
     cost_price = models.DecimalField('成本价', max_digits=60, decimal_places=4)
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
@@ -146,7 +145,7 @@ class StockHolding(models.Model):
 
 
 class StockOrder(models.Model):
-    """委托（§2 StockOrder）：玩家/做市商在某轮对某股票下的买卖委托。"""
+    """委托：玩家/做市商在某轮对某股票下的买卖委托。"""
 
     SIDE_CHOICES = [('BUY', 'BUY'), ('SELL', 'SELL')]
     STATUS_CHOICES = [
@@ -188,7 +187,7 @@ class StockOrder(models.Model):
 
 
 class StockCandle(models.Model):
-    """K 线（§2 StockCandle）：每轮每股票一根，`unique(stock, round)`。close = 本轮最终价。"""
+    """K 线：每轮每股票一根，`unique(stock, round)`。close = 本轮最终价。"""
 
     stock = models.ForeignKey(
         Stock, verbose_name='股票', on_delete=models.CASCADE, related_name='candles',

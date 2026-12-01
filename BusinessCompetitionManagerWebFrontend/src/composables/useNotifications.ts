@@ -1,4 +1,4 @@
-// WebSocket 实时通知客户端（§5.1：/ws/notifications，JWT 鉴权 + 自动重连）
+// WebSocket 实时通知客户端：/ws/notifications，JWT 鉴权 + 自动重连
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ensureFreshAccessToken, getAccessToken } from '@/api/client'
 
@@ -303,8 +303,8 @@ export function useResourceChanged(handler: ResourceHandler) {
   return { connected }
 }
 
-/** 资源变更 → 自动刷新：只按声明的资源触发（防刷新风暴）；后台标签页只标脏、回前台再刷新；组件卸载自动解绑。
- *  @param resources 资源名（后端按路径推导：contracts/teams/users/fiscal-years…；'all' = 任意变更） */
+/** 资源变更 → 自动刷新：只按声明的资源触发（防刷新风暴）；后台标签页只标脏、回前台再刷新；卸载自动解绑。
+ *  @param resources 资源名（contracts/teams/users/fiscal-years…；'all' = 任意变更） */
 export function useResourceRefresh(
   resources: string[] | 'all',
   loader: () => void | Promise<void>,

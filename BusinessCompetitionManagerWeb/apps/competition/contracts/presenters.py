@@ -1,7 +1,4 @@
-"""合同展示组装（序列化 / 确认时间线 / 检查依据），从 views 拆出。
-
-视图只做鉴权与状态机调用；纯展示组装（含审计可见范围过滤）集中在本模块。
-"""
+"""合同展示组装（合同序列化 / 确认时间线 / 检查依据）；纯组装，含审计可见范围过滤。"""
 
 from django.conf import settings
 
@@ -15,7 +12,7 @@ from apps.competition.fieldlogs.models import FieldLog
 
 
 def _company_map_for(contracts) -> dict:
-    """批量解析合同涉及的公司（消 N+1：2000 合同列表原先每行每方各查一次公司）。"""
+    """批量解析合同涉及的公司（消 N+1）。"""
     from apps.competition.companies.models import Company
 
     ids = set()
@@ -64,10 +61,9 @@ def _cap_latest(items: list, limit: int) -> tuple:
 
 def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
                    company_map=None, viewer=None) -> dict:
-    """合同序列化；列表/增量走 thin=True（字段裁剪：不带 inputs 等大字段）。
+    """合同序列化；列表/增量走 thin=True（裁剪 inputs 等大字段）。
 
-    ``with_timeline`` 受审计可见范围约束（``audit_company_ids``）：参赛代表拿不到时间线与
-    检查记录；系统超级管理员 / 比赛超级管理员拿全部（2026-11 起取消主席团身份）。
+    ``with_timeline`` 受审计可见范围约束：参赛代表不可见；主席团按所辖公司；系统超级管理员看全部。
     """
     data = {
         'id': contract.id,
@@ -86,7 +82,7 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
         'overdue': contract.status in ('MOD_APPLYING', 'BACKFILL_REVIEW')
         and contract.updated_at is not None
         and (timezone.now() - contract.updated_at).total_seconds()
-        > 24 * 3600,
+        > settings.CONTRACT_OVERDUE_HOURS * 3600,
         'isBackfill': contract.is_backfill,
         'fiscalYearId': contract.fiscal_year_id,
         'fiscalYear': contract.fiscal_year.year if contract.fiscal_year_id else None,
@@ -118,9 +114,9 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
 
 
 def _checks_data(contract: Contract, company_ids=None) -> list:
-    """检查记录（§7.3 四检查点）：含依据快照与重演值（replayBasis，上游修改后按账本链重算）。
+    """检查记录（四个检查点）：含依据快照与重演值（replayBasis，上游修改后按账本链重算）。
 
-    ``company_ids`` 非空时只保留这些公司角色对应的依据（主席团按所辖公司过滤）。
+    ``company_ids`` 非空时只保留这些公司角色对应的依据。
     """
     from apps.competition.contracts import ledger
 
@@ -138,11 +134,10 @@ def _checks_data(contract: Contract, company_ids=None) -> list:
 
 
 def _timeline(contract: Contract, company_ids=None) -> list:
-    """确认时间线（§14.6）：谁在什么时候确认 + 设备信息 + 全流程节点。
+    """确认时间线：谁在什么时候确认 + 设备信息 + 全流程节点。
 
-    文案一律中文：参与方角色取插件 ``PARTY_ROLES[].label``，字段取 ``IndustryField.name``，
-    操作人显示用户名（不再出现 ``buyer`` / ``cash`` / 用户 id）。
-    ``company_ids`` 非空时，字段变更节点只保留这些公司的流水（主席团按所辖公司过滤）。
+    文案一律中文：角色取插件 ``PARTY_ROLES[].label``，字段取 ``IndustryField.name``，操作人显示用户名。
+    ``company_ids`` 非空时，字段变更节点只保留这些公司的流水。
     """
     from django.contrib.auth import get_user_model
 

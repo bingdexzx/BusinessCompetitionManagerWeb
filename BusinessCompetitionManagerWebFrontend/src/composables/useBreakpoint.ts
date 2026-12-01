@@ -1,13 +1,9 @@
 import { ref, computed, onMounted, onUnmounted } from "vue";
 
 /**
- * 响应式断点 composable（纯展示层，不改任何业务/视觉风格）。
- *
- * 断点约定（与 variables.scss 的 @media 保持一致）：
- *   - isTablet  ≤ 1024px：平板及更窄 —— 侧栏进入「抽屉模式」
- *   - isMobile  ≤ 640px ：手机 —— 进一步收紧密度、隐藏面包屑等
- *
- * 基于 window.matchMedia，监听变化即时更新；组件卸载自动清理监听。
+ * 响应式断点 composable（纯展示层）：isTablet ≤ 1024px（侧栏抽屉模式），
+ * isMobile ≤ 640px（收紧密度、隐藏面包屑等）；断点与 variables.scss 的 @media 一致。
+ * 基于 matchMedia 监听变化，组件卸载自动清理。
  */
 export function useBreakpoint() {
   const isMobile = ref(false);

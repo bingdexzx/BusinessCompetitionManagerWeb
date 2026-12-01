@@ -1,4 +1,4 @@
-"""字段治理（2026-11）：分组 / 排序 / 停用，仅超级管理员可改；停用字段不出现在公司字段表。"""
+"""字段治理：分组 / 排序 / 停用，仅超级管理员可改；停用字段不出现在公司字段表。"""
 
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
@@ -30,7 +30,7 @@ User = get_user_model()
 
 
 class RecomputeTests(TestCase):
-    """公式重算：链深、循环、旧系统函数。"""
+    """公式重算：链深、循环、兼容函数。"""
 
     databases = {'default', ALIAS}
 

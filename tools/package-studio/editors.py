@@ -20,7 +20,6 @@ CARD_BG = '#ffffff'
 CARD_LINE = '#c9ced6'
 CARD_TITLE = '#374151'
 CARD_VALUE = '#1d4ed8'
-ZONE_BG = '#f3f4f6'
 
 COMPONENT_TYPES = ('number', 'gauge', 'table', 'text')
 COMPONENT_LABELS = {
@@ -36,7 +35,6 @@ BIND_LABELS = {'entity': '实体信息 entity', 'finance': '财务报表 finance
 AGGREGATES = ('sum', 'latest', 'average')
 AGG_LABELS = {'sum': '求和 sum', 'latest': '最新 latest', 'average': '平均 average'}
 FIELD_TYPES = ('NUMBER', 'TEXT', 'BOOL', 'DATE')
-COND_SOURCES = ('COMPANY', 'REGION')
 COND_OPS = ('eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in')
 
 

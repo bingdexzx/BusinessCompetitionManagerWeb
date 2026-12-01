@@ -1,4 +1,4 @@
-"""PARTY_ROLES[].optional 与 INPUT_SCHEMA.max（2026-12：把文档里写了但引擎没校验的规则补上）。"""
+"""PARTY_ROLES[].optional 与 INPUT_SCHEMA.max / LIST 行字段 max 的校验。"""
 
 from django.test import SimpleTestCase
 
@@ -34,7 +34,7 @@ class OptionalPartyTests(SimpleTestCase):
         self.assertTrue(any('缺少必选参与方' in p and '卖方' in p for p in problems), problems)
 
     def test_import_can_skip_party_completeness(self):
-        """导入草稿时允许参与方不齐（历史上不齐的包仍可导入，提交时才拦）。"""
+        """导入草稿允许参与方不齐（提交时才校验必选参与方）。"""
         problems = engine._validate_inputs(
             _OptionalPartyModule, PARTIES[:1], {'quantity': 3},
             require_party_roles=False)

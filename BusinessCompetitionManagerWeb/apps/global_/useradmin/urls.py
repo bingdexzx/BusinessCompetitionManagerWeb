@@ -1,7 +1,6 @@
 """用户管理路由。
 
-注意：这里全部写成**相对路径**（'users' / 'users/<int:pk>' / 'users/<int:pk>/password'），
-由根路由以 path('api/', include('apps.global_.useradmin.urls')) 引入，统一挂到 /api 前缀下：
+全部为**相对路径**，由根路由 include 到 /api 前缀下：
   GET    /api/users                    账号列表（?page&pageSize&q）
   POST   /api/users                    新建账号
   GET    /api/users/<int:pk>           账号详情

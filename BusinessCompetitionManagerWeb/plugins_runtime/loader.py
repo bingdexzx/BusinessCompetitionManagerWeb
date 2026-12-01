@@ -1,7 +1,7 @@
-"""插件加载与接口签名校验（§8 合同/产业插件规范）。
+"""插件加载与接口签名校验。
 
-加载流程：读文件 → SHA-256 → AST 扫描 → import 执行（受信任环境，决策 D2）
-→ 注入受控 API（Effect/ContractContext）→ 接口签名校验。
+``load_plugin``：读文件 → AST 扫描 → import 执行（受信任环境）→ 注入受控 API；
+``sha256_file`` 供包导入记录校验和；``validate_*_plugin`` 校验接口签名与字段。
 """
 
 import hashlib
@@ -41,12 +41,12 @@ def load_plugin(path):
     sys.modules[module_name] = module
     try:
         spec.loader.exec_module(module)
-    except Exception as exc:  # noqa: BLE001 —— 插件异常全部捕获转业务错误（§5.4）
+    except Exception as exc:  # noqa: BLE001 —— 插件异常全部捕获并转成业务错误
         return None, [f'插件执行失败：{type(exc).__name__}: {exc}']
     finally:
         sys.modules.pop(module_name, None)
 
-    # 注入受控 API（§8.1 示例中 Effect 直接可用，无需 import）
+    # 注入受控 API：插件内 Effect / ContractContext / IndustryContext 直接可用，无需 import
     module.Effect = Effect
     module.ContractContext = ContractContext
     module.IndustryContext = IndustryContext
@@ -65,7 +65,7 @@ def _require(problems, module, name, kind=None):
 
 
 def validate_contract_plugin(module):
-    """合同类型插件接口校验（§8.1）。返回问题列表。"""
+    """校验合同类型插件接口，返回问题列表。"""
     problems = []
     key = _require(problems, module, 'CONTRACT_KEY', str)
     display_name = _require(problems, module, 'CONTRACT_NAME', str)
@@ -107,7 +107,7 @@ def validate_contract_plugin(module):
 
 
 def validate_industry_plugin(module):
-    """产业类型插件接口校验（§8.2）。返回问题列表。"""
+    """校验产业类型插件接口，返回问题列表。"""
     problems = []
     key = _require(problems, module, 'INDUSTRY_KEY', str)
     display_name = _require(problems, module, 'INDUSTRY_NAME', str)

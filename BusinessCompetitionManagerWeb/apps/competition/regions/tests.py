@@ -1,8 +1,7 @@
 """区域 / 消费者需求 / 总览卡片 测试。
 
-比赛域模型走多库路由，测试需显式声明 `databases`（Django 会为 comp_unittest
-自动建/毁 test 库并按路由迁移比赛域表）。alias 在导入期注册：系统检查阶段
-（run_checks 早于 setUpClass）就要能解析到该连接。
+比赛域模型走多库路由，测试需显式声明 `databases`；alias 在导入期注册
+（系统检查早于 setUpClass，须能解析到该连接）。
 
 注意：事务回滚不重置 Postgres 序列，Competition 主键跨测试会递增，
 URL 一律用 self.cid 拼接，不能写死 /competitions/1/。
@@ -87,7 +86,7 @@ class RegionsApiTests(TestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         ctx.set_competition_context(self.cid, ALIAS)
         region.refresh_from_db()
-        # 字段键归一化：industryFieldId 补出规范键 industryFieldKey（旧键保留，兼容迁移）
+        # 字段键归一化：industryFieldId 补出规范键 industryFieldKey（原键保留）
         self.assertEqual(region.overview_cards[0]['industryFieldKey'], 3)
         self.assertEqual(region.overview_cards[0]['industryFieldId'], 3)
 

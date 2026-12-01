@@ -1,4 +1,4 @@
-"""合同终止（2026-11）：回滚当前轮次恢复字段值 → 置已终止 → 解冻 → 原因留痕。"""
+"""合同终止：回滚当前轮次恢复字段值 → 置已终止 → 解冻 → 原因留痕。"""
 
 from unittest import mock
 
@@ -116,7 +116,7 @@ class TerminateContractTests(TestCase):
         self.assertEqual(contract.status, Contract.Status.CANCELLED)
 
     def test_terminate_tolerates_missing_creator(self):
-        """历史导入合同的 created_by 可能是占位 ID：通知收件人要先过滤真实账号。"""
+        """created_by 可能是占位 ID（历史导入）：通知前先过滤真实账号。"""
         contract = self._posted_contract()
         contract.created_by = 999999
         contract.save(update_fields=['created_by'])

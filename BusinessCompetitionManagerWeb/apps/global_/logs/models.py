@@ -1,8 +1,8 @@
-"""设备实体与网络日志（§14.3 网络日志、§14.4 设备信息、§14.5 存储与留存）。
+"""设备实体与网络日志。
 
-- 网络日志存**全局库**，**只增不删**（无 UPDATE/DELETE 接口）；
-- 日志写入时**内联设备快照**（设备表后续变化不影响历史可追溯性）；
-- 所有日志必含**用户（系统级）、设备信息、时间**（§14.1）。
+- 网络日志存**全局库**，无 UPDATE/DELETE 接口（保留期清理由 prune_network_logs 命令负责）；
+- 日志写入时**内联设备快照**，设备表后续变化不影响历史可追溯性；
+- 日志记录用户（系统级）、设备快照与时间；匿名请求用户为空，用户/设备删除后外键置空。
 """
 
 from django.conf import settings
@@ -10,7 +10,7 @@ from django.db import models
 
 
 class Device(models.Model):
-    """登录时登记/更新的设备实体（决策 D19）。"""
+    """登录时登记/更新的设备实体。"""
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, verbose_name='用户',
@@ -38,7 +38,7 @@ class Device(models.Model):
 
 
 class NetworkLog(models.Model):
-    """网络日志：记录每一次 API 与 WebSocket 交互（§14.3）。只增不删。"""
+    """网络日志：记录每一次 API 与 WebSocket 交互，无更新/删除接口。"""
 
     trace_id = models.CharField('请求关联 ID', max_length=64, db_index=True)
     user = models.ForeignKey(
@@ -86,10 +86,10 @@ class NetworkLog(models.Model):
 
 
 class BroadcastEvent(models.Model):
-    """资源变更广播流水（2026-10 决策：实时广播 resource:changed + 断线 seq 重放）。
+    """资源变更广播流水：实时推送 resource:changed，断线后按 seq 重放。
 
-    seq=主键（单调递增）：客户端断线后带 lastSeq 请求重放，服务端按 seq 补发遗漏事件；
-    payload 只存轻量元数据（id/action 等），**推送当信号**，页面收到后自行增量重拉。
+    seq=主键（单调递增）：客户端重连带 lastSeq，服务端补发其后的事件；
+    payload 只存轻量元数据（id/action 等），推送仅作信号，页面收到后自行增量重拉。
     """
 
     seq = models.BigAutoField('序列', primary_key=True)
@@ -108,4 +108,4 @@ class BroadcastEvent(models.Model):
         ]
 
     def delete(self, *args, **kwargs):
-        raise ValueError('网络日志只增不删（禁止删除）')
+        raise ValueError('广播事件只增不删（禁止删除）')

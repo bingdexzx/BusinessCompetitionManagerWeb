@@ -22,17 +22,8 @@
 
 <script setup lang="ts">
 /**
- * 大数安全数字输入框（千万京 10^23 级可输入）。
- *
- * 背景：el-input-number 基于原生 Number（IEEE double），> 2^53（约 0.9 京）的
- * 值会静默丢精度，物理上无法表示。本组件用文本输入承载任意长度的数字字符串，
- * 前端只做「搬运 + 校验」，不做数值计算；后端 Python int/Decimal 天然无精度上限。
- *
- * 约定：
- * - v-model 恒为「干净的数字字符串」（已剥离千分位逗号/空格/全角逗号），空值为 ""；
- * - 非法输入（非数字、低于 min）显示红色边框提示，但仍回传字符串由表单决定是否拦截；
- * - min 仅作宽松校验（Number 比较对超大数只保留数量级，够用）；
- * - 金额显示分组请用 utils/format.ts 的 formatMoney / formatMoneyCN。
+ * 大数安全数字输入框：v-model 恒为干净的数字字符串，可承载 > 2^53 的值（el-input-number 会丢精度）。
+ * 只做搬运 + 校验，不做数值计算；min/max 为宽松校验；金额分组显示用 utils/format.ts。
  */
 import { computed } from "vue";
 

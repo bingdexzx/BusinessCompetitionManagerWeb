@@ -1,4 +1,4 @@
-"""手工改字段（2026-11）：禁改公式字段、按类型与 min/max 校验、version 做真正的 CAS。"""
+"""手工改字段：禁改公式字段、按类型与 min/max 校验、version 做真正的 CAS。"""
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase

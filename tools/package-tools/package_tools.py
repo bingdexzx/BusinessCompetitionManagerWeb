@@ -6,13 +6,9 @@
     python tools/package-tools/package_tools.py check <目录|zip>      # 校验包工程/比赛包
     python tools/package-tools/package_tools.py build <目录> [--out x.zip]  # 重算 hash 并打包
 
-校验内容：
-- manifest.yaml 结构（packageVersion / plugins / sheets / competition）
-- 插件文件存在、sha256 一致、kind/key/version 合法
-- 插件源码：AST 危险调用扫描 + 必须有 CONTRACT_KEY/INPUT_SCHEMA/check/apply 等符号
-- 插件 key 与 manifest 一致；参与方角色、输入项类型、LIST 子字段合法
-- xlsx 是否存在、可读取、表头/工作表是否符合规范
-- zip 是否含路径穿越文件（zip-slip）
+校验内容：manifest 结构；插件文件存在 / sha256 / kind / key / version 合法；插件源码 AST 危险调用
+扫描及 CONTRACT_KEY / INPUT_SCHEMA / check / apply 等符号；插件 key 与 manifest 一致、角色/输入项
+类型合法；xlsx 表头/工作表合规；zip 路径穿越（zip-slip）。
 """
 
 from __future__ import annotations
@@ -20,7 +16,6 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
-import io
 import json
 import re
 import sys
@@ -40,8 +35,8 @@ except ImportError:  # pragma: no cover
     Workbook = None
     load_workbook = None
 
-# 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py 的默认黑名单保持并集：
-# check 通过 ⇒ 导入期 AST 扫描也一定通过（两套规则曾不一致，出现「check 过、导入被拒」）。
+# 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py 的默认黑名单保持并集，
+# 确保 check 通过 ⇒ 导入期 AST 扫描也通过（否则会出现「check 过、导入被拒」）。
 FORBIDDEN_MODULES = {
     'os', 'sys', 'subprocess', 'socket', 'shutil', 'pathlib', 'importlib',
     'ctypes', 'pickle', 'builtins', 'requests', 'urllib', 'http',
@@ -355,7 +350,7 @@ def _safe_eval(node):
     if isinstance(node, ast.Tuple):
         return tuple(_safe_eval(item) for item in node.elts)
     if isinstance(node, ast.Dict):
-        return {_safe_eval(k): _safe_eval(v) for k, v in zip(node.keys, node.values)}
+        return {_safe_eval(k): _safe_eval(v) for k, v in zip(node.keys, node.values, strict=False)}
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
         return -_safe_eval(node.operand)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
@@ -789,7 +784,8 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
                     _state: dict[str, int] = {}
                     _stack: list[str] = []
 
-                    def _visit(node_key: str) -> list[str] | None:
+                    def _visit(node_key: str, _state=_state, _stack=_stack,
+                               _graph=_graph) -> list[str] | None:
                         if _state.get(node_key) == 1:
                             start = _stack.index(node_key)
                             return _stack[start:] + [node_key]

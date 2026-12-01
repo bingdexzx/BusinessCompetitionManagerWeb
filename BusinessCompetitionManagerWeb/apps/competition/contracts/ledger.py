@@ -1,76 +1,12 @@
-"""账本重演（查账同步）——需求方口径确认（2026-10）：
+"""账本重演：按合同编号顺序重放当前生效轮次的效果，得到各节点的重演值。
 
-- **不可变审计**（ContractFieldEffect.before/after）＝ 落账当时的事实，永不改写；
-- **重演值**（replay）＝ 按合同**编号顺序**（=执行链）从链起点重放**当前生效轮次**的效果：
-  上游合同修改重落后，下游节点的重演值**自动重算**——
-  例：合同一 1000→800、合同二 800→600；合同一改为 -100 后，链条重演为
-  合同一 1000→900、**合同二 900→700**（当时值 800→600 保留为审计）；
-- **检查依据**（ContractCheck.basis 当时快照）展示时按链上重算值替换（replayBasis）。
-
-链顺序按 `contract.numbered_at`（编号即执行序；修改后的合同保持原链位，
-符合查账心智）。参与链的效果 = `round_no == contract.round_no`（已回滚轮次自动排除）。
+不可变审计（ContractFieldEffect.before/after）保留落账当时的事实；上游修改重落后，
+下游节点重演值自动重算。链顺序按 ``contract.numbered_at``，参与链的效果 = 当前轮次。
+检查依据（ContractCheck.basis）展示时按链上重算值替换（replayBasis）。
 """
 
 from apps.competition.contracts.models import Contract, ContractFieldEffect
 from plugins_runtime import ops
-
-
-def _chain_rows(company_id, field_key):
-    """某 (公司, 字段) 的生效效果链（按编号顺序；已回滚轮次、已删除合同排除）。"""
-    rows = (
-        ContractFieldEffect.objects
-        .filter(company_id=company_id, field_key=field_key,
-                contract__deleted_at__isnull=True)
-        .select_related('contract')
-        .order_by('contract__numbered_at', 'contract_id', 'created_at', 'id')
-    )
-    return [e for e in rows if e.round_no == e.contract.round_no]
-
-
-def _real_value(company_id, field_key):
-    """字段当前的真实值（实体行优先，其次最新财年行）。"""
-    from apps.competition.industries.models import CompanyFieldValue
-
-    try:
-        row = CompanyFieldValue.objects.filter(
-            company_id=company_id, field_key=field_key, fiscal_year__isnull=True).first()
-        if row is None:
-            row = (CompanyFieldValue.objects
-                   .filter(company_id=company_id, field_key=field_key,
-                           fiscal_year__isnull=False)
-                   .order_by('-fiscal_year__year').first())
-    except RuntimeError:
-        # 无比赛上下文（纯函数/重演单测）：拿不到真实值就返回 None
-        return None
-    return row.value if row is not None else None
-
-
-def _non_contract_changes(company_id, field_key, limit=20):
-    """不入合同链的字段变更（手工修改 / 财年定时器 / 公式重算 / 补录同步 / 股票）。"""
-    from apps.competition.fieldlogs.models import FieldLog
-
-    try:
-        rows = (FieldLog.objects
-                .filter(company_id=company_id, field_key=field_key, contract__isnull=True,
-                        event=FieldLog.Event.VALUE_CHANGE)
-                .order_by('-occurred_at')[:limit])
-        rows = list(rows)
-    except RuntimeError:
-        # 无比赛上下文（纯函数/重演单测）：没有非合同变更可列
-        return []
-    return [
-        {
-            'id': row.id,
-            'source': row.source,
-            'sourceLabel': row.get_source_display(),
-            'op': row.op,
-            'before': row.before_raw,
-            'after': row.after_raw,
-            'operator': row.operator_username or '系统',
-            'occurredAt': row.occurred_at.isoformat(),
-        }
-        for row in rows
-    ]
 
 
 def _assemble_chain(company_id, field_key, rows, real_value, changes) -> dict:
@@ -132,10 +68,9 @@ def _serialize_change(row) -> dict:
 
 
 def field_chains(pairs) -> dict:
-    """批量建链：一次取效果、一次取真实值、一次取非合同变更，供详情/账本使用。
+    """批量建链：一次取效果、一次取真实值、一次取非合同变更（消 N+1）。
 
     ``pairs`` = {(company_id, field_key)}；返回同 key 的链字典。
-    200+ 轮修改的合同详情曾因逐链查询放大到上千条 SQL，这里是主要修复点。
     """
     pairs = {(int(c), str(f)) for c, f in pairs if c and f}
     if not pairs:
@@ -196,7 +131,7 @@ def field_chains(pairs) -> dict:
 
 
 def field_chain(company_id, field_key) -> dict:
-    """单条链（内部走批量实现，保持旧接口）。"""
+    """单条链（内部走批量实现）。"""
     return field_chains({(company_id, field_key)})[(int(company_id), str(field_key))]
 
 
@@ -241,8 +176,7 @@ def annotate_effects(contract: Contract) -> list:
 def annotate_checks(contract: Contract, chains: dict = None) -> list:
     """检查记录 + 依据重演替换（replayBasis：链上对应节点的重算值）。
 
-    性能：``chains`` 为空时先一次性把「检查依据涉及的 (公司, 字段)」全算成链，
-    避免每个检查项 × 每个字段都单独 ``field_chain``（200+ 轮合同会放大到上千条 SQL）。
+    性能：``chains`` 为空时先一次性算出检查依据涉及的 (公司, 字段) 链，避免逐项查库。
     """
     party_companies = {p['role']: p.get('companyId') for p in (contract.parties or [])}
     checks = list(contract.checks.all())

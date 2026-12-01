@@ -1,4 +1,4 @@
-"""批次一安全能力测试：修改密码 / 登录限流 / 版本下发。"""
+"""账号安全与注册测试：改密顶号 / 登录限流 / 版本下发 / 真实姓名必填。"""
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings

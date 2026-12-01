@@ -10,4 +10,4 @@ class PluginRegistryAdmin(admin.ModelAdmin):
     search_fields = ('key', 'name')
 
     def has_delete_permission(self, request, obj=None):
-        return False  # 插件版本不可变（§5.4）
+        return False  # 插件版本不可变

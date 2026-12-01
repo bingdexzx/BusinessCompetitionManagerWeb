@@ -1,9 +1,7 @@
-"""队伍分配公司测试（2026-10 决策）。
+"""队伍分配公司测试。
 
-管理员（系统超级管理员 / 比赛超级管理员）选产业 + 填公司名称 → 分配公司；
-分配后**队长可操作、队员只读**（apps.common.authority）。
-
-多库约定：比赛域模型走 comp_<id>；比赛库 alias 在导入期注册，URL 用 self.cid。
+管理员（系统超级管理员）选产业 + 填公司名称 → 分配公司；分配后**队长可操作、队员只读**
+（apps.common.authority）。多库约定：比赛域模型走 comp_<id>，比赛库 alias 在导入期注册。
 """
 
 from django.contrib.auth import get_user_model
@@ -211,8 +209,7 @@ class TeamCompanyAssignTests(TestCase):
 class TeamMembershipProvisionTests(TestCase):
     """组队前提：**已进入比赛**（有效成员身份）。
 
-    队伍归属于比赛——没加入比赛就不能建队/进队，也不会被自动补成成员；
-    未加入与被停用给出不同提示。
+    队伍归属于比赛——没加入或被停用都不能建队/进队，也不会被自动补成成员。
     """
 
     databases = {'default', ALIAS}

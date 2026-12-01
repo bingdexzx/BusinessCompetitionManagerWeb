@@ -1,9 +1,9 @@
-"""基础数据管理 API（数据管理页）——统一通用契约（前后端并行开发口径）。
+"""基础数据管理 API（数据管理页）。
 
 路由：/basedata/{table}（GET/POST）、/basedata/{table}/{id}（GET/PATCH/DELETE）、.../{id}/impact；
 table ∈ fuels|warehouses|vehicles|materials|products|parts|infrastructures|tech_nodes|
-production_lines|map_node_types|path_types|map_nodes|map_edges（旧模型 db_table）。
-行字段 camelCase（pricePerLiter、fuelConsumptionPerKm…），Decimal(60,4) 金额按旧口径序列化为数值；
+production_lines|map_node_types|path_types|map_nodes|map_edges。
+行字段 camelCase（pricePerLiter、fuelConsumptionPerKm…），Decimal(60,4) 金额输出为数值；
 GET 带 relations，POST/PATCH 可提交嵌套 relations 整体替换（带 id 更新、无 id 新增、缺失删除）。
 权限：读=本比赛成员，写=can_manage_competition；错误响应 {code, message, details}。
 """
@@ -160,8 +160,8 @@ TABLES = {
     },
 }
 
-# 关联内嵌定义（照旧关联模型）：assoc=关联模型，parent/target=指向本行/目标主数据的外键，
-# out=额外读出字段（ratio），names=目标主数据名称字段（照旧嵌套展示 partName 等）。
+# 关联内嵌定义：assoc=关联模型，parent/target=指向本行/目标主数据的外键，
+# out=额外读出字段（ratio），names=目标主数据名称字段。
 RELATIONS = {
     'products': {
         'parts': {
@@ -212,8 +212,8 @@ RELATIONS = {
     },
 }
 
-# 删除影响（旧 get_delete_impact 语义）：(kind, label, 取数函数, 是否外部引用)；外部引用即
-# removable=False，指引用行归属其他主数据（fuel←vehicles、part←products、map_node←map_edges）。
+# 删除影响：(kind, label, 取数函数, 是否外部引用)；外部引用即 removable=False，
+# 指引用行归属其他主数据（fuel←vehicles、part←products、map_node←map_edges）。
 
 
 def _impact_fuels(pk):
@@ -339,7 +339,7 @@ def _db_alias():
 
 
 def _decimal_out(value):
-    """Decimal(60,4) 金额按旧系统 JSON 口径输出为数值。"""
+    """Decimal(60,4) 金额输出为数值。"""
     return None if value is None else float(value)
 
 
@@ -365,7 +365,7 @@ def _serialize_relations_many(rows, table):
     for key, spec in rel_spec.items():
         if spec.get('kind') == 'count':
             from .models import MapEdge
-            counts = {pk: 0 for pk in ids}
+            counts = dict.fromkeys(ids, 0)
             for edge in MapEdge.objects.filter(
                 Q(from_node_id__in=ids) | Q(to_node_id__in=ids)
             ).only('from_node_id', 'to_node_id'):
@@ -771,7 +771,7 @@ class BasedataRowView(APIView):
 
 
 class BasedataImpactView(APIView):
-    """GET .../{id}/impact —— 删除影响检查（旧语义）：{removable, refs}。"""
+    """GET .../{id}/impact —— 删除影响检查：{removable, refs}。"""
 
     permission_classes = [IsAuthenticated]
 

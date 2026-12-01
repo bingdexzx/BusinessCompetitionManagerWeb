@@ -131,7 +131,7 @@ async function handleLogin(): Promise<void> {
   overflow-y: auto; /* 键盘弹起/小屏时允许滚动到登录卡片 */
   -webkit-overflow-scrolling: touch;
 }
-/* 四角品牌光晕（旧产品同款氛围） */
+/* 四角品牌光晕 */
 .login-page::before {
   content: "";
   position: absolute;

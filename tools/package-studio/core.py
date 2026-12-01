@@ -15,7 +15,6 @@ import tempfile
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
 TOOLS = REPO / 'tools'
@@ -109,8 +108,9 @@ def _integrity_from_token() -> str:
 
 def _integrity_from_whoami() -> str:
     """令牌查询失败时的兜底：按完整性 SID 解析 whoami /groups（与语言无关）。"""
-    proc = subprocess.run(['whoami', '/groups'], capture_output=True, text=True,
-                          encoding='utf-8', errors='replace', check=False)
+    proc = subprocess.run(
+        ['whoami', '/groups'], capture_output=True, text=True,
+        encoding='utf-8', errors='replace', check=False)  # noqa: S607 系统自带命令
     text = proc.stdout or ''
     for rid, level in INTEGRITY_LABELS.items():
         sid = f'S-1-16-{rid}'
@@ -144,22 +144,6 @@ def is_low_integrity() -> bool:
 def privilege_summary() -> str:
     level = integrity_level()
     return f'完整性级别：{INTEGRITY_TEXT.get(level, level)}'
-
-
-def probe_write(target: str | Path) -> str:
-    """尝试在目录里建一个临时文件；返回空字符串表示可写，否则返回错误描述。"""
-    path = Path(target)
-    try:
-        path.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        return f'无法创建目录：{exc}'
-    probe = path / '.bcm_studio_write_test'
-    try:
-        probe.write_text('ok', encoding='utf-8')
-        probe.unlink()
-    except OSError as exc:
-        return f'目录不可写：{exc}'
-    return ''
 
 
 def create_package_folder(parent: str | Path, name: str) -> str:
@@ -416,30 +400,6 @@ def list_plugins(path: str | Path) -> list[dict]:
                 'manifest': entries.get(rel),
             })
     return result
-
-
-def add_plugin(path: str | Path, kind: str, key: str, name: str) -> str:
-    root = _root(path)
-    kind = kind.upper()
-    if kind not in ('CONTRACT', 'INDUSTRY'):
-        raise StudioError('kind 必须是 CONTRACT 或 INDUSTRY')
-    key = _validate_plugin_key(key)
-    prefix = 'contract' if kind == 'CONTRACT' else 'industry'
-    rel = f'plugins/{prefix}_{key}.py'
-    target = root / rel
-    if target.exists():
-        raise StudioError(f'插件已存在：{rel}')
-    template_name = 'contract_template.py' if kind == 'CONTRACT' else 'industry_template.py'
-    content = (TEMPLATES / template_name).read_text(encoding='utf-8')
-    content = re.sub(r"^(CONTRACT_KEY|INDUSTRY_KEY)\s*=\s*['\"].*['\"]$",
-                     lambda m: f"{m.group(1)} = '{key}'", content, flags=re.M)
-    content = re.sub(r"^(CONTRACT_NAME|INDUSTRY_NAME)\s*=\s*['\"].*['\"]$",
-                     lambda m: f"{m.group(1)} = '{name.strip() or key}'", content, flags=re.M)
-    _check_plugin_key_free(root, key)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding='utf-8')
-    _register_plugin(root, rel, kind, key, name, target)
-    return rel
 
 
 def _validate_plugin_key(key: str) -> str:
@@ -714,15 +674,16 @@ def repair_permissions(path: str | Path) -> str:
         raise StudioError(f'目录不存在，无法修复：{target}')
 
     who = subprocess.run(
-        ['whoami'], capture_output=True, text=True, check=False).stdout.strip()
+        ['whoami'], capture_output=True, text=True, check=False).stdout.strip()  # noqa: S607 系统自带命令
     if not who:
         raise StudioError('无法确定当前 Windows 用户（whoami 失败）')
 
     logs: list[str] = []
 
     def run(command: list[str]) -> int:
-        proc = subprocess.run(command, capture_output=True, text=True,
-                              encoding='utf-8', errors='replace', check=False)
+        proc = subprocess.run(
+            command, capture_output=True, text=True,
+            encoding='utf-8', errors='replace', check=False)  # noqa: S603 命令由本模块构造
         logs.append('$ ' + ' '.join(command))
         logs.append((proc.stdout or '') + (proc.stderr or ''))
         return proc.returncode
@@ -875,7 +836,7 @@ def sync_plugins(path: str | Path) -> list[str]:
         else:
             log.append(f'登记新插件 {rel}（{item["kind"]} {key}）')
         result.append(entry)
-    for rel, entry in existing.items():
+    for rel in existing:
         full = root / rel
         if not full.exists():
             log.append(f'移除失效登记 {rel}（文件不存在）')

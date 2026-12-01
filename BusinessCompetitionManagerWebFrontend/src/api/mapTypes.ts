@@ -1,7 +1,5 @@
-// 地图管理（数据管理 · 地图管理）基础数据类型。
-// 对应新后端 /competitions/{cid}/basedata/{table} 通用契约，table ∈
-// map_node_types（MapNodeType）/ path_types（PathType）/ map_nodes（MapNode）/ map_edges（MapEdge），
-// 字段名为旧项目 apps/maps/models.py 的 camelCase。
+// 地图管理基础数据类型，对应 /competitions/{cid}/basedata/{table} 通用契约：
+// table ∈ map_node_types / path_types / map_nodes / map_edges，字段名为 camelCase。
 import type { BasedataPage } from './types'
 
 /** 删除影响查询（GET .../{id}/impact）：是否可直接删除 + 被引用清单 */

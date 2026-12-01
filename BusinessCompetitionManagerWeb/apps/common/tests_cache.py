@@ -33,11 +33,11 @@ class NamespaceCacheTests(SimpleTestCase):
             cache_util.remember('contract-types', ('k',), lambda: 'new'), 'new')
 
     def test_unknown_resource_does_not_fail(self):
-        cache_util.bump_for_resource('nothing-here')   # 不抛异常
+        cache_util.bump_for_resource('nothing-here')
 
     def test_cache_failure_is_graceful(self):
         with mock.patch.object(cache, 'get', side_effect=RuntimeError('redis down')):
             with mock.patch.object(cache, 'set', side_effect=RuntimeError('redis down')):
-                # get 失败会把异常抛给调用方（上游按不可用处理），这里只验证 set 失败不影响返回值
+                # get 失败时 remember 直接走 producer，验证返回值不受缓存异常影响
                 value = cache_util.remember('probe-ns', ('k',), lambda: 'value')
         self.assertEqual(value, 'value')

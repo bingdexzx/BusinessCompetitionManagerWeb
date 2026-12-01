@@ -45,7 +45,7 @@ const ticketImageUploading = ref(false)
 async function onTicketImageSelected(file: UploadFile): Promise<void> {
   const raw = file.raw
   if (!raw) return
-  if (!/^image\//.test(raw.type)) {
+  if (!raw.type.startsWith('image/')) {
     ElMessage.warning('请选择图片文件')
     return
   }
@@ -65,7 +65,7 @@ async function onTicketImageSelected(file: UploadFile): Promise<void> {
 async function onCoverSelected(file: UploadFile): Promise<void> {
   const raw = file.raw
   if (!raw) return
-  if (!/^image\//.test(raw.type)) {
+  if (!raw.type.startsWith('image/')) {
     ElMessage.warning('请选择图片文件')
     return
   }

@@ -1,4 +1,4 @@
-"""比赛包导入编排（§9.2、《比赛包格式规范》§8）。
+"""比赛包导入编排。
 
 流程：解压 → manifest/SHA-256 校验 → AST 扫描插件 → 建库即迁移 → 产业字段迁移
 → 基础数据（数据管理）导入 → 合同实例导入 → 导入报告。
@@ -175,10 +175,10 @@ def _validate_dashboard_components(where: str, components, problems: list) -> li
 def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
     """仪表盘样式文件（可选，包根 `dashboard.json`，manifest 可用 `dashboard:` 指定文件名）。
 
-    2026-10 决策：仪表盘**不再是自定义拖拽控件**，而是比赛包里的前端样式文件，组件直接绑定
-    产业字段值。布局 v2 按产业分屏：``components`` 通用区（聚合全部可操作公司）、
-    ``industries.<产业key>`` 产业专属页签（**只聚合该产业的公司**，``bind.fieldKey`` 即该产业
-    插件 FIELDS 的字段键）。格式非法只进 warnings（保留旧布局），缺失则 SKIPPED。"""
+    仪表盘是比赛包里的前端样式文件，组件直接绑定产业字段值。布局 v2 按产业分屏：
+    ``components`` 通用区（聚合全部可操作公司）、``industries.<产业key>`` 产业专属页签
+    （**只聚合该产业的公司**，``bind.fieldKey`` 即该产业插件 FIELDS 的字段键）。
+    格式非法只进 warnings（保留旧布局），缺失则 SKIPPED。"""
     rel = str(manifest.get('dashboard') or 'dashboard.json')
     path = root / rel
     report['dashboard'] = {'status': 'SKIPPED', 'file': rel, 'components': 0, 'industries': {}}
@@ -213,7 +213,7 @@ def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
         }
 
     if problems:
-        # 2026-12 决策：仪表盘是可选样式文件，格式非法只告警并保留旧布局，不阻断导入
+        # 仪表盘是可选样式文件，格式非法只告警并保留旧布局，不阻断导入
         report['dashboard'].update(status='INVALID')
         report['warnings'] += [f'{p}' for p in problems]
         return
@@ -411,7 +411,7 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
     ctx.set_competition_context(competition.id, alias)
     try:
         with transaction.atomic(using=alias):
-            # 产业字段迁移（§8.2）
+            # 产业字段迁移
             industry_modules = {k: v for k, v in plugins.items() if v['kind'] == 'INDUSTRY'}
             for key, entry in industry_modules.items():
                 stats = industry_services.apply_industry_fields(
@@ -427,13 +427,13 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
                         f'{stats["industryName"]}：公式循环 {path_text}，已拒绝计算'
                         '（这些字段不会参与重算，请修正公式后重新导入）')
 
-            # industries.xlsx 对账（规范 §6）
+            # industries.xlsx 对账
             _import_industries_sheet(root, industry_modules, report)
 
             # 区域字段定义（比赛包 region-fields.json）
             _import_region_fields(root, manifest, report)
 
-            # 合同实例导入（规范 §7）
+            # 合同实例导入
             contract_modules = {k: {'module': v['module'], 'version': v['version']}
                                 for k, v in plugins.items() if v['kind'] == 'CONTRACT'}
             contracts_path = _find_sheet(root, 'contracts')
@@ -541,7 +541,7 @@ def _import_industries_sheet(root: Path, industry_modules: dict, report: dict):
         if key:
             report['warnings'].append(f'industries：表格声明的产业 {key} 没有对应插件')
 
-    # fields 工作表对账：插件 FIELDS 为准，逐列比对（规范 §6）
+    # fields 工作表对账：以插件 FIELDS 为准逐列比对
     if path.suffix.lower() != '.xlsx':
         return
     from openpyxl import load_workbook

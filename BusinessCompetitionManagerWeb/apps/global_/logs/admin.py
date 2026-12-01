@@ -16,7 +16,7 @@ class NetworkLogAdmin(admin.ModelAdmin):
     search_fields = ('path', 'trace_id', 'user__username')
 
     def has_delete_permission(self, request, obj=None):
-        return False  # 只增不删（决策 D20）
+        return False  # 只增不删
 
     def has_change_permission(self, request, obj=None):
         return False

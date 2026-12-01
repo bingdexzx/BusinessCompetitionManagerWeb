@@ -283,7 +283,7 @@ const activeMenu = computed(() => {
     return `/competitions/${activeCid.value}/contracts`
   }
   // 数据管理是按 ?type= 分子模块的，高亮要带上 query 才能对上子菜单项
-  if (/\/basedata$/.test(path)) {
+  if (path.endsWith('/basedata')) {
     const type = typeof route.query.type === 'string' ? route.query.type : 'materials'
     return `${path}?type=${type}`
   }
@@ -291,7 +291,7 @@ const activeMenu = computed(() => {
 })
 
 /** 停留在数据管理时展开它的子菜单 */
-const onDataManagementRoute = computed(() => /\/basedata$/.test(route.path))
+const onDataManagementRoute = computed(() => route.path.endsWith('/basedata'))
 const defaultOpeneds = computed(() =>
   onDataManagementRoute.value ? ['data-management'] : [],
 )

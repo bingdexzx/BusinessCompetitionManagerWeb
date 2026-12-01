@@ -1,4 +1,4 @@
-"""结算与获奖测试（2026-10 需求变更）：结算只算分；奖项人工设定 + 人工发放。
+"""结算与获奖测试：结算只算分；奖项人工设定 + 人工发放。
 
 - 比赛域模型走多库路由：alias 在导入期注册，URL 用 self.cid 拼接
   （事务回滚不重置序列，pk 会漂移）；
@@ -89,7 +89,7 @@ class SettlementAwardTests(TestCase):
     # ------------------------------------------------------------ 结算：只算分
 
     def test_settlement_only_computes_scores(self):
-        """结算产出得分与名次，且**不再**自动评奖、不再写个人档案。"""
+        """结算产出得分与名次，且不自动评奖、不写个人档案。"""
         ScoringCriterion.objects.create(name='营收', field_key='revenue', weight=1.0)
         self._make_company_with_revenue('低营收', 100)
         self._make_company_with_revenue('高营收', 300)
@@ -110,7 +110,7 @@ class SettlementAwardTests(TestCase):
         self.assertLess(by_name['低营收']['rank'], by_name['甲公司']['rank'])
         self.assertNotIn('awardLevel', by_name['高营收'])
 
-        # 关键：结算不再产生任何获奖记录
+        # 关键：结算不产生任何获奖记录
         self.assertEqual(AwardRecord.objects.count(), 0)
 
     def test_settlement_result_endpoint(self):

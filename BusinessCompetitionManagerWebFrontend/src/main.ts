@@ -37,8 +37,7 @@ setUnauthorizedHandler(() => {
 void useAuthStore(pinia).ensureSession()
 
 // ---------- 全局异常兜底（中文提示 + 防刷屏） ----------
-// 渲染/生命周期/侦听器未被捕获的异常、未处理的 Promise 拒绝：统一中文提示，
-// 原始错误进控制台便于排查；5 秒内只弹一次，避免错误风暴刷屏。
+// 未捕获的渲染/生命周期/侦听器异常与 Promise 拒绝统一中文提示，原始错误进控制台；5 秒内只弹一次。
 import { ElMessage } from 'element-plus'
 import { errorMessage } from './utils/errors'
 

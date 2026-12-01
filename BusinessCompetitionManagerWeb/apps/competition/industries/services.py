@@ -1,9 +1,9 @@
-"""产业字段迁移服务（§8.2：插件定义字段/公式/数据类型/初始值；字段变化只迁本比赛库）。
+"""产业字段迁移服务（插件定义字段/公式/数据类型/初始值；字段变化只迁本比赛库）。
 
 - 插件 ``FIELDS`` → ``industry_fields``（字段级迁移：新增/更新定义、回填默认值）；
-- 每次定义变化写**字段日志 SCHEMA_CHANGE**（§14.2，值变更 + 结构变更都记）；
-- ``initial_values()`` 为公司初始化字段值（公司建档时调用，M2 汇入）；
-- 公式重算：``evaluate_formula`` / ``recompute_company_fields``（§8.2 recompute）。
+- 每次定义变化写**字段日志 SCHEMA_CHANGE**（值变更 + 结构变更都记）；
+- ``initial_values()`` 为公司初始化字段值（公司建档时调用）；
+- 公式重算：``evaluate_formula`` / ``recompute_company_fields``。
 """
 
 import ast
@@ -30,7 +30,7 @@ TABLE_MAP = {
 
 def _field_defaults(spec: dict, plugin_key: str, plugin_version: str) -> dict:
     formula = spec.get('formula') or ''
-    # 插件可给字段指定展示分组（如「资产负债」「现金流」）；未指定则归入「其他」
+    # 插件可给字段指定展示分组（如「资产负债」「现金流」）；未指定则不设 group
     group = (spec.get('group') or '').strip()
     return {
         'name': spec.get('name') or spec['key'],
@@ -47,16 +47,15 @@ def _field_defaults(spec: dict, plugin_key: str, plugin_version: str) -> dict:
     }
 
 
-# 「所在地」字段键：区域总览按「公司所在地 == 该区域下的地图节点名」把公司归入区域（旧系统口径）
+# 「所在地」字段键：区域总览按「公司所在地 == 该区域下的地图节点名」把公司归入区域
 LOCATION_FIELD_KEY = 'location'
 
 
 def ensure_location_field(*, plugin_key='', plugin_version='', operator=None):
     """确保存在「所在地」字段（``field_key=location``）。
 
-    旧系统在创建产业类型时自动补这个字段；新系统在产业插件字段迁移时补建，
-    否则区域总览的「区域内公司」永远匹配不到公司（数据框就选不了公司）。
-    产业插件自己定义了 ``location`` 时不覆盖。
+    产业插件字段迁移时补建，否则区域总览的「区域内公司」匹配不到公司（数据框选不了公司）。
+    插件自己定义了 ``location`` 时不覆盖。
     """
     if IndustryField.objects.filter(field_key=LOCATION_FIELD_KEY).exists():
         return None
@@ -94,13 +93,14 @@ def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
         if not key:
             continue
         defaults = _field_defaults(spec, plugin_key, plugin_version)
+        existing = IndustryField.objects.filter(field_key=key).first()
         obj, created = IndustryField.objects.update_or_create(field_key=key, defaults=defaults)
         if created:
             added += 1
             before = None
         else:
             updated += 1
-            before = {'name': obj.name, 'type': obj.field_type}
+            before = {'name': existing.name, 'type': existing.field_type}
         FieldLog.objects.create(
             company=None,
             field_key=key,
@@ -114,7 +114,7 @@ def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
             operator_id=getattr(operator, 'id', None),
             operator_username=getattr(operator, 'username', ''),
         )
-    # 旧系统口径：产业建好后必有「所在地」字段，区域总览据此把公司归入区域
+    # 产业建好后必有「所在地」字段，区域总览据此把公司归入区域
     ensure_location_field(
         plugin_key=plugin_key, plugin_version=plugin_version, operator=operator)
     # 公式循环检测（导入即拒绝计算，不写进派生值）
@@ -126,7 +126,7 @@ def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
 
 
 def initialize_company_values(company, initial: dict):
-    """给公司回填初始值（entity 行 + finance 行挂当前财年为空）。"""
+    """给公司回填初始值（entity/finance 字段都先写无财年行）。"""
     created = 0
     for key, value in (initial or {}).items():
         _, was_created = CompanyFieldValue.objects.get_or_create(
@@ -138,7 +138,7 @@ def initialize_company_values(company, initial: dict):
     return created
 
 
-# ---------------------------------------------------------------- 产业插件（§8.2）
+# ---------------------------------------------------------------- 产业插件
 
 
 def get_industry_module(competition, industry_key):
@@ -159,13 +159,13 @@ def get_industry_module(competition, industry_key):
     try:
         module, problems = loader.load_plugin(default_storage.path(link.plugin.file_path))
     except Exception:  # noqa: BLE001 —— 插件文件缺失/不可读：按「取不到该产业」处理
-        # 不向上抛：分配公司 / 建公司时缺插件只应导致「没有初始字段值」，不应 500。
+        # 不向上抛：缺插件只应导致「没有初始字段值」，不应 500。
         return None
     return None if problems else module
 
 
 def industry_initial_values(competition, industry_key) -> dict:
-    """产业初始值（插件 initial_values()，§8.2）。"""
+    """产业初始值（插件 initial_values()）。"""
     module = get_industry_module(competition, industry_key)
     if module is None:
         return {}
@@ -173,12 +173,12 @@ def industry_initial_values(competition, industry_key) -> dict:
     if callable(func):
         try:
             return func() or {}
-        except Exception:  # noqa: BLE001 —— 插件异常转业务错误（§5.4）
+        except Exception:  # noqa: BLE001 —— 插件异常按空初始值处理
             return {}
     return {f['key']: f.get('default') for f in module.FIELDS}
 
 
-# ---------------------------------------------------------------- 公式重算（§8.2 recompute）
+# ---------------------------------------------------------------- 公式重算
 
 
 class FormulaError(Exception):
@@ -248,7 +248,7 @@ def _pow_pair(a, b):
         return 0.0
 
 
-# IF 是旧系统公式里的三元函数；其余与旧 calcGraph 同名
+# IF 为三元函数：条件为真取 a，否则取 b
 _FORMULA_FUNCS = {
     'IF': lambda cond, a, b: _num(a) if cond else _num(b),
     'round': _round,
@@ -269,9 +269,8 @@ _FORMULA_FUNCS = {
 def evaluate_formula(formula: str, values: dict):
     """安全的公式求值（字段键 / 数字 / 四则 / 比较 / 白名单函数，不使用 eval）。
 
-    支持旧系统 calcGraph 同名函数：``IF`` / ``round`` / ``roundTo`` / ``min`` / ``max`` /
-    ``abs`` / ``sqrt`` / ``pow`` / ``log(x[, base])`` / ``ln`` / ``floor`` / ``ceil`` / ``int``。
-    未知函数、属性访问、下标等一律抛 :class:`FormulaError`。
+    支持 IF / round / roundTo / min / max / abs / sqrt / pow / log(x[, base]) / ln /
+    floor / ceil / int；未知函数、属性访问、下标等一律抛 :class:`FormulaError`。
     """
     import ast as _ast
 
@@ -296,7 +295,7 @@ def evaluate_formula(formula: str, values: dict):
             return _ALLOWED_UNARY[type(node.op)](_eval(node.operand))
         if isinstance(node, _ast.Compare):
             left = _eval(node.left)
-            for op, comparator in zip(node.ops, node.comparators):
+            for op, comparator in zip(node.ops, node.comparators, strict=False):
                 handler = _ALLOWED_CMP.get(type(op))
                 if handler is None:
                     raise FormulaError(f'公式包含不支持的比较运算：{_ast.dump(node)}')
@@ -381,10 +380,9 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
                              operator=None, log_source=None):
     """公式级联重算（插件 recompute / 字段 formula）：多轮传播至稳定。
 
-    2026-11 强化：
-    - 轮数按公式字段数自适应（旧版固定 3 轮，链深 >3 会算错）；
+    - 轮数按公式字段数自适应（链深 >3 也能算对）；
     - 状态重复即停止（循环公式不再空转到上限）；
-    - 单个公式出错只跳过该字段并记日志，不再让整次重算（乃至合同落账）失败。
+    - 单个公式出错只跳过该字段并记日志，不让整次重算（乃至合同落账）失败。
     """
     defs = {
         f.field_key: f for f in IndustryField.objects.filter(is_calculated=True)
@@ -413,8 +411,7 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
     max_passes = min(max(len(defs) + 1, 3), 25)
     for _pass in range(max_passes):
         values = {f.field_key: _get(f.field_key) for f in IndustryField.objects.all()}
-        # 特殊键 consumerDemand：该区域消费者需求总量（旧 calcGraph 同名键语义，
-        # 公式可直接引用；无区域/无需求时为 0）
+        # 特殊键 consumerDemand：该区域消费者需求总量（公式可直接引用；无区域/无需求时为 0）
         values['consumerDemand'] = _consumer_demand_total(company)
 
         snapshot = tuple(sorted((key, round(value, 6)) for key, value in values.items()))

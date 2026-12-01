@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 站内信（系统级，独立于比赛）：收件箱 / 发件箱
-// 需求口径（2026-11）：消息中心只读，管理员与参赛选手均不可发信。
+// 消息中心只读，管理员与参赛选手均不可发信。
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
@@ -27,7 +27,7 @@ import {
 
 const auth = useAuthStore()
 const router = useRouter()
-// 发送功能已关闭（任何角色均不可发信）；保留代码仅为后续恢复时减少改动
+// 发送功能已关闭（任何角色均不可发信），代码保留便于后续恢复
 const canSend = false
 const activeTab = ref<'inbox' | 'sent'>('inbox')
 

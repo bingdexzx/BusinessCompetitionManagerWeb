@@ -1,4 +1,4 @@
-"""合同插件试跑（2026-11）：跑 check/apply 但绝不写库。"""
+"""合同插件试跑：跑 check/apply 但绝不写库。"""
 
 from unittest import mock
 

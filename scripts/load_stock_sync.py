@@ -1,13 +1,11 @@
-"""股票同步压测（契约 §6）：模拟 60 个并发账号拉取 /stock/sync 增量与行情分页。
+"""股票同步压测：模拟 60 个并发账号拉取 /stock/sync 增量与行情分页。
 
 用法（先起后端）：
   .venv\\Scripts\\python.exe BusinessCompetitionManagerWeb\\manage.py runserver 127.0.0.1:8000
   .venv\\Scripts\\python.exe scripts\\load_stock_sync.py --seconds 20
 
-阶段：
-  1) setup：建 loadtest 比赛 + 60 账号 + 800 股票 × 30 轮 K 线 + 持仓/委托（--skip-setup 复用）
-  2) load：60 线程各自持 JWT 并发拉 sync/stocks/book，记录 P50/P95/P99
-  3) 报告：对照目标（delta P95 < 200ms、snapshot P95 < 800ms）
+阶段：setup 造数（--skip-setup 复用已有数据）→ load 并发拉 sync/stocks/book，记录 P50/P95/P99
+→ 报告对照目标（delta P95 < 200ms、snapshot P95 < 800ms）。
 
 仅用标准库（threading/urllib），不给项目增加依赖。
 """
@@ -116,10 +114,10 @@ def percentile(values, p):
 
 def worker(name, token, base_url, seconds, stats, barrier, cid, warm_stats, phase_ref,
            think=0.0):
-    """单账号循环：sync(delta) 为主，穿插 sync(snapshot) / stocks / book。
+    """单账号循环：以 sync(delta) 为主，穿插 sync(snapshot) / stocks / book。
 
-    HTTP 客户端注意：必须设 TCP_NODELAY 并复用长连接——否则小包受 Nagle/延迟 ACK
-    影响每请求虚增 ~80ms（实测 curl 4ms vs urllib 80ms），测量本身失真。
+    HTTP 客户端必须设 TCP_NODELAY 并复用长连接，否则小包受 Nagle/延迟 ACK 影响每请求
+    虚增 ~80ms（实测 curl 4ms vs urllib 80ms），测量本身失真。
     """
     parsed = urllib.parse.urlparse(base_url)
     host, port = parsed.hostname or '127.0.0.1', parsed.port or 80

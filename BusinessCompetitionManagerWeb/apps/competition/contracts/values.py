@@ -6,7 +6,7 @@ from .errors import ContractError
 
 
 def resolve_effect_company(effect, companies: dict):
-    """Effect.company 可以是参与方角色或公司名（§7.2）。"""
+    """``Effect.company`` 可以是参与方角色或公司名。"""
     if effect.company in companies:
         return companies[effect.company]
     for company in companies.values():

@@ -42,7 +42,7 @@ def _const(node):
 def _bind(names: tuple[str, ...], args: list, kwargs: dict) -> dict:
     if len(args) > len(names):
         raise PluginParseError(f'构造函数参数过多：{names}')
-    bound = dict(zip(names, args))
+    bound = dict(zip(names, args, strict=False))
     for key, value in kwargs.items():
         if key not in names:
             raise PluginParseError(f'未知参数：{key}')
@@ -204,7 +204,7 @@ def _value(node):
         raise PluginParseError(f'不支持的调用：{ast.dump(node.func)[:40]}')
     if isinstance(node, ast.Dict):
         result = {}
-        for key_node, value_node in zip(node.keys, node.values):
+        for key_node, value_node in zip(node.keys, node.values, strict=False):
             if key_node is None:  # **spread
                 raise PluginParseError('不支持 ** 展开')
             result[_value(key_node)] = _value(value_node)
@@ -221,27 +221,13 @@ def _value(node):
 # ---------------------------------------------------------------- 模块常量
 
 
-def _module_values(tree: ast.Module) -> dict:
-    """模块级 ``NAME = ...`` / ``NAME: Type = ...`` 的值。"""
-    values: dict = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    values[target.id] = _value(node.value)
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.value is not None:
-                values[node.target.id] = _value(node.value)
-    return values
-
-
 NEEDED_CONSTANTS = {
     'CONTRACT_KEY', 'CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA',
     'INDUSTRY_KEY', 'INDUSTRY_NAME', 'FIELDS',
 }
 
 
-def _top_level_source(tree: ast.Module, source: str, name: str) -> tuple[dict, str | None]:
+def _top_level_source(tree: ast.Module, source: str) -> tuple[dict, str | None]:
     """返回 (模块常量, initial_values 的原始源码或 None)。
 
     只关心构建器需要的几个常量：其它模块级赋值（logger、路径、动态配置…）看不懂就跳过，
@@ -370,7 +356,7 @@ def parse_plugin_source(source: str, kind: str) -> dict:
         tree = ast.parse(source)
     except SyntaxError as exc:
         raise PluginParseError(f'源码语法错误：{exc}')
-    values, raw_initial = _top_level_source(tree, source, '')
+    values, raw_initial = _top_level_source(tree, source)
     if kind == 'CONTRACT':
         key = str(values.get('CONTRACT_KEY') or '')
         name = str(values.get('CONTRACT_NAME') or key)

@@ -1,4 +1,4 @@
-// 仪表盘（2026-10 决策：布局来自比赛包 dashboard.json，组件绑定产业字段值，去掉自定义拖拽）
+// 仪表盘：布局来自比赛包 dashboard.json，组件绑定产业字段值，不支持自定义拖拽
 import { http } from './client'
 
 export interface DashboardBind {

@@ -1,9 +1,6 @@
-"""学校 API（§12：GET/POST /api/schools、GET/PATCH/DELETE /api/schools/<pk>）。
+"""学校 API：GET/POST /api/schools、GET/PATCH/DELETE /api/schools/<pk>。
 
-学校是组织主数据，由办赛方（系统超级管理员）维护：
-- 读（列表/搜索/详情）：公开——注册页与个人档案选学校时未登录/任意角色都要能搜到；
-- 写（新建/修改/删除）：仅系统超级管理员。
-
+学校是组织主数据：读公开（注册页/个人档案选学校），写仅系统超级管理员。
 删除学校不删账号：``User.school`` 为 ``SET_NULL``，仅把账号的学校置空。
 """
 

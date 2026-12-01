@@ -1,7 +1,6 @@
 """压测结果总览图（Pillow 绘制，无第三方图表库依赖）。
 
-数据来源：docs/压测验收报告.md（2026-10，18 逻辑核 / 15.4GB 本机实测）。
-重新出图：.venv\\Scripts\\python.exe scripts\\make_perf_chart.py   （或用带 Pillow 的 Python）
+重新出图：.venv\\Scripts\\python.exe scripts\\make_perf_chart.py（需 Pillow）
 输出：docs/压测结果总览.png
 """
 
@@ -35,13 +34,6 @@ def fnt(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
 
 img = Image.new('RGB', (W, H), BG)
 d = ImageDraw.Draw(img)
-
-
-def dashed_vline(x: int, y0: int, y1: int, color, dash: int = 8, gap: int = 6, width: int = 2):
-    y = y0
-    while y < y1:
-        d.line([x, y, x, min(y + dash, y1)], fill=color, width=width)
-        y += dash + gap
 
 
 def panel(px: int, py: int, pw: int, ph: int, title: str, subtitle: str = '') -> tuple:
@@ -85,14 +77,14 @@ d.text((40, 78), 'perf-loadtest-db-opt 方法论验收（2026-10，18 逻辑核 
        font=fnt(16), fill=GRAY, anchor='lm')
 d.line([40, 104, W - 40, 104], fill=PANEL_BORDER, width=2)
 
-# ================================================================ A. 多核扩展性
+# ================================================================ 多核扩展性
 box = panel(40, 126, 780, 430, 'A. 多核扩展性（闭环 /api/health）',
             '吞吐随 worker 近线性；12 worker 时整机 CPU 95.7% 饱和（测试台下限）')
 plot, sx, sy = axes(box, 4, 4500, ['1 worker', '2 workers', '4 workers', '12 workers'],
                     [0, 1000, 2000, 3000, 4000], 'QPS')
 a_vals = [1077, 2211, 4006, 4250]
 a_colors = [BLUE, BLUE, BLUE, GRAY]
-for i, (v, c) in enumerate(zip(a_vals, a_colors)):
+for i, (v, c) in enumerate(zip(a_vals, a_colors, strict=False)):
     bx0 = sx(i) + 22
     bx1 = sx(i + 1) - 22
     d.rectangle([bx0, sy(v), bx1, sy(0)], fill=c)
@@ -101,7 +93,7 @@ d.text((sx(3) + (sx(4) - sx(3)) / 2, sy(4250) + 26), '测试台饱和（下限�
 d.text((plot[0] + 10, plot[1] + 6), '加速比：2 worker 2.05× / 4 worker 3.72×，错误 0',
        font=fnt(14), fill=GREEN, anchor='la')
 
-# ================================================================ B. 真实节奏延迟
+# ================================================================ 真实节奏延迟
 box = panel(860, 126, 780, 430, 'B. 真实节奏热路径延迟（think=1.5s）',
             '柱=P95，点=P50；目标线：股票域 P95<200ms、合同域 P95<400ms（全部达标）')
 plot, sx, sy = axes(box, 9, 160,
@@ -110,7 +102,7 @@ plot, sx, sy = axes(box, 9, 160,
                     [0, 40, 80, 120, 160], 'ms')
 b_p95 = [69.2, 64.4, 34.3, 66.2, 95.5, 42.4, 106.4, 148.7, 83.0]
 b_p50 = [26.5, 17.0, 15.9, 21.0, 20.7, 12.4, 18.9, 20.3, 12.7]
-for i, (p95, p50) in enumerate(zip(b_p95, b_p50)):
+for i, (p95, p50) in enumerate(zip(b_p95, b_p50, strict=False)):
     bx0 = sx(i) + 16
     bx1 = sx(i + 1) - 16
     color = BLUE if i < 3 else GREEN
@@ -125,7 +117,7 @@ d.text((plot[0] + 176, plot[1] + 12), '合同域 P95', font=fnt(13), fill=DARK, 
 d.ellipse([plot[0] + 288, plot[1] + 8, plot[0] + 300, plot[1] + 20], fill=AMBER)
 d.text((plot[0] + 306, plot[1] + 12), 'P50', font=fnt(13), fill=DARK, anchor='lm')
 
-# ================================================================ C. 合同域拐点
+# ================================================================ 合同域拐点
 box = panel(40, 576, 780, 430, 'C. 合同管理域：吞吐 vs 延迟（拐点）',
             '2000 合同 × 20 公司；吞吐封顶 ≈770 QPS，200 并发后纯排队（延迟≈并发/吞吐）')
 plot, sx, sy = axes(box, 4, 900,
@@ -145,7 +137,7 @@ def sy2(v):
 pts = []
 for i, p in enumerate(c_p50):
     pts.append((sx(i) + (sx(i + 1) - sx(i)) / 2, sy2(p)))
-for a, b in zip(pts, pts[1:]):
+for a, b in zip(pts, pts[1:], strict=False):
     d.line([a, b], fill=RED, width=3)
 
 
@@ -158,7 +150,7 @@ def label_with_bg(x, y, text, anchor, fill=RED):
     d.text((x, y), text, font=fnt(13, True), fill=fill, anchor=anchor)
 
 
-for idx, ((x, y), p) in enumerate(zip(pts, c_p50)):
+for idx, ((x, y), p) in enumerate(zip(pts, c_p50, strict=False)):
     d.ellipse([x - 6, y - 6, x + 6, y + 6], fill=RED)
     if idx == 3:
         label_with_bg(x - 12, y + 4, f'P50 {p:.0f}ms', 'rm')
@@ -166,7 +158,7 @@ for idx, ((x, y), p) in enumerate(zip(pts, c_p50)):
         label_with_bg(x + 12, y - 4, f'P50 {p:.0f}ms', 'lm')
 d.text((plot[0] + 10, plot[1] + 8), '红线 = P50 延迟（右轴 0–300ms）', font=fnt(13), fill=RED, anchor='la')
 
-# ================================================================ D. 容量余量
+# ================================================================ 容量余量
 box = panel(860, 576, 780, 430, 'D. 容量余量（真实负载 vs 容量）',
             '目标余量 ≥2×；实际 4×–12×（容量为同机自压自测下限）')
 x0, y0, x1, y1 = box

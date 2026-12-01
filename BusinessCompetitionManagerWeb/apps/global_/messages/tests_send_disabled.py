@@ -1,4 +1,4 @@
-"""消息中心只读：管理员与参赛选手均不可发信（2026-11 需求变更）。"""
+"""消息中心只读：管理员与参赛选手均不可发信。"""
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase

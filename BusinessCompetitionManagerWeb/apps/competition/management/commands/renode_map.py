@@ -1,7 +1,6 @@
 """重建地图路网拓扑：端点吸附 + T 型接头 + 交点打断。
 
-把「一堆互相压盖、彼此不共享端点的折线」变成真正的节点—弧段图，前端导航就不用再
-靠 20×15 网格猜连通了。
+把「一堆互相压盖、彼此不共享端点的折线」变成真正的节点—弧段图。
 
 用法::
 
@@ -127,9 +126,11 @@ class Command(BaseCommand):
         from django.db import connections
 
         for table in tables:
+            if table not in ('map_nodes', 'map_edges'):
+                raise CommandError(f'未知表：{table}')
             with connections[alias].cursor() as cursor:
-                cursor.execute(
-                    f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                cursor.execute(  # noqa: S608 表名已限定为内部常量
+                    f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "  # noqa: S608 表名已限定
                     f"GREATEST(COALESCE((SELECT MAX(id) FROM {table}), 0), 1))")
 
     # ------------------------------------------------------------------ 主流程

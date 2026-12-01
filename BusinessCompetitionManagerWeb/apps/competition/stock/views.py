@@ -1,7 +1,7 @@
-"""股票 API（契约 §4：行情与交易 + 快照/增量同步协议）。路由见 urls.py；
+"""股票 API：行情与交易 + 快照/增量同步协议。路由见 urls.py；
 错误响应统一 ``{'code', 'message', 'details'}``。
 
-权限（契约 §4；2026-10 决策：队员只读、操作仅队长）：
+权限（队员只读、操作仅队长）：
 - 读行情/持仓/委托/资金 = 任何比赛成员（本公司数据队长与队员都能看）；
 - 下单/撤单 = 可操作本公司者（COMPANY 账户 can_act_for_company，分配公司后仅队长；USER=本人）；
 - advance = 超级管理员（apps.common.authority.can_manage_competition）。
@@ -46,21 +46,21 @@ from .services import (
     serialize_stock_thin,
 )
 
-# 委托最小值（旧 CreateOrderSerializer：price/quantity min_value=0.0001）
+# 委托最小值：price/quantity min_value=0.0001
 DECIMAL_MIN = Decimal('0.0001')
 
 
 def _error(message, code=400, details=''):
-    """统一业务错误响应（契约 §4 任务口径：{'code','message','details'}）。"""
+    """统一业务错误响应（{'code','message','details'}）。"""
     return Response({'code': code, 'message': message, 'details': details}, status=code)
 
 
-# 读权限统一走 apps.common.authority.can_read_competition（原四处复制的同名判断）
+# 读权限统一走 apps.common.authority.can_read_competition
 _require_member = can_read_competition
 
 
 def _pagination(request, default_size=50, max_size=500):
-    """薄分页（§4.1 ?page&pageSize；§5 表格 50/页）。"""
+    """薄分页（?page&pageSize；表格 50/页）。"""
     try:
         page = max(1, int(request.query_params.get('page', 1)))
     except (TypeError, ValueError):
@@ -78,7 +78,7 @@ def _page_envelope(items, total, page, page_size):
 
 
 def _parse_decimal(raw, field, *, min_value=None):
-    """金额/数量入参解析（Decimal 口径，拒绝非法值；旧 CreateOrderSerializer 语义）。"""
+    """金额/数量入参解析（Decimal 口径，拒绝非法值）。"""
     if raw is None or raw == '':
         raise StockError(f'缺少参数 {field}')
     try:
@@ -93,7 +93,7 @@ def _parse_decimal(raw, field, *, min_value=None):
 
 
 class StockListView(APIView):
-    """GET /stock/stocks —— 股票列表（薄字段，``?page&pageSize`` 分页，§4.1）。"""
+    """GET /stock/stocks —— 股票列表（薄字段，``?page&pageSize`` 分页）。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -114,7 +114,7 @@ class StockListView(APIView):
         return Response(_page_envelope(items, total, page, page_size))
 
     def post(self, request, cid):
-        """新增股票（超级管理员）：code/name 必填，价格与股本用 Decimal（旧「新增股票」语义）。"""
+        """新增股票（超级管理员）：code/name 必填，价格与股本用 Decimal。"""
         if not can_manage_competition(request.user, cid):
             return _error('没有权限执行此操作', 403)
         stock = Stock()
@@ -167,7 +167,7 @@ class StockDetailView(APIView):
         stock = Stock.objects.filter(code=code).first()
         if stock is None:
             return _error('股票不存在', 404)
-        # 旧系统语义：有挂单或持仓拒绝删除
+        # 有挂单或持仓拒绝删除
         if StockOrder.objects.filter(stock=stock).exists():
             return _error('该股票存在委托单，不能删除')
         if StockHolding.objects.filter(stock=stock).exists():
@@ -177,7 +177,7 @@ class StockDetailView(APIView):
 
 
 class StockCandlesView(APIView):
-    """GET K 线（``?fromRound&limit`` keyset 分页）：只取 round > fromRound 的升序前 limit 条，不用 OFFSET（§1）。"""
+    """GET K 线（``?fromRound&limit`` keyset 分页）：只取 round > fromRound 的升序前 limit 条，不用 OFFSET。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -209,7 +209,7 @@ class StockCandlesView(APIView):
 
 
 class MarketView(APIView):
-    """GET /stock/market —— 市场概览：{round, stockCount, updatedAt}（轻量心跳，§4.1）。"""
+    """GET /stock/market —— 市场概览：{round, stockCount, updatedAt}（轻量心跳）。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -232,7 +232,7 @@ def _visible_accounts_q(user, cid):
 
 
 class BookView(APIView):
-    """GET /stock/book —— 我的持仓 + 资金账户（owner 匹配 user 或本队/所辖公司，§4.1）。"""
+    """GET /stock/book —— 我的持仓 + 资金账户（owner 匹配 user 或本队/所辖公司）。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -266,7 +266,7 @@ class BookView(APIView):
 
 
 def _resolve_order_account(user, cid, stock, explicit_id):
-    """解析下单资金账户（§4.1 下单体只有 {code, side, price, quantity}）：显式 fundsAccountId
+    """解析下单资金账户（下单体只有 {code, side, price, quantity}）：显式 fundsAccountId
     （仍校验归属）→ 公司的 COMPANY 账户（仅 can_act_for_company，队员落到自己的 USER 账户）→ 本人 USER。
     """
     if explicit_id is not None:
@@ -358,7 +358,7 @@ class OrderListCreateView(APIView):
 
 
 def _create_order(user, cid, stock, account, side, price, quantity):
-    """下单事务（旧 OrderCollectionView.post 语义）：价格限 ±10%，锁账户行防超买超卖，
+    """下单事务：价格限 ±10%，锁账户行防超买超卖，
     未成交挂单合计占用（买占现金、卖占持仓）。
     """
     from .engine import comp_atomic
@@ -418,7 +418,7 @@ def _create_order(user, cid, stock, account, side, price, quantity):
 
 
 class OrderItemView(APIView):
-    """DELETE /stock/orders/{id} —— 撤单（仅 PENDING 且本人/所辖公司，§4.1）。"""
+    """DELETE /stock/orders/{id} —— 撤单（仅 PENDING 且本人/所辖公司）。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -450,8 +450,8 @@ class OrderItemView(APIView):
 
 
 class AdvanceRoundView(APIView):
-    """POST /stock/round/advance —— 推进轮次（超级管理员）：单事务撮合+定价+K线+做市商（§3），
-    成功后由 engine 广播 stock-updated 信号（§4.3）。
+    """POST /stock/round/advance —— 推进轮次（超级管理员）：单事务撮合+定价+K线+做市商，
+    成功后由 engine 广播 stock-updated 信号。
     """
 
     permission_classes = [IsAuthenticated]
@@ -481,7 +481,7 @@ class AdvanceRoundView(APIView):
 
 
 class SyncView(APIView):
-    """GET /stock/sync —— 快照 + 增量同步（契约 §4.2，核心性能项）。
+    """GET /stock/sync —— 快照 + 增量同步（核心性能项）。
 
     since 空 → snapshot（全量薄字段，仍按 limit 分页）；带 since → delta（keyset，limit 截断置 hasMore）。
     游标永远用上一响应的 serverTime（规避客户端时钟偏差）；orders/holdings/accounts 只返回我的。
@@ -501,7 +501,7 @@ class SyncView(APIView):
         return Response(payload)
 
 
-# 管理端（超级管理员）：旧系统「新增股票 / 新增资金账户」能力移植——行情/交易页只读。
+# 管理端（超级管理员）：新增股票/资金账户；行情/交易页只读。
 
 
 _STOCK_DECIMAL_FIELDS = {
@@ -591,7 +591,7 @@ def _serialize_account_admin(account) -> dict:
 
 
 class AccountListCreateView(APIView):
-    """GET/POST /stock/accounts —— 资金账户管理（超级管理员）：新增资金账户（旧系统语义）。"""
+    """GET/POST /stock/accounts —— 资金账户管理（超级管理员）：新增资金账户。"""
 
     permission_classes = [IsAuthenticated]
 

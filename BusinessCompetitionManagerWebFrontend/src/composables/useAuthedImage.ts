@@ -1,8 +1,6 @@
 /**
- * 受保护文件（`/api/files/view/...`）的图片预览。
- *
- * `<img src>` 不会携带 Authorization 头，直接引用会 401（预览空白）；
- * 这里用 fetch + Bearer token 拉取，转成 object URL 供 <img> 使用，卸载/换图时释放。
+ * 受保护文件（/api/files/view/...）的图片预览：<img> 不带 Authorization 头会 401，
+ * 改用 fetch + Bearer 拉取并转成 object URL，卸载/换图时释放。
  */
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ensureFreshAccessToken, getAccessToken } from '@/api/client'

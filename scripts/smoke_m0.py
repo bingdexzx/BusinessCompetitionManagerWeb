@@ -1,11 +1,5 @@
-"""M0 冒烟验证（对着开发库跑）：
-
-1. 引导系统超管 → 登录（JWT + 设备登记）；
-2. 注册用户、建学校；
-3. 创建比赛 → 自动建库 comp_<id> → 校验比赛域表齐备、无全局域表；
-4. 指派比赛超管（D9）；
-5. 网络日志中心查询 + 脱敏校验；
-6. 清理冒烟数据。
+"""冒烟验证（对着开发库跑）：引导系统超管 → 登录（JWT + 设备登记）→ 注册用户、建学校 →
+创建比赛（自动建库，校验比赛域表齐备、无全局域表）→ 指派比赛超管 → 网络日志脱敏校验 → 清理冒烟数据。
 
 运行：.venv\\Scripts\\python.exe scripts\\smoke_m0.py
 """
@@ -38,18 +32,18 @@ def check(name, ok, detail=''):
 
 
 def main():
-    # ------------------------------------------------------------ 0. 引导
+    # ------------------------------------------------------------ 引导
     call_command('bootstrap_superadmin', 'smoke_admin', password=os.getenv('SMOKE_PASSWORD') or '', verbosity=0)
     client = Client()
 
-    # ------------------------------------------------------------ 1. 登录
+    # ------------------------------------------------------------ 登录
     resp = client.post('/api/auth/login', data=json.dumps({'username': 'smoke_admin', 'password': 'Smoke12345!'}),
                        content_type='application/json')
     check('登录签发 JWT', resp.status_code == 200 and 'access' in resp.json(), f'status={resp.status_code}')
     token = resp.json().get('access', '')
     auth = {'HTTP_AUTHORIZATION': f'Bearer {token}'}
 
-    # ------------------------------------------------------------ 2. 学校
+    # ------------------------------------------------------------ 学校
     resp = client.post('/api/schools', data=json.dumps({'name': '冒烟大学', 'region': '测试区'}),
                        content_type='application/json', **auth)
     check('创建学校', resp.status_code in (200, 201), f'status={resp.status_code}')
@@ -69,7 +63,7 @@ def main():
         content_type='application/json')
     check('重复邮箱被拒绝', resp.status_code == 400, f'status={resp.status_code}')
 
-    # ------------------------------------------------------------ 3. 创建比赛 + 自动建库
+    # ------------------------------------------------------------ 创建比赛 + 自动建库
     resp = client.post('/api/competitions', data=json.dumps({
         'name': 'M0冒烟测试赛', 'location': '线上', 'staffingInfo': '主席团3人',
         'hostSchoolId': school_id, 'coverImage': 'https://example.com/cover.png',
@@ -96,7 +90,7 @@ def main():
     leaked = {'accounts_user', 'logs_networklog'} & tables
     check('比赛库不含全局域表', not leaked, f'误入={sorted(leaked)}')
 
-    # ------------------------------------------------------------ 4. 指派比赛超管（D9）
+    # ------------------------------------------------------------ 指派比赛超管
     resp = client.post(f'/api/competitions/{cid}/members', data=json.dumps({
         'username': 'smoke_player', 'identity': 'COMP_SUPER_ADMIN', 'managedCompanies': [],
     }), content_type='application/json', **auth)
@@ -116,7 +110,7 @@ def main():
     check('生命周期转移 CREATED→PACKAGE_IMPORTED', resp.status_code == 200 and resp.json()['status'] == 'PACKAGE_IMPORTED',
           f'status={resp.status_code}')
 
-    # ------------------------------------------------------------ 5. 网络日志 + 脱敏
+    # ------------------------------------------------------------ 网络日志 + 脱敏
     resp = client.get('/api/logs/network?limit=100', **auth)
     ok = resp.status_code == 200
     items = resp.json().get('items', []) if ok else []
@@ -136,7 +130,7 @@ def main():
     resp = client.get('/api/logs/network', **{'HTTP_AUTHORIZATION': f'Bearer {player_token}'})
     check('权限矩阵：普通用户不可查网络日志', resp.status_code == 403, f'status={resp.status_code}')
 
-    # ------------------------------------------------------------ 6. 清理冒烟数据
+    # ------------------------------------------------------------ 清理冒烟数据
     from django.db import connections
     from apps.global_.competitions.models import Competition
     comp = Competition.objects.filter(pk=cid).first()

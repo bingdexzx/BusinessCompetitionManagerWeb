@@ -1,8 +1,8 @@
-"""冻结口径测试（2026-11）：仅在合同修改期间冻结参与方公司全部资源。
+"""冻结口径测试：仅在合同修改期间冻结参与方公司全部资源。
 
 - 落账本身不冻结，手工修改正常；
 - 申请修改 → 整公司资源冻结（哨兵 field_key='*'），只允许该合同自己的修改流程改字段；
-- 审核驳回 / 其他方驳回 / 修改完成 → 自动解冻。
+- 审核驳回 / 修改完成 → 自动解冻。
 """
 
 from django.contrib.auth import get_user_model
@@ -50,7 +50,7 @@ class FreezeScopeTests(TestCase):
         ctx.clear_request_context()
 
     def test_posted_contract_does_not_freeze_manual_edit(self):
-        """落账合同不再长期冻结字段：手工修改不受影响。"""
+        """落账合同不冻结字段：手工修改不受影响。"""
         engine.assert_field_writable(self.company.id, 'cash')  # 不应抛异常
 
     def test_modification_freezes_all_resources_and_reject_unfreezes(self):

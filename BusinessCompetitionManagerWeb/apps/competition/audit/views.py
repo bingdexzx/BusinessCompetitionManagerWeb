@@ -1,4 +1,4 @@
-"""比赛内审计 API（§12：GET .../audit-logs）。"""
+"""比赛内审计 API：GET .../audit-logs。"""
 
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response

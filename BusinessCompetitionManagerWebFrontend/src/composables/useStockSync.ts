@@ -1,7 +1,6 @@
-// 股票同步客户端（契约 docs/股票模块与同步优化.md §4.2/§5）
-// snapshot 起步（since 传空）→ delta 游标合并：游标永远用上一响应的 serverTime（规避客户端时钟偏差），按 code/id 幂等覆盖。
-// in-flight 去重；去抖 1.5s（首个信号起设最大等待）；页面隐藏退避 10s；增量失败自动回退 snapshot 重试一次。
-// 性能红线：大列表一律 shallowRef 整体替换数组（不做逐项响应式代理），视图按 50/页切片，只走 /stock/sync。
+// 股票同步客户端：snapshot 起步 → delta 游标合并，游标用上一响应的 serverTime（规避时钟偏差），按 code/id 幂等覆盖。
+// 去抖 1.5s + in-flight 去重，页面隐藏退避 10s，增量失败自动回退 snapshot 重试一次。
+// 性能红线：大列表一律 shallowRef 整体替换（不做逐项响应式代理），视图按 50/页切片，只走 /stock/sync。
 import { ref, shallowRef, toValue, type MaybeRefOrGetter } from 'vue'
 import { syncStockMarket } from '@/api'
 import { ApiError } from '@/api/client'
@@ -153,7 +152,7 @@ async function runSync(full: boolean): Promise<void> {
       await syncOnce(true)
     }
   } catch (e) {
-    // 404 = 比赛不存在/已删除（旧页面残留）：终止同步，避免无限重试风暴
+    // 404 = 比赛不存在/已删除（失效页面残留）：终止同步，避免无限重试风暴
     if (e instanceof ApiError && e.status === 404) {
       missing.value = true
       lastError.value = errorMessage(e, '比赛不存在或已删除')
@@ -269,7 +268,7 @@ function applyLocalAccount(account: StockFundsAccount): void {
   publish()
 }
 
-/** 用法：setup 里 useStockSync(() => props.cid)；onMounted 调 start() + syncNow()，收到 WS stock-updated 调 scheduleSync()，onBeforeUnmount 调 stop() */
+/** 用法：useStockSync(() => props.cid)；onMounted 调 start() + syncNow()，WS 信号调 scheduleSync()，卸载调 stop() */
 export function useStockSync(cid: MaybeRefOrGetter<string | number | undefined>) {
   function bind(): void {
     switchCid(String(toValue(cid) ?? ''))

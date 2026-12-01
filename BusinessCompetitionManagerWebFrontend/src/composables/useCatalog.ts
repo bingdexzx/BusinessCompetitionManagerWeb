@@ -1,8 +1,5 @@
-// 产业/字段「键 → 中文名」目录（比赛级，进程内缓存 + 实时变更自动失效）
-//
-// 比赛包里的产业键（manufacturer）、字段键（cash）只是标识，界面必须显示中文名
-// （插件 INDUSTRY_NAME / FIELDS[].name）。多个页面同时用这份目录，故按比赛缓存，
-// 避免每个页面各拉一次；比赛包导入会改产业与字段 → 订阅 packages/basedata 自动失效。
+// 产业/字段「键 → 中文名」目录：比赛级缓存，实时变更自动失效。
+// 比赛包里的键只是标识，界面须显示插件 INDUSTRY_NAME / FIELDS[].name；多页共用避免重复拉取。
 import { computed, ref, watch, type Ref } from 'vue'
 import { getContractTypes, getIndustries, getIndustryFields } from '@/api'
 import type { ContractType, IndustryFieldMeta, IndustryOption } from '@/api/types'
@@ -55,14 +52,7 @@ function createEntry(cid: Ref<string>): CatalogEntry {
   return { industries, fields, contractTypes, loading, ready, load }
 }
 
-/**
- * 取某比赛的展示目录。
- *
- * @example
- * const catalog = useCatalog(() => props.cid)
- * catalog.industryLabel(team.industryFinal)  // '制造业'（找不到时回退原 key）
- * catalog.fieldLabel('cash')                 // '现金'
- */
+/** 取某比赛的展示目录（传入 cid getter）；同一比赛的各页面共用同一组缓存 ref。 */
 export function useCatalog(cidSource: () => string) {
   const cid = computed(() => String(cidSource() || ''))
 

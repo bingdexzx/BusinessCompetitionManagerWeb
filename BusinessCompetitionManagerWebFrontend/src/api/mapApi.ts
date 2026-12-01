@@ -1,13 +1,6 @@
-// 地图管理基础数据 API：封装 /competitions/{cid}/basedata/{table} 下 4 张地图表的通用调用
-//   map_node_types（节点类型）/ path_types（路径类型）/ map_nodes（地图节点）/ map_edges（地图边）
-// 契约：
-//   GET    /api/competitions/{cid}/basedata/{table}            → {items,total,page,pageSize}
-//   POST   /api/competitions/{cid}/basedata/{table}            → 行
-//   GET    /api/competitions/{cid}/basedata/{table}/{id}       → 行（含 relations）
-//   PATCH  /api/competitions/{cid}/basedata/{table}/{id}       → 行
-//   DELETE /api/competitions/{cid}/basedata/{table}/{id}       → {ok:true}
-//   GET    /api/competitions/{cid}/basedata/{table}/{id}/impact → {removable, refs:[{kind,label,count}]}
-// 写操作仅系统超级管理员（比赛超级管理员身份已取消，2026-11）。
+// 地图管理基础数据 API：封装 /competitions/{cid}/basedata/{table} 下 4 张地图表
+// （map_node_types / path_types / map_nodes / map_edges）的通用调用。
+// 契约：GET/POST/PATCH/DELETE .../{table}[/{id}]，GET .../{id}/impact 返回删除影响；写操作仅系统超级管理员。
 import { http } from './client'
 import type {
   MapEdgePayload,

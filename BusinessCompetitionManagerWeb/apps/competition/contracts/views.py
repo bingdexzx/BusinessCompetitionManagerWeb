@@ -1,6 +1,6 @@
-"""合同 API（§12 合同分组、§14.6 确认时间线）；状态机操作全部委托 contracts.engine（§3 T1–T10）。
+"""合同 API：状态机操作全部委托 contracts.engine，展示组装在 ``presenters``。
 
-展示组装（合同序列化 / 时间线 / 检查依据）在 ``presenters``；本模块只做鉴权与状态机调用。
+本模块只做鉴权、可见性过滤与状态机调用。
 """
 
 from django.conf import settings
@@ -22,20 +22,6 @@ from apps.competition.contracts.models import Contract
 from apps.competition.contracts.presenters import _company_map_for, _contract_data
 
 
-def party_role_label(contract_type_key: str, role: str) -> str:
-    """角色中文名（查插件 PARTY_ROLES；查不到原样返回）。"""
-    try:
-        from apps.competition.contracts.services import contract_module_for
-
-        module = contract_module_for(contract_type_key)
-        for item in getattr(module, 'PARTY_ROLES', []) or []:
-            if item.get('role') == role:
-                return item.get('label') or role
-    except Exception:  # noqa: BLE001 —— 插件缺失时不影响导出
-        pass
-    return role or '—'
-
-
 def _require_capability(request, cid, capability: str):
     """角色权限矩阵守卫：没有该能力返回 403 响应，有则返回 None。"""
     from apps.common.capabilities import has_capability
@@ -50,9 +36,7 @@ def _error(message, code=400):
 
 
 def _visible_contracts(request):
-    """可见性过滤（DB 侧 JSONB containment + GIN 索引）：不要全表拉回 Python 过滤
-    （原实现每请求读 2000+ 合同，是「后期卡死」主因之一）。
-    """
+    """可见性过滤（DB 侧 JSONB containment + GIN 索引）：不要拉回 Python 过滤 2000+ 合同。"""
     from django.db.models import Q
 
     ids = user_company_ids(request.user)
@@ -117,7 +101,7 @@ def _is_party_actor(user, contract) -> bool:
 
 
 class ContractListCreateView(APIView):
-    """合同列表（全量）+ **增量同步**（`?updatedAfter=<ISO>` 只拉变更）。"""
+    """合同列表（分页/状态筛选）+ 增量同步（``?updatedAfter=<ISO>`` 只拉变更）。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -147,7 +131,7 @@ class ContractListCreateView(APIView):
                 'hasMore': len(rows) == limit,
                 'mode': 'delta',
             })
-        # 全量列表：**服务端分页 + 字段裁剪 + 批量公司映射**（2000+ 合同必备）
+        # 全量列表：服务端分页 + 字段裁剪 + 批量公司映射（2000+ 合同）
         page = max(int(request.query_params.get('page', 1) or 1), 1)
         page_size = min(
             int(request.query_params.get('pageSize', settings.CONTRACT_PAGE_SIZE)
@@ -173,16 +157,16 @@ class ContractListCreateView(APIView):
         })
 
     def post(self, request, cid):
+        """创建合同草稿；补录合同进入超级管理员审核。"""
         denied = _require_capability(request, cid, 'act.contracts')
         if denied:
             return denied
-        """创建合同草稿（T1）；补录合同（isBackfill）进入超级管理员审核（§3.4）。"""
         from apps.competition.fiscal.models import FiscalYear
 
         contract_type_key = (request.data.get('contractTypeKey') or '').strip()
         if not contract_type_key:
             return _error('缺少合同类型 contractTypeKey')
-        # 2026-11 决策：仅系统超级管理员 / 比赛主席团可创建合同，参赛选手只能查看与确认
+        # 仅系统超级管理员 / 比赛主席团可创建合同，参赛选手只能查看与确认
         if not (request.user.is_superuser or _is_competition_chair(request.user)):
             return _error('仅管理员可创建合同', 403)
         parties = request.data.get('parties') or []
@@ -228,9 +212,9 @@ class ContractDetailView(APIView):
                                        company_map=_company_map_for([contract])))
 
     def patch(self, request, cid, pk):
+        """草稿编辑：拒绝确认退回草稿后，发起方改内容再重新提交。"""
         if not (request.user.is_superuser or _is_competition_chair(request.user)):
             return _error('参赛选手只能查看合同', 403)
-        """草稿编辑：拒绝确认退回草稿后，发起方改内容再重新提交。"""
         denied = _require_capability(request, cid, 'act.contracts')
         if denied:
             return denied
@@ -259,15 +243,12 @@ class ContractDetailView(APIView):
                                        company_map=_company_map_for([contract])))
 
     def delete(self, request, cid, pk):
+        """软删除合同：回滚当前生效轮次并置 deleted_at，保留效果/冻结/检查/确认。"""
         if not (request.user.is_superuser or _is_competition_chair(request.user)):
             return _error('参赛选手只能查看合同', 403)
         denied = _require_capability(request, cid, 'act.contracts')
         if denied:
             return denied
-        """软删除合同：仅回滚当前生效轮次 + 置 deleted_at（保留效果/冻结/检查/确认）。
-
-        仅 DRAFT/EXEC_FAILED/EXECUTED/POSTED 可删（流程中态拒绝）；仅超级管理员；写审计。
-        """
         if not can_manage_competition(request.user, cid):
             return Response({'code': 403, 'message': '仅超级管理员可删除合同', 'details': ''},
                             status=status.HTTP_403_FORBIDDEN)
@@ -276,7 +257,7 @@ class ContractDetailView(APIView):
             return Response({'code': 404, 'message': '合同不存在', 'details': ''},
                             status=status.HTTP_404_NOT_FOUND)
 
-        # 2026-11：待确认 / 待执行的合同也要能清理，避免流程卡死后无法处理
+        # 流程卡死时也要能清理：待确认 / 待执行状态也允许删除
         deletable = {
             Contract.Status.DRAFT, Contract.Status.EXEC_FAILED,
             Contract.Status.EXECUTED, Contract.Status.POSTED,
@@ -452,10 +433,9 @@ class ContractRetryExecuteView(ContractWriteView):
 
 
 class ContractEffectsView(APIView):
-    """效果审计（§7.2）：每行带轮次状态与重演值（replayBefore/replayAfter，上游修改后重算）。
+    """效果审计：每行带轮次状态与重演值（replayBefore/replayAfter，上游修改后重算）。
 
-    可见范围按 ``audit_company_ids``：参赛代表不可见；主席团只看所辖公司的行；
-    系统超级管理员 / 比赛超级管理员看全部。
+    可见范围按 ``audit_company_ids``：参赛代表不可见；主席团按所辖公司过滤；系统超级管理员看全部。
     """
 
     permission_classes = [IsAuthenticated]
@@ -483,8 +463,7 @@ class ContractEffectsView(APIView):
 class ContractLedgerView(APIView):
     """资金账本链（查账）：(公司, 字段) 全链——初始值 → 各合同节点（当时值+重演值）→ 当前值。
 
-    可见范围按 ``audit_company_ids``：参赛代表不可见；主席团只看所辖公司的链；
-    系统超级管理员 / 比赛超级管理员看全部。
+    可见范围按 ``audit_company_ids``：参赛代表不可见；主席团按所辖公司过滤；系统超级管理员看全部。
     """
 
     permission_classes = [IsAuthenticated]

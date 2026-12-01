@@ -1,9 +1,9 @@
-"""队伍、组队码与产业志愿（§6.1 teams / team_join_codes、§2.2 阶段三，决策 D3）。
+"""队伍、组队码与产业志愿。
 
 - 两条入口：直接注册账号 / **通过组队码完成组队**；
 - **队长选择本队想要的产业和接受调剂的产业**；
-- **比赛管理员手动调整每个队伍的产业信息**（``industry_final`` 最终由管理员定夺）；
-- 一队一公司：``company_id`` 指向比赛库 companies 行（跨库存整数 ID，不建外键，§5.2）。
+- **管理员手动调整每个队伍的产业信息**（``industry_final`` 最终由管理员定夺）；
+- 一队一公司：``company_id`` 指向比赛库 companies 行（跨库整数 ID，不建外键）。
 """
 
 from django.conf import settings
@@ -61,7 +61,7 @@ class TeamMember(models.Model):
 
 
 class TeamJoinCode(models.Model):
-    """组队码（一次性 / 限次邀请码，§6.1 team_join_codes）。"""
+    """组队码（一次性 / 限次邀请码）。"""
 
     team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name='join_codes')
     code = models.CharField('组队码', max_length=32, unique=True)

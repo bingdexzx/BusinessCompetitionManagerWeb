@@ -1,4 +1,4 @@
-"""LIST 类型输入（原料清单，2026-11）：校验、存储、插件读取、试跑样例。"""
+"""LIST 类型输入（原料清单）：校验、存储、插件读取、试跑样例。"""
 
 from unittest import mock
 
@@ -70,7 +70,7 @@ class MaterialListValidationTests(SimpleTestCase):
 
 
 class NewInputTypesTests(TestCase):
-    """2026-11 新增：REF 下拉校验、载具/城市/公司清单、配套 item_detail。"""
+    """REF 下拉校验、载具/城市/公司清单、配套 item_detail。"""
 
     databases = {'default', ALIAS}
 

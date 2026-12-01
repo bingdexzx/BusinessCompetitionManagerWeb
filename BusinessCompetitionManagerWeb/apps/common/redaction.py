@@ -1,4 +1,4 @@
-"""脱敏（决策 D18：密码 / token / 邀请码原文一律不入日志，写 [REDACTED]）。"""
+"""脱敏：密码 / token / 邀请码原文一律不入日志，写 ``[REDACTED]``。"""
 
 import json
 

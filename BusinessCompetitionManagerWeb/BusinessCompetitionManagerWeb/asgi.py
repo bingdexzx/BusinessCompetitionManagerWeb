@@ -1,4 +1,4 @@
-"""ASGI 入口（§5.1：HTTP + WebSocket，Django Channels）。
+"""ASGI 入口：HTTP + WebSocket（Django Channels）。
 
 WebSocket：``/ws/notifications``（JWT 鉴权见 apps.global_.accounts.consumers）。
 """
