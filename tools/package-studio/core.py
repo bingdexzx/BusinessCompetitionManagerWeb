@@ -461,26 +461,52 @@ def _register_plugin(root: Path, rel: str, kind: str, key: str, name: str,
 
 
 def write_plugin_source(path: str | Path, kind: str, key: str, name: str,
-                        source: str) -> str:
-    """把可视化生成的插件源码写进 plugins/ 并登记 manifest。"""
+                        source: str, *, overwrite: bool = False,
+                        rel_path: str | None = None) -> str:
+    """把可视化生成的插件源码写进 plugins/ 并登记 manifest。
+
+    ``overwrite=True`` 用于可视化编辑已有插件：写入 ``rel_path``（默认按 key 推导的路径），
+    保留原 file/版本号，只更新 name/sha256。
+    """
     root = _root(path)
     kind = kind.upper()
     if kind not in ('CONTRACT', 'INDUSTRY'):
         raise StudioError('kind 必须是 CONTRACT 或 INDUSTRY')
     key = _validate_plugin_key(key)
     prefix = 'contract' if kind == 'CONTRACT' else 'industry'
-    rel = f'plugins/{prefix}_{key}.py'
+    rel = rel_path or f'plugins/{prefix}_{key}.py'
     target = root / rel
-    if target.exists():
+    if target.exists() and not overwrite:
         raise StudioError(f'插件已存在：{rel}')
-    _check_plugin_key_free(root, key)
+    if overwrite and not target.exists():
+        raise StudioError(f'要覆盖的插件不存在：{rel}')
+    if not overwrite:
+        _check_plugin_key_free(root, key)
     problems = _validate_plugin_source(source, rel)
     if problems:
         raise StudioError('生成的插件未通过静态校验：\n' + '\n'.join(problems))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(source, encoding='utf-8')
-    _register_plugin(root, rel, kind, key, name, target)
+    if overwrite:
+        _update_plugin_registration(root, rel, kind, key, name, target)
+    else:
+        _register_plugin(root, rel, kind, key, name, target)
     return rel
+
+
+def _update_plugin_registration(root: Path, rel: str, kind: str, key: str,
+                                name: str, target: Path) -> None:
+    """覆盖保存：更新 manifest 里同 file 的条目（保留 version 等字段）。"""
+    manifest = _read_manifest(root)
+    for entry in manifest.get('plugins') or []:
+        if str(entry.get('file')) == rel:
+            entry['kind'] = kind
+            entry['key'] = key
+            entry['name'] = name.strip() or key
+            entry['sha256'] = _sha(target)
+            _write_manifest(root, manifest)
+            return
+    _register_plugin(root, rel, kind, key, name, target)
 
 
 def _validate_plugin_source(source: str, name: str) -> list[str]:

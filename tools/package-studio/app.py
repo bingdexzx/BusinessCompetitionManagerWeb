@@ -227,6 +227,7 @@ class PluginTab(ttk.Frame):
         self.listbox = tk.Listbox(left, exportselection=False)
         self.listbox.pack(fill='both', expand=True)
         self.listbox.bind('<<ListboxSelect>>', self._select)
+        self.listbox.bind('<Double-1>', lambda _e: self.edit_visual())
         buttons = ttk.Frame(left)
         buttons.pack(fill='x', pady=(6, 0))
         ttk.Button(buttons, text='新建合同插件…', command=lambda: self.create('CONTRACT')).pack(
@@ -238,6 +239,8 @@ class PluginTab(ttk.Frame):
         toolbar.pack(fill='x', pady=(0, 6))
         ttk.Button(toolbar, text='保存当前文件', command=self.save).pack(side='left')
         ttk.Button(toolbar, text='删除当前文件', command=self.delete).pack(
+            side='left', padx=(6, 0))
+        ttk.Button(toolbar, text='可视化编辑…', command=self.edit_visual).pack(
             side='left', padx=(6, 0))
         self.dirty_label = ttk.Label(toolbar, text='', foreground='#b45309')
         self.dirty_label.pack(side='left', padx=(12, 0))
@@ -324,6 +327,35 @@ class PluginTab(ttk.Frame):
                    else plugin_builder.IndustryBuilder)
         try:
             builder(self, self.app)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
+
+    def edit_visual(self):
+        """把选中的插件用可视化构建器打开（解析源码回填，保存时覆盖原文件）。"""
+        if not self.app.summary:
+            messagebox.showinfo(APP_TITLE, '请先打开或新建一个比赛包目录')
+            return
+        selection = self.listbox.curselection()
+        if not selection:
+            messagebox.showinfo(APP_TITLE, '先在左侧选中一个插件')
+            return
+        plugin = self.files[selection[0]]
+        meta = plugin.get('manifest') or {}
+        kind = str(meta.get('kind') or '').upper()
+        if kind not in ('CONTRACT', 'INDUSTRY'):
+            filename = plugin['file']
+            kind = 'CONTRACT' if filename.startswith('plugins/contract_') else (
+                'INDUSTRY' if filename.startswith('plugins/industry_') else '')
+        if kind not in ('CONTRACT', 'INDUSTRY'):
+            messagebox.showinfo(APP_TITLE, '只能可视化编辑 contract_*.py / industry_*.py')
+            return
+        if self.is_dirty() and not messagebox.askyesno(
+                APP_TITLE, '当前文件有未保存修改，确定打开可视化编辑器？'):
+            return
+        builder = (plugin_builder.ContractBuilder if kind == 'CONTRACT'
+                   else plugin_builder.IndustryBuilder)
+        try:
+            builder(self, self.app, source_file=plugin['file'])
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
 

@@ -13,6 +13,8 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 import core
+import plugin_source
+import plugin_templates
 
 APP_TITLE = 'BCM 比赛包工坊'
 FONT_MONO = ('Consolas', 10)
@@ -204,16 +206,21 @@ def generate_industry_code(spec: dict) -> str:
             pairs.append(('timerEnabled', True))
             pairs.append(('timerTrigger', field.get('timerTrigger') or 'FY_START'))
         lines.append(f'    {_dict_item(pairs)},')
-    lines += [
-        ']',
-        '',
-        '',
-        'def timer_check(ctx: IndustryContext) -> list[str]:',
-        '    """财年定时器检查（可选）：返回问题列表（空 = 通过）。"""',
-        '    problems: list[str] = []',
-        '    return problems',
-        '',
-    ]
+    lines += [']']
+    if spec.get('raw_initial'):
+        lines += ['', '', spec['raw_initial'].rstrip()]
+    elif spec.get('emit_initial'):
+        lines += [
+            '',
+            '',
+            'def initial_values():',
+            '    """公司成立时的字段初始值；不写这个函数时用字段 default。"""',
+            '    return {',
+        ]
+        for key, value in (spec.get('initial') or {}).items():
+            lines.append(f'        {_py(key)}: {_py(value)},')
+        lines += ['    }']
+    lines.append('')
     return '\n'.join(lines)
 
 
@@ -221,12 +228,20 @@ class _Builder(tk.Toplevel):
     kind = 'CONTRACT'
     file_prefix = 'contract'
 
-    def __init__(self, master, app):
+    def __init__(self, master, app, source_file: str | None = None):
         super().__init__(master)
         self.app = app
         self.spec: dict = {}
         self._preview_job = None
-        self.title(f'可视化新建{"合同" if self.kind == "CONTRACT" else "产业"}插件')
+        self.source_file = source_file
+        self._loading_plugin = False
+        self._raw_initial = ''
+        loaded = None
+        if source_file:
+            loaded = self._load_existing(source_file)
+        kind_label = '合同' if self.kind == 'CONTRACT' else '产业'
+        verb = '可视化编辑' if loaded else '可视化新建'
+        self.title(f'{verb}{kind_label}插件')
         self.transient(master.winfo_toplevel())
         self.geometry('1080x720')
         self.minsize(940, 640)
@@ -257,8 +272,91 @@ class _Builder(tk.Toplevel):
         self.hint.pack(side='left')
 
         self._build_form()
+        if loaded:
+            self._adopt(loaded)
         self.bind('<Escape>', lambda _e: self.destroy())
         self.after(50, self._sync)
+
+    def _load_existing(self, rel: str) -> dict:
+        """把已有插件源码解析成 spec（失败给出可操作提示）。"""
+        root = core._root(self.app.summary['path'])
+        path = root / rel
+        try:
+            source = path.read_text(encoding='utf-8')
+        except OSError as exc:
+            raise core.StudioError(f'读取插件失败：{exc}')
+        try:
+            return plugin_source.parse_plugin_source(source, self.kind)
+        except plugin_source.PluginParseError as exc:
+            raise core.StudioError(
+                f'{rel} 里含有动态表达式，无法可视化编辑：{exc}\n'
+                '请在「插件」页签用代码编辑器修改。')
+
+    def _adopt(self, spec: dict) -> None:
+        self._loading_plugin = True
+        try:
+            self.var_key.set(spec.get('key') or '')
+            self.var_name.set(spec.get('name') or '')
+        finally:
+            self._loading_plugin = False
+        self._prefill(spec)
+
+    def _prefill(self, spec: dict) -> None:
+        raise NotImplementedError
+
+    def _paste_fields(self) -> None:
+        """粘贴 Excel 多行：合同=输入项，产业=字段。"""
+        contract = self.kind == 'CONTRACT'
+        dialog = PasteDialog(self, 'contract' if contract else 'industry')
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        rows, errors = dialog.result
+        if contract:
+            existing = {str(field.get('label')) for field in self.fields}
+            for row in rows:
+                row = dict(row)
+                row.setdefault('key', '')
+                row['label'] = str(row.get('label') or '').strip()
+                if row['label'] in existing:
+                    errors.append(f'输入项「{row["label"]}」已存在，已跳过')
+                    continue
+                existing.add(row['label'])
+                kind = str(row.get('type') or 'NUMBER').upper()
+                if kind in ('REF', 'LIST'):
+                    table = str(row.pop('table', '') or '').strip() or 'materials'
+                    row['type'] = f'{kind}:{table}'
+                    if kind == 'LIST':
+                        row.setdefault('itemLabel', row['label'].replace('清单', '') or row['label'])
+                        row.setdefault('fields', [{'key': 'quantity', 'label': '数量',
+                                                   'type': 'NUMBER', 'min': 1}])
+                else:
+                    row.pop('table', None)
+                    row['type'] = kind
+                self.fields.append(row)
+            self._refresh_fields()
+        else:
+            self._insert_industry_rows(rows, errors)
+        if errors:
+            messagebox.showwarning(APP_TITLE, '部分行未导入：\n\n' + '\n'.join(errors[:20]))
+        self._schedule_preview()
+
+    def _insert_industry_rows(self, rows: list[dict], errors: list[str]) -> None:
+        existing_names = {str(field.get('name')) for field in self.fields}
+        fresh = []
+        for row in rows:
+            row = dict(row)
+            if row.get('name') in existing_names:
+                errors.append(f'字段「{row.get("name")}」已存在，已跳过')
+                continue
+            existing_names.add(str(row.get('name')))
+            row.setdefault('key', '')
+            fresh.append(row)
+        resolved, problems = plugin_templates.resolve_industry_formulas(
+            fresh, list(self.fields) + fresh)
+        errors.extend(problems)
+        self.fields.extend(resolved)
+        self._refresh_fields()
 
     # -- 通用小工具 -------------------------------------------------
     def _row(self, parent, row, label, factory, column=0):
@@ -306,7 +404,7 @@ class _Builder(tk.Toplevel):
         return candidate
 
     def _auto_plugin_key(self, *_args):
-        if getattr(self, '_loading_plugin', False):
+        if getattr(self, '_loading_plugin', False) or getattr(self, 'source_file', None):
             return
         self.var_key.set(slug_key(self.var_name.get()).lower())
 
@@ -350,10 +448,12 @@ class _Builder(tk.Toplevel):
                                  parent=self)
             return
         code = self._generate()
+        edit_mode = bool(self.source_file)
         try:
             rel = core.write_plugin_source(
                 self.app.summary['path'], self.kind, self.spec['key'],
-                self.spec['name'], code)
+                self.spec['name'], code,
+                overwrite=edit_mode, rel_path=self.source_file if edit_mode else None)
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
             return
@@ -363,7 +463,8 @@ class _Builder(tk.Toplevel):
             self.app.refresh(('manifest', 'plugins'))
         self.app.plugin_tab.select_file(rel)
         self.destroy()
-        messagebox.showinfo(APP_TITLE, f'已创建 {rel}（manifest 已更新，校验用「校验 / 打包」）')
+        action = '已更新' if edit_mode else '已创建'
+        messagebox.showinfo(APP_TITLE, f'{action} {rel}（manifest 已更新，校验用「校验 / 打包」）')
 
 
 class ContractBuilder(_Builder):
@@ -491,6 +592,13 @@ class ContractBuilder(_Builder):
         ttk.Button(sub_buttons, text='删除行内字段', command=self._del_sub).pack(
             side='left', padx=(4, 0))
 
+        tools_row = ttk.Frame(form)
+        tools_row.grid(row=13, column=0, columnspan=2, sticky='w', pady=(8, 0))
+        ttk.Button(tools_row, text='插入模板…', command=self._insert_templates).pack(
+            side='left')
+        ttk.Button(tools_row, text='从 Excel 粘贴…', command=self._paste_fields).pack(
+            side='left', padx=(6, 0))
+
         for var in (self.var_key, self.var_name, self.var_role, self.var_role_label,
                     self.var_field_key, self.var_field_label, self.var_field_kind,
                     self.var_field_table, self.var_field_min, self.var_field_max,
@@ -500,6 +608,75 @@ class ContractBuilder(_Builder):
             var.trace_add('write', lambda *a: self._schedule_preview())
         self.kind_box.bind('<<ComboboxSelected>>', lambda e: self._on_kind())
         self._on_kind()
+
+    # -- 模板 / 粘贴 / 回填 ----------------------------------------
+    def _insert_templates(self):
+        dialog = TemplateDialog(self, [
+            ('参与方角色', plugin_templates.CONTRACT_ROLE_PACKS),
+            ('输入项', plugin_templates.CONTRACT_INPUT_PACKS),
+        ])
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        self._collect()
+        added_roles = 0
+        added_fields = 0
+        for pack in dialog.result:
+            for role in pack.get('roles') or []:
+                label = str(role.get('label') or '').strip()
+                if not label or any(item.get('label') == label for item in self.roles):
+                    continue
+                item = {'role': '', 'label': label}
+                if role.get('optional'):
+                    item['optional'] = True
+                item['role'] = self._next_key(
+                    slug_key(label) or 'party', self.roles + [item], 'role', None)
+                self.roles.append(item)
+                added_roles += 1
+            for field in pack.get('fields') or []:
+                label = str(field.get('label') or '').strip()
+                if not label or any(item.get('label') == label for item in self.fields):
+                    continue
+                kind = str(field.get('type') or 'NUMBER').upper()
+                item = {'key': '', 'label': label, 'type': kind}
+                if kind in ('REF', 'LIST'):
+                    item['type'] = f'{kind}:{field.get("table") or "materials"}'
+                    if kind == 'LIST':
+                        item['itemLabel'] = field.get('itemLabel') or label
+                        item['fields'] = [dict(sub) for sub in field.get('fields') or []]
+                for bound in ('min', 'max'):
+                    if field.get(bound) is not None:
+                        item[bound] = field[bound]
+                if field.get('optional'):
+                    item['optional'] = True
+                item['key'] = self._next_key(
+                    slug_key(label) or 'input', self.fields + [item], 'key', None)
+                self.fields.append(item)
+                added_fields += 1
+        self._refresh_roles()
+        self._refresh_fields()
+        if self.roles:
+            self.role_tree.selection_set(str(len(self.roles) - 1))
+            self._load_role()
+        if self.fields:
+            self.field_tree.selection_set(str(len(self.fields) - 1))
+            self._load_field()
+        self._schedule_preview()
+        if not (added_roles or added_fields):
+            messagebox.showinfo(APP_TITLE, '所选模板里的角色/输入项都已存在', parent=self)
+
+    def _prefill(self, spec: dict) -> None:
+        self.roles = [dict(role) for role in spec.get('roles') or []]
+        self.fields = [dict(field) for field in spec.get('fields') or []]
+        self._refresh_roles()
+        self._refresh_fields()
+        if self.roles:
+            self.role_tree.selection_set('0')
+            self._load_role()
+        if self.fields:
+            self.field_tree.selection_set('0')
+            self._load_field()
+        self._sync()
 
     # -- 角色 ------------------------------------------------------
     def _auto_role(self, *_args):
@@ -681,6 +858,17 @@ class ContractBuilder(_Builder):
         self.subs = []
 
     def _collect(self):
+        # 模板/粘贴生成的行可能没有 key，按显示名补上（重名自动 _2）
+        for role in getattr(self, 'roles', []) or []:
+            if not role.get('role'):
+                role['role'] = self._next_key(
+                    slug_key(str(role.get('label') or '')) or 'party',
+                    self.roles, 'role', None)
+        for field in getattr(self, 'fields', []) or []:
+            if not field.get('key'):
+                field['key'] = self._next_key(
+                    slug_key(str(field.get('label') or '')) or 'input',
+                    self.fields, 'key', None)
         if not hasattr(self, 'roles'):
             self.roles = []
             self.fields = []
@@ -788,10 +976,11 @@ class IndustryBuilder(_Builder):
         ttk.Label(form, text='产业字段 FIELDS', font=FONT_BOLD).grid(
             row=2, column=0, columnspan=2, sticky='w', pady=(10, 2))
         self.field_tree = ttk.Treeview(
-            form, columns=('key', 'name', 'type', 'table', 'value'), show='headings', height=9)
-        for column, title, width in (('key', 'key', 110), ('name', '名称', 110),
-                                     ('type', '类型', 70), ('table', '表', 80),
-                                     ('value', '默认/公式', 150)):
+            form, columns=('key', 'name', 'type', 'table', 'value', 'initial'),
+            show='headings', height=9)
+        for column, title, width in (('key', 'key', 100), ('name', '名称', 100),
+                                     ('type', '类型', 60), ('table', '表', 70),
+                                     ('value', '默认/公式', 130), ('initial', '成立初始值', 90)):
             self.field_tree.heading(column, text=title)
             self.field_tree.column(column, width=width, anchor='w')
         self.field_tree.grid(row=3, column=0, columnspan=2, sticky='ew')
@@ -805,6 +994,10 @@ class IndustryBuilder(_Builder):
             side='left', padx=(4, 0))
         ttk.Button(buttons, text='下移', command=lambda: self._move(1)).pack(
             side='left', padx=(4, 0))
+        ttk.Button(buttons, text='插入模板…', command=self._insert_templates).pack(
+            side='left', padx=(10, 0))
+        ttk.Button(buttons, text='从 Excel 粘贴…', command=self._paste_fields).pack(
+            side='left', padx=(6, 0))
 
         detail = ttk.Frame(form)
         detail.grid(row=5, column=0, columnspan=2, sticky='ew')
@@ -859,6 +1052,20 @@ class IndustryBuilder(_Builder):
         self.var_timer_trigger = tk.StringVar(value='FY_START')
         ttk.Combobox(timer_row, textvariable=self.var_timer_trigger, state='readonly',
                      width=12, values=['FY_START', 'FY_END']).pack(side='left')
+        self.var_field_initial = tk.StringVar()
+        self._row(detail, 8, '成立初始值', lambda p: ttk.Entry(
+            p, textvariable=self.var_field_initial))
+        ttk.Label(detail, text='（可空；不填用上面的默认值）', foreground='#6b7280').grid(
+            row=8, column=2, sticky='w', padx=(6, 0))
+        initial_row = ttk.Frame(detail)
+        initial_row.grid(row=9, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        self.var_emit_initial = tk.BooleanVar(value=False)
+        self.emit_initial_check = ttk.Checkbutton(
+            initial_row, text='生成 initial_values()（公司成立时的初始值）',
+            variable=self.var_emit_initial)
+        self.emit_initial_check.pack(side='left')
+        self.initial_note = ttk.Label(initial_row, text='', foreground='#6b7280')
+        self.initial_note.pack(side='left', padx=(10, 0))
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
         self._on_type_change()
         ttk.Label(form, text='默认值写法：数字 0、文本 直接写、开关 True/False；公式只用 IF/round/min/max/abs/sqrt/pow/log/ln 与字段 key（从下拉选）',
@@ -867,8 +1074,9 @@ class IndustryBuilder(_Builder):
 
         for var in (self.var_key, self.var_name, self.var_field_key, self.var_field_name,
                     self.var_field_type, self.var_field_table, self.var_default,
-                    self.var_formula, self.var_group):
+                    self.var_formula, self.var_group, self.var_field_initial):
             var.trace_add('write', lambda *a: self._schedule_preview())
+        self.var_emit_initial.trace_add('write', lambda *a: self._schedule_preview())
 
     def _auto_field(self, *_args):
         if getattr(self, '_loading_row', False):
@@ -880,6 +1088,78 @@ class IndustryBuilder(_Builder):
         if index is not None and index < len(self.fields):
             self.fields[index]['key'] = key
 
+    # -- 模板 / 粘贴 / 回填 ----------------------------------------
+    def _insert_templates(self):
+        dialog = TemplateDialog(self, [('产业字段模板包', plugin_templates.INDUSTRY_PACKS)])
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        self._collect()
+        rows: list[dict] = []
+        for pack in dialog.result:
+            for field in pack.get('fields') or []:
+                rows.append(dict(field))
+        errors: list[str] = []
+        self._insert_industry_rows(rows, errors)
+        if errors:
+            messagebox.showwarning(APP_TITLE, '部分模板字段未导入：\n\n' + '\n'.join(errors[:20]),
+                                   parent=self)
+        if self.fields:
+            self.field_tree.selection_set(str(len(self.fields) - 1))
+            self._load_field()
+        self._schedule_preview()
+
+    def _insert_industry_rows(self, rows: list[dict], errors: list[str]) -> None:
+        """行业字段/模板行 → 补 key、解析公式占位符、去重后追加。"""
+        existing_names = {str(field.get('name')) for field in self.fields}
+        fresh: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            name = str(item.get('name') or '').strip()
+            if not name:
+                errors.append('有一行没有字段名，已跳过')
+                continue
+            if name in existing_names:
+                errors.append(f'字段「{name}」已存在，已跳过')
+                continue
+            existing_names.add(name)
+            item['name'] = name
+            item.setdefault('key', '')
+            item['key'] = self._next_key(
+                slug_key(name, 'field'), self.fields + fresh, 'key', None)
+            fresh.append(item)
+        resolved, problems = plugin_templates.resolve_industry_formulas(
+            fresh, list(self.fields) + fresh)
+        errors.extend(problems)
+        self.fields.extend(resolved)
+        self._refresh_fields()
+
+    def _prefill(self, spec: dict) -> None:
+        initial = spec.get('initial') or {}
+        self.fields = []
+        for field in spec.get('fields') or []:
+            item = dict(field)
+            key = item.get('key')
+            if key in initial:
+                item['initial'] = initial[key]
+            self.fields.append(item)
+        raw_initial = spec.get('raw_initial') or ''
+        self._raw_initial = raw_initial
+        if raw_initial:
+            self.var_emit_initial.set(False)
+            self.emit_initial_check.configure(state='disabled')
+            self.initial_note.configure(
+                text='检测到自定义 initial_values()：保存时原样写回，这里只读')
+        else:
+            self.var_emit_initial.set(bool(initial))
+        self._refresh_fields()
+        self._sync()
+        if self.fields:
+            self.field_tree.selection_set('0')
+            self._load_field()
+        else:
+            self._clear_form()
+
     def _field_keys(self) -> list[str]:
         keys = []
         for field in self.fields:
@@ -889,7 +1169,10 @@ class IndustryBuilder(_Builder):
         return keys
 
     def _open_formula(self):
-        keys = [(str(field.get('key') or ''), str(field.get('name') or ''))
+        keys = [{'key': str(field.get('key') or ''),
+                 'name': str(field.get('name') or ''),
+                 'group': str(field.get('group') or ''),
+                 'type': str(field.get('type') or 'NUMBER')}
                 for field in self.fields if field.get('key')]
         editor = FormulaEditor(self, keys, self.var_formula.get(), self.var_formula.set)
         self.wait_window(editor)
@@ -922,6 +1205,7 @@ class IndustryBuilder(_Builder):
         self.var_group.set(field.get('group', ''))
         self.var_timer.set(bool(field.get('timerEnabled')))
         self.var_timer_trigger.set(str(field.get('timerTrigger') or 'FY_START'))
+        self.var_field_initial.set(core_text_default(field.get('initial')))
         self._on_type_change()
 
     def _clear_form(self):
@@ -934,6 +1218,7 @@ class IndustryBuilder(_Builder):
             self.var_group.set('')
             self.var_timer.set(False)
             self.var_timer_trigger.set('FY_START')
+            self.var_field_initial.set('')
         finally:
             self._loading_row = False
 
@@ -976,7 +1261,7 @@ class IndustryBuilder(_Builder):
             value = field.get('formula') or core_text_default(field.get('default'))
             self.field_tree.insert('', 'end', iid=str(index), values=(
                 field.get('key', ''), field.get('name', ''), field.get('type', ''),
-                field.get('table', ''), value))
+                field.get('table', ''), value, core_text_default(field.get('initial'))))
 
 
     def _shown(self):
@@ -1016,16 +1301,43 @@ class IndustryBuilder(_Builder):
             else:
                 field.pop('timerEnabled', None)
                 field.pop('timerTrigger', None)
+            initial_text = self.var_field_initial.get().strip()
+            if initial_text:
+                field['initial'] = _parse_literal(initial_text)
+            else:
+                field.pop('initial', None)
             if self.field_tree.exists(str(index)):
                 value = field.get('formula') or core_text_default(field.get('default'))
                 self.field_tree.item(str(index), values=(
                     field.get('key', ''), field.get('name', ''),
-                    field.get('type', ''), field.get('table', ''), value))
+                    field.get('type', ''), field.get('table', ''), value,
+                    core_text_default(field.get('initial'))))
+        self._collect_initial_values()
         self.spec = {
             'key': self.var_key.get().strip(),
             'name': self.var_name.get().strip(),
             'fields': self.fields,
+            'initial': self.spec.get('initial') or {},
+            'emit_initial': self.spec.get('emit_initial', False),
+            'raw_initial': getattr(self, '_raw_initial', ''),
         }
+
+    def _collect_initial_values(self) -> None:
+        """生成 initial_values() 的键值：勾选后没写初始值的字段用默认值兜底。"""
+        emit = bool(self.var_emit_initial.get()) and not getattr(self, '_raw_initial', '')
+        initial: dict = {}
+        if emit:
+            for field in self.fields:
+                key = field.get('key')
+                if not key or field.get('formula'):
+                    continue
+                value = field.get('initial', field.get('default'))
+                if value is None:
+                    continue
+                initial[key] = value
+        self.spec_initial = initial
+        self.spec['initial'] = initial
+        self.spec['emit_initial'] = emit
 
     def _generate(self):
         return generate_industry_code(self.spec)
@@ -1052,6 +1364,49 @@ class IndustryBuilder(_Builder):
                 problems.append(f'字段 {key} 类型非法')
             if field.get('table') not in ('entity', 'finance'):
                 problems.append(f'字段 {key} 数据表必须是 entity/finance')
+            if field.get('formula') and field.get('type') != 'NUMBER':
+                problems.append(f'字段 {key} 只有数值字段能写公式')
+        formulas = {field['key']: str(field.get('formula') or '').strip()
+                    for field in self.spec['fields']
+                    if field.get('key') and str(field.get('formula') or '').strip()}
+        if formulas:
+            keys = {str(field.get('key')) for field in self.spec['fields'] if field.get('key')}
+            refs: dict[str, set] = {}
+            for key, formula in formulas.items():
+                try:
+                    tree = ast.parse(formula, mode='eval')
+                except SyntaxError as exc:
+                    problems.append(f'{key} 公式语法错误：{exc.msg}')
+                    continue
+                used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+                unknown = sorted(used - keys - set(FORMULA_FUNCTIONS))
+                if unknown:
+                    problems.append(f'{key} 公式引用了不存在的字段：{", ".join(unknown)}')
+                refs[key] = used & keys
+            state: dict[str, int] = {}
+            stack: list[str] = []
+
+            def _visit(node: str):
+                if state.get(node) == 1:
+                    start = stack.index(node)
+                    return stack[start:] + [node]
+                if state.get(node) == 2:
+                    return None
+                state[node] = 1
+                stack.append(node)
+                for dep in sorted(refs.get(node) or []):
+                    cycle = _visit(dep)
+                    if cycle:
+                        return cycle
+                stack.pop()
+                state[node] = 2
+                return None
+
+            for node in list(refs):
+                cycle = _visit(node)
+                if cycle:
+                    problems.append(f'公式循环引用：{" → ".join(cycle)}')
+                    break
         return problems
 
 
@@ -1117,13 +1472,17 @@ class FormulaEditor(tk.Toplevel):
 
         left = ttk.LabelFrame(body, text='可用字段（插入的是 key）', padding=6)
         left.grid(row=0, column=0, sticky='nsew')
+        self.field_search_var = tk.StringVar()
+        search_entry = ttk.Entry(left, textvariable=self.field_search_var)
+        search_entry.pack(fill='x', pady=(0, 4))
+        self.field_search_var.trace_add('write', lambda *a: self._render_field_list())
         self.field_list = tk.Listbox(left, exportselection=False)
         scroll = ttk.Scrollbar(left, orient='vertical', command=self.field_list.yview)
         self.field_list.configure(yscrollcommand=scroll.set)
         self.field_list.pack(side='left', fill='both', expand=True)
         scroll.pack(side='right', fill='y')
-        for key, name in self.fields:
-            self.field_list.insert('end', f'{name}  ({key})' if name else key)
+        self._display_items: list[dict | None] = []
+        self._render_field_list()
         self.field_list.bind('<Double-1>', lambda _e: self._insert_field())
         ttk.Button(left, text='插入选中字段', command=self._insert_field).pack(
             side='bottom', fill='x', pady=(6, 0))
@@ -1144,6 +1503,15 @@ class FormulaEditor(tk.Toplevel):
             ttk.Button(funcs, text=name, width=6,
                        command=lambda token=name: self._add(token)).grid(
                 row=index // 5, column=index % 5, padx=2, pady=2)
+
+        wrap_row = ttk.Frame(right)
+        wrap_row.pack(fill='x', pady=(8, 0))
+        ttk.Label(wrap_row, text='包一层').pack(side='left')
+        for label, wrap in (('取整', 'int'), ('四舍五入2位', 'round2'), ('不小于0', 'max0'),
+                            ('绝对值', 'abs')):
+            ttk.Button(wrap_row, text=label, width=11,
+                       command=lambda mode=wrap: self._wrap(mode)).pack(
+                side='left', padx=(4, 0))
 
         number_row = ttk.Frame(right)
         number_row.pack(fill='x', pady=(8, 0))
@@ -1179,12 +1547,52 @@ class FormulaEditor(tk.Toplevel):
             self.tokens.append(token)
         self._refresh()
 
+    def _render_field_list(self) -> None:
+        """按分组渲染字段列表（分组是标题行，选中时跳过）。"""
+        self.field_list.delete(0, 'end')
+        self._display_items = []
+        keyword = self.field_search_var.get().strip().lower()
+        groups: dict[str, list[dict]] = {}
+        for field in self.fields:
+            item = field if isinstance(field, dict) else {
+                'key': field[0], 'name': field[1] if len(field) > 1 else '',
+                'group': '', 'type': 'NUMBER'}
+            if keyword and keyword not in str(item.get('name', '')).lower() \
+                    and keyword not in str(item.get('key', '')).lower():
+                continue
+            groups.setdefault(str(item.get('group') or '未分组'), []).append(item)
+        for group in sorted(groups):
+            self.field_list.insert('end', f'—— {group} ——')
+            self._display_items.append(None)
+            for item in groups[group]:
+                name = item.get('name') or item.get('key')
+                self.field_list.insert('end', f'{name}  ({item.get("key")})')
+                self._display_items.append(item)
+
     def _insert_field(self) -> None:
         selection = self.field_list.curselection()
         if not selection:
             return
-        key, _name = self.fields[int(selection[0])]
-        self._add(key)
+        item = self._display_items[int(selection[0])]
+        if item is None:
+            return
+        self._add(str(item.get('key')))
+
+    def _wrap(self, mode: str) -> None:
+        """把当前表达式整体包一层函数。"""
+        expr = _format_tokens(self.tokens)
+        if not expr:
+            return
+        wrapped = {
+            'int': f'int({expr})',
+            'round2': f'round({expr}, 2)',
+            'max0': f'max({expr}, 0)',
+            'abs': f'abs({expr})',
+        }.get(mode)
+        if not wrapped:
+            return
+        self.tokens = _tokenize_formula(wrapped)
+        self._refresh()
 
     def _insert_number(self) -> None:
         text = self.number_var.get().strip()
@@ -1223,7 +1631,10 @@ class FormulaEditor(tk.Toplevel):
             tree = ast.parse(expr, mode='eval')
         except SyntaxError as exc:
             return f'语法错误：{exc.msg}', False
-        allowed = {key for key, _name in self.fields} | set(FORMULA_FUNCTIONS)
+        allowed = {
+            str(field.get('key') if isinstance(field, dict) else field[0])
+            for field in self.fields
+        } | set(FORMULA_FUNCTIONS)
         used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
         unknown = sorted(used - allowed)
         if unknown:
@@ -1295,4 +1706,121 @@ class SubFieldDialog(tk.Toplevel):
                 messagebox.showerror(APP_TITLE, f'{name} 必须是数字', parent=self)
                 return
         self.result = result
+        self.destroy()
+
+
+class TemplateDialog(tk.Toplevel):
+    """模板包多选：每个分区一个列表，选中后按顺序插入。"""
+
+    def __init__(self, master, sections: list[tuple[str, list[dict]]]):
+        super().__init__(master)
+        self.result: list[dict] = []
+        self.title('插入模板')
+        self.transient(master.winfo_toplevel())
+        try:
+            self.grab_set()
+        except Exception:  # noqa: BLE001
+            pass
+        self.geometry('720x460')
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill='both', expand=True)
+        ttk.Label(body, text='勾选要插入的模板（可多选）：',
+                  font=FONT_BOLD).pack(anchor='w')
+        columns = ttk.Frame(body)
+        columns.pack(fill='both', expand=True, pady=(8, 0))
+        self._lists: list[tuple[str, list[dict], tk.Listbox]] = []
+        for index, (title, packs) in enumerate(sections):
+            frame = ttk.LabelFrame(columns, text=title, padding=6)
+            frame.grid(row=0, column=index, sticky='nsew', padx=(0, 8) if index == 0 else (8, 0))
+            columns.columnconfigure(index, weight=1)
+            frame.rowconfigure(0, weight=1)
+            frame.columnconfigure(0, weight=1)
+            listbox = tk.Listbox(frame, selectmode='extended', height=12, exportselection=False)
+            scroll = ttk.Scrollbar(frame, orient='vertical', command=listbox.yview)
+            listbox.configure(yscrollcommand=scroll.set)
+            listbox.grid(row=0, column=0, sticky='nsew')
+            scroll.grid(row=0, column=1, sticky='ns')
+            for pack in packs:
+                listbox.insert('end', f'{pack["title"]} — {pack.get("desc", "")}')
+            self._lists.append((title, packs, listbox))
+        preview_frame = ttk.LabelFrame(body, text='说明', padding=6)
+        preview_frame.pack(fill='x', pady=(10, 0))
+        self.preview = ttk.Label(preview_frame, text='', wraplength=640, justify='left',
+                                 foreground='#374151')
+        self.preview.pack(anchor='w')
+        for _title, _packs, listbox in self._lists:
+            listbox.bind('<<ListboxSelect>>', lambda _e: self._show_preview())
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill='x', pady=(10, 0))
+        ttk.Button(buttons, text='插入所选', command=self._ok).pack(side='right')
+        ttk.Button(buttons, text='取消', command=self.destroy).pack(side='right', padx=(0, 6))
+        self.bind('<Escape>', lambda _e: self.destroy())
+
+    def _show_preview(self) -> None:
+        lines = []
+        for _title, packs, listbox in self._lists:
+            for index in listbox.curselection():
+                pack = packs[index]
+                lines.append(f'· {pack["title"]}：{pack.get("desc", "")}')
+        self.preview.configure(text='\n'.join(lines) or '')
+
+    def _ok(self) -> None:
+        chosen: list[dict] = []
+        for _title, packs, listbox in self._lists:
+            for index in listbox.curselection():
+                chosen.append(packs[index])
+        if not chosen:
+            messagebox.showinfo(APP_TITLE, '请先选中至少一个模板', parent=self)
+            return
+        self.result = chosen
+        self.destroy()
+
+
+class PasteDialog(tk.Toplevel):
+    """粘贴 Excel 多行（Tab 分隔）批量生成字段/输入项。"""
+
+    def __init__(self, master, kind: str):
+        super().__init__(master)
+        self.result: tuple[list[dict], list[str]] | None = None
+        self.kind = kind
+        contract = kind == 'contract'
+        self.title('从 Excel 粘贴' + ('合同输入项' if contract else '产业字段'))
+        self.transient(master.winfo_toplevel())
+        try:
+            self.grab_set()
+        except Exception:  # noqa: BLE001
+            pass
+        self.geometry('700x480')
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill='both', expand=True)
+        hint = (plugin_templates.CONTRACT_PASTE_HINT if contract
+                else plugin_templates.INDUSTRY_PASTE_HINT)
+        ttk.Label(body, text=hint, justify='left', foreground='#374151',
+                  wraplength=660).pack(anchor='w')
+        container = ttk.Frame(body)
+        container.pack(fill='both', expand=True, pady=(8, 0))
+        self.text = tk.Text(container, font=FONT_MONO, wrap='none', height=14)
+        yscroll = ttk.Scrollbar(container, orient='vertical', command=self.text.yview)
+        self.text.configure(yscrollcommand=yscroll.set)
+        self.text.pack(side='left', fill='both', expand=True)
+        yscroll.pack(side='right', fill='y')
+        buttons = ttk.Frame(body)
+        buttons.pack(fill='x', pady=(10, 0))
+        ttk.Button(buttons, text='导入', command=self._ok).pack(side='right')
+        ttk.Button(buttons, text='取消', command=self.destroy).pack(side='right', padx=(0, 6))
+        self.bind('<Escape>', lambda _e: self.destroy())
+        self.text.focus_set()
+
+    def _ok(self) -> None:
+        raw = self.text.get('1.0', 'end')
+        parser = (plugin_templates.parse_pasted_contract if self.kind == 'contract'
+                  else plugin_templates.parse_pasted_industry)
+        rows, errors = parser(raw)
+        if not rows:
+            messagebox.showwarning(
+                APP_TITLE, '没有可导入的行' + ('：\n' + '\n'.join(errors[:10]) if errors else ''),
+                parent=self)
+            return
+        self.result = (rows, errors)
         self.destroy()
