@@ -419,8 +419,8 @@ class _Builder(tk.Toplevel):
         verb = '可视化编辑' if loaded else '可视化新建'
         self.title(f'{verb}{kind_label}插件')
         self.transient(master.winfo_toplevel())
-        self.geometry('1160x820')
-        self.minsize(1000, 720)
+        self.geometry('1180x900')
+        self.minsize(1000, 780)
 
         body = ttk.Frame(self, padding=10)
         body.pack(fill='both', expand=True)
@@ -811,10 +811,36 @@ class ContractBuilder(_Builder):
         self._region_field_map: dict[str, str] = {}
         self._refresh_region_options()
 
+        snippet_frame = ttk.LabelFrame(
+            form, text='参与方字段（选参与方+字段，复制 ctx.company_field 片段，粘到 check/apply）',
+            padding=4)
+        snippet_frame.grid(row=15, column=0, columnspan=2, sticky='ew', pady=(8, 0))
+        snippet_row = ttk.Frame(snippet_frame)
+        snippet_row.pack(fill='x')
+        ttk.Label(snippet_row, text='参与方').pack(side='left')
+        self.var_snippet_party = tk.StringVar()
+        self.snippet_party_box = ttk.Combobox(
+            snippet_row, textvariable=self.var_snippet_party, state='readonly', width=16)
+        self.snippet_party_box.pack(side='left', padx=(4, 8))
+        ttk.Label(snippet_row, text='字段').pack(side='left')
+        self.var_snippet_field = tk.StringVar()
+        self.snippet_field_box = ttk.Combobox(
+            snippet_row, textvariable=self.var_snippet_field, state='readonly', width=22)
+        self.snippet_field_box.pack(side='left', padx=(4, 8))
+        ttk.Button(snippet_row, text='复制片段',
+                   command=self._copy_party_field).pack(side='left')
+        ttk.Button(snippet_row, text='复制数值版',
+                   command=lambda: self._copy_party_field(numeric=True)).pack(
+            side='left', padx=(4, 0))
+        self.var_snippet_preview = tk.StringVar()
+        ttk.Entry(snippet_frame, textvariable=self.var_snippet_preview, state='readonly',
+                  font=FONT_MONO).pack(fill='x', pady=(4, 0))
+        self._refresh_snippet_options()
+
         outputs_frame = ttk.LabelFrame(
             form, text='输出字段（选中输入项后显示；与旧引擎输入节点同名，生成代码里可 out[...] 取）',
             padding=4)
-        outputs_frame.grid(row=15, column=0, columnspan=2, sticky='ew', pady=(8, 0))
+        outputs_frame.grid(row=16, column=0, columnspan=2, sticky='ew', pady=(8, 0))
         self.output_tree = ttk.Treeview(
             outputs_frame, columns=('name', 'label', 'kind'), show='headings', height=4)
         for column, title, width in (('name', '输出字段', 190), ('label', '说明', 250),
@@ -833,6 +859,8 @@ class ContractBuilder(_Builder):
         for var in (self.var_region_party, self.var_region_field):
             var.trace_add('write', lambda *a: (self._schedule_preview(),
                                                self._refresh_outputs()))
+        for var in (self.var_snippet_party, self.var_snippet_field):
+            var.trace_add('write', lambda *a: self._update_snippet_preview())
         self.kind_box.bind('<<ComboboxSelected>>', lambda e: self._on_kind())
         self._on_kind()
 
@@ -862,6 +890,54 @@ class ContractBuilder(_Builder):
             self.region_field_box.configure(values=list(field_map))
             if self.var_region_field.get() not in field_map:
                 self.var_region_field.set('（不指定）')
+        self._refresh_snippet_options(party_map, field_map)
+
+    def _refresh_snippet_options(self, party_map=None, field_map=None):
+        """参与方字段片段下拉：默认选第一个角色 / 第一个字段。"""
+        party_map = party_map if party_map is not None else getattr(
+            self, '_region_party_map', {'（不指定）': ''})
+        field_map = field_map if field_map is not None else getattr(
+            self, '_region_field_map', {'（不指定）': ''})
+        if not hasattr(self, 'snippet_party_box'):
+            return
+        parties = [display for display, value in party_map.items() if value]
+        fields = [display for display, value in field_map.items() if value]
+        self.snippet_party_box.configure(values=parties)
+        self.snippet_field_box.configure(values=fields)
+        if self.var_snippet_party.get() not in parties:
+            self.var_snippet_party.set(parties[0] if parties else '')
+        if self.var_snippet_field.get() not in fields:
+            self.var_snippet_field.set(fields[0] if fields else '')
+        self._update_snippet_preview()
+
+    def _party_field_code(self, numeric: bool = False) -> str:
+        party = self._region_party_map.get(self.var_snippet_party.get(), '')
+        field_key = self._region_field_map.get(self.var_snippet_field.get(), '')
+        if not party or not field_key:
+            return ''
+        code = f"ctx.company_field({party!r}, {field_key!r}, 0)"
+        return f'ctx.number({code})' if numeric else code
+
+    def _update_snippet_preview(self, *_args):
+        numeric = getattr(self, '_snippet_numeric', False)
+        self.var_snippet_preview.set(self._party_field_code(numeric))
+
+    def _copy_party_field(self, numeric: bool = False):
+        code = self._party_field_code(numeric)
+        if not code:
+            messagebox.showinfo(APP_TITLE, '先在左边选好参与方和字段', parent=self)
+            return
+        self._snippet_numeric = numeric
+        self.var_snippet_preview.set(code)
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(code)
+            self.update_idletasks()
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f'复制失败：{exc}', parent=self)
+            return
+        messagebox.showinfo(APP_TITLE, f'已复制：\n{code}\n\n粘到 check(ctx) / apply(ctx) 里即可。',
+                            parent=self)
 
     def _material_region(self):
         party = self._region_party_map.get(self.var_region_party.get(), '')
