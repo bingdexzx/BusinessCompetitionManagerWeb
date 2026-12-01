@@ -66,7 +66,11 @@ class DashboardImportTests(TestCase):
             self.assertEqual(report['dashboard']['status'], 'OK')
             self.assertEqual(report['dashboard']['file'], 'board.json')
 
-    def test_invalid_dashboard_errors_block(self):
+    def test_invalid_dashboard_warns_and_keeps_old_layout(self):
+        """2026-12 决策：仪表盘非法只告警，不阻断导入，也不覆盖旧布局。"""
+        old = {'title': '旧看板', 'components': [], 'industries': {}}
+        self.competition.dashboard_layout = old
+        self.competition.save(update_fields=['dashboard_layout'])
         bad = {'title': 'x', 'components': [
             {'type': 'unknown', 'title': '坏组件', 'bind': {'table': 'entity', 'fieldKey': 'k'}},
             {'type': 'number', 'title': '缺绑定'},
@@ -77,10 +81,10 @@ class DashboardImportTests(TestCase):
             report = self._report()
             importer._load_dashboard(root, {}, self.competition, report)
             self.assertEqual(report['dashboard']['status'], 'INVALID')
-            self.assertTrue(report['errors'])  # 校验失败进 errors，阻断导入
-            self.assertEqual(report['warnings'], [])
+            self.assertEqual(report['errors'], [])
+            self.assertTrue(report['warnings'])  # 校验失败只告警
             self.competition.refresh_from_db()
-            self.assertEqual(self.competition.dashboard_layout, {})  # 不写入坏布局
+            self.assertEqual(self.competition.dashboard_layout, old)  # 旧布局保留
 
     def test_missing_dashboard_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,8 +128,8 @@ class DashboardImportTests(TestCase):
                 'steelCapacity')
             self.assertEqual(len(layout['industries']['auto']['components']), 1)
 
-    def test_invalid_industry_component_rejected(self):
-        """产业分区里组件不合法 → 整份布局不写入（INVALID + errors）。"""
+    def test_invalid_industry_component_kept_out(self):
+        """产业分区里组件不合法 → 整份布局不写入（INVALID + warnings）。"""
         doc = {
             'components': [],
             'industries': {
@@ -138,6 +142,6 @@ class DashboardImportTests(TestCase):
             report = self._report()
             importer._load_dashboard(root, {}, self.competition, report)
             self.assertEqual(report['dashboard']['status'], 'INVALID')
-            self.assertTrue(any('industries.steel' in e for e in report['errors']))
+            self.assertTrue(any('industries.steel' in w for w in report['warnings']))
             self.competition.refresh_from_db()
             self.assertEqual(self.competition.dashboard_layout, {})

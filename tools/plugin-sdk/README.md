@@ -30,7 +30,6 @@ if TYPE_CHECKING:
 
 CONTRACT_KEY = "purchase"
 CONTRACT_NAME = "采购合同"
-NUMBER_PREFIX = "PO"
 
 PARTY_ROLES: PartyRoles = [
     party_role("buyer", "买方"),

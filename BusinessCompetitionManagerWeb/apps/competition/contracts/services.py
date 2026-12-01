@@ -148,7 +148,8 @@ def import_contract_instances(rows, contract_modules, *, user=None):
         else:
             # 2026-11 决策：合同输入项一律必填（导入同样校验）
             from apps.competition.contracts.engine import _validate_inputs
-            row_errors.extend(_validate_inputs(module, party_entries, inputs or {}))
+            row_errors.extend(_validate_inputs(
+                module, party_entries, inputs or {}, require_party_roles=False))
 
         if row_errors:
             errors.append(f'第 {i} 行：' + '；'.join(row_errors))

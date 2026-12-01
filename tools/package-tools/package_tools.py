@@ -40,14 +40,25 @@ except ImportError:  # pragma: no cover
     Workbook = None
     load_workbook = None
 
+# 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py 的默认黑名单保持并集：
+# check 通过 ⇒ 导入期 AST 扫描也一定通过（两套规则曾不一致，出现「check 过、导入被拒」）。
 FORBIDDEN_MODULES = {
     'os', 'sys', 'subprocess', 'socket', 'shutil', 'pathlib', 'importlib',
     'ctypes', 'pickle', 'builtins', 'requests', 'urllib', 'http',
     'django', 'apps', 'plugins_runtime',
+    'tempfile', 'signal', 'threading', 'multiprocessing',
+    'webbrowser', 'ftplib', 'telnetlib',
 }
 FORBIDDEN_CALLS = {
     'eval', 'exec', 'compile', 'open', '__import__', 'getattr', 'setattr',
-    'globals', 'locals', 'vars', 'input', 'breakpoint',
+    'delattr', 'globals', 'locals', 'vars', 'input', 'breakpoint',
+    'memoryview', 'exit', 'quit',
+}
+FORBIDDEN_ATTRS = {
+    'system', 'popen', 'spawn', 'fork', 'execv', 'execve',
+    'urlopen', 'create_connection', 'check_output', 'check_call',
+    'f_globals', 'f_locals', 'gi_frame', 'tb_frame', 'cr_frame',
+    '__subclasses__', '__bases__', '__mro__', '__globals__',
 }
 INPUT_TYPES = re.compile(
     r'^(NUMBER|TEXT|BOOLEAN|BOOL|REF:[a-z_]+|LIST:[a-z_]+)$', re.IGNORECASE)
@@ -89,7 +100,6 @@ if TYPE_CHECKING:  # 类型提示用；Effect 由引擎注入
 
 CONTRACT_KEY = "example_purchase"
 CONTRACT_NAME = "示例采购合同"
-NUMBER_PREFIX = "EX"
 
 PARTY_ROLES: PartyRoles = [
     party_role("buyer", "买方"),
@@ -312,6 +322,8 @@ def scan_plugin(path: Path) -> ast.Module | None:
                 error(f'{path.name}: 禁止调用 {node.func.id}()')
         elif isinstance(node, ast.Attribute) and node.attr.startswith('__'):
             error(f'{path.name}: 禁止访问 {node.attr}')
+        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRS:
+            error(f'{path.name}: 禁止访问 {node.attr}')
     return tree
 
 
@@ -428,6 +440,11 @@ def validate_plugin(path: Path, entry: dict) -> None:
             field_type = str(field.get('type') or '')
             if not INPUT_TYPES.match(field_type):
                 error(f'{path.name}: 输入项 {key} 的 type 非法：{field_type!r}')
+            field_type_upper = field_type.upper()
+            if field_type_upper.startswith('REF:'):
+                table = field_type.split(':', 1)[1].lower()
+                if table not in LIST_TABLES:
+                    error(f'{path.name}: 引用 {key} 引用了未知表 {table}')
             if field_type.upper().startswith('LIST:'):
                 table = field_type.split(':', 1)[1].lower()
                 if table not in LIST_TABLES:
@@ -493,6 +510,10 @@ def validate_manifest(root: Path) -> dict | None:
         kind = str(entry.get('kind', '')).upper()
         if kind not in ('CONTRACT', 'INDUSTRY'):
             error(f'插件 kind 非法：{kind!r}')
+        entry_file = Path(str(entry.get('file') or '')).name
+        expected_prefix = 'contract_' if kind == 'CONTRACT' else 'industry_'
+        if entry_file and not entry_file.startswith(expected_prefix):
+            error(f'插件文件名必须 {expected_prefix}* 开头（{entry_file}）')
         if entry.get('key') in seen_keys:
             error(f'插件 key 重复：{entry.get("key")}')
         seen_keys.add(entry.get('key'))
@@ -748,6 +769,49 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
                                                if isinstance(item, dict)})
                     if _unknown:
                         error(f'{where}.formula 引用了未定义区域字段 {_unknown}')
+                    _graph = {str(item.get('key') or ''): set()
+                              for item in specs if isinstance(item, dict)}
+                    for item in specs:
+                        if not isinstance(item, dict):
+                            continue
+                        _item_key = str(item.get('key') or '')
+                        _formula = str(item.get('formula') or '').strip()
+                        if not _item_key or not _formula:
+                            continue
+                        try:
+                            _tree = _ast.parse(_formula, mode='eval')
+                        except SyntaxError:
+                            continue
+                        _graph[_item_key] = {
+                            node.id for node in _ast.walk(_tree)
+                            if isinstance(node, _ast.Name)
+                        } & set(_graph)
+                    _state: dict[str, int] = {}
+                    _stack: list[str] = []
+
+                    def _visit(node_key: str) -> list[str] | None:
+                        if _state.get(node_key) == 1:
+                            start = _stack.index(node_key)
+                            return _stack[start:] + [node_key]
+                        if _state.get(node_key) == 2:
+                            return None
+                        _state[node_key] = 1
+                        _stack.append(node_key)
+                        for dep in sorted(_graph.get(node_key) or []):
+                            cycle = _visit(dep)
+                            if cycle:
+                                return cycle
+                        _stack.pop()
+                        _state[node_key] = 2
+                        return None
+
+                    _cycle = None
+                    for _node_key in _graph:
+                        _cycle = _visit(_node_key)
+                        if _cycle:
+                            break
+                    if _cycle:
+                        error(f'{rel} 区域字段公式循环引用：{" → ".join(_cycle)}')
     ok(f'{rel} 区域字段定义合法（{len(specs)} 个）')
 
 

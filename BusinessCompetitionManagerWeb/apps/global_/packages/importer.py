@@ -15,7 +15,6 @@ from zipfile import BadZipFile, ZipFile
 
 import yaml
 
-from django.apps import apps as django_apps
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import transaction
@@ -179,7 +178,7 @@ def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
     2026-10 决策：仪表盘**不再是自定义拖拽控件**，而是比赛包里的前端样式文件，组件直接绑定
     产业字段值。布局 v2 按产业分屏：``components`` 通用区（聚合全部可操作公司）、
     ``industries.<产业key>`` 产业专属页签（**只聚合该产业的公司**，``bind.fieldKey`` 即该产业
-    插件 FIELDS 的字段键）。格式非法进 errors 阻断导入，缺失则 SKIPPED。"""
+    插件 FIELDS 的字段键）。格式非法只进 warnings（保留旧布局），缺失则 SKIPPED。"""
     rel = str(manifest.get('dashboard') or 'dashboard.json')
     path = root / rel
     report['dashboard'] = {'status': 'SKIPPED', 'file': rel, 'components': 0, 'industries': {}}
@@ -189,7 +188,7 @@ def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
         doc = json.loads(path.read_text(encoding='utf-8'))
     except Exception as exc:  # noqa: BLE001
         report['dashboard'].update(status='INVALID')
-        report['errors'].append(f'{rel}：JSON 解析失败（{exc}），仪表盘未更新')
+        report['warnings'].append(f'{rel}：JSON 解析失败（{exc}），仪表盘未更新')
         return
 
     problems: list = []
@@ -214,8 +213,9 @@ def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
         }
 
     if problems:
+        # 2026-12 决策：仪表盘是可选样式文件，格式非法只告警并保留旧布局，不阻断导入
         report['dashboard'].update(status='INVALID')
-        report['errors'] += [f'{p}' for p in problems]
+        report['warnings'] += [f'{p}' for p in problems]
         return
 
     competition.dashboard_layout = {
@@ -234,11 +234,12 @@ def import_package(*, competition, zip_path, file_name, user):
     report = {
         'status': 'FAILED', 'startedAt': _now(), 'finishedAt': None,
         'files': [], 'plugins': [], 'createdDatabase': None,
-        'fieldMigrations': [], 'basedataRows': {}, 'contractsCreated': 0,
+        'fieldMigrations': [], 'contractsCreated': 0,
         'contractsSkipped': 0,
         'errors': [], 'warnings': [],
     }
     db_created_this_run = False
+    created_plugins = {'ids': [], 'files': []}
     try:
         if Path(zip_path).stat().st_size > MAX_PACKAGE_BYTES:
             raise ImportFailure({'errors': [f'包超过大小上限 {MAX_PACKAGE_BYTES // 1024 // 1024}MB']})
@@ -251,7 +252,7 @@ def import_package(*, competition, zip_path, file_name, user):
             if report['errors']:
                 raise ImportFailure(report)
 
-            plugins = _load_plugins(root, manifest, report, user)
+            plugins = _load_plugins(root, manifest, report, user, created_plugins)
             db_created_this_run = _provision_database(competition, report)
             _import_data(competition, root, plugins, report, user, manifest)
             _load_dashboard(root, manifest, competition, report)
@@ -269,6 +270,7 @@ def import_package(*, competition, zip_path, file_name, user):
 
     except ImportFailure as exc:
         report.update({k: v for k, v in exc.report.items() if k in ('errors', 'warnings')})
+        _rollback_plugins(created_plugins)
         report['status'] = 'FAILED'
         report['finishedAt'] = _now()
         if competition is not None:
@@ -281,6 +283,7 @@ def import_package(*, competition, zip_path, file_name, user):
 
     except Exception as exc:  # noqa: BLE001 —— 兜底：任何未预期异常也按失败持久化，不吞异常
         report['errors'].append(f'未预期异常：{exc}')
+        _rollback_plugins(created_plugins)
         report['status'] = 'FAILED'
         report['finishedAt'] = _now()
         if competition is not None:
@@ -292,8 +295,26 @@ def import_package(*, competition, zip_path, file_name, user):
         raise
 
 
-def _load_plugins(root: Path, manifest: dict, report: dict, user) -> dict:
+def _rollback_plugins(created: dict) -> None:
+    """导入失败时撤销本次新建的插件版本与落盘文件（历史版本不受影响）。"""
+    from django.core.files.storage import default_storage
+
+    ids = created.get('ids') or []
+    if ids:
+        try:
+            PluginRegistry.objects.filter(pk__in=ids).delete()
+        except Exception:  # noqa: BLE001 —— 回滚尽力而为，不掩盖原始错误
+            pass
+    for name in created.get('files') or []:
+        try:
+            default_storage.delete(name)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _load_plugins(root: Path, manifest: dict, report: dict, user, created=None) -> dict:
     """AST 扫描 + 接口校验 + 注册不可变版本（全局库事务）。"""
+    created = created if created is not None else {'ids': [], 'files': []}
     plugins = {}
     with transaction.atomic():
         for entry in manifest.get('plugins') or []:
@@ -308,7 +329,7 @@ def _load_plugins(root: Path, manifest: dict, report: dict, user) -> dict:
                 if kind == 'CONTRACT':
                     problems = loader.validate_contract_plugin(module)
                     key = getattr(module, 'CONTRACT_KEY', '')
-                    prefix = getattr(module, 'NUMBER_PREFIX', key[:2].upper() if key else '')
+                    prefix = ''
                 else:
                     problems = loader.validate_industry_plugin(module)
                     key = getattr(module, 'INDUSTRY_KEY', '')
@@ -335,7 +356,8 @@ def _load_plugins(root: Path, manifest: dict, report: dict, user) -> dict:
                 report['warnings'].append(
                     f'{file_rel}：manifest 未声明插件中文名 name，已回退为「{display_name}」')
             stored = _store_plugin_file(path, key, version)
-            registry, _ = PluginRegistry.objects.get_or_create(
+            created['files'].append(stored)
+            registry, is_new = PluginRegistry.objects.get_or_create(
                 kind=kind, key=key, version=version, sha256=sha,
                 defaults={
                     'name': display_name,
@@ -348,6 +370,8 @@ def _load_plugins(root: Path, manifest: dict, report: dict, user) -> dict:
                                      'detail': {'file': file_rel, 'sha256': sha}}],
                 },
             )
+            if is_new:
+                created['ids'].append(registry.pk)
             plugins[key] = {'module': module, 'version': version, 'kind': kind,
                             'registry': registry, 'file': file_rel, 'name': display_name}
             report['plugins'].append({'file': file_rel, 'key': key, 'kind': kind,
@@ -409,9 +433,6 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
             # 区域字段定义（比赛包 region-fields.json）
             _import_region_fields(root, manifest, report)
 
-            # 基础数据（数据管理）导入：fuels/warehouses/vehicles/materials/...
-            _import_basedata(root, report)
-
             # 合同实例导入（规范 §7）
             contract_modules = {k: {'module': v['module'], 'version': v['version']}
                                 for k, v in plugins.items() if v['kind'] == 'CONTRACT'}
@@ -431,61 +452,6 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
         ctx.clear_request_context()
 
 
-MAX_ROWS_PER_SHEET = 50_000
-
-
-def _normalize_entry(model, entry: dict) -> dict:
-    """空单元格 → 文本列 '' / JSON 列删除；其余字段保持 None。"""
-    from django.db import models as dj_models
-
-    for field in model._meta.fields:
-        if field.name not in entry or entry[field.name] is not None:
-            continue
-        if isinstance(field, (dj_models.CharField, dj_models.TextField)):
-            entry[field.name] = ''
-        elif isinstance(field, dj_models.JSONField):
-            del entry[field.name]
-    return entry
-
-
-def _import_basedata(root: Path, report: dict) -> None:
-    """把包内基础数据表导入「数据管理」（按 code update_or_create）。"""
-    all_entries: dict[str, list] = {}
-    all_codes: dict[str, set] = {}
-    for sheet_key in parsers.BASEDATA_SPECS:
-        path = _find_sheet(root, sheet_key)
-        if path is None:
-            continue
-        headers, rows = parsers.read_table(path)
-        if len(rows) > MAX_ROWS_PER_SHEET:
-            report['errors'].append(f'{sheet_key}：行数超过上限 {MAX_ROWS_PER_SHEET}')
-            continue
-        entries, errors, warnings = parsers.parse_basedata_sheet(sheet_key, headers, rows)
-        report['errors'] += [f'{sheet_key}：{e}' for e in errors]
-        report['warnings'] += [f'{sheet_key}：{w}' for w in warnings]
-        all_entries[sheet_key] = entries
-        all_codes[sheet_key] = {entry['code'] for entry in entries}
-
-    for sheet_key, entries in all_entries.items():
-        report['errors'] += [f'{sheet_key}：{e}' for e in
-                             parsers.check_refs(sheet_key, entries, all_codes)]
-    if report['errors']:
-        raise ImportFailure(report)
-
-    for sheet_key, entries in all_entries.items():
-        app_label, model_name = parsers.BASEDATA_SPECS[sheet_key]['model']
-        model = django_apps.get_model(app_label, model_name)
-        for entry in entries:
-            code = entry.pop('code')
-            model.objects.update_or_create(
-                code=code, defaults=_normalize_entry(model, entry))
-        report['basedataRows'][sheet_key] = len(entries)
-        report['files'].append({
-            'file': f'sheets/{sheet_key}', 'stage': 'basedata',
-            'rows': len(entries), 'errors': [], 'warnings': [],
-        })
-
-
 def _find_sheet(root: Path, sheet_key: str):
     for ext in ('.xlsx', '.csv'):
         for prefix in ('sheets/', ''):
@@ -493,6 +459,76 @@ def _find_sheet(root: Path, sheet_key: str):
             if path.exists():
                 return path
     return None
+
+
+def _norm_text(value) -> str:
+    return '' if value is None else str(value).strip()
+
+
+def _norm_type(value) -> str:
+    text = _norm_text(value).upper() or 'NUMBER'
+    return 'BOOL' if text == 'BOOLEAN' else text
+
+
+def _norm_table(value) -> str:
+    return (_norm_text(value) or 'entity').lower()
+
+
+def _norm_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    return _norm_text(value).lower() in ('true', '1', 'yes', 'y', '是')
+
+
+def _norm_default(value) -> str:
+    """defaultValue 单元格 ↔ 插件 default 的宽松比较（''/None 等价、布尔大小写等价）。"""
+    import json as _json
+
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, (int, float)):
+        return _json.dumps(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return ''
+        low = text.lower()
+        if low in ('true', 'false'):
+            return low
+        try:
+            return _json.dumps(_json.loads(text), ensure_ascii=False, sort_keys=True)
+        except ValueError:
+            return text
+    return _json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _field_row_mismatches(row: dict, spec: dict, headers: list[str]) -> list[str]:
+    """表格行与插件 FIELDS 的差异（只比对表里出现的列）。"""
+    problems: list[str] = []
+
+    def compare(column: str, sheet_value, plugin_value, label: str, normalizer) -> None:
+        if column not in headers:
+            return
+        left, right = normalizer(sheet_value), normalizer(plugin_value)
+        if left != right:
+            problems.append(f'{label} 与插件不一致（表格 {left!r} / 插件 {right!r}）')
+
+    compare('name', row.get('name'), spec.get('name'), '字段名', _norm_text)
+    compare('type', row.get('type'), spec.get('type'), '类型', _norm_type)
+    compare('table', row.get('table'), spec.get('table'), '数据表', _norm_table)
+    compare('formula', row.get('formula'), spec.get('formula'), '公式', _norm_text)
+    compare('defaultvalue', row.get('defaultvalue'), spec.get('default'),
+            '默认值', _norm_default)
+    compare('iscalculated', row.get('iscalculated'),
+            spec.get('isCalculated') if spec.get('isCalculated') is not None
+            else bool(spec.get('formula')),
+            'isCalculated', _norm_bool)
+    compare('timerenabled', row.get('timerenabled'),
+            spec.get('timerEnabled'), 'timerEnabled', _norm_bool)
+    compare('timertrigger', row.get('timertrigger'),
+            spec.get('timerTrigger'), 'timerTrigger',
+            lambda value: _norm_text(value).upper())
+    return problems
 
 
 def _import_industries_sheet(root: Path, industry_modules: dict, report: dict):
@@ -505,7 +541,7 @@ def _import_industries_sheet(root: Path, industry_modules: dict, report: dict):
         if key:
             report['warnings'].append(f'industries：表格声明的产业 {key} 没有对应插件')
 
-    # fields 工作表对账：插件 FIELDS 为准，不一致报错误（规范 §6 / 待确认 #1）
+    # fields 工作表对账：插件 FIELDS 为准，逐列比对（规范 §6）
     if path.suffix.lower() != '.xlsx':
         return
     from openpyxl import load_workbook
@@ -527,10 +563,12 @@ def _import_industries_sheet(root: Path, industry_modules: dict, report: dict):
         if not entry or not field_key:
             continue
         spec = next((f for f in entry['module'].FIELDS if f.get('key') == field_key), None)
+        where = f'industries!fields：{key}.{field_key}'
         if spec is None:
-            report['errors'].append(f'industries!fields：{key}.{field_key} 在插件 FIELDS 中不存在')
-        elif row.get('formula') and str(row['formula']) != str(spec.get('formula') or ''):
-            report['errors'].append(f'industries!fields：{key}.{field_key} 公式与插件不一致')
+            report['errors'].append(f'{where} 在插件 FIELDS 中不存在')
+            continue
+        report['errors'] += [f'{where} {problem}'
+                             for problem in _field_row_mismatches(row, spec, f_headers)]
 
 
 REGION_FIELD_KEY_RE = re.compile(r'^[A-Za-z0-9_]{1,64}$')

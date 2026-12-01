@@ -898,10 +898,13 @@ def _validate_list_input(schema, value) -> list:
                 if field.get('min') is not None and number < float(field['min']):
                     problems.append(
                         f'{label} 第 {index} 行的{field_label}小于最小值 {field["min"]}')
+                if field.get('max') is not None and number > float(field['max']):
+                    problems.append(
+                        f'{label} 第 {index} 行的{field_label}大于最大值 {field["max"]}')
     return problems
 
 
-def _validate_inputs(module, parties, inputs) -> list:
+def _validate_inputs(module, parties, inputs, *, require_party_roles: bool = True) -> list:
     problems = []
     known_roles = {p['role']: p for p in module.PARTY_ROLES}
     seen_roles = set()
@@ -914,6 +917,11 @@ def _validate_inputs(module, parties, inputs) -> list:
         elif not p.get('companyId'):
             problems.append(f'参与方 {role} 缺少公司')
         seen_roles.add(role)
+    if require_party_roles:
+        for role, spec in known_roles.items():
+            if not spec.get('optional') and role not in seen_roles:
+                problems.append(
+                    f'缺少必选参与方 {spec.get("label") or role}')
     for s in module.INPUT_SCHEMA:
         value = (inputs or {}).get(s['key'])
         if str(s.get('type') or '').upper().startswith(LIST_PREFIX):
@@ -935,12 +943,17 @@ def _validate_inputs(module, parties, inputs) -> list:
                 problems.append(f'缺少输入项 {s.get("label") or s["key"]}')
         elif value in (None, '') or value == [] or value == {}:
             problems.append(f'缺少输入项 {s.get("label") or s["key"]}')
-        if s.get('min') is not None:
+        for bound, label, op in (('min', '小于最小值', '<'), ('max', '大于最大值', '>')):
+            if s.get(bound) is None:
+                continue
             try:
-                if float(value) < float(s['min']):
-                    problems.append(f'{s.get("label") or s["key"]} 小于最小值 {s["min"]}')
+                number = float(value)
+                limit = float(s[bound])
             except (TypeError, ValueError):
-                pass
+                continue
+            if (op == '<' and number < limit) or (op == '>' and number > limit):
+                problems.append(
+                    f'{s.get("label") or s["key"]} {label} {s[bound]}')
     return problems
 
 

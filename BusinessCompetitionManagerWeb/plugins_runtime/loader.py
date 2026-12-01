@@ -135,7 +135,7 @@ def validate_industry_plugin(module):
             if field.get('table') not in ('entity', 'finance', None):
                 problems.append(f'字段 {fkey} 的 table 非法：{field.get("table")}')
 
-    for func_name in ('initial_values', 'recompute'):
+    for func_name in ('initial_values',):
         func = getattr(module, func_name, None)
         if func is not None and not callable(func):
             problems.append(f'{func_name} 应为函数')

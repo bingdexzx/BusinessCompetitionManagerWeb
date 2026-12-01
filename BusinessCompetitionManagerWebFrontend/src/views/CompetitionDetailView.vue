@@ -323,10 +323,6 @@ async function loadPackages(): Promise<void> {
     packagesLoading.value = false
   }
 }
-const basedataEntries = computed(() => {
-  const rows = activeReport.value?.basedataRows ?? {}
-  return Object.entries(rows).map(([key, count]) => ({ key, count }))
-})
 function shortSha(sha: string | null | undefined): string {
   return sha ? sha.slice(0, 12) : '—'
 }
@@ -777,19 +773,6 @@ onMounted(() => {
               <el-table-column label="字段总数" width="100">
                 <template #default="{ row }">
                   <span class="value-num">{{ row.total }}</span>
-                </template>
-              </el-table-column>
-            </el-table>
-          </section>
-          <section class="report-section">
-            <h4 class="section-title">
-              基础数据导入（{{ basedataEntries.length }} 张表）
-            </h4>
-            <el-table :data="basedataEntries" size="small" border stripe>
-              <el-table-column prop="key" label="数据表" min-width="140" />
-              <el-table-column label="导入行数" width="120">
-                <template #default="{ row }">
-                  <span class="value-num">{{ row.count }}</span>
                 </template>
               </el-table-column>
             </el-table>

@@ -21,7 +21,6 @@ CONTRACT_PURCHASE = '''\
 
 CONTRACT_KEY = "purchase"
 CONTRACT_NAME = "采购合同"
-NUMBER_PREFIX = "PO"
 
 PARTY_ROLES = [
     {"role": "buyer", "label": "买方"},
@@ -60,7 +59,6 @@ CONTRACT_LOAN = '''\
 
 CONTRACT_KEY = "loan"
 CONTRACT_NAME = "贷款合同"
-NUMBER_PREFIX = "LN"
 
 PARTY_ROLES = [
     {"role": "lender", "label": "贷款方"},
@@ -105,91 +103,10 @@ FIELDS = [
 
 def initial_values():
     return {"cash": 100000, "capacity": 10}
-
-
-def recompute(company_fields):
-    out = dict(company_fields)
-    out["loan_limit"] = company_fields.get("cash", 0) * 0.5
-    return out
 '''
 
+
 # ---------------------------------------------------------------- 表格数据
-
-BASEDATA_SHEETS = {
-    'fuels': {
-        'headers': ['code', 'name', 'unit', 'energyValue', 'price', 'notes'],
-        'rows': [
-            ['F1', '柴油', '吨', 42.6, 7800, ''],
-            ['F2', '汽油', '吨', 44.0, 8200, ''],
-            ['F3', '电力', 'kWh', 3.6, 1.2, ''],
-        ],
-    },
-    'warehouses': {
-        'headers': ['code', 'name', 'capacity', 'regionCode', 'notes'],
-        'rows': [
-            ['W1', '中心仓', 5000, 'R1', ''],
-            ['W2', '港口仓', 3000, 'R2', ''],
-        ],
-    },
-    'vehicles': {
-        'headers': ['code', 'name', 'vehicleType', 'loadCapacity', 'speed', 'fuelCode', 'fuelConsumption'],
-        'rows': [
-            ['V1', '重型卡车', 'truck', 30, 60, 'F1', 28],
-            ['V2', '小型货车', 'van', 10, 80, 'F2', 12],
-        ],
-    },
-    'maps': {
-        'headers': ['code', 'name', 'regionType', 'adjacentCodes', 'distance'],
-        'rows': [
-            ['R1', '华东', 'plain', 'R2,R3', 300],
-            ['R2', '华南', 'port', 'R1', 300],
-            ['R3', '华北', 'plain', 'R1', 500],
-        ],
-    },
-    'materials': {
-        'headers': ['code', 'name', 'unit', 'basePrice'],
-        'rows': [
-            ['M1', '钢铁', '吨', 4200],
-            ['M2', '塑料', '吨', 9000],
-        ],
-    },
-    'products': {
-        'headers': ['code', 'name', 'unit', 'basePrice'],
-        'rows': [
-            ['P1', '机床', '台', 85000],
-            ['P2', '家电', '件', 2400],
-        ],
-    },
-    'parts': {
-        'headers': ['code', 'name', 'unit', 'basePrice', 'compatibleTypes'],
-        'rows': [
-            ['PT1', '发动机', '台', 12000, 'truck,van'],
-            ['PT2', '轮胎', '条', 600, 'truck,van'],
-        ],
-    },
-    'infrastructures': {
-        'headers': ['code', 'name', 'infraType', 'buildCost', 'maintenanceCost', 'effect'],
-        'rows': [
-            ['I1', '厂房', 'factory', 2000000, 50000, json.dumps({'capacity': 5}, ensure_ascii=False)],
-            ['I2', '码头', 'dock', 3000000, 80000, json.dumps({'logistics': 1}, ensure_ascii=False)],
-        ],
-    },
-    'tech_tree': {
-        'headers': ['code', 'name', 'tier', 'prerequisiteCodes', 'researchCost', 'effect'],
-        'rows': [
-            ['T1', '基础制造', 1, '', 100000, json.dumps({'efficiency': 0.05}, ensure_ascii=False)],
-            ['T2', '精益制造', 2, 'T1', 300000, json.dumps({'efficiency': 0.1}, ensure_ascii=False)],
-        ],
-    },
-    'production_lines': {
-        'headers': ['code', 'name', 'inputs', 'outputs', 'capacity', 'buildCost'],
-        'rows': [
-            ['L1', '机床产线', json.dumps({'M1': 2}), json.dumps({'P1': 1}), 20, 500000],
-            ['L2', '家电产线', json.dumps({'M2': 1}), json.dumps({'P2': 10}), 100, 300000],
-        ],
-    },
-}
-
 
 DASHBOARD = {
     'title': '经营看板',
@@ -246,10 +163,6 @@ def build(out_dir: Path) -> Path:
     (root / 'plugins' / 'contract_purchase.py').write_text(CONTRACT_PURCHASE, encoding='utf-8')
     (root / 'plugins' / 'contract_loan.py').write_text(CONTRACT_LOAN, encoding='utf-8')
     (root / 'plugins' / 'industry_manufacturer.py').write_text(INDUSTRY_MANUFACTURER, encoding='utf-8')
-
-    # 基础数据表（fuels/warehouses/...）随包提供，导入到系统「数据管理」
-    for sheet_key, spec in BASEDATA_SHEETS.items():
-        write_xlsx(root / 'sheets' / f'{sheet_key}.xlsx', spec['headers'], spec['rows'])
 
     # industries.xlsx（双工作表：industries + fields 对账）
     write_xlsx(

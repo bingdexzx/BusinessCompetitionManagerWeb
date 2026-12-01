@@ -21,7 +21,6 @@ from bcm_plugin_sdk import (
 
 CONTRACT_KEY = 'purchase_demo'
 CONTRACT_NAME = '示例采购合同'
-NUMBER_PREFIX = 'PD'
 
 PARTY_ROLES: PartyRoles = [
     party_role('buyer', '买方'),
