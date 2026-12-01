@@ -84,9 +84,6 @@
           <el-checkbox v-model="importReplace">先清空现有地图节点/边（整体重建）</el-checkbox>
         </el-form-item>
       </el-form>
-      <div class="map-import-tip">
-        支持 ZIP（QGIS 工程 + 同目录 Shapefile 一起打包）或单个 .qgz 工程文件。
-      </div>
       <div v-if="importReport" class="map-import-report">
         <div class="map-import-report__title">导入结果</div>
         <div class="map-import-report__grid">
@@ -4104,12 +4101,6 @@ onBeforeUnmount(() => {
 /* QGIS 地图导入 */
 .map-import-form {
   margin-top: 14px;
-}
-
-.map-import-tip {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  line-height: 1.6;
 }
 
 .map-import-report {
