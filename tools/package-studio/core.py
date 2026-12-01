@@ -265,6 +265,10 @@ def create_workspace(path: str | Path) -> dict:
             f'请在 UAC 窗口选「是」以管理员身份运行，或换一个目录。')
 
 
+MAX_ZIP_FILES = 5000
+MAX_ZIP_UNCOMPRESSED = 500 * 1024 * 1024
+
+
 def _extract_zip(zip_path: Path, target: Path) -> None:
     if target.exists() and any(target.iterdir()):
         raise StudioError(f'目标目录非空，请换一个目录：{target}')
@@ -274,7 +278,18 @@ def _extract_zip(zip_path: Path, target: Path) -> None:
         extract = Path(tmp) / 'extract'
         extract.mkdir()
         with zipfile.ZipFile(zip_path) as archive:
+            members = archive.infolist()
+            if len(members) > MAX_ZIP_FILES:
+                raise StudioError(
+                    f'压缩包文件数 {len(members)} 超过上限 {MAX_ZIP_FILES}')
+            total_size = sum(member.file_size for member in members)
+            if total_size > MAX_ZIP_UNCOMPRESSED:
+                raise StudioError(
+                    f'压缩包解压后 {total_size // 1024 // 1024}MB，超过上限 '
+                    f'{MAX_ZIP_UNCOMPRESSED // 1024 // 1024}MB')
             for member in archive.infolist():
+                if (member.external_attr >> 16) & 0o170000 == 0o120000:
+                    raise StudioError(f'压缩包含符号链接，已拒绝：{member.filename}')
                 dest = (extract / member.filename).resolve()
                 if dest != extract and extract not in dest.parents:
                     raise StudioError(f'压缩包含非法路径：{member.filename}')
@@ -606,7 +621,11 @@ def read_workbook(path: Path) -> dict:
     return result
 
 
+PACKAGE_SHEET_FILES = ('industries.xlsx', 'contracts.xlsx')
+
+
 def list_sheets(path: str | Path) -> list[dict]:
+    """读取比赛包表格：``sheets/*.xlsx``，并兼容放在包根的 industries/contracts。"""
     root = _root(path)
     files = []
     folder = root / 'sheets'
@@ -619,7 +638,29 @@ def list_sheets(path: str | Path) -> list[dict]:
                 })
             except Exception as exc:  # noqa: BLE001
                 files.append({'file': f'sheets/{file.name}', 'error': str(exc), 'sheets': {}})
+    present = {entry['file'] for entry in files}
+    for name in PACKAGE_SHEET_FILES:
+        if f'sheets/{name}' in present or not (root / name).is_file():
+            continue
+        try:
+            files.append({'file': name, 'sheets': read_workbook(root / name)})
+        except Exception as exc:  # noqa: BLE001
+            files.append({'file': name, 'error': str(exc), 'sheets': {}})
     return files
+
+
+_ILLEGAL_CELL_CHARS = re.compile(r'[\000-\010\013-\037]')
+
+
+def _write_cell(worksheet, row: int, column: int, value):
+    """写单元格：去掉 Excel 非法控制字符；以 = 开头的文本按字符串写（不当公式）。"""
+    if isinstance(value, str):
+        value = _ILLEGAL_CELL_CHARS.sub('', value)
+    cell = worksheet.cell(row=row, column=column)
+    cell.value = value
+    if isinstance(value, str) and value.startswith('='):
+        cell.data_type = 's'
+    return cell
 
 
 def save_sheet(path: str | Path, file: str, sheet: str,
@@ -645,18 +686,20 @@ def save_sheet(path: str | Path, file: str, sheet: str,
         worksheet = existing
         for index, row in enumerate(rows, start=2):
             for column, value in enumerate(row, start=1):
-                worksheet.cell(row=index, column=column, value=value)
+                _write_cell(worksheet, index, column, value)
         total = len(worksheet[1])
         for index in range(len(rows) + 2, worksheet.max_row + 1):
             for column in range(1, total + 1):
-                worksheet.cell(row=index, column=column, value=None)
+                _write_cell(worksheet, index, column, None)
     else:
         if sheet in workbook.sheetnames:
             del workbook[sheet]
         worksheet = workbook.create_sheet(sheet)
-        worksheet.append(list(headers))
-        for row in rows:
-            worksheet.append(list(row))
+        for column, value in enumerate(headers, start=1):
+            _write_cell(worksheet, 1, column, value)
+        for index, row in enumerate(rows, start=2):
+            for column, value in enumerate(row, start=1):
+                _write_cell(worksheet, index, column, value)
     workbook.save(target)
 
 
@@ -726,6 +769,9 @@ def validate(path: str | Path) -> tuple[bool, str]:
 
 def build(path: str | Path, destination: str | Path) -> str:
     root = _root(path)
+    for item in root.rglob('*'):
+        if item.is_symlink():
+            raise StudioError(f'比赛包目录里有符号链接，禁止打包：{item}')
     dest = Path(destination).expanduser().resolve()
     if dest.exists() and dest.is_dir():
         dest = dest / 'package.zip'

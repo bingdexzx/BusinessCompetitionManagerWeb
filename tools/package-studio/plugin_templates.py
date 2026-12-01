@@ -523,6 +523,36 @@ def _safe_ident(text: str) -> str:
     return re.sub(r'\W', '_', str(text or '')) or 'input'
 
 
+def resolve_output_names(fields: list[dict]) -> list[list[dict]]:
+    """按输入项顺序给输出字段分配唯一名字（同名时追加输入项 key）。
+
+    旧引擎每个输入节点各自有 ``MATERIAL_TOTAL_QTY`` 这类输出；同一份合同里放两个
+    原料清单时，生成的 ``input_outputs()`` 里第二个会自动变成
+    ``MATERIAL_TOTAL_QTY_YUANLIAO2``，不会互相覆盖。
+    """
+    used: set[str] = set()
+    result: list[list[dict]] = []
+    for field in fields:
+        key = str(field.get('key') or '')
+        suffix = safe_ident(key).upper() or 'INPUT'
+        outputs: list[dict] = []
+        for output in input_output_presets(field):
+            name = str(output['name'])
+            if name in used:
+                candidate = f'{name}_{suffix}'
+                number = 2
+                while candidate in used:
+                    candidate = f'{name}_{suffix}_{number}'
+                    number += 1
+                name = candidate
+            used.add(name)
+            item = dict(output)
+            item['name'] = name
+            outputs.append(item)
+        result.append(outputs)
+    return result
+
+
 def safe_ident(text: str) -> str:
     """把任意文本变成合法 Python 标识符片段（用于生成变量名）。"""
     return _safe_ident(text)

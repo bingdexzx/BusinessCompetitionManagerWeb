@@ -235,27 +235,46 @@ def _module_values(tree: ast.Module) -> dict:
     return values
 
 
+NEEDED_CONSTANTS = {
+    'CONTRACT_KEY', 'CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA',
+    'INDUSTRY_KEY', 'INDUSTRY_NAME', 'FIELDS',
+}
+
+
 def _top_level_source(tree: ast.Module, source: str, name: str) -> tuple[dict, str | None]:
-    """返回 (模块常量, initial_values 的原始源码或 None)。"""
+    """返回 (模块常量, initial_values 的原始源码或 None)。
+
+    只关心构建器需要的几个常量：其它模块级赋值（logger、路径、动态配置…）看不懂就跳过，
+    避免一个 ``X = Path(__file__)`` 让整个插件无法可视化编辑。
+    """
     values: dict = {}
     raw_initial = None
     for node in tree.body:
         if isinstance(node, ast.Assign):
-            try:
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        values[target.id] = _value(node.value)
-            except PluginParseError:
-                raise
+            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            values[node.target.id] = _value(node.value) if node.value is not None else None
-        elif isinstance(node, ast.FunctionDef) and node.name == 'initial_values':
-            segment = ast.get_source_segment(source, node)
-            if segment:
-                try:
-                    values['__initial_values__'] = _initial_values_dict(node)
-                except PluginParseError:
-                    raw_initial = segment
+            targets = [node.target.id]
+        else:
+            targets = []
+            if isinstance(node, ast.FunctionDef) and node.name == 'initial_values':
+                segment = ast.get_source_segment(source, node)
+                if segment:
+                    try:
+                        values['__initial_values__'] = _initial_values_dict(node)
+                    except PluginParseError:
+                        raw_initial = segment
+            continue
+        if not targets:
+            continue
+        try:
+            value = _value(node.value) if node.value is not None else None
+        except PluginParseError:
+            if any(target in NEEDED_CONSTANTS for target in targets):
+                raise PluginParseError(
+                    f'{targets[0]} 不是字面量/支持的构造函数，无法可视化编辑')
+            continue
+        for target in targets:
+            values[target] = value
     return values, raw_initial
 
 

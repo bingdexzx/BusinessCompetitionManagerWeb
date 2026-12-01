@@ -434,7 +434,8 @@ class SheetTab(ttk.Frame):
             self.plugin_files = core.list_plugins(summary['path'])
         except Exception:  # noqa: BLE001
             self.catalog, self.plugin_files = {}, []
-        files = [item['file'] for item in self.files]
+        files = [item['file'] for item in self.files
+                 if Path(item['file']).name in ('industries.xlsx', 'contracts.xlsx')]
         self.file_box['values'] = files
         if not files:
             self.current_file = ''

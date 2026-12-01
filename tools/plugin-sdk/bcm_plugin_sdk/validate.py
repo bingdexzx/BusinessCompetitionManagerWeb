@@ -11,14 +11,25 @@ import ast
 import sys
 from pathlib import Path
 
+# 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py（导入期扫描）保持一致：
+# 这里通过 = 导入也一定通过，避免「编辑器校验过、导入被拒」。
 FORBIDDEN_MODULES = {
     'os', 'sys', 'subprocess', 'socket', 'shutil', 'pathlib', 'importlib',
     'ctypes', 'pickle', 'builtins', 'requests', 'urllib', 'http',
     'django', 'apps', 'plugins_runtime',
+    'tempfile', 'signal', 'threading', 'multiprocessing',
+    'webbrowser', 'ftplib', 'telnetlib',
 }
 FORBIDDEN_CALLS = {
     'eval', 'exec', 'compile', 'open', '__import__', 'getattr', 'setattr',
-    'globals', 'locals', 'vars', 'input', 'breakpoint',
+    'delattr', 'globals', 'locals', 'vars', 'input', 'breakpoint',
+    'memoryview', 'exit', 'quit',
+}
+FORBIDDEN_ATTRS = {
+    'system', 'popen', 'spawn', 'fork', 'execv', 'execve',
+    'urlopen', 'create_connection', 'check_output', 'check_call',
+    'f_globals', 'f_locals', 'gi_frame', 'tb_frame', 'cr_frame',
+    '__subclasses__', '__bases__', '__mro__', '__globals__',
 }
 VALID_FIELD_TYPES = {
     'NUMBER', 'TEXT', 'BOOLEAN', 'BOOL',
@@ -144,13 +155,18 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
                 problems.append(f'禁止调用 {node.func.id}()')
         elif isinstance(node, ast.Attribute) and node.attr.startswith('__'):
             problems.append(f'禁止访问 {node.attr}')
+        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRS:
+            problems.append(f'禁止访问 {node.attr}')
 
     constants = _literal_constants(tree)
     functions = _functions(tree)
 
     if 'CONTRACT_KEY' in constants:
         for name in ('CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA'):
-            if not constants.get(name):
+            value = constants.get(name)
+            # INPUT_SCHEMA 允许空列表（有些合同没有用户输入，值写死在插件里），
+            # 与服务端 loader / package-tools 保持一致。
+            if value is None or (name != 'INPUT_SCHEMA' and not value):
                 problems.append(f'合同插件缺少常量 {name}')
         for name in ('check', 'apply'):
             if name not in functions:

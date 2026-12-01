@@ -100,13 +100,93 @@ def _dict_item(pairs) -> str:
     return '{' + ', '.join(f'{_py(k)}: {_py(v)}' for k, v in pairs) + '}'
 
 
+def _one_line(text) -> str:
+    """名称/说明写成一行（防换行进 docstring/注释破坏语法）。"""
+    return ' '.join(str(text or '').split())
+
+
+def _comment(text) -> str:
+    """注释里的用户文本：压成一行并把 # 换成全角，避免把后面内容变成代码。"""
+    return _one_line(text).replace('#', '＃')[:300]
+
+
+MERGE_NAMES = {
+    'CONTRACT': ['CONTRACT_KEY', 'CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA',
+                 'input_outputs'],
+    'INDUSTRY': ['INDUSTRY_KEY', 'INDUSTRY_NAME', 'FIELDS', 'initial_values'],
+}
+
+
+def _top_level_spans(source: str) -> dict[str, tuple[int, int, str]]:
+    """顶层赋值/函数的名字 → (起始行下标, 结束行下标, 源码片段)。"""
+    tree = ast.parse(source)
+    lines = source.split('\n')
+    found: dict[str, tuple[int, int, str]] = {}
+    for node in tree.body:
+        names: list[str] = []
+        if isinstance(node, ast.Assign):
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names = [node.target.id]
+        elif isinstance(node, ast.FunctionDef):
+            names = [node.name]
+        for name in names:
+            start = node.lineno - 1
+            end = node.end_lineno
+            found[name] = (start, end, '\n'.join(lines[start:end]))
+    return found
+
+
+def _merge_spec_source(original: str, generated: str, kind: str) -> str:
+    """只替换“可视化定义”的常量/函数块，保留插件作者自己写的 import / check / apply。
+
+    这样「可视化编辑已有插件」不会把手工代码（check/apply、自定义常量、辅助函数）冲掉。
+    """
+    names = MERGE_NAMES[kind]
+    orig_lines = original.replace('\r\n', '\n').split('\n')
+    gen_lines = generated.replace('\r\n', '\n').split('\n')
+    orig = _top_level_spans(original)
+    gen = _top_level_spans(generated)
+
+    replacements: list[tuple[int, int, list[str]]] = []
+    for name in names:
+        if name not in orig or name not in gen:
+            continue
+        if name == 'input_outputs' and '输入项输出字段' not in orig[name][2]:
+            continue  # 作者自己的同名函数，保持不动
+        o_start, o_end, _ = orig[name]
+        g_start, g_end, _ = gen[name]
+        replacements.append((o_start, o_end, gen_lines[g_start:g_end]))
+
+    insertions: list[str] = []
+    for name in names:
+        if name in gen and name not in orig:
+            if name == 'input_outputs' and not gen[name][2]:
+                continue
+            g_start, g_end, _ = gen[name]
+            insertions.extend(['', ''] + gen_lines[g_start:g_end])
+
+    anchor = max((span[1] for name, span in orig.items() if name in names), default=None)
+    if insertions:
+        if anchor is None:
+            raise ValueError('原插件里找不到可替换的常量块')
+        orig_lines[anchor:anchor] = insertions
+        shift = len(insertions)
+        replacements = [
+            (start + shift if start >= anchor else start,
+             end + shift if end > anchor else end, lines)
+            for start, end, lines in replacements
+        ]
+    for start, end, lines in sorted(replacements, reverse=True):
+        orig_lines[start:end] = lines
+    return '\n'.join(orig_lines).rstrip() + '\n'
+
+
 def _contract_outputs_helper(spec: dict) -> list[str]:
     """生成 ``input_outputs(ctx)``：每个输入项的预设输出字段（与旧引擎同名）。"""
-    presets = []
-    for field in spec.get('fields') or []:
-        outputs = plugin_templates.input_output_presets(field)
-        if field.get('key') and outputs:
-            presets.append((field, outputs))
+    fields = [field for field in spec.get('fields') or [] if field.get('key')]
+    named = plugin_templates.resolve_output_names(fields)
+    presets = [(field, outputs) for field, outputs in zip(fields, named) if outputs]
     if not presets:
         return []
     lines = [
@@ -122,7 +202,7 @@ def _contract_outputs_helper(spec: dict) -> list[str]:
     for field, outputs in presets:
         key = str(field.get('key'))
         label = str(field.get('label') or key)
-        lines.append(f'    # 输入项「{label}」')
+        lines.append(f'    # 输入项「{_comment(label)}」')
         if str(field.get('type') or '').upper().startswith('LIST:'):
             rows = plugin_templates.safe_ident(f'_rows_{key}')
             lines.append(f'    {rows} = ctx.input_list({key!r})')
@@ -130,7 +210,8 @@ def _contract_outputs_helper(spec: dict) -> list[str]:
             if output['kind'] == 'value':
                 lines.append(f"    out[{output['name']!r}] = {output['expr']}")
             else:
-                lines.append(f"    # TODO {output['name']}：{output['note']}")
+                lines.append(
+                    f"    # TODO {output['name']}：{_comment(output['note'])}")
     lines += ['    return out', '']
     return lines
 
@@ -139,7 +220,7 @@ def generate_contract_code(spec: dict) -> str:
     key = spec.get('key', '').strip()
     name = spec.get('name', '').strip() or key
     lines = [
-        f'"""{name}（合同插件，由比赛包工坊生成）。"""',
+        _py(f'{_one_line(name)}（合同插件，由比赛包工坊生成）。'),
         '',
         'from __future__ import annotations',
         '',
@@ -213,7 +294,7 @@ def generate_industry_code(spec: dict) -> str:
     key = spec.get('key', '').strip()
     name = spec.get('name', '').strip() or key
     lines = [
-        f'"""{name}（产业插件，由比赛包工坊生成）。"""',
+        _py(f'{_one_line(name)}（产业插件，由比赛包工坊生成）。'),
         '',
         'from __future__ import annotations',
         '',
@@ -321,6 +402,7 @@ class _Builder(tk.Toplevel):
             source = path.read_text(encoding='utf-8')
         except OSError as exc:
             raise core.StudioError(f'读取插件失败：{exc}')
+        self._original_source = source
         try:
             return plugin_source.parse_plugin_source(source, self.kind)
         except plugin_source.PluginParseError as exc:
@@ -485,6 +567,16 @@ class _Builder(tk.Toplevel):
             return
         code = self._generate()
         edit_mode = bool(self.source_file)
+        if edit_mode and getattr(self, '_original_source', ''):
+            try:
+                code = _merge_spec_source(self._original_source, code, self.kind)
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror(
+                    APP_TITLE,
+                    f'无法把改动合并进原插件（{exc}）。\n'
+                    '请改用「插件」页签的代码编辑器修改，避免覆盖自定义代码。',
+                    parent=self)
+                return
         try:
             rel = core.write_plugin_source(
                 self.app.summary['path'], self.kind, self.spec['key'],
@@ -879,7 +971,10 @@ class ContractBuilder(_Builder):
         field['label'] = self.var_field_label.get().strip()
         if not field.get('key'):
             return
-        for output in plugin_templates.input_output_presets(field):
+        merged = [dict(item) for item in self.fields]
+        merged[index] = field
+        named = plugin_templates.resolve_output_names(merged)
+        for output in named[index]:
             tree.insert('', 'end', values=(
                 output['name'],
                 output['label'] + ('（TODO）' if output['kind'] == 'todo' else ''),
@@ -1894,6 +1989,11 @@ class PasteDialog(tk.Toplevel):
         parser = (plugin_templates.parse_pasted_contract if self.kind == 'contract'
                   else plugin_templates.parse_pasted_industry)
         rows, errors = parser(raw)
+        if len(rows) > 500:
+            messagebox.showwarning(
+                APP_TITLE, f'一次最多导入 500 行（当前 {len(rows)} 行），请分批粘贴。',
+                parent=self)
+            return
         if not rows:
             messagebox.showwarning(
                 APP_TITLE, '没有可导入的行' + ('：\n' + '\n'.join(errors[:10]) if errors else ''),
