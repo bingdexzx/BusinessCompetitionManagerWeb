@@ -589,7 +589,7 @@ class SheetTab(ttk.Frame):
             return [p['file'].split('/')[-1] for p in getattr(self, 'plugin_files', [])
                     if p['file'].split('/')[-1].startswith('industry_')]
         elif header == 'type':
-            return ['NUMBER', 'TEXT', 'BOOL', 'BOOLEAN']
+            return ['NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'DATE', 'DICT', 'LIST']
         elif header == 'table':
             return ['entity', 'finance']
         elif header in ('isCalculated', 'timerEnabled'):

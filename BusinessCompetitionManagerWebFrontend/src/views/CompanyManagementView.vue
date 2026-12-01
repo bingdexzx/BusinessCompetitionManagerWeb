@@ -224,6 +224,14 @@
               placeholder="请选择日期"
               class="edit-control"
             />
+            <el-input
+              v-else-if="editType === 'DICT' || editType === 'LIST'"
+              v-model="editJson"
+              type="textarea"
+              :rows="8"
+              class="edit-control"
+              :placeholder="editType === 'DICT' ? 'JSON 对象：键值对' : 'JSON 数组：值列表'"
+            />
             <el-input v-else v-model="editText" class="edit-control" placeholder="请输入字段值" />
           </el-form-item>
         </el-form>
@@ -375,6 +383,8 @@ const TYPE_LABELS: Record<string, string> = {
   BOOL: '布尔',
   DATE: '日期',
   REF: '引用',
+  DICT: '字典',
+  LIST: '列表',
 }
 function typeLabel(type: string): string {
   return TYPE_LABELS[type] ?? type
@@ -410,6 +420,7 @@ const editNumber = ref<number | null>(null)
 const editBool = ref(false)
 const editText = ref('')
 const editDate = ref<string | null>(null)
+const editJson = ref('')
 /** 输入框下方的行内错误（Element Plus form-item :error），不用弹窗提示 */
 const editError = ref('')
 function toNumber(raw: unknown): number | null {
@@ -427,10 +438,14 @@ function openEdit(field: CompanyField, fiscalYearId: number | null): void {
   editBool.value = raw === true || raw === 1 || raw === '1' || raw === 'true'
   editText.value = raw === null || raw === undefined ? '' : String(raw)
   editDate.value = typeof raw === 'string' && raw ? raw : null
+  editJson.value =
+    raw !== null && raw !== undefined && typeof raw === 'object'
+      ? JSON.stringify(raw, null, 2)
+      : ''
   editVisible.value = true
 }
 /** 输入变化即清除行内错误，重新校验由保存时执行 */
-watch([editNumber, editText, editDate, editBool], () => {
+watch([editNumber, editText, editDate, editBool, editJson], () => {
   editError.value = ''
 })
 // ---------- 字段分组 ----------
@@ -489,6 +504,21 @@ async function submitEdit(): Promise<void> {
       return
     }
     value = editDate.value
+  } else if (editType.value === 'DICT' || editType.value === 'LIST') {
+    try {
+      value = JSON.parse(editJson.value || '')
+    } catch {
+      editError.value = editType.value === 'DICT' ? '请输入合法的 JSON 对象' : '请输入合法的 JSON 数组'
+      return
+    }
+    if (editType.value === 'DICT' && (typeof value !== 'object' || Array.isArray(value))) {
+      editError.value = '字典字段只接受 JSON 对象'
+      return
+    }
+    if (editType.value === 'LIST' && !Array.isArray(value)) {
+      editError.value = '列表字段只接受 JSON 数组'
+      return
+    }
   } else {
     if (!editText.value.trim()) {
       editError.value = '请输入字段值'
@@ -600,4 +630,4 @@ useResourceRefresh(['companies', 'teams', 'fiscal-years'], () => {
 .muted {
   color: var(--color-text-tertiary);
 }
-</style>
+</style>

@@ -74,8 +74,11 @@ class PartyRole(TypedDict):
 PartyRoles = list[PartyRole]
 
 
+IndustryFieldType = Literal['NUMBER', 'TEXT', 'BOOL', 'DATE', 'DICT', 'LIST']
+
+
 class IndustryFieldSpec(TypedDict):
-    """产业插件 FIELDS 的一项。"""
+    """产业插件 FIELDS 的一项；DICT/LIST 用原生 dict/list 存值。"""
 
     key: str
     name: str
@@ -185,6 +188,20 @@ def industry_bool_field(key: str, name: str, table: str = 'entity',
     """产业开关字段（BOOL）——注意与合同输入项的 ``bool_field`` 区分。"""
     return industry_field(key, name, 'BOOL', table, default, '', group,
                           timer_enabled, timer_trigger)
+
+
+def industry_dict_field(key: str, name: str, table: str = 'entity',
+                        default: dict | None = None, group: str = '') -> IndustryFieldSpec:
+    """产业字典字段（DICT）：值是 JSON 对象；效果 ADD 合并、SUB 逐键减数值。"""
+    return industry_field(key, name, 'DICT', table, default if default is not None else {},
+                          '', group)
+
+
+def industry_list_field(key: str, name: str, table: str = 'entity',
+                        default: list | None = None, group: str = '') -> IndustryFieldSpec:
+    """产业列表字段（LIST）：值是 JSON 数组；效果 ADD 并集去重追加、SUB 移除值。"""
+    return industry_field(key, name, 'LIST', table, default if default is not None else [],
+                          '', group)
 
 
 def industry_field(key: str, name: str, type: str = 'NUMBER',

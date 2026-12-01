@@ -4,8 +4,11 @@
 落账审计、账本重演（ledger）、回滚（engine.rollback_round）、展示词表都只依赖
 本模块的纯函数，禁止再在其他地方重复实现同一套算子语义。
 
-- ``ADD``/``SUB``：数值增量（非数值按 0 计）；
-- ``SET``：直接覆盖为给定值，无算术逆（回滚 = 恢复落账前快照 before_raw）。
+- 数值：``ADD``/``SUB`` 做加减（非数值按 0 计）；
+- 字典：``ADD`` 合并（同名键用新值覆盖），``SUB`` 按给定键逐项减去数值；
+- 列表：``ADD`` 并集去重追加，``SUB`` 移除给出的值；
+- ``SET``：直接覆盖为给定值。
+容器字段的 ADD/SUB 没有算术逆，回滚统一恢复落账前快照 before_raw。
 """
 
 ADD = 'ADD'
@@ -32,8 +35,58 @@ def _num(value) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
 
 
+def _as_dict(value) -> dict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value) -> list:
+    if isinstance(value, list):
+        return list(value)
+    return [] if value is None else [value]
+
+
+def _contains(items: list, target) -> bool:
+    return any(item == target for item in items)
+
+
+def _apply_dict(before, op, value):
+    current = _as_dict(before)
+    if op == ADD:
+        current.update(_as_dict(value))
+        return current
+    if op == SUB:
+        for key, delta in _as_dict(value).items():
+            current[key] = _num(current.get(key, 0)) - _num(delta)
+        return current
+    return value
+
+
+def _apply_list(before, op, value):
+    current = _as_list(before)
+    if op == ADD:
+        for item in _as_list(value):
+            if not _contains(current, item):
+                current.append(item)
+        return current
+    if op == SUB:
+        removed = _as_list(value)
+        return [item for item in current if not _contains(removed, item)]
+    return value
+
+
+def _is_container(value) -> bool:
+    return isinstance(value, (dict, list))
+
+
 def apply(before, op, value):
-    """把 value 按算子落到 before 上，返回变更后值（未知算子按 SET 处理，兼容旧审计数据）。"""
+    """把 value 按算子落到 before 上，返回变更后值（未知算子按 SET 处理，兼容旧审计数据）。
+
+    字典/列表：ADD 合并/并集去重，SUB 逐键减数值/移除值；其余按数值处理。
+    """
+    if isinstance(before, dict) or isinstance(value, dict):
+        return _apply_dict(before, op, value)
+    if isinstance(before, list) or isinstance(value, list):
+        return _apply_list(before, op, value)
     if op == ADD:
         return _num(before) + _num(value)
     if op == SUB:
@@ -47,7 +100,15 @@ def inverse(op):
 
 
 def inverse_apply(before, op, value, before_raw):
-    """回滚一条效果 → ``(after, inverse_op)``；SET 恢复落账前快照。"""
+    """回滚一条效果 → ``(after, inverse_op)``。
+
+    数值 ADD/SUB 用算术逆；SET 与容器字段（字典/列表）的 ADD/SUB 无算术逆，
+    统一恢复落账前快照 before_raw。
+    """
+    if op in (ADD, SUB) and (
+        _is_container(before) or _is_container(value) or _is_container(before_raw)
+    ):
+        return before_raw, SET
     inv = inverse(op)
     if inv is None:
         return before_raw, SET

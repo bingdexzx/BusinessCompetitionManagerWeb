@@ -77,6 +77,8 @@ def apply(ctx: ContractContext) -> list[Effect]:
 | `industry_number_field(key, name, table='entity', default=0, group='', timer_enabled=False, timer_trigger='FY_START')` | **产业**数值字段 | 写 `FIELDS` 用，等价 `industry_field(..., 'NUMBER', ...)` |
 | `industry_text_field(key, name, table='entity', default='', …)` | **产业**文本字段 | 写 `FIELDS` 用 |
 | `industry_bool_field(key, name, table='entity', default=False, …)` | **产业**开关字段 | 写 `FIELDS` 用 |
+| `industry_dict_field(key, name, table='entity', default=None, …)` | **产业**字典字段（DICT） | 值是 JSON 对象；效果 ADD 合并、SUB 逐键减数值 |
+| `industry_list_field(key, name, table='entity', default=None, …)` | **产业**列表字段（LIST） | 值是 JSON 数组；效果 ADD 并集去重、SUB 移除值 |
 | `industry_field(key, name, type='NUMBER', table='entity', default=None, formula='', group='', timer_enabled=False, timer_trigger='FY_START')` | 产业字段（通用） | 参数均可按顺序位置传；`formula` 非空即由引擎重算 |
 
 > **别混用两套构造器**：

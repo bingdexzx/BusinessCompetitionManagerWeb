@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import logging
 import re
 
@@ -32,7 +33,8 @@ FIELD_KINDS = (
     ('NUMBER', '数值'), ('TEXT', '文本'), ('BOOLEAN', '开关'),
     ('REF', '下拉引用'), ('LIST', '清单'),
 )
-INDUSTRY_TYPES = (('NUMBER', '数值'), ('TEXT', '文本'), ('BOOL', '开关'))
+INDUSTRY_TYPES = (('NUMBER', '数值'), ('TEXT', '文本'), ('BOOL', '开关'),
+                  ('DICT', '字典'), ('LIST', '列表'))
 INDUSTRY_TABLES = (('entity', '实体信息 entity'), ('finance', '财务报表 finance'))
 
 
@@ -1660,7 +1662,13 @@ class IndustryBuilder(_Builder):
                 self.var_field_table.get(), 'entity')
             default_text = self.var_default.get().strip()
             if default_text:
-                field['default'] = _parse_literal(default_text)
+                if field['type'] in ('DICT', 'LIST'):
+                    try:
+                        field['default'] = json.loads(default_text)
+                    except ValueError:
+                        field['default'] = default_text
+                else:
+                    field['default'] = _parse_literal(default_text)
             else:
                 field.pop('default', None)
             formula = self.var_formula.get().strip()
@@ -1738,8 +1746,12 @@ class IndustryBuilder(_Builder):
             seen.add(key)
             if not field.get('name'):
                 problems.append(f'字段 {key} 缺名称')
-            if field.get('type') not in ('NUMBER', 'TEXT', 'BOOL'):
+            if field.get('type') not in ('NUMBER', 'TEXT', 'BOOL', 'DICT', 'LIST'):
                 problems.append(f'字段 {key} 类型非法')
+            elif field.get('type') == 'DICT' and not isinstance(field.get('default'), (dict, type(None))):
+                problems.append(f'字段 {key} 默认值必须是 JSON 对象')
+            elif field.get('type') == 'LIST' and not isinstance(field.get('default'), (list, type(None))):
+                problems.append(f'字段 {key} 默认值必须是 JSON 数组')
             if field.get('table') not in ('entity', 'finance'):
                 problems.append(f'字段 {key} 数据表必须是 entity/finance')
             if field.get('formula') and field.get('type') != 'NUMBER':
@@ -1793,6 +1805,8 @@ def core_text_default(value) -> str:
         return ''
     if isinstance(value, bool):
         return 'True' if value else 'False'
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
     return str(value)
 
 

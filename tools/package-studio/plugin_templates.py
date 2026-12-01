@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 # ---------------------------------------------------------------- 产业字段模板包
@@ -201,7 +202,8 @@ _TYPE_ALIASES = {
     'TEXT': 'TEXT', '文本': 'TEXT', '字符串': 'TEXT',
     'BOOL': 'BOOL', 'BOOLEAN': 'BOOL', '开关': 'BOOL', '布尔': 'BOOL',
     'REF': 'REF', '引用': 'REF', '下拉': 'REF', '下拉引用': 'REF',
-    'LIST': 'LIST', '清单': 'LIST', '列表': 'LIST',
+    'LIST': 'LIST', '清单': 'LIST', '列表': 'LIST', '数组': 'LIST', 'ARRAY': 'LIST',
+    'DICT': 'DICT', 'DICTIONARY': 'DICT', '字典': 'DICT', '对象': 'DICT', 'JSON': 'DICT',
 }
 _TABLE_ALIASES = {
     'ENTITY': 'entity', '实体': 'entity', '实体信息': 'entity', '实体信息 entity': 'entity',
@@ -279,10 +281,16 @@ def parse_pasted_industry(text: str) -> tuple[list[dict], list[str]]:
             field['group'] = group
         default_text = cells[5].strip() if len(cells) > 5 else ''
         if default_text:
-            default = _parse_number(default_text)
-            if default is None:
-                default = default_text
-            field['default'] = default
+            if kit in ('DICT', 'LIST'):
+                try:
+                    field['default'] = json.loads(default_text)
+                except ValueError:
+                    errors.append(f'第 {line_no} 行：默认值不是合法 JSON')
+            else:
+                default = _parse_number(default_text)
+                if default is None:
+                    default = default_text
+                field['default'] = default
         rows.append(field)
     return rows, errors
 

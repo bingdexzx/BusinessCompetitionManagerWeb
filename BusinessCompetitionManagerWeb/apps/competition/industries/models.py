@@ -19,6 +19,8 @@ class IndustryField(models.Model):
         BOOL = 'BOOL', '布尔'
         REF = 'REF', '引用'
         DATE = 'DATE', '日期'
+        DICT = 'DICT', '字典'
+        LIST = 'LIST', '列表'
 
     class TimerTrigger(models.TextChoices):
         FY_START = 'FY_START', '财年开始'

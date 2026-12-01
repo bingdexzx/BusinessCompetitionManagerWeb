@@ -16,6 +16,7 @@ class Effect:
     - ``op``：``ADD``（加）/ ``SUB``（减）/ ``SET``（覆盖），可直接写字符串，也可用
       ``Effect.ADD`` / ``Effect.SUB`` / ``Effect.SET`` 常量；
     - ``value``：数值（ADD/SUB）或任意字段值（SET）；
+      字典 ADD 合并（同名键覆盖）、SUB 逐键减数值；列表 ADD 并集去重追加、SUB 移除给出的值；
     - ``region``：非空表示**区域字段**效果：``company`` 是发起该效果的公司
       （用于校验区域字段的修改条件），``field`` 是区域字段键，``region`` 是区域名或 ID。
 
@@ -39,12 +40,12 @@ class Effect:
 
     @classmethod
     def add(cls, company, field, value, region=''):
-        """``ADD`` 效果：在现有值上加 ``value``（非数值按 0 计）。"""
+        """``ADD`` 效果：数值相加；字典合并（同名键覆盖）；列表并集去重追加。"""
         return cls(company=company, field=field, op=ops.ADD, value=value, region=region)
 
     @classmethod
     def sub(cls, company, field, value, region=''):
-        """``SUB`` 效果：在现有值上减 ``value``（非数值按 0 计）。"""
+        """``SUB`` 效果：数值相减；字典按给定键逐项减数值；列表移除给出的值。"""
         return cls(company=company, field=field, op=ops.SUB, value=value, region=region)
 
     @classmethod

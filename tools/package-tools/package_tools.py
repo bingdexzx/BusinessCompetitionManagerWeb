@@ -55,6 +55,8 @@ FORBIDDEN_ATTRS = {
     'f_globals', 'f_locals', 'gi_frame', 'tb_frame', 'cr_frame',
     '__subclasses__', '__bases__', '__mro__', '__globals__',
 }
+INDUSTRY_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'DATE', 'DICT', 'LIST'}
+
 INPUT_TYPES = re.compile(
     r'^(NUMBER|TEXT|BOOLEAN|BOOL|REF:[a-z_]+|LIST:[a-z_]+)$', re.IGNORECASE)
 LIST_TABLES = {'materials', 'parts', 'products', 'map_nodes', 'cities',
@@ -324,9 +326,9 @@ def scan_plugin(path: Path) -> ast.Module | None:
 
 try:
     from bcm_plugin_sdk import (
-        bool_field, industry_bool_field, industry_field, industry_number_field,
-        industry_text_field, list_field, list_sub_field, number_field,
-        party_role, ref_field, text_field,
+        bool_field, industry_bool_field, industry_dict_field, industry_field,
+        industry_list_field, industry_number_field, industry_text_field,
+        list_field, list_sub_field, number_field, party_role, ref_field, text_field,
     )
 except ImportError:  # 允许在没装 SDK 的环境里校验纯 dict 写法的插件
     BUILDERS: dict = {}
@@ -339,6 +341,8 @@ else:
         'industry_number_field': industry_number_field,
         'industry_text_field': industry_text_field,
         'industry_bool_field': industry_bool_field,
+        'industry_dict_field': industry_dict_field,
+        'industry_list_field': industry_list_field,
     }
 
 
@@ -471,6 +475,12 @@ def validate_plugin(path: Path, entry: dict) -> None:
                 seen.add(field['key'])
                 if field.get('table') not in ('entity', 'finance'):
                     error(f'{path.name}: 字段 {field["key"]} 的 table 必须是 entity/finance')
+                field_type = str(field.get('type') or 'NUMBER').upper()
+                if field_type not in INDUSTRY_FIELD_TYPES:
+                    error(f'{path.name}: 字段 {field["key"]} 的 type 非法：'
+                          f'{field.get("type")}（NUMBER/TEXT/BOOL/DATE/DICT/LIST）')
+                elif field.get('formula') and field_type != 'NUMBER':
+                    error(f'{path.name}: 字段 {field["key"]} 只有 NUMBER 字段可以写 formula')
     else:
         error(f'{path.name}: 未知插件类型 {kind!r}')
 

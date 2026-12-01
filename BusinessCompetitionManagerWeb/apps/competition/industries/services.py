@@ -7,6 +7,7 @@
 """
 
 import ast
+import json
 import logging
 import math
 
@@ -19,8 +20,12 @@ TYPE_MAP = {
     'NUMBER': IndustryField.FieldType.NUMBER,
     'TEXT': IndustryField.FieldType.TEXT,
     'BOOL': IndustryField.FieldType.BOOL,
+    'BOOLEAN': IndustryField.FieldType.BOOL,
     'REF': IndustryField.FieldType.REF,
     'DATE': IndustryField.FieldType.DATE,
+    'DICT': IndustryField.FieldType.DICT,
+    'DICTIONARY': IndustryField.FieldType.DICT,
+    'LIST': IndustryField.FieldType.LIST,
 }
 TABLE_MAP = {
     'entity': IndustryField.DataTable.ENTITY,
@@ -28,14 +33,38 @@ TABLE_MAP = {
 }
 
 
+def _normalize_default(field_type, default):
+    """字典/列表默认值统一存原生 JSON（插件写成 JSON 文本也接受）。"""
+    if default is None:
+        return None
+    if field_type == IndustryField.FieldType.DICT:
+        if isinstance(default, str):
+            try:
+                value = json.loads(default)
+            except ValueError:
+                return {}
+            return value if isinstance(value, dict) else {}
+        return default if isinstance(default, dict) else {}
+    if field_type == IndustryField.FieldType.LIST:
+        if isinstance(default, str):
+            try:
+                value = json.loads(default)
+            except ValueError:
+                return []
+            return value if isinstance(value, list) else []
+        return default if isinstance(default, list) else []
+    return default
+
+
 def _field_defaults(spec: dict, plugin_key: str, plugin_version: str) -> dict:
     formula = spec.get('formula') or ''
     # 插件可给字段指定展示分组（如「资产负债」「现金流」）；未指定则不设 group
     group = (spec.get('group') or '').strip()
+    field_type = TYPE_MAP.get(spec.get('type'), IndustryField.FieldType.NUMBER)
     return {
         'name': spec.get('name') or spec['key'],
-        'field_type': TYPE_MAP.get(spec.get('type'), IndustryField.FieldType.NUMBER),
-        'default_value': spec.get('default'),
+        'field_type': field_type,
+        'default_value': _normalize_default(field_type, spec.get('default')),
         'formula': formula,
         'data_table': TABLE_MAP.get(spec.get('table'), IndustryField.DataTable.ENTITY),
         'is_calculated': bool(spec.get('isCalculated')) or bool(formula),

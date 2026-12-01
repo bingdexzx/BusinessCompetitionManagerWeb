@@ -137,6 +137,16 @@ def _coerce_field_value(definition, raw):
             date.fromisoformat(value)
         elif field_type == IndustryField.FieldType.TEXT:
             value = str(raw)
+        elif field_type in (IndustryField.FieldType.DICT, IndustryField.FieldType.LIST):
+            import json
+
+            value = raw
+            if isinstance(value, str):
+                value = json.loads(value)
+            if field_type == IndustryField.FieldType.DICT and not isinstance(value, dict):
+                return None, '字典字段只接受 JSON 对象'
+            if field_type == IndustryField.FieldType.LIST and not isinstance(value, list):
+                return None, '列表字段只接受 JSON 数组'
         else:
             value = raw
     except (TypeError, ValueError):

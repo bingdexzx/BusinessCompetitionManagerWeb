@@ -106,6 +106,9 @@ def validate_contract_plugin(module):
     return problems
 
 
+INDUSTRY_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'REF', 'DATE', 'DICT', 'LIST'}
+
+
 def validate_industry_plugin(module):
     """校验产业类型插件接口，返回问题列表。"""
     problems = []
@@ -134,6 +137,13 @@ def validate_industry_plugin(module):
                 problems.append(f'字段 {fkey} 缺少 name（字段中文显示名）')
             if field.get('table') not in ('entity', 'finance', None):
                 problems.append(f'字段 {fkey} 的 table 非法：{field.get("table")}')
+            field_type = str(field.get('type') or 'NUMBER').upper()
+            if field_type not in INDUSTRY_FIELD_TYPES:
+                problems.append(
+                    f'字段 {fkey} 的 type 非法：{field.get("type")}'
+                    '（NUMBER/TEXT/BOOL/REF/DATE/DICT/LIST）')
+            elif field.get('formula') and field_type != 'NUMBER':
+                problems.append(f'字段 {fkey} 只有 NUMBER 字段可以写 formula')
 
     for func_name in ('initial_values',):
         func = getattr(module, func_name, None)

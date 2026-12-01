@@ -36,6 +36,9 @@ FORBIDDEN_ATTRS = {
 VALID_FIELD_TYPES = {
     'NUMBER', 'TEXT', 'BOOLEAN', 'BOOL',
 }
+VALID_INDUSTRY_FIELD_TYPES = {
+    'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'DATE', 'DICT', 'LIST',
+}
 VALID_TABLES = {
     'materials', 'parts', 'products', 'map_nodes', 'cities', 'vehicles',
     'companies', 'regions', 'fuels', 'tech_nodes', 'infrastructures',
@@ -47,7 +50,8 @@ _BUILDERS = {
     name: getattr(_schema, name)
     for name in ('number_field', 'text_field', 'bool_field', 'ref_field',
                  'list_field', 'list_sub_field', 'party_role', 'industry_field',
-                 'industry_number_field', 'industry_text_field', 'industry_bool_field')
+                 'industry_number_field', 'industry_text_field', 'industry_bool_field',
+                 'industry_dict_field', 'industry_list_field')
 }
 
 
@@ -214,6 +218,13 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
                 keys.add(field['key'])
                 if field.get('table') not in ('entity', 'finance'):
                     problems.append(f'FIELDS[{index}].table 必须是 entity|finance')
+                field_type = str(field.get('type') or 'NUMBER').upper()
+                if field_type not in VALID_INDUSTRY_FIELD_TYPES:
+                    problems.append(
+                        f'FIELDS[{index}].type 非法：{field.get("type")}'
+                        '（NUMBER/TEXT/BOOL/DATE/DICT/LIST）')
+                elif field.get('formula') and field_type != 'NUMBER':
+                    problems.append(f'FIELDS[{index}] 只有 NUMBER 字段可以写 formula')
     else:
         problems.append('既不是合同插件（CONTRACT_KEY）也不是产业插件（INDUSTRY_KEY）')
     return problems
