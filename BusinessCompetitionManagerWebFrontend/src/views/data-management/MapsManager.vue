@@ -14,7 +14,6 @@
         </el-button>
         <el-button v-if="canEdit" @click="openBgUrlDialog">导入背景</el-button>
         <el-button v-if="canImport" type="default" plain @click="openMapImport">导入 QGIS 地图</el-button>
-        <el-tag v-if="isGeo" size="small" type="primary" class="mm-mode-tag">经纬度模式</el-tag>
         <el-button
           v-if="canEdit"
           type="danger"
@@ -4092,10 +4091,6 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 220px;
-}
-
-.mm-mode-tag {
-  margin-left: 2px;
 }
 
 /* QGIS 地图导入 */
