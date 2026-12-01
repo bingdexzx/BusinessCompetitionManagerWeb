@@ -26,10 +26,11 @@ for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
 setUnauthorizedHandler(() => {
   const auth = useAuthStore(pinia)
   const wasBooting = auth.booting
+  const hadSession = Boolean(auth.accessToken)
   auth.clearSession()
   const current = router.currentRoute.value
-  // 冷启动带着上次的过期 token：静默清会话、由路由守卫跳登录，不弹过期提示
-  if (!wasBooting) ElMessage.warning('登录已过期，请重新登录')
+  // 冷启动带着上次的过期 token 或从未登录过：都不弹“登录已过期”，只静默跳登录
+  if (hadSession && !wasBooting) ElMessage.warning('登录已过期，请重新登录')
   if (current.name !== 'login') {
     void router.push({ name: 'login', query: { redirect: current.fullPath } })
   }

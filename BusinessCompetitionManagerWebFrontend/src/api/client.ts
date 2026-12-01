@@ -253,6 +253,12 @@ async function requestOnce<T>(path: string, options: RequestOptions, retried: bo
   }
 
   if (res.status === 401 && !options.skipRefresh && !retried && !options.skipAuth) {
+    // 从未登录（没有 access/refresh）：401 只是未认证接口，交给路由守卫/调用方，不提示“登录已过期”
+    const hadSession = Boolean(token) || Boolean(getRefreshToken())
+    if (!hadSession) {
+      const body = await parseBody(res)
+      throw toApiError(res, body)
+    }
     const refreshed = await refreshAccessToken()
     if (refreshed) {
       return requestOnce<T>(path, options, true)
