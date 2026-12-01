@@ -192,7 +192,7 @@ def industry_bool_field(key: str, name: str, table: str = 'entity',
 
 def industry_dict_field(key: str, name: str, table: str = 'entity',
                         default: dict | None = None, group: str = '') -> IndustryFieldSpec:
-    """产业字典字段（DICT）：值是 JSON 对象；效果 ADD 合并、SUB 逐键减数值。"""
+    """产业字典字段（DICT）：值是 JSON 对象；效果 ADD 同名键数值相加、SUB 逐键减数值。"""
     return industry_field(key, name, 'DICT', table, default if default is not None else {},
                           '', group)
 

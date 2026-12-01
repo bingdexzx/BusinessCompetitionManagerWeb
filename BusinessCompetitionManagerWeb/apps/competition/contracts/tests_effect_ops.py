@@ -20,10 +20,10 @@ class NumericOpsTests(SimpleTestCase):
 
 
 class DictOpsTests(SimpleTestCase):
-    def test_add_merges_and_overrides(self):
+    def test_add_sums_same_keys(self):
         before = {'A': 1, 'B': 2}
-        after = ops.apply(before, ops.ADD, {'B': 20, 'C': 3})
-        self.assertEqual(after, {'A': 1, 'B': 20, 'C': 3})
+        after = ops.apply(before, ops.ADD, {'A': 1, 'C': 3})
+        self.assertEqual(after, {'A': 2, 'B': 2, 'C': 3})
         self.assertEqual(before, {'A': 1, 'B': 2})
 
     def test_add_on_empty_or_none(self):

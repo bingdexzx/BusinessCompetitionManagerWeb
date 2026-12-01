@@ -58,7 +58,7 @@ class ContainerEffectTests(TestCase):
             self.contract,
             [Effect.add('buyer', 'guquan', {'B': 2, 'A': 9})],
             source='EXECUTE', operator=self.user)
-        self.assertEqual(self._value('guquan'), {'A': 9, 'B': 2})
+        self.assertEqual(self._value('guquan'), {'A': 10, 'B': 2})
 
         engine.rollback_round(self.contract, operator=self.user)
         self.assertEqual(self._value('guquan'), {'A': 1})

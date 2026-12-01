@@ -5,7 +5,7 @@
 本模块的纯函数，禁止再在其他地方重复实现同一套算子语义。
 
 - 数值：``ADD``/``SUB`` 做加减（非数值按 0 计）；
-- 字典：``ADD`` 合并（同名键用新值覆盖），``SUB`` 按给定键逐项减去数值；
+- 字典：``ADD`` 合并数字（同名键数值相加，新键新增），``SUB`` 按给定键逐项减去数值；
 - 列表：``ADD`` 并集去重追加，``SUB`` 移除给出的值；
 - ``SET``：直接覆盖为给定值。
 容器字段的 ADD/SUB 没有算术逆，回滚统一恢复落账前快照 before_raw。
@@ -51,11 +51,16 @@ def _contains(items: list, target) -> bool:
 
 def _apply_dict(before, op, value):
     current = _as_dict(before)
+    patch = _as_dict(value)
     if op == ADD:
-        current.update(_as_dict(value))
+        for key, delta in patch.items():
+            if key in current:
+                current[key] = _num(current[key]) + _num(delta)
+            else:
+                current[key] = delta
         return current
     if op == SUB:
-        for key, delta in _as_dict(value).items():
+        for key, delta in patch.items():
             current[key] = _num(current.get(key, 0)) - _num(delta)
         return current
     return value
@@ -81,7 +86,7 @@ def _is_container(value) -> bool:
 def apply(before, op, value):
     """把 value 按算子落到 before 上，返回变更后值（未知算子按 SET 处理，兼容旧审计数据）。
 
-    字典/列表：ADD 合并/并集去重，SUB 逐键减数值/移除值；其余按数值处理。
+    字典/列表：ADD 同名键相加/并集去重，SUB 逐键减数值/移除值；其余按数值处理。
     """
     if isinstance(before, dict) or isinstance(value, dict):
         return _apply_dict(before, op, value)
