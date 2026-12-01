@@ -100,6 +100,41 @@ def _dict_item(pairs) -> str:
     return '{' + ', '.join(f'{_py(k)}: {_py(v)}' for k, v in pairs) + '}'
 
 
+def _contract_outputs_helper(spec: dict) -> list[str]:
+    """生成 ``input_outputs(ctx)``：每个输入项的预设输出字段（与旧引擎同名）。"""
+    presets = []
+    for field in spec.get('fields') or []:
+        outputs = plugin_templates.input_output_presets(field)
+        if field.get('key') and outputs:
+            presets.append((field, outputs))
+    if not presets:
+        return []
+    lines = [
+        '',
+        'def input_outputs(ctx) -> dict:',
+        '    """输入项输出字段（与旧引擎合同的输入节点同名）。',
+        '',
+        '    - 能直接算的（条目列表、数量合计、总价、区域/城市…）已经算好；',
+        '    - TODO 注释是旧引擎有、但当前语义/区域参数还没定下来的输出，按提示补一行即可。',
+        '    """',
+        '    out: dict = {}',
+    ]
+    for field, outputs in presets:
+        key = str(field.get('key'))
+        label = str(field.get('label') or key)
+        lines.append(f'    # 输入项「{label}」')
+        if str(field.get('type') or '').upper().startswith('LIST:'):
+            rows = plugin_templates.safe_ident(f'_rows_{key}')
+            lines.append(f'    {rows} = ctx.input_list({key!r})')
+        for output in outputs:
+            if output['kind'] == 'value':
+                lines.append(f"    out[{output['name']!r}] = {output['expr']}")
+            else:
+                lines.append(f"    # TODO {output['name']}：{output['note']}")
+    lines += ['    return out', '']
+    return lines
+
+
 def generate_contract_code(spec: dict) -> str:
     key = spec.get('key', '').strip()
     name = spec.get('name', '').strip() or key
@@ -149,9 +184,9 @@ def generate_contract_code(spec: dict) -> str:
             lines.append(f"    {{{body}, 'fields': [{subs}]}},")
         else:
             lines.append(f'    {_dict_item(pairs)},')
+    lines += [']']
+    lines += _contract_outputs_helper(spec)
     lines += [
-        ']',
-        '',
         '',
         'def check(ctx: ContractContext) -> list[str]:',
         '    """前置检查：返回问题列表（空 = 通过）。"""',
@@ -164,6 +199,7 @@ def generate_contract_code(spec: dict) -> str:
         '',
         'def apply(ctx: ContractContext) -> list[Effect]:',
         '    """落账：返回 Effect 列表（Effect.add / .sub / .set）。"""',
+        '    # 需要输入项输出字段时：outputs = input_outputs(ctx)',
         '    return [',
         '        # Effect.sub(\'买方\', \'现金\', 100),',
         '        # Effect.add(\'卖方\', \'现金\', 100),',
@@ -243,8 +279,8 @@ class _Builder(tk.Toplevel):
         verb = '可视化编辑' if loaded else '可视化新建'
         self.title(f'{verb}{kind_label}插件')
         self.transient(master.winfo_toplevel())
-        self.geometry('1080x720')
-        self.minsize(940, 640)
+        self.geometry('1160x820')
+        self.minsize(1000, 720)
 
         body = ttk.Frame(self, padding=10)
         body.pack(fill='both', expand=True)
@@ -599,6 +635,18 @@ class ContractBuilder(_Builder):
         ttk.Button(tools_row, text='从 Excel 粘贴…', command=self._paste_fields).pack(
             side='left', padx=(6, 0))
 
+        outputs_frame = ttk.LabelFrame(
+            form, text='输出字段（选中输入项后显示；与旧引擎输入节点同名，生成代码里可 out[...] 取）',
+            padding=4)
+        outputs_frame.grid(row=14, column=0, columnspan=2, sticky='ew', pady=(8, 0))
+        self.output_tree = ttk.Treeview(
+            outputs_frame, columns=('name', 'label', 'kind'), show='headings', height=4)
+        for column, title, width in (('name', '输出字段', 190), ('label', '说明', 250),
+                                     ('kind', '可算', 60)):
+            self.output_tree.heading(column, text=title)
+            self.output_tree.column(column, width=width, anchor='w')
+        self.output_tree.pack(fill='x')
+
         for var in (self.var_key, self.var_name, self.var_role, self.var_role_label,
                     self.var_field_key, self.var_field_label, self.var_field_kind,
                     self.var_field_table, self.var_field_min, self.var_field_max,
@@ -765,6 +813,7 @@ class ContractBuilder(_Builder):
         self.subs = field.setdefault('fields', []) if field.get('type', '').startswith('LIST') else []
         self._refresh_subs()
         self._on_kind()
+        self._refresh_outputs()
 
     def _add_field(self):
         self._collect()
@@ -807,6 +856,34 @@ class ContractBuilder(_Builder):
         self.optional_check.configure(state='normal' if kind == 'LIST' else 'disabled')
         if kind != 'LIST':
             self.var_field_optional.set(False)
+        if hasattr(self, 'output_tree'):
+            self._refresh_outputs()
+
+    def _refresh_outputs(self):
+        """按当前输入项类型列出预设输出字段（旧引擎输入节点的输出）。"""
+        tree = getattr(self, 'output_tree', None)
+        if tree is None:
+            return
+        for item in tree.get_children():
+            tree.delete(item)
+        index = self._row_index(self.field_tree, self.fields, '_shown_field')
+        if index is None or index >= len(self.fields):
+            return
+        # 以表单当前值为准（改类型/表名后不用等 _collect）
+        field = dict(self.fields[index])
+        kind = {label: value for value, label in FIELD_KINDS}.get(
+            self.var_field_kind.get(), 'NUMBER')
+        field['type'] = kind if kind in ('NUMBER', 'TEXT', 'BOOLEAN') else (
+            f'{kind}:{self.var_field_table.get()}')
+        field['key'] = self.var_field_key.get().strip()
+        field['label'] = self.var_field_label.get().strip()
+        if not field.get('key'):
+            return
+        for output in plugin_templates.input_output_presets(field):
+            tree.insert('', 'end', values=(
+                output['name'],
+                output['label'] + ('（TODO）' if output['kind'] == 'todo' else ''),
+                '待补' if output['kind'] == 'todo' else '可算'))
 
     # -- 行内字段 --------------------------------------------------
     def _add_sub(self):

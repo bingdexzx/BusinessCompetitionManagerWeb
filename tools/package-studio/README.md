@@ -149,6 +149,16 @@ key 与已有插件（含另一类）重复会直接拒绝。
 
 **省事的功能**
 
+- **输入项预设输出字段**（按旧引擎合同编辑器的输入节点做的）：合同创建器里选中一个输入项，
+  下方会列出该类型的固定输出字段（旧引擎同名常量），并写进生成的插件代码：
+  - 数值/文本/开关 → 本身的值；
+  - 下拉 `REF:map_nodes` → 节点名、所在区域、所在城市；`REF:tech_nodes` → 名称、研究成本、前置科技；
+    其它下拉 → 条目名 + `ctx.item()` 条目信息；
+  - 清单 `materials/parts/products/fuels/vehicles/warehouses/production_lines/infrastructures/tech_nodes` →
+    条目列表、数量合计（`MATERIAL_TOTAL_QTY` / `PART_TOTAL_QTY` / …）、以及能直接算的总价/容量/用工/研发成本；
+    旧引擎有、当前语义还没定的（如原料区域价 `MATERIAL_PRICE`、载具载货上限）先留 `# TODO` 注释；
+  - 生成代码里带 `def input_outputs(ctx)`，`apply(ctx)` 里写 `outputs = input_outputs(ctx)` 即可用这些值。
+
 - **插入模板**：合同创建器可插角色包（买卖双方 / 借贷三方 / 甲乙丙…）和输入项包（数量+单价、
   贷款条件、原料清单、地点…）；产业创建器可插字段模板包（基础财务 / 实体经营 / 制造业 / 零售 /
   农业 / 服务 / 金融 / 科技研发，自带公式与分组）。

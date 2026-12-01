@@ -355,3 +355,249 @@ def resolve_industry_formulas(fields: list[dict], all_fields: list[dict]) -> tup
             item['formula'] = formula
         resolved.append(item)
     return resolved, problems
+
+
+# ---------------------------------------------------------------- 输入项预设输出字段
+#
+# 旧引擎合同类型可视化编辑器里，每个输入项节点都带一组固定「输出节点」：
+# 数值/文本/开关输出本身；下拉输出条目名称与衍生信息；清单输出条目列表 + 聚合值
+# （MATERIAL_TOTAL_QTY / INFRA_PRICE / TECH_RESEARCH_COST …，名字沿用旧引擎常量）。
+# 这里按输入项类型给出预设；``expr`` 是可生成代码的取值表达式，``kind='todo'`` 的
+# 只作注释提示（旧引擎语义/参数还不确定的，例如原料区域价、载具载货上限）。
+
+LIST_TABLE_LABELS = {
+    'materials': '原料',
+    'parts': '零件',
+    'products': '产品',
+    'fuels': '燃料',
+    'vehicles': '载具',
+    'warehouses': '仓库',
+    'production_lines': '生产线',
+    'infrastructures': '基建',
+    'tech_nodes': '科技',
+    'map_nodes': '地点',
+    'cities': '城市',
+    'regions': '区域',
+    'companies': '公司',
+}
+
+# ctx.item() 支持的 12 张表（regions 不在其中，不能取条目字段）
+CTX_ITEM_TABLES = {
+    'materials', 'parts', 'products', 'map_nodes', 'cities', 'vehicles',
+    'companies', 'fuels', 'tech_nodes', 'infrastructures', 'warehouses',
+    'production_lines',
+}
+
+# 清单 → 条目列表输出名（沿用旧引擎单数前缀）
+LIST_ITEMS_NAMES = {
+    'materials': 'MATERIAL_ITEMS',
+    'parts': 'PART_ITEMS',
+    'products': 'PRODUCT_ITEMS',
+    'fuels': 'FUEL_ITEMS',
+    'vehicles': 'VEHICLE_ITEMS',
+    'warehouses': 'WAREHOUSE_ITEMS',
+    'production_lines': 'PRODUCTION_LINE_ITEMS',
+    'infrastructures': 'INFRA_ITEMS',
+    'tech_nodes': 'TECH_ITEMS',
+    'map_nodes': 'MAP_NODE_ITEMS',
+    'cities': 'CITY_ITEMS',
+    'regions': 'REGION_ITEMS',
+    'companies': 'COMPANY_ITEMS',
+}
+
+# 清单 → 数量合计用的旧引擎输出名
+LIST_TOTAL_QTY_NAMES = {
+    'materials': 'MATERIAL_TOTAL_QTY',
+    'parts': 'PART_TOTAL_QTY',
+    'products': 'PRODUCT_TOTAL_QTY',
+    'fuels': 'FUEL_TOTAL_QTY',
+    'infrastructures': 'INFRA_TOTAL_QTY',
+}
+
+# 清单 → 额外「能直接算」的聚合输出：名字 → (说明, 表达式模板)
+#   {rows} = ctx.input_list(键) 的变量名；表达式只使用契约 API。
+LIST_COMPUTED = {
+    'fuels': [
+        ('FUEL_TOTAL_PRICE', '燃料总价（单价 price_per_liter × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('fuels', row.get('item')) or {}).get('price_per_liter')) "
+         "for row in {rows})"),
+    ],
+    'vehicles': [
+        ('VEHICLE_TOTAL_PRICE', '载具总价（price × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('vehicles', row.get('item')) or {}).get('price')) "
+         "for row in {rows})"),
+    ],
+    'warehouses': [
+        ('WAREHOUSE_TOTAL_PRICE', '仓库总价（price × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('warehouses', row.get('item')) or {}).get('price')) "
+         "for row in {rows})"),
+        ('WAREHOUSE_STORAGE', '仓储容量合计（capacity × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('warehouses', row.get('item')) or {}).get('capacity')) "
+         "for row in {rows})"),
+    ],
+    'production_lines': [
+        ('PRODUCTION_LINE_PRICE', '生产线总价（price × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('production_lines', row.get('item')) or {}).get('price')) "
+         "for row in {rows})"),
+        ('PRODUCTION_LINE_LABOR', '用工总数（labor_count × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('production_lines', row.get('item')) or {}).get('labor_count')) "
+         "for row in {rows})"),
+        ('PRODUCTION_LINE_CAPACITY', '产能（max_per_year × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('production_lines', row.get('item')) or {}).get('max_per_year')) "
+         "for row in {rows})"),
+    ],
+    'infrastructures': [
+        ('INFRA_PRICE', '基建总价（price × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('infrastructures', row.get('item')) or {}).get('price')) "
+         "for row in {rows})"),
+        ('INFRA_ACTIVATION_PRICE', '激活价合计（activation_price × 数量）',
+         "sum(ctx.number(row.get('quantity')) * ctx.number("
+         "(ctx.item('infrastructures', row.get('item')) or {}).get('activation_price')) "
+         "for row in {rows})"),
+    ],
+    'tech_nodes': [
+        ('TECH_RESEARCH_COST', '研发成本合计（research_cost 求和）',
+         "sum(ctx.number((ctx.item('tech_nodes', row.get('item')) or {})"
+         ".get('research_cost')) for row in {rows})"),
+        ('TECH_PREREQUISITES', '前置科技（全部条目前置去重）',
+         "sorted({name for row in {rows} for name in ("
+         "(ctx.item('tech_nodes', row.get('item')) or {})"
+         ".get('prerequisites') or [])})"),
+    ],
+    'map_nodes': [
+        ('MAP_NODE_REGIONS', '地点 → 区域',
+         "{row.get('item'): ctx.node_region(row.get('item')) for row in {rows}}"),
+        ('MAP_NODE_CITIES', '地点 → 城市',
+         "{row.get('item'): ctx.node_city(row.get('item')) for row in {rows}}"),
+    ],
+    'cities': [
+        ('CITY_REGIONS', '城市 → 区域',
+         "{row.get('item'): ctx.node_region(row.get('item')) for row in {rows}}"),
+    ],
+}
+
+# 旧引擎有、但新引擎语义/参数还不确定 → 只生成 TODO 注释
+LIST_TODO = {
+    'materials': [
+        ('MATERIAL_PRICE', '原料按区域价，用 ctx.price(原料名, 区域) 计算'),
+        ('MATERIAL_CARBON', '碳排放，用 ctx.item(\'materials\', 原料名) 里的碳排系数计算'),
+    ],
+    'parts': [
+        ('PART_MATERIALS', '零件用到的原料配比，用 ctx.item(\'parts\', 零件名)["materials"]'),
+        ('PART_MATERIAL_TOTAL_QTY', '按配比折算的原料总量'),
+        ('PART_TECH_NODES', '零件前置科技，用 ctx.item(\'parts\', 零件名) 查科技需求'),
+    ],
+    'products': [
+        ('PRODUCT_PARTS', '产品用到的零件配比，用 ctx.item(\'products\', 产品名)["parts"]'),
+        ('PRODUCT_PARTS_TOTAL_QTY', '按配比折算的零件总量'),
+        ('PRODUCT_TECH_NODES', '产品前置科技，用 ctx.item(\'products\', 产品名) 查科技需求'),
+    ],
+    'vehicles': [
+        ('VEHICLE_MATERIAL_CARGO', '原料载货上限（按载具字段累计）'),
+        ('VEHICLE_PART_CARGO', '零件载货上限（按载具字段累计）'),
+        ('VEHICLE_PRODUCT_CARGO', '产品载货上限（按载具字段累计）'),
+        ('VEHICLE_FUEL_PER_KM', '每公里油耗（按载具字段累计）'),
+        ('VEHICLE_CARBON', '碳排放（按油耗与碳排系数计算）'),
+    ],
+    'infrastructures': [
+        ('INFRA_FOOTPRINT', '占地合计（footprint × 数量）'),
+        ('INFRA_EMPLOYMENT', '就业加成合计（employment_rate_bonus × 数量）'),
+        ('INFRA_POPULATION', '人口加成合计（population_bonus × 数量）'),
+        ('INFRA_HIGHQUALITY', '高质量人口加成合计（high_quality_population_bonus × 数量）'),
+        ('INFRA_HAPPINESS', '幸福度加成合计（happiness_index_bonus × 数量）'),
+        ('INFRA_INCOME', '人均收入加成合计（per_capita_income_bonus × 数量）'),
+        ('INFRA_CARBON', '碳减排合计（carbon_reduction_bonus × 数量）'),
+    ],
+}
+
+
+def _safe_ident(text: str) -> str:
+    return re.sub(r'\W', '_', str(text or '')) or 'input'
+
+
+def safe_ident(text: str) -> str:
+    """把任意文本变成合法 Python 标识符片段（用于生成变量名）。"""
+    return _safe_ident(text)
+
+
+def input_output_presets(field: dict) -> list[dict]:
+    """某个输入项（按类型/key/table）的预设输出字段。
+
+    返回 ``[{name, label, note, expr, kind}]``：
+    - ``kind='value'``：``expr`` 可直接生成代码取值；
+    - ``kind='todo'``：只在注释里提示（旧引擎有、当前语义待定）。
+    """
+    kind = str(field.get('type') or 'NUMBER').upper()
+    key = str(field.get('key') or '')
+    label = str(field.get('label') or key)
+    table = kind.split(':', 1)[1].lower() if ':' in kind else ''
+    outputs: list[dict] = []
+
+    if kind.startswith('REF:'):
+        outputs.append({'name': key, 'label': f'{label}（条目名）',
+                        'note': '可搜索下拉里选中的条目名', 'kind': 'value',
+                        'expr': f"ctx.input_text({key!r})"})
+        if table == 'map_nodes':
+            outputs += [
+                {'name': f'{key}_REGION', 'label': f'{label}所在区域', 'kind': 'value',
+                 'note': '节点 → 区域名',
+                 'expr': f"ctx.node_region(ctx.input_text({key!r}))"},
+                {'name': f'{key}_CITY', 'label': f'{label}所在城市', 'kind': 'value',
+                 'note': '节点 → 城市名',
+                 'expr': f"ctx.node_city(ctx.input_text({key!r}))"},
+            ]
+        elif table == 'tech_nodes':
+            outputs += [
+                {'name': f'{key}_RESEARCH_COST', 'label': f'{label}研发成本',
+                 'kind': 'value', 'note': '科技节点的 research_cost',
+                 'expr': "ctx.number((ctx.item('tech_nodes', "
+                         f"ctx.input_text({key!r})) or {{}}).get('research_cost'))"},
+                {'name': f'{key}_PREREQUISITES', 'label': f'{label}前置科技',
+                 'kind': 'value', 'note': '科技节点的 prerequisites 列表',
+                 'expr': "(ctx.item('tech_nodes', "
+                         f"ctx.input_text({key!r})) or {{}}).get('prerequisites', [])"},
+            ]
+        elif table in CTX_ITEM_TABLES:
+            outputs.append({
+                'name': f'{key}_ITEM', 'label': f'{label}条目信息', 'kind': 'value',
+                'note': f'ctx.item(\'{table}\', 名称)：条目全部字段（价格/容量/配比…）',
+                'expr': f"ctx.item('{table}', ctx.input_text({key!r}))"})
+        return outputs
+
+    if kind.startswith('LIST:'):
+        rows = _safe_ident(f'_rows_{key}')
+        items_name = LIST_ITEMS_NAMES.get(table) or f'{_safe_ident(table).upper()}_ITEMS'
+        outputs.append({'name': items_name, 'label': f'{label}条目列表',
+                        'kind': 'value', 'note': '每行选中的条目名',
+                        'expr': f"[row.get('item') for row in {rows}]"})
+        total_name = LIST_TOTAL_QTY_NAMES.get(table)
+        if total_name:
+            outputs.append({'name': total_name, 'label': f'{label}数量合计',
+                            'kind': 'value', 'note': '各行 quantity 求和',
+                            'expr': f"sum(ctx.number(row.get('quantity')) "
+                                    f"for row in {rows})"})
+        for name, note, expr in LIST_COMPUTED.get(table, []):
+            outputs.append({'name': name, 'label': note.split('（')[0],
+                            'kind': 'value', 'note': note,
+                            'expr': expr.replace('{rows}', rows)})
+        for name, note in LIST_TODO.get(table, []):
+            outputs.append({'name': name, 'label': note.split('（')[0],
+                            'kind': 'todo', 'note': note, 'expr': ''})
+        return outputs
+
+    if kind in ('BOOLEAN', 'BOOL'):
+        return [{'name': key, 'label': f'{label}（开关）', 'kind': 'value',
+                 'note': '布尔值', 'expr': f"ctx.input_bool({key!r})"}]
+    if kind == 'TEXT':
+        return [{'name': key, 'label': f'{label}（文本）', 'kind': 'value',
+                 'note': '文本值', 'expr': f"ctx.input_text({key!r})"}]
+    return [{'name': key, 'label': f'{label}（数值）', 'kind': 'value',
+             'note': '数值', 'expr': f"ctx.input_number({key!r})"}]
