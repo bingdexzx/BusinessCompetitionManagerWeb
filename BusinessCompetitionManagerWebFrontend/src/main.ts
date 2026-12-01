@@ -25,9 +25,11 @@ for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
 // 401 且 refresh 失败：清空会话并跳转登录页（中文提示原因，避免“突然跳走”）
 setUnauthorizedHandler(() => {
   const auth = useAuthStore(pinia)
+  const wasBooting = auth.booting
   auth.clearSession()
   const current = router.currentRoute.value
-  ElMessage.warning('登录已过期，请重新登录')
+  // 冷启动带着上次的过期 token：静默清会话、由路由守卫跳登录，不弹过期提示
+  if (!wasBooting) ElMessage.warning('登录已过期，请重新登录')
   if (current.name !== 'login') {
     void router.push({ name: 'login', query: { redirect: current.fullPath } })
   }

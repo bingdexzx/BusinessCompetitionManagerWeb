@@ -9,6 +9,7 @@ import {
   getRefreshToken,
   setCompetitionId,
   setTokens,
+  tokenExpired,
 } from '@/api/client'
 import type { LoginResponse, Membership, RegisterPayload, UpdateMePayload, User } from '@/api/types'
 
@@ -68,6 +69,15 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function init(): Promise<void> {
     if (!accessToken.value) {
+      booting.value = false
+      return
+    }
+    // 冷启动带着上次的过期会话（access + refresh 都过期）：直接静默清掉，不再发请求触发 401
+    if (
+      tokenExpired(accessToken.value) &&
+      (!refreshToken.value || tokenExpired(refreshToken.value))
+    ) {
+      clearSession()
       booting.value = false
       return
     }

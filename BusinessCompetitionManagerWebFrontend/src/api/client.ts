@@ -34,6 +34,8 @@ export function setTokens(access: string, refresh?: string): void {
   if (refresh !== undefined) {
     localStorage.setItem(REFRESH_TOKEN_KEY, refresh)
   }
+  // 新会话开始：允许下一次失效再提示一次
+  unauthorizedNotified = false
 }
 
 export function clearTokens(): void {
@@ -55,6 +57,8 @@ export function setCompetitionId(id: number | string | null): void {
 
 // 登录失效处理由 main.ts 注册，避免模块循环依赖
 let unauthorizedHandler: (() => void) | null = null
+// 一次会话失效只提示/跳转一次（多个并发请求同时 401 时不重复弹窗）
+let unauthorizedNotified = false
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler
@@ -184,6 +188,13 @@ function accessTokenExp(token: string): number {
   }
 }
 
+/** token 是否已过期（无 exp 视为不透明 token，按未过期处理）；提前 skewSeconds 秒算过期。 */
+export function tokenExpired(token: string, skewSeconds = 0): boolean {
+  const exp = accessTokenExp(token)
+  if (!token || !exp) return false
+  return exp <= Date.now() / 1000 + Math.max(0, skewSeconds)
+}
+
 /** WS 握手只带 URL 里的 token，过期会在 accept 之前被拒（浏览器只拿到 1006）→ 握手前必须先换新；
  *  会话确实失效时返回 ''（调用方应停止重连）。 */
 export async function ensureFreshAccessToken(
@@ -246,8 +257,10 @@ async function requestOnce<T>(path: string, options: RequestOptions, retried: bo
     if (refreshed) {
       return requestOnce<T>(path, options, true)
     }
+    const notify = !unauthorizedNotified
+    unauthorizedNotified = true
     clearTokens()
-    unauthorizedHandler?.()
+    if (notify) unauthorizedHandler?.()
     const body = await parseBody(res)
     throw toApiError(res, body)
   }
