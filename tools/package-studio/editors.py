@@ -672,8 +672,10 @@ class _DashboardVisual(ttk.Frame):
             self._draw_preview()
 
     def _add_page(self):
-        key = simpledialog.askstring(APP_TITLE, '产业页签 key（对应产业插件 INDUSTRY_KEY）：',
-                                     parent=self)
+        options = [item['key'] for item in (core.plugin_catalog(self.summary['path'])
+                                            .get('industries') or [])] if self.summary else []
+        key = ask_choice(self, '新增产业页签',
+                         '对应产业插件 INDUSTRY_KEY：', options)
         if not key:
             return
         key = key.strip()
@@ -1293,3 +1295,37 @@ def _region_formula_problems(fields: list[dict]) -> list[str]:
     for key in list(formulas):
         visit(key, [])
     return problems
+
+def ask_choice(master, title: str, prompt: str, options: list[str]) -> str:
+    """下拉选择对话框：有候选时下拉（可手填），没有候选时退化为纯输入。"""
+    if not options:
+        return simpledialog.askstring(APP_TITLE, prompt, parent=master) or ''
+    window = tk.Toplevel(master)
+    window.title(title)
+    window.transient(master.winfo_toplevel())
+    try:
+        window.grab_set()
+    except Exception:  # noqa: BLE001
+        pass
+    window.resizable(False, False)
+    body = ttk.Frame(window, padding=12)
+    body.pack(fill='both', expand=True)
+    ttk.Label(body, text=prompt, wraplength=340, justify='left').pack(anchor='w')
+    var = tk.StringVar(value=options[0])
+    box = ttk.Combobox(body, textvariable=var, values=options, width=36)
+    box.pack(fill='x', pady=(8, 0))
+    box.focus_set()
+    result = {'value': ''}
+
+    def ok():
+        result['value'] = var.get().strip()
+        window.destroy()
+
+    buttons = ttk.Frame(body)
+    buttons.pack(fill='x', pady=(10, 0))
+    ttk.Button(buttons, text='取消', command=window.destroy).pack(side='right', padx=(6, 0))
+    ttk.Button(buttons, text='确定', command=ok).pack(side='right')
+    window.bind('<Return>', lambda _e: ok())
+    window.bind('<Escape>', lambda _e: window.destroy())
+    master.wait_window(window)
+    return result['value']

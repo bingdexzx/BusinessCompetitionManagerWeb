@@ -967,3 +967,19 @@ def remember_workspace(path: str | Path) -> None:
         target = str(path)
     recent = [target] + [item for item in recent_workspaces() if item != target]
     save_settings(lastWorkspace=target, recentWorkspaces=recent[:6])
+VERSION_RE = re.compile(r'^\d+(\.\d+){0,2}$')
+
+
+def set_plugin_version(path: str | Path, file: str, version: str) -> None:
+    """改 manifest 里单个插件的 version（重导入时作为新版本注册）。"""
+    root = _root(path)
+    version = (version or '').strip()
+    if not VERSION_RE.match(version):
+        raise StudioError('版本号格式应为 1、1.0 或 1.0.0')
+    manifest = _read_manifest(root)
+    for entry in manifest.get('plugins') or []:
+        if str(entry.get('file')) == str(file):
+            entry['version'] = version
+            _write_manifest(root, manifest)
+            return
+    raise StudioError(f'manifest 里没有这个插件：{file}')

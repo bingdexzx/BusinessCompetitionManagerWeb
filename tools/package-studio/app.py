@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import copy
 import ctypes
+import json
+import re
 import os
 import subprocess
 import sys
@@ -107,10 +109,14 @@ class ManifestTab(ttk.Frame):
                 ttk.Entry(form, textvariable=self.vars[key], width=72).grid(
                     row=row, column=1, sticky='we', pady=4, padx=(8, 0))
         form.columnconfigure(1, weight=1)
+        ttk.Label(self, text='比赛信息只随包记录，导入时系统不读取（名称等请在系统里维护）',
+                  foreground='#6b7280').pack(anchor='w', pady=(8, 0))
 
         toolbar = ttk.Frame(self)
         toolbar.pack(fill='x', pady=(12, 6))
         ttk.Button(toolbar, text='保存 manifest', command=self.save).pack(side='left')
+        ttk.Button(toolbar, text='修改插件版本…', command=self.edit_version).pack(
+            side='left', padx=(8, 0))
         ttk.Label(toolbar, text='插件清单', font=('Microsoft YaHei', 10, 'bold')).pack(
             side='left', padx=(18, 0))
 
@@ -126,6 +132,26 @@ class ManifestTab(ttk.Frame):
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side='left', fill='both', expand=True)
         scroll.pack(side='right', fill='y')
+
+    def edit_version(self):
+        """改选中插件的 version（重导入时 key+version+sha256 唯一）。"""
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showinfo(APP_TITLE, '先在插件清单里选一个插件')
+            return
+        values = self.tree.item(selection[0], 'values')
+        file, version = str(values[4]), str(values[3])
+        new = simpledialog.askstring(
+            APP_TITLE, f'版本号（当前 {version}，例如 1.0.1）：', initialvalue=version,
+            parent=self)
+        if not new or new.strip() == version:
+            return
+        try:
+            core.set_plugin_version(self.app.summary['path'], file, new)
+            self.app.refresh(('manifest',))
+            messagebox.showinfo(APP_TITLE, f'{file} 版本已改为 {new.strip()}')
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc))
 
     def _reload_file_options(self, summary):
         """把比赛包根目录的 json 文件放进下拉，避免手打文件名。"""
@@ -378,6 +404,8 @@ class SheetTab(ttk.Frame):
         body.columnconfigure(0, weight=1)
         self.tree.bind('<Double-1>', self.begin_edit)
         self._editor = None
+        self.hint = ttk.Label(self, text='', foreground='#6b7280')
+        self.hint.pack(fill='x', pady=(6, 0))
 
     def load(self, summary):
         self.files = core.list_sheets(summary['path'])
@@ -387,6 +415,8 @@ class SheetTab(ttk.Frame):
         except Exception:  # noqa: BLE001
             self.catalog, self.plugin_files = {}, []
         files = [item['file'] for item in self.files]
+        if self.mode == 'basedata':
+            files = [item for item in files if Path(item).stem in core.BASEDATA_TABLES]
         self.file_box['values'] = files
         if self.mode == 'basedata':
             present = {Path(f).stem for f in files}
@@ -398,6 +428,9 @@ class SheetTab(ttk.Frame):
             self.current_sheet = ''
             self.headers, self.rows = [], []
             self.render()
+            self.hint.configure(
+                text='还没有基础数据表：在上面选「缺失表」后点「新建基础表」创建。'
+                if self.mode == 'basedata' else '')
             return
         preferred = ''
         if self.mode == 'core':
@@ -415,6 +448,7 @@ class SheetTab(ttk.Frame):
         if not item:
             return
         self.current_file = file
+        self._update_hint(file)
         sheets = list((item.get('sheets') or {}).keys())
         self.sheet_box['values'] = sheets
         if sheets:
@@ -424,6 +458,20 @@ class SheetTab(ttk.Frame):
             self.current_sheet = ''
             self.headers, self.rows = [], []
             self.render()
+
+    def _update_hint(self, file):
+        name = Path(file).name
+        if self.mode == 'basedata':
+            text = ('基础数据：code/name 必填、code 唯一；fuelCode→fuels、regionCode/adjacentCodes→maps、'
+                    'prerequisiteCodes→tech_tree 必须存在；inputs/outputs 必须合法 JSON。')
+        elif name.endswith('contracts.xlsx'):
+            text = ('合同实例由系统在比赛期产生（组队/落账后生成），这里通常留空；'
+                    '确需预置时按 partiesJSON=[{"role","companyName"}]、inputsJSON={key:value} 填。')
+        elif name.endswith('industries.xlsx'):
+            text = '产业清单与字段对账表由插件自动生成（保存插件或点「同步清单/表格」）；新增产业插件后无需手填。'
+        else:
+            text = ''
+        self.hint.configure(text=text)
 
     def select_sheet(self, sheet=None):
         sheet = sheet or self.sheet_var.get()
@@ -538,6 +586,12 @@ class SheetTab(ttk.Frame):
             return ['true', 'false', 'True', 'False']
         elif header == 'timerTrigger':
             return ['FY_START', 'FY_END']
+        elif header == 'fuelCode':
+            return self._table_codes('fuels')
+        elif header in ('regionCode', 'adjacentCodes'):
+            return self._table_codes('maps')
+        elif header == 'prerequisiteCodes':
+            return self._table_codes('tech_tree')
         if not pairs:
             return []
         maps = getattr(self, '_cell_maps', None)
@@ -558,6 +612,87 @@ class SheetTab(ttk.Frame):
         maps[header] = mapping
         return displays
 
+    def _table_codes(self, table: str) -> list[str]:
+        """取同包某张基础表的 code 列值（用于引用列下拉）。"""
+        for item in getattr(self, 'files', []) or []:
+            stem = Path(item['file']).stem
+            if stem != table:
+                continue
+            sheets = item.get('sheets') or {}
+            data = sheets.get(table) or next(iter(sheets.values()), None)
+            if not data:
+                return []
+            headers = [str(value) for value in data.get('headers') or []]
+            if 'code' not in headers:
+                return []
+            index = headers.index('code')
+            codes = []
+            for row in data.get('rows') or []:
+                if index < len(row) and str(row[index] or '').strip():
+                    codes.append(str(row[index]).strip())
+            return codes
+        return []
+
+    def _basedata_problems(self) -> list[str]:
+        """基础数据保存前检查：code/name 必填、code 唯一、引用存在、JSON 合法。"""
+        problems: list[str] = []
+        table = self.sheet_var.get() or Path(self.current_file).stem
+        headers = self.headers
+        try:
+            code_index = headers.index('code')
+        except ValueError:
+            return [f'{table} 缺少 code 列']
+        name_index = headers.index('name') if 'name' in headers else -1
+        ref_columns = {
+            'fuelCode': ('fuels', False),
+            'regionCode': ('maps', False),
+            'adjacentCodes': ('maps', True),
+            'prerequisiteCodes': ('tech_tree', True),
+        }
+        seen: set[str] = set()
+        for row_no, row in enumerate(self.rows, start=2):
+            code = str(row[code_index] if code_index < len(row) else '').strip()
+            if not code:
+                problems.append(f'第 {row_no} 行：code 不能为空')
+                continue
+            if code in seen:
+                problems.append(f'第 {row_no} 行：code 重复（{code}）')
+            seen.add(code)
+            if name_index >= 0:
+                name = str(row[name_index] if name_index < len(row) else '').strip()
+                if not name:
+                    problems.append(f'第 {row_no} 行（{code}）：name 不能为空')
+            for header, (target, multi) in ref_columns.items():
+                if header not in headers:
+                    continue
+                index = headers.index(header)
+                raw = str(row[index] if index < len(row) else '').strip()
+                if not raw:
+                    continue
+                tokens = ([token.strip() for token in re.split(r'[,，、;；/|]+', raw)
+                           if token.strip()] if multi else [raw])
+                codes = self._table_codes(target)
+                if not codes:
+                    problems.append(
+                        f'第 {row_no} 行（{code}）：引用了 {target} 表，但包里没有 sheets/{target}.xlsx')
+                    continue
+                unknown = [token for token in tokens if token not in codes]
+                if unknown:
+                    problems.append(
+                        f'第 {row_no} 行（{code}）：{header} 引用了不存在的 {target} 条目 {unknown}')
+            for header in ('inputs', 'outputs'):
+                if header not in headers:
+                    continue
+                index = headers.index(header)
+                raw = str(row[index] if index < len(row) else '').strip()
+                if not raw:
+                    continue
+                try:
+                    json.loads(raw)
+                except ValueError as exc:
+                    problems.append(f'第 {row_no} 行（{code}）：{header} 不是合法 JSON（{exc}）')
+        return problems
+
     def _cell_storage(self, header, text):
         """把下拉里选的显示名换回要写入表格的键值。"""
         mapping = (getattr(self, '_cell_maps', None) or {}).get(header) or {}
@@ -567,10 +702,17 @@ class SheetTab(ttk.Frame):
         if not self.current_file or not self.current_sheet:
             messagebox.showwarning(APP_TITLE, '请先选择文件和 sheet')
             return
+        if self.mode == 'basedata':
+            problems = self._basedata_problems()
+            if problems:
+                messagebox.showerror(
+                    APP_TITLE, '保存前请先修正：\n\n' + '\n'.join(problems[:20])
+                    + ('\n…' if len(problems) > 20 else ''))
+                return
         try:
             core.save_sheet(self.app.summary['path'], self.current_file,
                             self.current_sheet, self.headers, self.rows)
-            self.app.refresh(('sheets',))
+            self.app.refresh(('basedata',) if self.mode == 'basedata' else ('sheets',))
             messagebox.showinfo(APP_TITLE, '表格已保存')
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, str(exc))
@@ -694,6 +836,11 @@ class App:
             side='left', padx=(6, 0))
         ttk.Button(toolbar, text='导入 zip…', command=self.import_zip).pack(
             side='left', padx=(6, 0))
+        self.recent_button = ttk.Menubutton(toolbar, text='最近打开')
+        self.recent_menu = tk.Menu(self.recent_button, tearoff=0)
+        self.recent_button.configure(menu=self.recent_menu)
+        self.recent_button.pack(side='left', padx=(6, 0))
+        self._refresh_recent_menu()
         ttk.Button(toolbar, text='提权重启', command=self.elevate).pack(
             side='left', padx=(6, 0))
         ttk.Button(toolbar, text='修复权限…', command=self.repair_permissions).pack(
@@ -824,6 +971,7 @@ class App:
                 core.remember_workspace(data['path'])  # 下次启动自动打开
             except Exception:  # noqa: BLE001
                 pass
+            self._refresh_recent_menu()
         except Exception as exc:  # noqa: BLE001
             self.report_error(exc, path)
         finally:
@@ -879,6 +1027,18 @@ class App:
             self.refresh(('sheets',))
             self.show_log('同步结果', '\n'.join(log) if log else '已经是最新，无需同步')
         return log
+
+    def _refresh_recent_menu(self):
+        self.recent_menu.delete(0, 'end')
+        items = [path for path in core.recent_workspaces()
+                 if (Path(path) / 'manifest.yaml').is_file()]
+        if not items:
+            self.recent_menu.add_command(label='（暂无记录）', state='disabled')
+            return
+        for path in items:
+            name = os.path.basename(path.rstrip('\\/')) or path
+            self.recent_menu.add_command(
+                label=f'{name}    {path}', command=lambda p=path: self.load(p))
 
     def hint_last_workspace(self):
         if self.summary is None:

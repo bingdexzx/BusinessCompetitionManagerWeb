@@ -200,6 +200,9 @@ def generate_industry_code(spec: dict) -> str:
             pairs.append(('formula', field['formula'].strip()))
         if (field.get('group') or '').strip():
             pairs.append(('group', field['group'].strip()))
+        if field.get('timerEnabled'):
+            pairs.append(('timerEnabled', True))
+            pairs.append(('timerTrigger', field.get('timerTrigger') or 'FY_START'))
         lines.append(f'    {_dict_item(pairs)},')
     lines += [
         ']',
@@ -466,22 +469,25 @@ class ContractBuilder(_Builder):
         self._row(detail, 5, '数值上限', lambda p: ttk.Entry(p, textvariable=self.var_field_max))
         self.item_label_entry = self._row(
             detail, 6, '清单条目名', lambda p: ttk.Entry(p, textvariable=self.var_item_label))
-        ttk.Checkbutton(detail, text='非必填（optional）',
-                        variable=self.var_field_optional).grid(
-            row=7, column=1, sticky='w', pady=2)
+        self.optional_check = ttk.Checkbutton(
+            detail, text='清单可留空（optional，仅 LIST 生效）',
+            variable=self.var_field_optional)
+        self.optional_check.grid(row=7, column=1, sticky='w', pady=2)
 
         ttk.Label(form, text='清单行内字段（LIST 用，仅数值）', foreground='#6b7280').grid(
             row=10, column=0, columnspan=2, sticky='w', pady=(8, 2))
-        self.sub_tree = ttk.Treeview(form, columns=('key', 'label', 'min'),
+        self.sub_tree = ttk.Treeview(form, columns=('key', 'label', 'min', 'max'),
                                      show='headings', height=3)
-        for column, title, width in (('key', 'key', 120), ('label', '名称', 120),
-                                     ('min', '下限', 80)):
+        for column, title, width in (('key', 'key', 110), ('label', '名称', 110),
+                                     ('min', '下限', 70), ('max', '上限', 70)):
             self.sub_tree.heading(column, text=title)
             self.sub_tree.column(column, width=width, anchor='w')
         self.sub_tree.grid(row=11, column=0, columnspan=2, sticky='ew')
         sub_buttons = ttk.Frame(form)
         sub_buttons.grid(row=12, column=0, columnspan=2, sticky='w', pady=(4, 0))
         ttk.Button(sub_buttons, text='新增行内字段', command=self._add_sub).pack(side='left')
+        ttk.Button(sub_buttons, text='编辑行内字段…', command=self._edit_sub).pack(
+            side='left', padx=(4, 0))
         ttk.Button(sub_buttons, text='删除行内字段', command=self._del_sub).pack(
             side='left', padx=(4, 0))
 
@@ -621,6 +627,9 @@ class ContractBuilder(_Builder):
         self.table_box.configure(state='readonly' if needs_table else 'disabled')
         self.item_label_entry.configure(state='normal' if kind == 'LIST' else 'disabled')
         self.sub_tree.configure(selectmode='browse' if kind == 'LIST' else 'none')
+        self.optional_check.configure(state='normal' if kind == 'LIST' else 'disabled')
+        if kind != 'LIST':
+            self.var_field_optional.set(False)
 
     # -- 行内字段 --------------------------------------------------
     def _add_sub(self):
@@ -636,6 +645,21 @@ class ContractBuilder(_Builder):
         self.subs = subs
         self._refresh_subs()
 
+    def _edit_sub(self):
+        selection = self.sub_tree.selection()
+        if not selection or not self.subs:
+            return
+        index = int(selection[0])
+        current = dict(self.subs[index])
+        dialog = SubFieldDialog(self, current)
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+        self.subs[index] = dialog.result
+        self._refresh_subs()
+        self.sub_tree.selection_set(str(index))
+        self._schedule_preview()
+
     def _del_sub(self):
         selection = self.sub_tree.selection()
         if not selection or not self.subs:
@@ -648,7 +672,7 @@ class ContractBuilder(_Builder):
         for index, sub in enumerate(self.subs or []):
             self.sub_tree.insert('', 'end', iid=str(index),
                                  values=(sub.get('key', ''), sub.get('label', ''),
-                                         sub.get('min', '')))
+                                         sub.get('min', ''), sub.get('max', '')))
 
     # -- 数据 ------------------------------------------------------
     def _build_state(self):
@@ -825,6 +849,16 @@ class IndustryBuilder(_Builder):
         self.group_box = self._row(
             detail, 6, '分组（可空）', lambda p: ttk.Combobox(p, textvariable=self.var_group))
         self.group_box.configure(values=list(self.catalog.get('groups') or []))
+        timer_row = ttk.Frame(detail)
+        timer_row.grid(row=7, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        ttk.Label(timer_row, text='财年定时重算', width=14).pack(side='left')
+        self.var_timer = tk.BooleanVar(value=False)
+        ttk.Checkbutton(timer_row, text='启用 timerEnabled', variable=self.var_timer).pack(
+            side='left')
+        ttk.Label(timer_row, text='触发时机').pack(side='left', padx=(12, 4))
+        self.var_timer_trigger = tk.StringVar(value='FY_START')
+        ttk.Combobox(timer_row, textvariable=self.var_timer_trigger, state='readonly',
+                     width=12, values=['FY_START', 'FY_END']).pack(side='left')
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
         self._on_type_change()
         ttk.Label(form, text='默认值写法：数字 0、文本 直接写、开关 True/False；公式只用 IF/round/min/max/abs/sqrt/pow/log/ln 与字段 key（从下拉选）',
@@ -886,6 +920,8 @@ class IndustryBuilder(_Builder):
         self.var_default.set(core_text_default(field.get('default')))
         self.var_formula.set(field.get('formula', ''))
         self.var_group.set(field.get('group', ''))
+        self.var_timer.set(bool(field.get('timerEnabled')))
+        self.var_timer_trigger.set(str(field.get('timerTrigger') or 'FY_START'))
         self._on_type_change()
 
     def _clear_form(self):
@@ -896,6 +932,8 @@ class IndustryBuilder(_Builder):
             self.var_default.set('')
             self.var_formula.set('')
             self.var_group.set('')
+            self.var_timer.set(False)
+            self.var_timer_trigger.set('FY_START')
         finally:
             self._loading_row = False
 
@@ -972,6 +1010,12 @@ class IndustryBuilder(_Builder):
                 field['group'] = group
             else:
                 field.pop('group', None)
+            if self.var_timer.get():
+                field['timerEnabled'] = True
+                field['timerTrigger'] = self.var_timer_trigger.get() or 'FY_START'
+            else:
+                field.pop('timerEnabled', None)
+                field.pop('timerTrigger', None)
             if self.field_tree.exists(str(index)):
                 value = field.get('formula') or core_text_default(field.get('default'))
                 self.field_tree.item(str(index), values=(
@@ -1193,4 +1237,62 @@ class FormulaEditor(tk.Toplevel):
             messagebox.showerror(APP_TITLE, message, parent=self)
             return
         self.on_ok(expr)
+        self.destroy()
+
+class SubFieldDialog(tk.Toplevel):
+    """清单行内字段（LIST 的 fields[]）编辑：key / 名称 / 下限 / 上限。"""
+
+    def __init__(self, master, spec: dict):
+        super().__init__(master)
+        self.result: dict | None = None
+        self.title('编辑清单行内字段')
+        self.transient(master.winfo_toplevel())
+        try:
+            self.grab_set()
+        except Exception:  # noqa: BLE001
+            pass
+        self.resizable(False, False)
+
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill='both', expand=True)
+        self.var_key = tk.StringVar(value=str(spec.get('key') or ''))
+        self.var_label = tk.StringVar(value=str(spec.get('label') or ''))
+        self.var_min = tk.StringVar(value='' if spec.get('min') is None else str(spec.get('min')))
+        self.var_max = tk.StringVar(value='' if spec.get('max') is None else str(spec.get('max')))
+        for row, (label, var) in enumerate((
+                ('key', self.var_key), ('名称', self.var_label),
+                ('数值下限（可空）', self.var_min), ('数值上限（可空）', self.var_max))):
+            ttk.Label(body, text=label, width=14).grid(row=row, column=0, sticky='w', pady=4)
+            ttk.Entry(body, textvariable=var, width=28).grid(
+                row=row, column=1, sticky='ew', pady=4, padx=(6, 0))
+        ttk.Label(body, text='清单行里除了这些数值字段，还会自动带一个 item（引用条目名）',
+                  foreground='#6b7280', wraplength=320, justify='left').grid(
+            row=4, column=0, columnspan=2, sticky='w', pady=(8, 0))
+        buttons = ttk.Frame(body)
+        buttons.grid(row=5, column=0, columnspan=2, sticky='e', pady=(10, 0))
+        ttk.Button(buttons, text='取消', command=self.destroy).pack(side='right', padx=(6, 0))
+        ttk.Button(buttons, text='确定', command=self._ok).pack(side='right')
+        self.bind('<Return>', lambda _e: self._ok())
+        self.bind('<Escape>', lambda _e: self.destroy())
+
+    def _ok(self):
+        key = self.var_key.get().strip()
+        label = self.var_label.get().strip()
+        if not key:
+            messagebox.showerror(APP_TITLE, 'key 不能为空', parent=self)
+            return
+        if not label:
+            messagebox.showerror(APP_TITLE, '名称不能为空', parent=self)
+            return
+        result = {'key': key, 'label': label, 'type': 'NUMBER'}
+        for name, var in (('min', self.var_min), ('max', self.var_max)):
+            text = var.get().strip()
+            if not text:
+                continue
+            try:
+                result[name] = float(text) if '.' in text else int(text)
+            except ValueError:
+                messagebox.showerror(APP_TITLE, f'{name} 必须是数字', parent=self)
+                return
+        self.result = result
         self.destroy()

@@ -148,6 +148,13 @@ key 与已有插件（含另一类）重复会直接拒绝。
 
 ## 说明
 
+- **插件版本可改**：「包信息」页签里选插件 → `修改插件版本…`；manifest 的 version 决定重导入时是否作为新版本
+  （`key+version+sha256` 唯一，旧版本保留、已导入合同锁定旧版本）。
+- **基础数据**：`fuelCode`（→fuels）、`regionCode`/`adjacentCodes`（→maps）、`prerequisiteCodes`（→tech_tree）
+  双击是下拉；保存前校验 code/name 必填、code 唯一、引用必须存在、`inputs/outputs` 必须是合法 JSON。
+- **最近打开**：工具栏「最近打开」列出最近 6 个比赛包，点一下直接打开。
+- **合同实例页签**只作查看/兜底：合同实例由系统在比赛期产生，通常留空。
+- **包信息只随包记录**：`competition` 段（名称/封面/主席团）导入时系统不读取，名称请在系统里维护。
 - **自动同步清单**：保存/删除插件、或点顶部「同步清单/表格」时，工坊会
   1) 把 `plugins/*.py` 与 `manifest.yaml` 对齐（补登记、按源码里的 KEY/NAME 更新、sha256 重算、
      key 变了且文件名是 `contract_<旧key>.py` 这种自动改名的才重命名，删掉的插件移除登记）；
