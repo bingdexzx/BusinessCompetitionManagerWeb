@@ -1,4 +1,4 @@
-"""区域字段合同落账：按条件校验 → 写区域值 → 审计/日志 → 回滚。"""
+"""区域字段合同落账：校验所属区域 → 写区域值 → 审计/日志 → 回滚。"""
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -39,15 +39,12 @@ class RegionFieldEffectTests(TestCase):
             is_superuser=True)
         self.company = Company.objects.create(name='区域公司')
         CompanyFieldValue.objects.create(
-            company=self.company, field_key='license', value=True, version=1)
-        CompanyFieldValue.objects.create(
             company=self.company, field_key='location', value='"华东"', version=1)
 
         self.region = Region.objects.create(name='华东')
         self.field = RegionField.objects.create(
             field_key='market_capacity', name='市场容量',
             field_type=RegionField.FieldType.NUMBER, default_value=100,
-            condition={'fieldKey': 'license', 'op': 'eq', 'value': True},
         )
         RegionFieldValue.objects.create(
             region=self.region, field_key='market_capacity', value=100, version=1)
@@ -65,7 +62,7 @@ class RegionFieldEffectTests(TestCase):
             self.contract, effects, source=FieldLog.Source.CONTRACT_POST,
             operator=self.user)
 
-    def test_condition_passed_writes_region_value(self):
+    def test_region_effect_writes_region_value(self):
         self._apply([Effect('BUYER', 'market_capacity', 'ADD', 50, region='华东')])
 
         self.assertEqual(
@@ -96,34 +93,6 @@ class RegionFieldEffectTests(TestCase):
         self._apply([Effect('BUYER', 'market_capacity', 'ADD', 10, region='华东')])
         self.assertEqual(
             region_services.read_region_value(self.region.id, 'market_capacity'), 110)
-
-    def test_region_field_condition(self):
-        """附加条件可引用目标区域的其他区域字段。"""
-        RegionField.objects.create(
-            field_key='level', name='区域等级',
-            field_type=RegionField.FieldType.TEXT, default_value='一线')
-        RegionFieldValue.objects.create(
-            region=self.region, field_key='level', value='一线', version=1)
-        self.field.condition = {
-            'source': 'REGION', 'fieldKey': 'level', 'op': 'eq', 'value': '一线'}
-        self.field.save(update_fields=['condition'])
-
-        self._apply([Effect('BUYER', 'market_capacity', 'ADD', 5, region='华东')])
-        self.assertEqual(
-            region_services.read_region_value(self.region.id, 'market_capacity'), 105)
-
-        RegionFieldValue.objects.filter(
-            region=self.region, field_key='level').update(value='二线')
-        with self.assertRaises(engine.ContractError):
-            self._apply([Effect('BUYER', 'market_capacity', 'ADD', 5, region='华东')])
-
-    def test_condition_failed_blocks_effect(self):
-        CompanyFieldValue.objects.filter(
-            company=self.company, field_key='license').update(value=False)
-        with self.assertRaises(engine.ContractError):
-            self._apply([Effect('BUYER', 'market_capacity', 'ADD', 50, region='华东')])
-        self.assertEqual(
-            region_services.read_region_value(self.region.id, 'market_capacity'), 100)
 
     def test_unknown_region_field_blocked(self):
         with self.assertRaises(engine.ContractError):

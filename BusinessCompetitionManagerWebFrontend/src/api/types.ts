@@ -475,8 +475,6 @@ export interface RegionField {
   name: string
   fieldType: string
   defaultValue: unknown
-  /** 合同修改条件：{fieldKey, op, value}；空对象=不限制 */
-  condition: { fieldKey?: string; op?: string; value?: unknown } | Record<string, never>
   value: unknown
   updatedAt?: string
 }

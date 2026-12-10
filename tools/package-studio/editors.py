@@ -38,7 +38,6 @@ BIND_LABELS = {'entity': '实体信息 entity', 'finance': '财务报表 finance
 AGGREGATES = ('sum', 'latest', 'average')
 AGG_LABELS = {'sum': '求和 sum', 'latest': '最新 latest', 'average': '平均 average'}
 FIELD_TYPES = ('NUMBER', 'TEXT', 'BOOL', 'DATE')
-COND_OPS = ('eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in')
 
 
 def _parse_literal(text: str):
@@ -147,10 +146,6 @@ class JsonTab(ttk.Frame):
                     {
                         'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER',
                         'default': 100,
-                        'condition': {
-                            'source': 'COMPANY', 'fieldKey': 'license',
-                            'op': 'eq', 'value': True,
-                        },
                     },
                 ],
             }
@@ -852,11 +847,11 @@ class _RegionsVisual(ttk.Frame):
 
         left = ttk.Frame(body)
         left.grid(row=0, column=0, sticky='nsew')
-        columns = ('key', 'name', 'type', 'default', 'condition')
+        columns = ('key', 'name', 'type', 'default')
         self.tree = ttk.Treeview(left, columns=columns, show='headings', height=14)
         for column, title, width in (
             ('key', '字段 key', 130), ('name', '名称', 110), ('type', '类型', 70),
-            ('default', '默认值', 80), ('condition', '生效条件', 200),
+            ('default', '默认值', 80),
         ):
             self.tree.heading(column, text=title)
             self.tree.column(column, width=width, anchor='w')
@@ -880,7 +875,6 @@ class _RegionsVisual(ttk.Frame):
         self.var_default = tk.StringVar()
         self.var_formula = tk.StringVar()
         self._auto_key = True
-        self.catalog: dict = {'fields': [], 'entityFields': [], 'financeFields': []}
         key_row = ttk.Frame(form)
         key_row.pack(fill='x', pady=2)
         ttk.Label(key_row, text='字段 key', width=10).pack(side='left')
@@ -916,40 +910,6 @@ class _RegionsVisual(ttk.Frame):
         self.default_box.configure(state='normal')
         self.var_name.trace_add('write', lambda *a: self._auto_generate_key())
 
-        cond = ttk.LabelFrame(right, text='生效条件（可选）', padding=8)
-        cond.pack(fill='x', pady=(8, 0))
-        self.var_cond_on = tk.BooleanVar(value=False)
-        ttk.Checkbutton(cond, text='启用条件', variable=self.var_cond_on).pack(anchor='w')
-        self.var_source = tk.StringVar(value='COMPANY')
-        self.var_cond_field = tk.StringVar()
-        self.var_cond_display = tk.StringVar()
-        self.cond_display_map: dict[str, str] = {}
-        self.cond_key_display: dict[str, str] = {}
-        self.var_op = tk.StringVar(value='eq')
-        self.var_value = tk.StringVar()
-        for label, factory in (
-            ('来源', lambda p: ttk.Combobox(
-                p, textvariable=self.var_source, state='readonly',
-                values=['COMPANY（公司字段）', 'REGION（区域字段）'])),
-            ('字段', lambda p: ttk.Combobox(p, textvariable=self.var_cond_display)),
-            ('比较', lambda p: ttk.Combobox(
-                p, textvariable=self.var_op, state='readonly', values=list(COND_OPS))),
-            ('值', lambda p: ttk.Entry(p, textvariable=self.var_value)),
-        ):
-            row = ttk.Frame(cond)
-            row.pack(fill='x', pady=2)
-            ttk.Label(row, text=label, width=10).pack(side='left')
-            widget = factory(row)
-            widget.pack(side='left', fill='x', expand=True)
-            if label == '字段':
-                self.cond_field_box = widget
-            elif label == '来源':
-                self.source_box = widget
-        self.source_box.bind('<<ComboboxSelected>>', lambda _e: self._reload_cond_values())
-        self.cond_field_box.bind('<<ComboboxSelected>>', lambda _e: self._on_cond_pick())
-        self.cond_field_box.bind('<FocusOut>', lambda _e: self._on_cond_pick())
-        self.cond_field_box.bind('<Return>', lambda _e: self._on_cond_pick())
-
         ttk.Button(right, text='保存 region-fields.json', command=self.save).pack(
             anchor='e', pady=(10, 0))
 
@@ -959,10 +919,8 @@ class _RegionsVisual(ttk.Frame):
                                font=('Microsoft YaHei', 9))
         self.preview.pack(fill='both', expand=True)
 
-        for var in (self.var_key, self.var_name, self.var_type, self.var_default,
-                    self.var_cond_field, self.var_op, self.var_value, self.var_source):
+        for var in (self.var_key, self.var_name, self.var_type, self.var_default):
             var.trace_add('write', lambda *a: self._commit_form())
-        self.var_cond_on.trace_add('write', lambda *a: self._commit_form())
 
     # -- 数据 -----------------------------------------------------
     def load(self, summary):
@@ -975,11 +933,9 @@ class _RegionsVisual(ttk.Frame):
             except ValueError:
                 data = {}
             fields = [f for f in ((data or {}).get('fields') or []) if isinstance(f, dict)]
+            for field in fields:
+                field.pop('condition', None)
             self.data = {'fields': fields}
-            try:
-                self.catalog = core.plugin_catalog(summary['path'])
-            except Exception:
-                self.catalog = {'entityFields': []}
             self._refresh_tree()
             self.index = 0 if fields else None
             if self.index is not None:
@@ -999,15 +955,7 @@ class _RegionsVisual(ttk.Frame):
         for i, field in enumerate(self.data.get('fields') or []):
             self.tree.insert('', 'end', iid=str(i), values=(
                 field.get('key', ''), field.get('name', ''), field.get('type', ''),
-                _fmt(field.get('default')), self._condition_text(field)))
-
-    def _condition_text(self, field):
-        condition = field.get('condition') or {}
-        if not condition:
-            return '（无）'
-        source = '区域' if str(condition.get('source') or 'COMPANY').upper() == 'REGION' else '公司'
-        return (f"{source}字段 {condition.get('fieldKey', '')} "
-                f"{condition.get('op', 'eq')} {_fmt(condition.get('value'))}")
+                _fmt(field.get('default'))))
 
     def _current(self):
         fields = self.data.get('fields') or []
@@ -1033,14 +981,6 @@ class _RegionsVisual(ttk.Frame):
             self.var_type.set(str(field.get('type') or 'NUMBER'))
             self.var_default.set(_fmt(field.get('default')))
             self.var_formula.set(str(field.get('formula') or ''))
-            condition = field.get('condition') or {}
-            self.var_cond_on.set(bool(condition))
-            source = str(condition.get('source') or 'COMPANY').upper()
-            self.var_source.set('REGION（区域字段）' if source == 'REGION' else 'COMPANY（公司字段）')
-            self.var_cond_field.set(str(condition.get('fieldKey') or ''))
-            self.var_op.set(str(condition.get('op') or 'eq'))
-            self.var_value.set(_fmt(condition.get('value')))
-            self._reload_cond_values()
             self._on_type_change()
             self._auto_key = not str(field.get('key') or '').strip()
         finally:
@@ -1050,10 +990,8 @@ class _RegionsVisual(ttk.Frame):
         self._loading = True
         try:
             for var in (self.var_key, self.var_name, self.var_default,
-                        self.var_formula, self.var_cond_field, self.var_value):
+                        self.var_formula):
                 var.set('')
-            self.var_cond_display.set('')
-            self.var_cond_on.set(False)
             self._auto_key = True
         finally:
             self._loading = False
@@ -1081,44 +1019,6 @@ class _RegionsVisual(ttk.Frame):
             suffix += 1
         self.var_key.set(key)
 
-    def _reload_cond_values(self):
-        """条件字段下拉：显示字段名，存字段键（COMPANY 用产业实体字段，REGION 用其它区域字段）。"""
-        source = 'REGION' if str(self.var_source.get()).startswith('REGION') else 'COMPANY'
-        pairs: list[tuple[str, str]] = []
-        if source == 'COMPANY':
-            for field in self.catalog.get('entityFields') or []:
-                if field['key'] and all(field['key'] != key for _display, key in pairs):
-                    pairs.append((field['name'], field['key']))
-        else:
-            for index, field in enumerate(self.data.get('fields') or []):
-                if index == self.index:
-                    continue
-                key = str(field.get('key') or '')
-                if key and all(key != existing for _display, existing in pairs):
-                    pairs.append((str(field.get('name') or key), key))
-        self.cond_display_map = {}
-        self.cond_key_display = {}
-        names: list[str] = []
-        for display, key in pairs:
-            unique = display
-            suffix = 2
-            while unique in self.cond_display_map:
-                unique = f'{display} {suffix}'
-                suffix += 1
-            self.cond_display_map[unique] = key
-            self.cond_key_display[key] = unique
-            names.append(unique)
-        self.cond_field_box.configure(values=names)
-        current = self.var_cond_field.get().strip()
-        self.var_cond_display.set(self.cond_key_display.get(current, current))
-
-    def _on_cond_pick(self):
-        text = self.var_cond_display.get().strip()
-        key = self.cond_display_map.get(text, text)
-        if key != self.var_cond_field.get():
-            self.var_cond_field.set(key)
-            self._commit_form()
-
     def _on_type_change(self):
         if str(self.var_type.get()).upper() == 'BOOL':
             self.default_box.configure(values=['true', 'false'], state='readonly')
@@ -1144,15 +1044,7 @@ class _RegionsVisual(ttk.Frame):
             field['formula'] = formula
         else:
             field.pop('formula', None)
-        if self.var_cond_on.get():
-            condition = field.setdefault('condition', {})
-            condition['source'] = (
-                'REGION' if self.var_source.get().startswith('REGION') else 'COMPANY')
-            condition['fieldKey'] = self.var_cond_field.get().strip()
-            condition['op'] = self.var_op.get().strip() or 'eq'
-            condition['value'] = _parse_literal(self.var_value.get())
-        else:
-            field.pop('condition', None)
+        field.pop('condition', None)
         self._refresh_tree()
         if self.index is not None and self.tree.exists(str(self.index)):
             self.tree.selection_set(str(self.index))
@@ -1231,13 +1123,11 @@ class _RegionsVisual(ttk.Frame):
         lines = [f'共 {len(fields)} 个区域字段（比赛级，所有区域共用定义）',
                  '公式内置字段：consumerDemand = 该区域需求栏合计', '']
         for field in fields:
-            condition = self._condition_text(field)
             formula = str(field.get('formula') or '').strip()
             lines.append(
                 f"· {field.get('name') or '(未命名)'}（{field.get('key')}）"
                 f"　{field.get('type')}　默认 {_fmt(field.get('default')) or '—'}"
-                + (f"　公式：{formula}" if formula else '')
-                + f"　条件：{condition}")
+                + (f"　公式：{formula}" if formula else ''))
         self.preview.configure(state='normal')
         self.preview.delete('1.0', 'end')
         self.preview.insert('1.0', '\n'.join(lines))

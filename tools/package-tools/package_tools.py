@@ -168,8 +168,7 @@ DASHBOARD_TEMPLATE = {
 
 REGION_FIELDS_TEMPLATE = {
     'fields': [
-        {'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER', 'default': 100,
-         'condition': {'source': 'COMPANY', 'fieldKey': 'license', 'op': 'eq', 'value': True}},
+        {'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER', 'default': 100},
         {'key': 'license', 'name': '经营许可', 'type': 'BOOL', 'default': False},
         {'key': 'level', 'name': '等级', 'type': 'TEXT', 'default': '二线'},
     ],
@@ -700,8 +699,6 @@ def validate_dashboard(root: Path, manifest: dict) -> None:
 
 
 REGION_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'DATE'}
-REGION_CONDITION_OPS = {'eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in'}
-REGION_CONDITION_SOURCES = {'COMPANY', 'REGION'}
 
 
 def validate_region_fields(root: Path, manifest: dict) -> None:
@@ -739,21 +736,6 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
         field_type = str(spec.get('type') or spec.get('fieldType') or 'NUMBER').upper()
         if field_type not in REGION_FIELD_TYPES:
             error(f'{where}.type 必须是 {"|".join(sorted(REGION_FIELD_TYPES))}')
-        condition = spec.get('condition')
-        if condition:
-            if not isinstance(condition, dict):
-                error(f'{where}.condition 必须是对象')
-                continue
-            source = str(condition.get('source') or 'COMPANY').upper()
-            if source not in REGION_CONDITION_SOURCES:
-                error(f'{where}.condition.source 必须是 COMPANY|REGION')
-            if not str(condition.get('fieldKey') or condition.get('field') or '').strip():
-                error(f'{where}.condition.fieldKey 必填')
-            op = str(condition.get('op') or 'eq')
-            if op not in REGION_CONDITION_OPS:
-                error(f'{where}.condition.op 必须是 {"|".join(sorted(REGION_CONDITION_OPS))}')
-            if 'value' not in condition:
-                error(f'{where}.condition.value 必填')
         formula = str(spec.get('formula') or '').strip()
         if formula:
             if field_type != 'NUMBER':

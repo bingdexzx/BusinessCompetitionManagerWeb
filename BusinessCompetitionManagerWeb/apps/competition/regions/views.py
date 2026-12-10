@@ -484,7 +484,6 @@ def _region_field_data(field, value=None) -> dict:
         'name': field.name,
         'fieldType': field.field_type,
         'defaultValue': field.default_value,
-        'condition': field.condition or {},
         'formula': field.formula or '',
         'value': value,
         'updatedAt': field.updated_at.isoformat(),

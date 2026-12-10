@@ -307,7 +307,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | GET/POST | `/api/competitions/{cid}/regions` | 区域列表（`?q=` 按名过滤，含 demandCount）/ 新建 `{name, description?}`（名称唯一） | 读=成员；写=系统超管 |
 | GET/PATCH/DELETE | `/api/competitions/{cid}/regions/{id}` | 区域详情 / 改名、改描述 / 删除（区域下仍有地图节点时拒绝删除） | 读=成员；写=系统超管 |
 | GET/PUT/PATCH | `/api/competitions/{cid}/regions/{id}/overview-cards` | 按区域 id 读取/整表替换卡片（与 by-name 等价，保留兼容） | 读=成员；写=系统超管 |
-| GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,condition,formula}]` | 读=成员 |
+| GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,formula}]` | 读=成员 |
 | GET | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values` | 某区域的全部区域字段值（无值时回落默认值） | 读=成员 |
 | PATCH | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values/{key}` | 手工改区域字段值 `{value}` → `{key,value,version}`（公式字段拒绝；写 REGION 字段日志） | 写=系统超管 |
 | GET/POST | `/api/competitions/{cid}/consumer-demands` | 需求列表（?regionId，含 `regionName`）/ 新建（**`region` 区域名** 或 `regionId`、productId、productName?、quantity、note） | 读=成员；写=系统超管 |

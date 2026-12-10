@@ -20,13 +20,9 @@
 
 from ._runtime.api import ContractContext, Effect, IndustryContext
 from .regions import (
-    ConditionOp,
-    ConditionSource,
-    RegionCondition,
     RegionFieldSpec,
     RegionFieldType,
     RegionFieldsDocument,
-    region_condition,
     region_field,
     region_fields_document,
 )
@@ -84,12 +80,8 @@ __all__ = [
     'industry_list_field',
     'RegionFieldType',
     'RegionFieldSpec',
-    'RegionCondition',
     'RegionFieldsDocument',
-    'ConditionOp',
-    'ConditionSource',
     'region_field',
-    'region_condition',
     'region_fields_document',
     'validate_source',
     'validate_file',

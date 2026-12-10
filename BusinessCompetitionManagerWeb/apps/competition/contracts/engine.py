@@ -473,7 +473,7 @@ def _write_value(company, field_key, value, fiscal_year):
 def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
     """落账：单事务内读当前值 → 计算后值 → 写字段值 + 不可变审计 + 字段日志。
 
-    区域字段（``effect.region`` 非空）先校验修改条件再落账。
+    区域字段（``effect.region`` 非空）先校验公司所属区域再落账。
     补录（``basis`` 非空）：同一合同内多个效果按内存叠加；财年计时器实体字段（产能/开采上限等）
     只写历史审计、不回写当前值，避免污染当前财年（当前值已由 FY 计时器重置）。
     """

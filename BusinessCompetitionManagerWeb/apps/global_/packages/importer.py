@@ -581,7 +581,7 @@ REGION_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'DATE'}
 def _import_region_fields(root: Path, manifest: dict, report: dict):
     """比赛包区域字段定义（默认 region-fields.json，manifest.regionFields 可改名）。
 
-    结构：``{"fields": [{"key","name","type","default","condition"}]}``；
+    结构：``{"fields": [{"key","name","type","default","formula"}]}``；
     定义是比赛级（所有区域共用），值按区域存。重导入时以包为准：更新/新增，包中移除的定义删除。
     """
     rel = str(manifest.get('regionFields') or 'region-fields.json')
@@ -603,7 +603,6 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
         return
 
     from apps.competition.regions.models import RegionField, RegionFieldValue
-    from apps.competition.regions.services import validate_condition
 
     cleaned, seen, problems = [], set(), []
     for index, spec in enumerate(specs):
@@ -627,10 +626,6 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
         if field_type not in REGION_FIELD_TYPES:
             problems.append(f'{where}.type 必须是 {"|".join(sorted(REGION_FIELD_TYPES))}')
             continue
-        condition, error = validate_condition(spec.get('condition'))
-        if error:
-            problems.append(f'{where}：{error}')
-            continue
         formula = str(spec.get('formula') or '').strip()
         if formula:
             if field_type != 'NUMBER':
@@ -647,7 +642,6 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
             'name': name,
             'field_type': field_type,
             'default_value': spec.get('default', spec.get('defaultValue')),
-            'condition': condition,
             'formula': formula,
         })
 

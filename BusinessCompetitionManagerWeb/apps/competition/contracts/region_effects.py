@@ -1,4 +1,4 @@
-"""区域字段落账：校验公司所属区域/字段条件 → 读写区域值 → 不可变审计 + 字段日志。"""
+"""区域字段落账：校验公司所属区域 → 读写区域值 → 不可变审计 + 字段日志。"""
 
 from apps.competition.contracts.audit import write_field_log
 from apps.competition.contracts.errors import ContractError
@@ -6,8 +6,7 @@ from apps.competition.contracts.models import Contract, ContractFieldEffect
 from apps.competition.contracts.values import effect_after, resolve_effect_company
 from apps.competition.regions.models import Region, RegionField
 from apps.competition.regions.services import (
-    company_belongs_to_region, evaluate_condition,
-    read_region_value, write_region_value,
+    company_belongs_to_region, read_region_value, write_region_value,
 )
 
 
@@ -25,7 +24,7 @@ def resolve_region(name_or_id):
 
 
 def apply_region_effect(contract: Contract, effect, companies, *, source, operator):
-    """区域字段落账：校验修改条件 → 读写区域值 → 审计 + 字段日志。"""
+    """区域字段落账：校验所属区域 → 读写区域值 → 审计 + 字段日志。"""
     acting_company = resolve_effect_company(effect, companies)
     region = resolve_region(effect.region)
     field = RegionField.objects.filter(field_key=effect.field).first()
@@ -39,11 +38,6 @@ def apply_region_effect(contract: Contract, effect, companies, *, source, operat
     if not company_belongs_to_region(acting_company, region):
         raise ContractError(
             f'公司「{acting_company.name}」的所在区域不是「{region.name}」，不能修改该区域字段')
-
-    ok, reason = evaluate_condition(acting_company, region, field.condition)
-    if not ok:
-        raise ContractError(
-            f'公司「{acting_company.name}」不满足区域字段「{field.name}」的修改条件：{reason}')
 
     before = read_region_value(region.id, field.field_key, field.default_value)
     after = effect_after(before, effect.op, effect.value)

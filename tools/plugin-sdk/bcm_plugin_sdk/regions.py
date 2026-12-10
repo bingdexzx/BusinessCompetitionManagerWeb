@@ -2,11 +2,9 @@
 
 区域字段是比赛级定义（所有区域共用），值按区域存。格式：
 
-    {"fields": [region_field("market_capacity", "市场容量", "NUMBER", default=100,
-                             condition=region_condition("license", True))]}
+    {"fields": [region_field("market_capacity", "市场容量", "NUMBER", default=100)]}
 
-条件（可选）表示合同修改该区域字段时的附加条件：source=COMPANY（默认）引用公司实体字段，
-source=REGION 引用目标区域的其他区域字段。
+公司「所在区域」包含该区域名时，可通过合同修改该区域字段的值。
 """
 
 from __future__ import annotations
@@ -14,17 +12,6 @@ from __future__ import annotations
 from typing import Any, Literal, NotRequired, TypedDict
 
 RegionFieldType = Literal['NUMBER', 'TEXT', 'BOOL', 'DATE']
-ConditionOp = Literal['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in']
-ConditionSource = Literal['COMPANY', 'REGION']
-
-
-class RegionCondition(TypedDict):
-    """区域字段修改条件。"""
-
-    fieldKey: str
-    op: ConditionOp
-    value: Any
-    source: NotRequired[ConditionSource]
 
 
 class RegionFieldSpec(TypedDict):
@@ -34,7 +21,6 @@ class RegionFieldSpec(TypedDict):
     name: str
     type: RegionFieldType
     default: NotRequired[Any]
-    condition: NotRequired[RegionCondition]
 
 
 class RegionFieldsDocument(TypedDict):
@@ -43,21 +29,12 @@ class RegionFieldsDocument(TypedDict):
     fields: list[RegionFieldSpec]
 
 
-def region_condition(field_key: str, value: Any, op: ConditionOp = 'eq',
-                     source: ConditionSource = 'COMPANY') -> RegionCondition:
-    """构造修改条件：公司/区域字段 ``op`` ``value`` 时允许通过合同修改。"""
-    return {'source': source, 'fieldKey': field_key, 'op': op, 'value': value}
-
-
 def region_field(key: str, name: str, type: RegionFieldType = 'NUMBER', *,
-                 default: Any = None,
-                 condition: RegionCondition | None = None) -> RegionFieldSpec:
+                 default: Any = None) -> RegionFieldSpec:
     """构造一个区域字段定义（type 只能是 NUMBER/TEXT/BOOL/DATE）。"""
     field: RegionFieldSpec = {'key': key, 'name': name, 'type': type}
     if default is not None:
         field['default'] = default
-    if condition:
-        field['condition'] = condition
     return field
 
 

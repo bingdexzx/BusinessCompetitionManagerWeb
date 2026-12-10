@@ -33,7 +33,6 @@ class RegionFieldApiTests(TestCase):
         self.field = RegionField.objects.create(
             field_key='market_capacity', name='市场容量',
             field_type=RegionField.FieldType.NUMBER, default_value=100,
-            condition={'fieldKey': 'license', 'op': 'eq', 'value': True},
         )
         self.admin = get_user_model().objects.create_user(
             username='rf_admin', password='x' * 12, email='rf_admin@test.local',
@@ -59,7 +58,8 @@ class RegionFieldApiTests(TestCase):
         rows = resp.json()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['key'], 'market_capacity')
-        self.assertEqual(rows[0]['condition']['fieldKey'], 'license')
+        self.assertEqual(rows[0]['name'], '市场容量')
+        self.assertNotIn('condition', rows[0])
 
     def test_values_fall_back_to_default(self):
         self.client.force_authenticate(self.player)
@@ -97,14 +97,3 @@ class RegionFieldApiTests(TestCase):
             self._values_url() + '/no_such_field', {'value': 1}, format='json')
         self.assertEqual(resp.status_code, 404, resp.content)
 
-    def test_condition_validation_sources(self):
-        from apps.competition.regions.services import validate_condition
-
-        cleaned, error = validate_condition(
-            {'source': 'REGION', 'fieldKey': 'level', 'op': 'eq', 'value': '一线'})
-        self.assertEqual(error, '')
-        self.assertEqual(cleaned['source'], 'REGION')
-
-        _cleaned, error = validate_condition(
-            {'source': 'BAD', 'fieldKey': 'x', 'op': 'eq', 'value': 1})
-        self.assertIn('条件来源不支持', error)

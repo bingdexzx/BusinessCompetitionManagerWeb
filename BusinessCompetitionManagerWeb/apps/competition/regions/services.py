@@ -35,32 +35,6 @@ def recompute_region_demands(region_id: int | None) -> int:
 
 # ---------------------------------------------------------------- 区域字段
 
-CONDITION_OPS = ('eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in')
-CONDITION_SOURCES = ('COMPANY', 'REGION')
-
-
-def validate_condition(condition) -> tuple[dict, str]:
-    """校验并归一区域字段的修改条件；返回 ``(condition, error)``，空条件表示不限制。
-
-    条件来源 ``source``：``COMPANY``（公司实体字段，默认）/ ``REGION``（目标区域的其他区域字段）。
-    """
-    if not condition:
-        return {}, ''
-    if not isinstance(condition, dict):
-        return {}, '条件必须是 JSON 对象'
-    source = str(condition.get('source') or 'COMPANY').upper()
-    if source not in CONDITION_SOURCES:
-        return {}, f'条件来源不支持：{source}'
-    field_key = str(condition.get('fieldKey') or condition.get('field') or '').strip()
-    if not field_key:
-        return {}, '条件字段必填'
-    op = str(condition.get('op') or 'eq').strip()
-    if op not in CONDITION_OPS:
-        return {}, f'条件运算符不支持：{op}'
-    if 'value' not in condition:
-        return {}, '条件值必填'
-    return {'source': source, 'fieldKey': field_key, 'op': op, 'value': condition.get('value')}, ''
-
 
 def _company_field_value(company_id: int, field_key: str):
     from apps.competition.industries.models import CompanyFieldValue
@@ -101,62 +75,6 @@ def company_belongs_to_region(company, region) -> bool:
         return True
     location = _company_field_value(company.id, LOCATION_FIELD_KEY)
     return (region.name or '').strip() in _location_tokens(location)
-
-
-def _region_field_value(region_id: int, field_key: str):
-    from apps.competition.regions.models import RegionField, RegionFieldValue
-
-    row = RegionFieldValue.objects.filter(
-        region_id=region_id, field_key=field_key).first()
-    if row is not None:
-        return row.value
-    definition = RegionField.objects.filter(field_key=field_key).first()
-    return definition.default_value if definition is not None else None
-
-
-def _compare(actual, op: str, expected) -> bool:
-    if op == 'in':
-        candidates = expected if isinstance(expected, (list, tuple)) else [expected]
-        return actual in candidates
-    if op in ('gt', 'gte', 'lt', 'lte'):
-        try:
-            left, right = float(actual), float(expected)
-        except (TypeError, ValueError):
-            return False
-        return {
-            'gt': left > right,
-            'gte': left >= right,
-            'lt': left < right,
-            'lte': left <= right,
-        }[op]
-    if op == 'ne':
-        return actual != expected
-    return actual == expected
-
-
-def evaluate_condition(company, region, condition) -> tuple[bool, str]:
-    """判断是否满足区域字段的修改条件；返回 ``(ok, 原因)``。
-
-    ``condition.source`` = REGION 时读目标区域的其他区域字段值，否则读公司实体字段值。
-    """
-    if not condition:
-        return True, ''
-    field_key = condition.get('fieldKey') or ''
-    if not field_key:
-        return True, ''
-    source = str(condition.get('source') or 'COMPANY').upper()
-    op = condition.get('op') or 'eq'
-    expected = condition.get('value')
-    if source == 'REGION':
-        actual = _region_field_value(region.id, field_key)
-        label = f'区域字段 {field_key}'
-    else:
-        actual = _company_field_value(company.id, field_key)
-        label = f'公司字段 {field_key}'
-
-    if _compare(actual, op, expected):
-        return True, ''
-    return False, f'{label} 当前值 {actual!r} 不满足条件「{op} {expected!r}」'
 
 
 def read_region_value(region_id: int, field_key: str, default=None):

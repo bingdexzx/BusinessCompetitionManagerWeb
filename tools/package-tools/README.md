@@ -83,7 +83,6 @@ python -m bcm_plugin_sdk check --all plugins/
 **region-fields.json（可选）**
 
 - `fields[]` 的 `key` 只能是字母/数字/下划线，`name` 非空，`type ∈ NUMBER/TEXT/BOOL/DATE`；
-- `condition.source ∈ COMPANY/REGION`、`condition.fieldKey` 必填、`condition.op ∈ eq/ne/gt/gte/lt/lte/in`、`condition.value` 必填。
 
 **zip**
 

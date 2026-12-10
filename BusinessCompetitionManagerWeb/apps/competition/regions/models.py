@@ -4,7 +4,7 @@
 - ConsumerDemand：按区域的消费者需求，变更后触发所在区域公司公式字段重算
   （公式可引用 `consumerDemand` 特殊键）；
 - RegionField / RegionFieldValue：**区域字段**。字段定义挂在区域上，值也按区域存；
-  只有满足字段配置条件的公司才能通过合同修改该值（超级管理员可手工改）。
+  公司「所在区域」包含该区域名时才能通过合同修改该值（超级管理员可手工改）。
   区域字段属于实体信息表，不按财年存值。
 """
 
@@ -67,8 +67,8 @@ class ConsumerDemand(models.Model):
 class RegionField(models.Model):
     """区域字段定义（**比赛级、由比赛包定义**，所有区域共用同一套字段）。
 
-    ``condition`` 是附加条件（公司实体字段比较）；默认规则是公司「所在区域」= 区域名
-    才允许通过合同修改该区域字段值。字段值按区域存（RegionFieldValue）。
+    公司「所在区域」包含该区域名时才允许通过合同修改该区域字段值。字段值按区域存
+    （RegionFieldValue）。
     """
 
     class FieldType(models.TextChoices):
@@ -82,7 +82,6 @@ class RegionField(models.Model):
     field_type = models.CharField(
         '数据类型', max_length=16, choices=FieldType.choices, default=FieldType.NUMBER)
     default_value = models.JSONField('初始值', null=True, blank=True)
-    condition = models.JSONField('附加修改条件', default=dict, blank=True)
     formula = models.CharField('计算公式', max_length=500, blank=True, default='')
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
