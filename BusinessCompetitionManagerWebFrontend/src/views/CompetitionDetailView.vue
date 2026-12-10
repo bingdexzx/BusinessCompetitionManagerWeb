@@ -16,6 +16,7 @@ import {
   type ImportReport,
   type InviteCode,
   type MemberIdentity,
+  type PackageChangeRequest,
   type PackageRecord,
   type School,
 } from '@/api/types'
@@ -126,6 +127,52 @@ async function doTransition(action: NextAction): Promise<void> {
     ElMessage.success(`比赛已推进至「${statusText(action.target)}」`)
   } catch (err) {
     ElMessage.error(errorMessage(err, '操作失败'))
+  }
+}
+
+const rollbackTargets = computed(() => {
+  const current = competition.value?.status ?? ''
+  const index = (statusChain as readonly string[]).indexOf(current)
+  return index > 0 ? (statusChain as readonly string[]).slice(0, index) : []
+})
+
+async function doRollback(target: string): Promise<void> {
+  let note = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      `确认回退到「${statusText(target)}」？回退会留审计记录。`,
+      '回退比赛状态',
+      { confirmButtonText: '回退', cancelButtonText: '取消', inputPlaceholder: '回退原因（可选）' },
+    )
+    note = result.value || ''
+  } catch {
+    return
+  }
+  try {
+    competition.value = await api.rollbackCompetition(props.cid, target, note)
+    ElMessage.success(`比赛已回退至「${statusText(target)}」`)
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '回退失败'))
+  }
+}
+
+async function doCancel(): Promise<void> {
+  let note = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      '取消后比赛状态置为「已关闭」，请填写原因（会写入审计）。',
+      '取消比赛',
+      { confirmButtonText: '取消比赛', cancelButtonText: '返回', inputPlaceholder: '取消原因' },
+    )
+    note = result.value || ''
+  } catch {
+    return
+  }
+  try {
+    competition.value = await api.cancelCompetition(props.cid, note)
+    ElMessage.success('比赛已取消并关闭')
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '取消失败'))
   }
 }
 const showEdit = ref(false)
@@ -240,6 +287,56 @@ const importing = ref(false)
 const activeReport = ref<ImportReport | null>(null)
 const packages = ref<PackageRecord[]>([])
 const packagesLoading = ref(false)
+const changeRequests = ref<PackageChangeRequest[]>([])
+const activeForRules = computed(() =>
+  ['ENROLLING', 'RUNNING', 'SETTLING'].includes(competition.value?.status ?? ''),
+)
+async function loadChangeRequests(): Promise<void> {
+  try {
+    changeRequests.value = await api.listPackageChangeRequests(props.cid)
+  } catch {
+    changeRequests.value = []
+  }
+}
+async function approveChange(row: PackageChangeRequest): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `批准「${row.fileName}」后进入规则冻结窗口，导入完成前比赛写入会暂停。确定继续？`,
+      '批准规则变更',
+      { type: 'warning', confirmButtonText: '批准并导入', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await api.approvePackageChangeRequest(props.cid, row.id)
+    ElMessage.success('已批准，后台导入中；完成前比赛写入暂停')
+    await loadChangeRequests()
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '审批失败'))
+  }
+}
+async function rejectChange(row: PackageChangeRequest): Promise<void> {
+  let note = ''
+  try {
+    const result = await ElMessageBox.prompt('拒绝原因（可选）', '拒绝规则变更', {
+      confirmButtonText: '拒绝',
+      cancelButtonText: '取消',
+      inputPlaceholder: '例如：规则已锁定，请在赛后提交',
+      inputValue: '',
+    })
+    note = result.value || ''
+  } catch {
+    return
+  }
+  try {
+    await api.rejectPackageChangeRequest(props.cid, row.id, note)
+    ElMessage.success('已拒绝该规则变更')
+    await loadChangeRequests()
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '操作失败'))
+  }
+}
 function handleFileChange(file: UploadFile): void {
   const raw = file.raw ?? null
   if (raw && !raw.name.toLowerCase().endsWith('.zip')) {
@@ -276,7 +373,14 @@ async function doImport(): Promise<void> {
     importProgress.value = 0
     importMessage.value = '已提交后台导入任务'
     try {
-      const { job } = await api.importCompetitionPackageAsync(props.cid, file)
+      const result = await api.importCompetitionPackageAsync(props.cid, file)
+      if ('request' in result) {
+        ElMessage.success('比赛进行中，已提交规则变更审批')
+        await loadChangeRequests()
+        uploadFile.value = null
+        return
+      }
+      const { job } = result
       const finalJob = await api.waitJob(props.cid, job.id, (current) => {
         importProgress.value = current.progress
         importMessage.value = current.message || current.statusLabel
@@ -297,7 +401,14 @@ async function doImport(): Promise<void> {
     return
   }
   try {
-    const record = await api.importCompetitionPackage(props.cid, file)
+    const result = await api.importCompetitionPackage(props.cid, file)
+    if ('request' in result) {
+      ElMessage.success('比赛进行中，已提交规则变更审批')
+      await loadChangeRequests()
+      uploadFile.value = null
+      return
+    }
+    const record = result
     activeReport.value = record.report
     if (record.status === 'SUCCESS') {
       ElMessage.success('比赛包导入成功')
@@ -488,6 +599,7 @@ watch(
     activeReport.value = null
     void loadCompetition()
     void loadPackages()
+    void loadChangeRequests()
     if (isSystemAdmin.value) void loadMembers()
     if (canManage.value) void loadInvites()
   },
@@ -496,12 +608,14 @@ watch(
 useResourceRefresh(['competitions', 'members', 'teams', 'users', 'invites', 'packages'], () => {
   void loadCompetition()
   void loadPackages()
+  void loadChangeRequests()
   if (isSystemAdmin.value) void loadMembers()
   if (canManage.value) void loadInvites()
 })
 onMounted(() => {
   void loadCompetition()
   void loadPackages()
+  void loadChangeRequests()
   if (isSystemAdmin.value) void loadMembers()
   if (canManage.value) void loadInvites()
 })
@@ -588,9 +702,8 @@ onMounted(() => {
           <el-step v-for="s in statusChain" :key="s" :title="statusText(s)" />
         </el-steps>
       </div>
-      <div class="lifecycle-actions">
+      <div v-if="competition.status === 'CREATED'" class="lifecycle-actions">
         <el-alert
-          v-if="competition.status === 'CREATED'"
           type="info"
           :closable="false"
           show-icon
@@ -600,14 +713,38 @@ onMounted(() => {
             去导入比赛包
           </el-button>
         </el-alert>
+      </div>
+      <div v-else class="lifecycle-actions">
         <el-button
-          v-else-if="canManage && nextAction"
+          v-if="canManage && nextAction"
           type="primary"
           @click="doTransition(nextAction)"
         >
           {{ nextAction.label }}
         </el-button>
-        <span v-else-if="competition.status === 'CLOSED'" class="muted">比赛已关闭</span>
+        <el-dropdown
+          v-if="canManage && rollbackTargets.length"
+          trigger="click"
+          @command="doRollback"
+        >
+          <el-button>回退状态</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="s in rollbackTargets"
+                :key="`rollback-${s}`"
+                :command="s"
+              >
+                回退到「{{ statusText(s) }}」
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <template v-if="canManage && competition.status !== 'CLOSED'">
+          <span class="lifecycle-divider" aria-hidden="true"></span>
+          <el-button type="danger" plain @click="doCancel">取消比赛</el-button>
+        </template>
+        <span v-if="competition.status === 'CLOSED'" class="muted">比赛已关闭</span>
       </div>
     </el-card>
     <div class="quick-links anim-fade-in-up" style="--anim-delay: 100ms">
@@ -670,6 +807,43 @@ onMounted(() => {
               <span class="import-progress-text">{{ importMessage }}</span>
             </span>
           </div>
+        </el-card>
+        <el-alert
+          v-if="activeForRules"
+          type="info"
+          :closable="false"
+          show-icon
+          class="report-alert"
+          title="比赛进行中：上传比赛包会先提交规则变更审批，批准后才在冻结窗口内导入。"
+        />
+        <el-card v-if="changeRequests.length" shadow="never" class="report-card">
+          <template #header>
+            <div class="report-head">
+              <div class="report-head-main">
+                <span class="report-title">规则变更审批</span>
+                <el-tag size="small" type="warning">{{ changeRequests.length }}</el-tag>
+              </div>
+            </div>
+          </template>
+          <el-table :data="changeRequests" size="small" border stripe>
+            <el-table-column prop="fileName" label="文件" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="status" label="状态" width="110" />
+            <el-table-column prop="requestedByUsername" label="申请人" width="120" />
+            <el-table-column label="提交时间" width="165">
+              <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="190">
+              <template #default="{ row }">
+                <template v-if="row.status === 'PENDING'">
+                  <el-button size="small" type="primary" @click="approveChange(row)">
+                    批准并导入
+                  </el-button>
+                  <el-button size="small" @click="rejectChange(row)">拒绝</el-button>
+                </template>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+          </el-table>
         </el-card>
         <el-card v-if="activeReport" shadow="never" class="report-card anim-fade-in-up">
           <template #header>
@@ -1292,7 +1466,26 @@ onMounted(() => {
 .lifecycle-actions {
   margin-top: 16px;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
+  gap: 12px;
+}
+.lifecycle-actions :deep(.el-alert) {
+  width: 100%;
+}
+.lifecycle-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.lifecycle-actions :deep(.el-dropdown) {
+  display: inline-flex;
+  align-items: center;
+}
+.lifecycle-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--color-border);
+  margin: 0 2px;
 }
 .quick-links {
   display: flex;

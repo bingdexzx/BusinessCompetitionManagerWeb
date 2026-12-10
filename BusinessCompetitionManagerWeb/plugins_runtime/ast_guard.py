@@ -8,12 +8,16 @@ DEFAULT_FORBIDDEN_MODULES = {
     'os', 'sys', 'subprocess', 'socket', 'ctypes', 'importlib', 'shutil',
     'pathlib', 'tempfile', 'signal', 'threading', 'multiprocessing',
     'webbrowser', 'requests', 'urllib', 'http', 'ftplib', 'telnetlib',
+    # 文件/解释器/内省入口：插件只需要 math/random/datetime 这类纯计算模块
+    'io', 'builtins', 'pty', 'platform', 'runpy', 'pkgutil', 'gc',
+    'inspect', 'traceback', 'code', 'codeop',
 }
 
 DEFAULT_FORBIDDEN_NAMES = {
     'eval', 'exec', 'compile', '__import__', 'open', 'input', 'globals',
     'locals', 'vars', 'getattr', 'setattr', 'delattr', 'breakpoint',
     'memoryview', 'exit', 'quit',
+    '__builtins__', '__loader__', '__spec__', '__package__',
 }
 
 DEFAULT_FORBIDDEN_ATTRS = {
@@ -21,6 +25,8 @@ DEFAULT_FORBIDDEN_ATTRS = {
     'urlopen', 'create_connection', 'check_output', 'check_call',
     'f_globals', 'f_locals', 'gi_frame', 'tb_frame', 'cr_frame',
     '__subclasses__', '__bases__', '__mro__', '__globals__',
+    '__builtins__', '__loader__', '__spec__', '__dict__',
+    'f_back', 'f_code',
 }
 
 

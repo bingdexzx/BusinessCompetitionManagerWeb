@@ -1039,6 +1039,10 @@ def manage(runner: Runner, cfg: Config, *args, env=None, check=True):
 def migrate(runner: Runner, cfg: Config) -> None:
     UI.step('数据库迁移')
     manage(runner, cfg, 'migrate', '--noinput')
+    # 存量比赛库也要补迁移（新增字段/约束）；脚本会跳过已归档比赛
+    runner.run([str(Path(cfg.app_dir) / '.venv' / 'bin' / 'python'),
+                'scripts/migrate_competition_dbs.py'],
+               cwd=Path(cfg.app_dir))
     UI.ok('迁移完成')
 
 
@@ -1428,6 +1432,45 @@ WantedBy=multi-user.target
     UI.ok(f'{SERVICE}.service 已启动')
 
 
+def write_maintenance(runner: Runner, cfg: Config) -> None:
+    """每日维护：日志分区/清理、账本巡检、慢请求报表。"""
+    UI.step('维护定时任务')
+    service = f"""[Unit]
+Description=BCM daily maintenance
+After=network.target postgresql.service
+Wants=network.target
+
+[Service]
+Type=oneshot
+User={SERVICE_USER}
+Group={SERVICE_USER}
+WorkingDirectory={cfg.app_dir}
+ExecStart={cfg.app_dir}/.venv/bin/python BusinessCompetitionManagerWeb/manage.py run_maintenance
+Nice=10
+IOSchedulingClass=idle
+"""
+    timer = """[Unit]
+Description=Run BCM maintenance daily
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+"""
+    service_path = Path(f'/etc/systemd/system/{SERVICE}-maintenance.service')
+    timer_path = Path(f'/etc/systemd/system/{SERVICE}-maintenance.timer')
+    if runner.dry_run:
+        UI.info(f'[dry-run] 写入 {service_path} / {timer_path}')
+        return
+    service_path.write_text(service, encoding='utf-8')
+    timer_path.write_text(timer, encoding='utf-8')
+    runner.run(['systemctl', 'daemon-reload'])
+    runner.run(['systemctl', 'enable', '--now', f'{SERVICE}-maintenance.timer'])
+    UI.ok(f'{SERVICE}-maintenance.timer 已启用（每日 04:30）')
+
+
 def fix_permissions(runner: Runner, cfg: Config) -> None:
     """只 chown 运行必需目录；跳过 node_modules（几万个文件，chown 会像卡死）。"""
     if runner.dry_run:
@@ -1489,6 +1532,7 @@ def run_install(runner: Runner, cfg: Config) -> None:
     build_frontend(runner, cfg)
     fix_permissions(runner, cfg)
     write_service(runner, cfg)
+    write_maintenance(runner, cfg)
     write_nginx(runner, cfg)
     configure_tls(runner, cfg)
     setup_firewall(runner, cfg)
@@ -1503,6 +1547,7 @@ def run_upgrade(runner: Runner, cfg: Config) -> None:
     migrate(runner, cfg)
     build_frontend(runner, cfg)
     fix_permissions(runner, cfg)
+    write_maintenance(runner, cfg)
     runner.run(['systemctl', 'restart', SERVICE])
     health(runner, cfg)
 

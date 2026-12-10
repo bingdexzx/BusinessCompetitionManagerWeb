@@ -21,7 +21,8 @@ import threading
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation, localcontext
 from typing import Iterable
 
-from django.db import connection, transaction
+from django.db import connection, connections, transaction
+from django.utils import timezone
 
 from apps.common.context import get_competition_alias
 
@@ -427,6 +428,7 @@ def resolve_field_value_or_default(
 # 区域总览数据源候选：MapRegion 已改为 MapNode/MapEdge，区域总览卡片不存在时 cards 为空；
 # 找不到入口回退空映射（effective_* 随即回落 stock 静态值）。
 _MAP_OVERVIEW_SOURCES = (
+    "apps.competition.regions.services.map_overview",
     "apps.competition.basedata.services.get_map_overview",
     "apps.competition.basedata.views.get_map_overview",
 )
@@ -728,7 +730,7 @@ def write_field_value_in_tx(
     # 乐观锁：WHERE 含 version，避免并发写入被静默覆盖、version 写歪导致后续编辑永久 409。
     updated = CompanyFieldValue.objects.filter(
         pk=fv.pk, version=fv.version
-    ).update(value=value, version=fv.version + 1)
+    ).update(value=value, version=fv.version + 1, updated_at=timezone.now())
     if not updated:
         # 版本冲突：重读最新版本后重试一次（并发写入优先）。
         fv = CompanyFieldValue.objects.filter(
@@ -737,7 +739,7 @@ def write_field_value_in_tx(
         if fv is not None:
             updated = CompanyFieldValue.objects.filter(
                 pk=fv.pk, version=fv.version
-            ).update(value=value, version=fv.version + 1)
+            ).update(value=value, version=fv.version + 1, updated_at=timezone.now())
         if not updated:
             # 极端情况下仍冲突：记录告警并跳过本次写入，避免静默覆盖也不阻断整轮推进
             logger.warning(
@@ -980,7 +982,7 @@ def generate_market_maker_orders(
         status="PENDING",
         funds_account_id=mm_account.id,
         round__lt=current_round,
-    ).update(status="CANCELLED")
+    ).update(status="CANCELLED", updated_at=timezone.now())
 
     # 回归锚干预（连续封板 ≥ 3 轮）：挂大单对冲，量随连续轮数放大
     consec = max(consecutive_up, consecutive_down)
@@ -1208,7 +1210,7 @@ def _advance_round_flat(
         round=candle["round"],
     )
     Stock.objects.filter(pk=stock.id).update(
-        current_price=new_price, round=new_round
+        current_price=new_price, round=new_round, updated_at=timezone.now()
     )
     # 轮次推进后处理旧轮订单：批量更新（避免逐个 save 的性能问题）
     old_orders = StockOrder.objects.filter(
@@ -1233,10 +1235,12 @@ def _advance_round_flat(
 
         # 推送只当信号：轮末统一发，避免逐条广播。
         if cancel_ids:
-            StockOrder.objects.filter(id__in=cancel_ids).update(status="CANCELLED")
+            StockOrder.objects.filter(id__in=cancel_ids).update(
+                status="CANCELLED", updated_at=timezone.now())
 
         if keep_ids:
-            StockOrder.objects.filter(id__in=keep_ids).update(round=new_round)
+            StockOrder.objects.filter(id__in=keep_ids).update(
+                round=new_round, updated_at=timezone.now())
 
     return new_round, candle
 
@@ -1313,7 +1317,8 @@ def advance_one_stock(
                     cancel_ids.append(order.id)
 
         if cancel_ids:
-            StockOrder.objects.filter(id__in=cancel_ids).update(status="CANCELLED")
+            StockOrder.objects.filter(id__in=cancel_ids).update(
+                status="CANCELLED", updated_at=timezone.now())
         # 无任何订单（做市商关闭且无委托）→ 按幸福度/碳排趋势漂移，避免长期平盘
         if not orders:
             drift_data = {
@@ -1601,7 +1606,8 @@ def advance_one_stock(
                 touched_field_companies.add(acc.company_id)
             # 同步账户余额列：绑定字段账户列表展示依赖 cash_balance，否则会显示陈旧值
             if acc is not None:
-                StockFundsAccount.objects.filter(pk=acc_id).update(cash_balance=rounded_cash)
+                StockFundsAccount.objects.filter(pk=acc_id).update(
+                    cash_balance=rounded_cash, updated_at=timezone.now())
         if touched_field_companies:
             # 现金常被计算字段引用（如「总资产 = 现金 + 持仓市值」），不重算会一直停在旧值；
             # 推送只当信号，轮末统一广播。
@@ -1621,18 +1627,25 @@ def advance_one_stock(
                     },
                 )
             else:
-                StockHolding.objects.filter(funds_account_id=acc_id, stock_id=stock.id).delete()
+                # 不清行：delta 用 updated_at 拉变更，删除没有墓碑；保留 0 股让客户端收敛
+                StockHolding.objects.update_or_create(
+                    funds_account_id=acc_id,
+                    stock_id=stock.id,
+                    defaults={"shares": Decimal("0"), "cost_price": Decimal("0")},
+                )
 
         for o in orders:
             f = filled.get(o.id, Decimal("0"))
             if f > EPS:
                 remaining = Decimal(str(o.quantity)) - f
                 if remaining <= EPS:
-                    StockOrder.objects.filter(pk=o.id).update(status="FILLED")
+                    StockOrder.objects.filter(pk=o.id).update(
+                        status="FILLED", updated_at=timezone.now())
                 else:
                     StockOrder.objects.filter(pk=o.id).update(
                         quantity=round2(remaining),
                         amount=round2(Decimal(str(o.price)) * remaining),
+                        updated_at=timezone.now(),
                     )
 
         # K 线字段为 snake_case（build_candle 返回驼峰）；成交量取买单侧合计（买卖配对）
@@ -1650,7 +1663,8 @@ def advance_one_stock(
             round=candle["round"],
             volume=round2(total_volume),
         )
-        Stock.objects.filter(pk=stock.id).update(current_price=price["final"], round=new_round)
+        Stock.objects.filter(pk=stock.id).update(
+            current_price=price["final"], round=new_round, updated_at=timezone.now())
 
         # 旧轮订单不直接撤销：价格仍在新限幅内的保持有效并升级轮次，避免跨轮以过时
         # 价限成交（下单时的 ±10% 限制随轮次失效）。
@@ -1705,10 +1719,7 @@ _advance_locks_guard = threading.Lock()
 
 
 def _try_acquire_advance_lock(competition_id: int) -> bool:
-    """尝试获取推进锁（非阻塞）。进程内 threading.Lock，不跨进程。
-
-    单进程 ASGI 足够；扩到多 worker 需换跨进程互斥（Redis / Postgres 咨询锁）。
-    """
+    """进程内快速失败锁；真正的跨 worker 互斥由事务级 advisory lock 兜底。"""
     with _advance_locks_guard:
         lock = _advance_locks.get(competition_id)
         if lock is None:
@@ -1728,6 +1739,22 @@ def _release_advance_lock(competition_id: int) -> None:
                 pass
 
 
+def _try_acquire_advance_xact_lock(competition_id: int) -> bool:
+    """事务级 PostgreSQL 咨询锁：跨 worker 互斥，事务结束自动释放。
+
+    必须在使用比赛库连接的 ``comp_atomic()`` 事务内调用。用 xact 锁而不是 session 锁，
+    是为了兼容 PgBouncer transaction pooling（会话级锁会被连接复用打乱）。
+    """
+    alias = get_competition_alias() or 'default'
+    with connections[alias].cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_try_advisory_xact_lock(hashtext(%s), %s)",
+            ['stock_advance', int(competition_id)],
+        )
+        row = cursor.fetchone()
+    return bool(row and row[0])
+
+
 def load_stock_config(competition_id: int) -> dict:
     """解析比赛级 stockConfig（全局库 Competition.stock_config），缺失回退默认值。"""
     from apps.global_.competitions.models import Competition
@@ -1743,11 +1770,13 @@ def advance_round(
     market_maker: dict | None = None,
     stock_config: dict | None = None,
     operator=None,
+    expected_round: int | None = None,
 ) -> dict:
     """推进一轮：对比赛内（或指定）股票逐只撮合、定价、生成 K 线。
 
     撮合→定价→K线→做市商→推进 round 全在单事务内，异常整体回滚不落半账；
     比赛库 alias 由 thread-local get_competition_alias() 提供，事务经 comp_atomic 落库。
+    ``expected_round`` 非空时校验所有目标股票仍在该轮次，避免并发点击重复推进。
     """
     from .models import Stock, StockCandle
 
@@ -1769,14 +1798,29 @@ def advance_round(
         total_mm_orders = 0
 
         # 整轮一个事务：要么全部成功要么整体回滚，避免半场崩溃的脏写；
-        # 事务内对 Stock 行加 select_for_update，与进程内锁形成「进程内 + DB」双重防护。
+        # 事务内对 Stock 行加 select_for_update，与跨进程咨询锁形成双重防护。
         with comp_atomic():
+            if not _try_acquire_advance_xact_lock(competition_id):
+                raise StockError(
+                    "轮次推进正在进行中，请稍候", code=409, status_code=409
+                )
             qs = Stock.objects.all()
             if stock_ids:
                 qs = qs.filter(pk__in=stock_ids)
             if connection.vendor != "sqlite":
                 qs = qs.select_for_update()
             stocks = list(qs.order_by("code"))
+            if expected_round is not None:
+                # 市场轮次是「所有股票的最大轮次」；允许新发行的股票轮次落后，
+                # 不能用“每只股票都等于 expectedRound”来判定，否则混合轮次市场永远推进不了。
+                from django.db.models import Max
+
+                current_round = Stock.objects.aggregate(m=Max('round'))['m'] or 0
+                if int(current_round) != int(expected_round):
+                    raise StockError(
+                        f"行情已推进到第 {current_round} 轮，请刷新后重试",
+                        code=409, status_code=409,
+                    )
             field_map = resolve_field_value_map(competition_id)
             # 一次性批量构建 PE 联动值映射，避免推进轮次时对每只股票逐一查库
             pb_value_map = _build_pb_value_map(stocks)

@@ -76,7 +76,43 @@ class ContractImportDedupeTests(TestCase):
         self.assertNotEqual(
             base, contract_fingerprint('loan', 'A', [{'role': 'buyer', 'companyId': 1}], {'q': 1}))
 
+    def test_fingerprint_includes_fiscal_year(self):
+        parties = [{'role': 'buyer', 'companyId': 1}]
+        base = contract_fingerprint('purchase', 'A', parties, {'q': 1})
+        self.assertEqual(
+            base, contract_fingerprint('purchase', 'A', parties, {'q': 1}, fiscal_year=None))
+        self.assertNotEqual(
+            base, contract_fingerprint('purchase', 'A', parties, {'q': 1}, fiscal_year=1))
+        self.assertEqual(
+            contract_fingerprint('purchase', 'A', parties, {'q': 1}, fiscal_year=1),
+            contract_fingerprint('purchase', 'A', parties, {'q': 1}, fiscal_year='1'))
+
     # ------------------------------------------------------------ 重导入
+
+    def test_different_fiscal_year_creates_new_contract(self):
+        from apps.competition.fiscal.models import FiscalYear
+
+        ctx.set_competition_context(1, ALIAS)
+        FiscalYear.objects.create(year=1)
+        FiscalYear.objects.create(year=2)
+
+        first = self._import(rows=[{**self.rows[0], 'fiscalYear': '1'}])
+        second = self._import(rows=[{**self.rows[0], 'fiscalYear': '2'}])
+        self.assertEqual(first['created'], 1)
+        self.assertEqual(second['created'], 1)
+        self.assertEqual(self._count(), 2)
+
+    def test_legacy_fingerprint_without_fiscal_year_still_skips(self):
+        """旧数据指纹不含财年：带财年的同一合同不能被当成新合同重复创建。"""
+        from apps.competition.fiscal.models import FiscalYear
+
+        self._import()
+        ctx.set_competition_context(1, ALIAS)
+        FiscalYear.objects.create(year=1)
+        stats = self._import(rows=[{**self.rows[0], 'fiscalYear': '1'}])
+        self.assertEqual(stats['created'], 0)
+        self.assertEqual(stats['skipped'], 1)
+        self.assertEqual(self._count(), 1)
 
     def test_second_import_skips_duplicates(self):
         first = self._import()

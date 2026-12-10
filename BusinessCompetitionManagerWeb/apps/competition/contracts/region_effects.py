@@ -3,7 +3,9 @@
 from apps.competition.contracts.audit import write_field_log
 from apps.competition.contracts.errors import ContractError
 from apps.competition.contracts.models import Contract, ContractFieldEffect
-from apps.competition.contracts.values import effect_after, resolve_effect_company
+from apps.competition.contracts.values import (
+    effect_after, ensure_numeric_effect, resolve_effect_company,
+)
 from apps.competition.regions.models import Region, RegionField
 from apps.competition.regions.services import (
     company_belongs_to_region, read_region_value, write_region_value,
@@ -33,6 +35,8 @@ def apply_region_effect(contract: Contract, effect, companies, *, source, operat
     if (field.formula or '').strip():
         raise ContractError(
             f'区域字段「{field.name}」由公式计算，不能通过合同修改：{field.formula}')
+
+    ensure_numeric_effect(field.field_type, effect.op, effect.value, field.name)
 
     # 公司「所在区域」包含该区域名时才允许通过合同修改该区域字段
     if not company_belongs_to_region(acting_company, region):

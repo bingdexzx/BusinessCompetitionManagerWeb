@@ -6,12 +6,7 @@
 - MEDIA_ROOT 用临时目录（override_settings），不污染真实 media。
 """
 
-import gc
 import json
-import shutil
-import tempfile
-import time
-from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -19,6 +14,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.common.tempdirs import temporary_dir
 from apps.global_.competitions.models import Competition
 from apps.global_.files import views as files_views
 from apps.global_.files.models import MapBackground
@@ -40,23 +36,13 @@ class MediaRootTestCase(TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.media_dir = Path(tempfile.mkdtemp(prefix='bcm-files-media-'))
+        cls._media_ctx = temporary_dir('bcm-files-media-')
+        cls.media_dir = cls._media_ctx.__enter__()
         cls._media_override = override_settings(MEDIA_ROOT=cls.media_dir)
         cls._media_override.enable()
         # 类清理按 LIFO 执行：先撤 override 再删临时目录（注册在最后、最先执行）
-        cls.addClassCleanup(cls._cleanup_media_dir)
+        cls.addClassCleanup(cls._media_ctx.__exit__, None, None, None)
         cls.addClassCleanup(cls._media_override.disable)
-
-    @classmethod
-    def _cleanup_media_dir(cls):
-        """删除临时 MEDIA_ROOT（Windows 下偶发句柄占用 → 有限重试后再删）。"""
-        for _ in range(10):
-            gc.collect()
-            shutil.rmtree(cls.media_dir, ignore_errors=True)
-            if not cls.media_dir.exists():
-                return
-            time.sleep(0.1)
-        shutil.rmtree(cls.media_dir, ignore_errors=True)
 
 
 def _png(name: str = 'pic.png') -> SimpleUploadedFile:

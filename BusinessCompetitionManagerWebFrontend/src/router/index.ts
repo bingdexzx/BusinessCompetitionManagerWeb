@@ -70,6 +70,8 @@ const router = createRouter({
       name: 'competition-stocks-admin',
       component: () => import('../views/StockAdminView.vue'),
       props: true,
+      // 股票管理是比赛级配置：与后端 can_manage_competition 一致，仅系统超级管理员
+      meta: { manager: true },
     },
     {
       path: '/competitions/:cid/contracts/:id',

@@ -16,6 +16,7 @@ import type {
   CompanyTable,
   Competition,
   CompetitionPermissionConfig,
+  CompetitionStatusEvent,
   CompetitionMember,
   CompetitionMetaPayload,
   Contract,
@@ -49,6 +50,8 @@ import type {
   NetworkLogPage,
   NetworkLogQuery,
   PackageRecord,
+  PackageChangeRequest,
+  PackageChangeSubmitResult,
   PlaceStockOrderPayload,
   PluginKind,
   PluginDryRunResult,
@@ -225,6 +228,24 @@ export function transitionCompetition(id: number | string, target: string): Prom
   return http.post<Competition>(`/competitions/${id}/transition`, { target })
 }
 
+export function rollbackCompetition(
+  id: number | string,
+  target: string,
+  note = '',
+): Promise<Competition> {
+  return http.post<Competition>(`/competitions/${id}/rollback`, { target, note })
+}
+
+export function cancelCompetition(id: number | string, note = ''): Promise<Competition> {
+  return http.post<Competition>(`/competitions/${id}/cancel`, { note })
+}
+
+export function getCompetitionStatusEvents(
+  id: number | string,
+): Promise<CompetitionStatusEvent[]> {
+  return http.get<CompetitionStatusEvent[]>(`/competitions/${id}/status-events`)
+}
+
 export function getCompetitionMembers(id: number | string): Promise<CompetitionMember[]> {
   return http.get<CompetitionMember[]>(`/competitions/${id}/members`)
 }
@@ -314,25 +335,62 @@ export function redeemInvite(code: string): Promise<InviteRedeemResult> {
   return http.post<InviteRedeemResult>('/invites/redeem', { code })
 }
 
-export function importCompetitionPackage(id: number | string, file: File): Promise<PackageRecord> {
+export function importCompetitionPackage(
+  id: number | string,
+  file: File,
+): Promise<PackageRecord | PackageChangeSubmitResult> {
   const form = new FormData()
   form.append('file', file)
-  return http.post<PackageRecord>(`/competitions/${id}/package`, form)
+  return http.post<PackageRecord | PackageChangeSubmitResult>(
+    `/competitions/${id}/package`,
+    form,
+  )
 }
 
 /** 后台导入比赛包：立刻返回任务，导入在 worker 里跑（大包推荐） */
 export function importCompetitionPackageAsync(
   id: number | string,
   file: File,
-): Promise<{ job: BackgroundJob }> {
+): Promise<{ job: BackgroundJob } | PackageChangeSubmitResult> {
   const form = new FormData()
   form.append('file', file)
   form.append('async', '1')
-  return http.post<{ job: BackgroundJob }>(`/competitions/${id}/package`, form)
+  return http.post<{ job: BackgroundJob } | PackageChangeSubmitResult>(
+    `/competitions/${id}/package`,
+    form,
+  )
 }
 
 export function getCompetitionPackages(id: number | string): Promise<PackageRecord[]> {
   return http.get<PackageRecord[]>(`/competitions/${id}/packages`)
+}
+
+export function listPackageChangeRequests(
+  id: number | string,
+): Promise<PackageChangeRequest[]> {
+  return http.get<PackageChangeRequest[]>(`/competitions/${id}/package-requests`)
+}
+
+export function approvePackageChangeRequest(
+  id: number | string,
+  requestId: number,
+  note = '',
+): Promise<{ request: PackageChangeRequest; job: BackgroundJob }> {
+  return http.post<{ request: PackageChangeRequest; job: BackgroundJob }>(
+    `/competitions/${id}/package-requests/${requestId}/approve`,
+    { note },
+  )
+}
+
+export function rejectPackageChangeRequest(
+  id: number | string,
+  requestId: number,
+  note = '',
+): Promise<{ request: PackageChangeRequest }> {
+  return http.post<{ request: PackageChangeRequest }>(
+    `/competitions/${id}/package-requests/${requestId}/reject`,
+    { note },
+  )
 }
 
 export function getContractTypes(id: number | string): Promise<ContractType[]> {
@@ -783,9 +841,14 @@ export function cancelStockOrder(
   )
 }
 
-// 超级管理员；撮合 + 定价 + K 线，单事务
-export function advanceStockRound(cid: number | string): Promise<StockRoundAdvanceResult> {
-  return http.post<StockRoundAdvanceResult>(`/competitions/${cid}/stock/round/advance`, {})
+// 超级管理员；撮合 + 定价 + K 线，单事务。expectedRound 防止并发点击推进两轮
+export function advanceStockRound(
+  cid: number | string,
+  expectedRound?: number,
+): Promise<StockRoundAdvanceResult> {
+  return http.post<StockRoundAdvanceResult>(`/competitions/${cid}/stock/round/advance`, {
+    ...(expectedRound ? { expectedRound } : {}),
+  })
 }
 
 export function getStockMarket(cid: number | string): Promise<StockMarketOverview> {

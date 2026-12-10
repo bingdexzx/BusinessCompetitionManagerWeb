@@ -118,11 +118,80 @@ def _run_package_import(job: BackgroundJob) -> dict:
     return {'packageId': package.id, 'status': package.status}
 
 
+def _run_package_change(job: BackgroundJob) -> dict:
+    """审批通过后的规则变更导入：导入结束（成功或失败）都解除冻结。"""
+    from django.core.files.storage import default_storage
+    from django.utils import timezone
+
+    from apps.global_.competitions.models import Competition
+    from apps.global_.packages import importer
+    from apps.global_.packages.models import PackageChangeRequest
+
+    payload = job.payload or {}
+    request_id = int(payload.get('requestId') or 0)
+    change = PackageChangeRequest.objects.using('default').filter(pk=request_id).first()
+    if change is None:
+        raise JobError('规则变更申请不存在')
+
+    stored = str(payload.get('storedPath') or change.file_path or '')
+    file_name = str(payload.get('fileName') or change.file_name or 'package.zip')
+    competition = Competition.objects.using('default').get(pk=change.competition_id)
+
+    job.progress = 20
+    job.message = '正在导入审批通过的比赛包'
+    job.save(update_fields=['progress', 'message'])
+
+    result = {}
+    try:
+        if not stored or not default_storage.exists(stored):
+            raise JobError('待导入的比赛包文件已不存在')
+        from django.contrib.auth import get_user_model
+
+        user = None
+        if job.created_by:
+            user = get_user_model().objects.using('default').filter(pk=job.created_by).first()
+        package = importer.import_package(
+            competition=competition,
+            zip_path=default_storage.path(stored),
+            file_name=file_name,
+            user=user,
+        )
+        change.status = PackageChangeRequest.Status.IMPORTED
+        change.package = package
+        change.import_report = package.import_report or {}
+        result = {'packageId': package.id, 'status': package.status, 'requestId': change.id}
+    except importer.ImportFailure as exc:
+        change.status = PackageChangeRequest.Status.FAILED
+        change.import_report = exc.report or {}
+        raise
+    except Exception:
+        change.status = PackageChangeRequest.Status.FAILED
+        raise
+    finally:
+        change.finished_at = timezone.now()
+        change.save(update_fields=['status', 'package', 'import_report', 'finished_at'])
+        Competition.objects.using('default').filter(pk=change.competition_id).update(
+            rules_frozen=False, rules_frozen_at=None)
+        try:
+            default_storage.delete(stored)
+        except Exception:
+            logger.debug('规则变更包临时文件清理失败', exc_info=True)
+        try:
+            from apps.common.broadcast import emit_resource_changed
+
+            emit_resource_changed(change.competition_id, 'packages', 'updated',
+                                  {'requestId': change.id})
+        except Exception:
+            logger.debug('规则变更导入广播失败', exc_info=True)
+    return result
+
+
 HANDLERS = {
     BackgroundJob.Kind.SETTLEMENT: _run_settlement,
     BackgroundJob.Kind.FISCAL_OPEN: _run_fiscal_open,
     BackgroundJob.Kind.FISCAL_CLOSE: _run_fiscal_close,
     BackgroundJob.Kind.PACKAGE_IMPORT: _run_package_import,
+    BackgroundJob.Kind.PACKAGE_CHANGE_IMPORT: _run_package_change,
 }
 
 

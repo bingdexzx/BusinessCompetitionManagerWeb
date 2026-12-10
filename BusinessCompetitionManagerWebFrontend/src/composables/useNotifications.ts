@@ -42,9 +42,12 @@ let globalSubscribed = false
 const subscriptions = new Map<number, number>()
 const pendingResourceEvents: ResourceChangeEvent[] = []
 let flushTimer: ReturnType<typeof setTimeout> | null = null
+/** 单次连接内最多续拉多少页重放（每页 200 条），防服务端异常时无限请求 */
+let replayPages = 0
 
 const REPLAY_SEQ_PREFIX = 'gipfel:resource-seq:'
 const ANON_USER_KEY = 'gipfel:anon-user:'
+const MAX_REPLAY_PAGES = 20
 /** 系统级作用域：无比赛上下文的全局库资源（与后端 global 分组一致） */
 const GLOBAL_SCOPE = 'global'
 
@@ -169,6 +172,16 @@ function sendSubscribeGlobal(): void {
   }
 }
 
+/** 请求某一作用域的重放；hasMore 时由调用方带最后一条 seq 续拉 */
+function requestReplay(scope: string | number, lastSeq: number): void {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return
+  if (scope === GLOBAL_SCOPE) {
+    socket.send(JSON.stringify({ type: 'replay', scope: GLOBAL_SCOPE, lastSeq }))
+  } else {
+    socket.send(JSON.stringify({ type: 'replay', competitionId: Number(scope), lastSeq }))
+  }
+}
+
 function wsUrl(token: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
   return `${proto}://${window.location.host}/ws/notifications?token=${encodeURIComponent(token)}`
@@ -200,6 +213,7 @@ async function connect(): Promise<void> {
     openedAt = Date.now()
     connected.value = true
     retryDelay = 1000
+    replayPages = 0
     if (globalSubscribed) sendSubscribeGlobal()
     subscriptions.forEach((_seq, cid) => sendSubscribe(cid))
   }
@@ -207,6 +221,7 @@ async function connect(): Promise<void> {
     try {
       const data = JSON.parse(String(event.data)) as NotificationPayload & {
         events?: ResourceChangeEvent[]
+        hasMore?: boolean
       }
       if (!data.type || CONTROL_TYPES.has(data.type)) return
       if (data.type === 'resource:changed') {
@@ -214,8 +229,18 @@ async function connect(): Promise<void> {
         return
       }
       if (data.type === 'resource:replay') {
-        if (Array.isArray(data.events) && data.events.length) {
-          queueResourceEvents(data.events)
+        const events = Array.isArray(data.events) ? data.events : []
+        if (events.length) queueResourceEvents(events)
+        const lastSeq = Number(events[events.length - 1]?.seq ?? 0)
+        const cid = Number(data.competitionId || 0)
+        if (data.hasMore && lastSeq > 0) {
+          // 服务端每次最多回 200 条：带最后一条 seq 继续拉，直到 hasMore=false
+          if (replayPages < MAX_REPLAY_PAGES) {
+            replayPages += 1
+            requestReplay(cid || GLOBAL_SCOPE, lastSeq)
+          }
+        } else {
+          replayPages = 0
         }
         return
       }

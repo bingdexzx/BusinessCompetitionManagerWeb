@@ -124,6 +124,8 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'apps.common.middleware.CompetitionContextMiddleware',
+    # 规则变更冻结窗口：审批通过到导入完成期间，比赛内写请求 423
+    'apps.common.middleware.RuleFreezeMiddleware',
     # API 每分钟限流（角色限额；需在 AuthenticationMiddleware 与比赛上下文之后）
     'apps.global_.sysconfig.middleware.RateLimitMiddleware',
     'apps.common.middleware.NetworkLogMiddleware',

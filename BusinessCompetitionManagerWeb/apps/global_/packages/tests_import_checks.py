@@ -1,12 +1,12 @@
 """导入阶段的新规则：industries!fields 全列对账、失败回滚本次插件注册。"""
 
-import tempfile
 from pathlib import Path
 from unittest import mock
 
 from django.test import SimpleTestCase, TestCase
 from openpyxl import Workbook
 
+from apps.common.testing import temporary_dir
 from apps.global_.packages import importer
 from apps.global_.plugins.models import PluginRegistry
 
@@ -51,7 +51,7 @@ class FieldsReconciliationTests(SimpleTestCase):
         return {'errors': [], 'warnings': []}
 
     def _run(self, rows):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temporary_dir('reconcile_') as tmp:
             root = Path(tmp)
             _write_industries(root, rows)
             report = self._report()

@@ -25,6 +25,14 @@ class Company(models.Model):
         verbose_name = '公司'
         verbose_name_plural = '公司'
         ordering = ['id']
+        constraints = [
+            # 一队一公司：同一比赛库内 team_id 只能对应一家公司（空值不受限）
+            models.UniqueConstraint(
+                fields=['team_id'],
+                condition=models.Q(team_id__isnull=False),
+                name='uniq_company_team',
+            ),
+        ]
 
     def __str__(self):
         return self.name

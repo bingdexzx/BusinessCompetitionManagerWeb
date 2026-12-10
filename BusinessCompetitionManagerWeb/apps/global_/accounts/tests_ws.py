@@ -169,3 +169,49 @@ class NotificationConsumerTests(TransactionTestCase):
             await communicator.disconnect()
 
         async_to_sync(run)()
+
+    def test_replay_has_more_pages(self):
+        """重放单页 200 条：hasMore=true；带最后 seq 续拉后拿到剩余并结束。"""
+        from django.utils import timezone
+
+        from apps.global_.accounts.consumers import REPLAY_LIMIT
+        from apps.global_.logs.models import BroadcastEvent
+
+        user = User.objects.create_user(
+            username='ws_user_more', password='x' * 12, is_superuser=True)
+        token = self._token_for(user)
+        now = timezone.now()
+        BroadcastEvent.objects.bulk_create([
+            BroadcastEvent(
+                competition_id=42, resource='contracts', action='updated',
+                payload={'i': i}, created_at=now)
+            for i in range(REPLAY_LIMIT + 5)
+        ])
+
+        async def run():
+            communicator = WebsocketCommunicator(
+                application, f'/ws/notifications?token={token}')
+            connected, _code = await communicator.connect()
+            self.assertTrue(connected)
+
+            await communicator.send_json_to({'type': 'subscribe', 'competitionId': 42})
+            ack = await communicator.receive_json_from(timeout=5)
+            self.assertEqual(ack.get('type'), 'resource:subscribed')
+
+            await communicator.send_json_to(
+                {'type': 'replay', 'competitionId': 42, 'lastSeq': 0})
+            first = await communicator.receive_json_from(timeout=5)
+            self.assertEqual(first.get('type'), 'resource:replay')
+            self.assertEqual(len(first.get('events', [])), REPLAY_LIMIT)
+            self.assertTrue(first.get('hasMore'))
+
+            last_seq = first['events'][-1]['seq']
+            await communicator.send_json_to(
+                {'type': 'replay', 'competitionId': 42, 'lastSeq': last_seq})
+            second = await communicator.receive_json_from(timeout=5)
+            self.assertEqual(second.get('type'), 'resource:replay')
+            self.assertEqual(len(second.get('events', [])), 5)
+            self.assertFalse(second.get('hasMore'))
+            await communicator.disconnect()
+
+        async_to_sync(run)()

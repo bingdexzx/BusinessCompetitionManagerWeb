@@ -103,24 +103,66 @@ class BackgroundJobTests(TestCase):
         self.assertEqual(len(listing.json()), 1)
 
     def test_package_import_job_runs_importer(self):
-        from django.core.files.base import ContentFile
         from django.core.files.storage import default_storage
 
-        stored = default_storage.save('packages/pending/test.zip', ContentFile(b'PK\x03\x04'))
+        stored = 'packages/pending/test.zip'
         job = job_services.enqueue(
             kind='PACKAGE_IMPORT', competition_id=self.cid, user=self.root,
             payload={'storedPath': stored, 'fileName': 'test.zip'})
 
         fake_package = mock.Mock(id=42, status='SUCCESS')
-        with mock.patch('apps.global_.packages.importer.import_package',
+        with mock.patch.object(default_storage, 'exists', return_value=True), \
+             mock.patch.object(default_storage, 'path', return_value='/tmp/test.zip'), \
+             mock.patch.object(default_storage, 'delete') as delete_call, \
+             mock.patch('apps.global_.packages.importer.import_package',
                         return_value=fake_package) as importer_call:
             done = job_services.run_job(job)
 
         self.assertEqual(done.status, BackgroundJob.Status.SUCCESS)
         self.assertEqual(done.result, {'packageId': 42, 'status': 'SUCCESS'})
         self.assertTrue(importer_call.called)
-        # 导入完成后临时文件要清理
-        self.assertFalse(default_storage.exists(stored))
+        # 导入完成后临时文件要清理（存储层已替身，不落真实 media）
+        self.assertTrue(delete_call.called)
+
+    def test_package_change_job_imports_and_unfreezes(self):
+        from django.core.files.storage import default_storage
+
+        from apps.global_.packages.models import Package, PackageChangeRequest
+
+        self.competition.status = Competition.Status.RUNNING
+        self.competition.rules_frozen = True
+        self.competition.save(update_fields=['status', 'rules_frozen'])
+        change = PackageChangeRequest.objects.create(
+            competition=self.competition,
+            file_name='rules.zip',
+            file_path='packages/pending/rules.zip',
+            status=PackageChangeRequest.Status.APPROVED,
+        )
+        package = Package.objects.create(
+            competition=self.competition, file_name='rules.zip',
+            file_path='packages/pending/rules.zip', sha256='0' * 64,
+            status=Package.Status.SUCCESS, import_report={})
+        job = BackgroundJob.objects.create(
+            kind=BackgroundJob.Kind.PACKAGE_CHANGE_IMPORT,
+            competition_id=self.cid,
+            payload={'requestId': change.id,
+                     'storedPath': 'packages/pending/rules.zip',
+                     'fileName': 'rules.zip'},
+            created_by=self.root.id,
+        )
+        with mock.patch.object(default_storage, 'exists', return_value=True), \
+             mock.patch.object(default_storage, 'path', return_value='/tmp/rules.zip'), \
+             mock.patch.object(default_storage, 'delete'), \
+             mock.patch('apps.global_.packages.importer.import_package',
+                        return_value=package):
+            done = job_services.run_job(job)
+
+        self.assertEqual(done.status, BackgroundJob.Status.SUCCESS)
+        change.refresh_from_db()
+        self.assertEqual(change.status, PackageChangeRequest.Status.IMPORTED)
+        self.assertEqual(change.package_id, package.id)
+        self.competition.refresh_from_db()
+        self.assertFalse(self.competition.rules_frozen)
 
     def test_package_import_job_fails_when_file_missing(self):
         job = job_services.enqueue(

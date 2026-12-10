@@ -13,6 +13,7 @@ class BackgroundJob(models.Model):
         FISCAL_OPEN = 'FISCAL_OPEN', '开启财年（含定时器）'
         FISCAL_CLOSE = 'FISCAL_CLOSE', '结束财年（含备份）'
         PACKAGE_IMPORT = 'PACKAGE_IMPORT', '导入比赛包'
+        PACKAGE_CHANGE_IMPORT = 'PACKAGE_CHANGE_IMPORT', '导入比赛包（规则变更审批后）'
 
     class Status(models.TextChoices):
         PENDING = 'PENDING', '待执行'

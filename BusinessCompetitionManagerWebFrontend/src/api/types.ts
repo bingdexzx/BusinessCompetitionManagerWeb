@@ -151,6 +151,17 @@ export interface Competition {
   createdAt: string
 }
 
+export interface CompetitionStatusEvent {
+  id: number
+  fromStatus: string
+  toStatus: string
+  action: string
+  note: string
+  actorId: number | null
+  actorUsername: string
+  createdAt: string
+}
+
 export interface CreateCompetitionPayload {
   name: string
   code?: string
@@ -293,6 +304,33 @@ export interface PackageRecord {
   createdBy: number | null
   createdByUsername: string
   createdAt: string
+}
+
+export type PackageChangeStatus = 'PENDING' | 'APPROVED' | 'IMPORTED' | 'REJECTED' | 'FAILED'
+
+export interface PackageChangeRequest {
+  id: number
+  competitionId: number
+  fileName: string
+  sha256: string
+  status: PackageChangeStatus
+  requestedBy: number | null
+  requestedByUsername: string
+  reviewedBy: number | null
+  reviewedByUsername: string
+  reason: string
+  reviewNote: string
+  packageId: number | null
+  report: ImportReport
+  createdAt: string
+  reviewedAt: string | null
+  finishedAt: string | null
+}
+
+/** 进行中比赛上传包时后端返回审批申请，而不是直接导入 */
+export interface PackageChangeSubmitResult {
+  request: PackageChangeRequest
+  message?: string
 }
 
 export interface ContractType {

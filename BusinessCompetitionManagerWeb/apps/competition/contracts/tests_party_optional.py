@@ -1,5 +1,7 @@
 """PARTY_ROLES[].optional 与 INPUT_SCHEMA.max / LIST 行字段 max 的校验。"""
 
+from unittest import mock
+
 from django.test import SimpleTestCase
 
 from apps.competition.contracts import engine
@@ -62,7 +64,8 @@ class ListSubFieldMaxTests(SimpleTestCase):
         problems = engine._validate_list_input(schema, rows)
         self.assertTrue(any('大于最大值 5' in p for p in problems), problems)
 
-    def test_list_row_field_within_max(self):
+    @mock.patch.object(engine, '_ref_exists', return_value=True)
+    def test_list_row_field_within_max(self, _ref_exists):
         schema = {
             'key': 'materials', 'label': '原料清单', 'type': 'LIST:materials',
             'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER',

@@ -5,7 +5,6 @@ from __future__ import annotations
 import shutil
 import stat
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
 
@@ -14,6 +13,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 
+from apps.common.tempdirs import temporary_dir
 from apps.competition.provisioning import register_competition_db
 from apps.global_.packages import data_transfer as dt
 
@@ -66,7 +66,7 @@ class Command(BaseCommand):
         comps: list[dict] = []
 
         with zipfile.ZipFile(archive_path) as archive, \
-                tempfile.TemporaryDirectory(prefix='bcm-import-') as tmp:
+                temporary_dir('bcm-import-') as tmp:
             manifest = dt.read_manifest(archive)
             self._print_manifest(manifest, global_db)
             dump_entries = self._dump_entries(manifest)

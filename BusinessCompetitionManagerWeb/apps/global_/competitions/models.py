@@ -44,6 +44,11 @@ class Competition(models.Model):
     permissions = models.JSONField('角色权限矩阵', default=dict, blank=True)
     status = models.CharField('状态', max_length=32, choices=Status.choices, default=Status.CREATED)
     db_name = models.CharField('比赛库名', max_length=64, unique=True, blank=True)
+    # 规则变更审批通过后进入冻结窗口：期间除审批接口外的比赛写请求返回 423
+    rules_frozen = models.BooleanField('规则变更冻结中', default=False)
+    rules_frozen_at = models.DateTimeField('冻结开始时间', null=True, blank=True)
+    archived_at = models.DateTimeField('归档时间', null=True, blank=True)
+    archived_dump = models.CharField('归档转储路径', max_length=500, blank=True, default='')
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, verbose_name='创建人', null=True, blank=True,
         on_delete=models.SET_NULL, related_name='created_competitions',
@@ -70,3 +75,25 @@ class Competition(models.Model):
             raise ValueError(f'不允许从 {self.status} 转移到 {target}')
         self.status = target
         self.save(update_fields=['status', 'updated_at'])
+
+
+class CompetitionStatusEvent(models.Model):
+    """比赛状态变更审计（前进一步、回退、取消都留痕）。"""
+
+    competition = models.ForeignKey(
+        Competition, verbose_name='比赛', on_delete=models.CASCADE,
+        related_name='status_events',
+    )
+    from_status = models.CharField('原状态', max_length=32, blank=True, default='')
+    to_status = models.CharField('新状态', max_length=32)
+    action = models.CharField('动作', max_length=16, default='TRANSITION')
+    note = models.TextField('说明', blank=True, default='')
+    actor_id = models.BigIntegerField('操作人（全局库用户 ID）', null=True, blank=True)
+    actor_username = models.CharField('操作人用户名', max_length=150, blank=True)
+    created_at = models.DateTimeField('时间', auto_now_add=True)
+
+    class Meta:
+        verbose_name = '比赛状态事件'
+        verbose_name_plural = '比赛状态事件'
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['competition', 'created_at'], name='comp_status_evt_idx')]

@@ -12,6 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 import json
+import logging
 
 from apps.common import context as ctx
 from apps.competition.contracts.audit import write_field_log
@@ -22,11 +23,15 @@ from apps.competition.contracts.models import (
     Contract, ContractConfirmation, ContractFieldEffect, ContractModRequest, NumberSequence,
 )
 from apps.competition.contracts.region_effects import apply_region_effect
-from apps.competition.contracts.values import effect_after, resolve_effect_company
+from apps.competition.contracts.values import (
+    effect_after, ensure_numeric_effect, resolve_effect_company,
+)
 from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.ledger.models import ContractFreeze
 from plugins_runtime import ops
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     'CheckFailedError', 'ContractError', 'ContractPermissionError',
@@ -492,6 +497,12 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
                 contract, effect, companies, source=source, operator=operator)
             continue
         company = resolve_effect_company(effect, companies)
+        definition = definitions.get(effect.field)
+        ensure_numeric_effect(
+            definition.field_type if definition else '',
+            effect.op, effect.value,
+            definition.name if definition else effect.field,
+        )
         key = (company.id, effect.field)
         if basis is not None:
             before = overrides[key] if key in overrides else _basis_value(
@@ -502,7 +513,6 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
 
         if basis is not None:
             overrides[key] = after
-            definition = definitions.get(effect.field)
             skip_timer_entity = bool(
                 definition
                 and definition.data_table == IndustryField.DataTable.ENTITY
@@ -818,8 +828,10 @@ def _ref_exists(table: str, value) -> bool:
 
             return (Region.objects.filter(name=text).exists()
                     or MapNode.objects.filter(region=text).exists())
-    except Exception:  # noqa: BLE001 —— 查不到时按「无法校验」放行，避免阻断业务
-        return True
+    except Exception:  # noqa: BLE001 —— 查询失败不能当成“引用存在”，否则错误数据会混入合同
+        logger.warning(
+            '合同引用校验失败 table=%s value=%s', table, text, exc_info=True)
+        return False
     return True
 
 

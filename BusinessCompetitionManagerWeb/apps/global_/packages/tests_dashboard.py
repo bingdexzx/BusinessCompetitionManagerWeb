@@ -4,13 +4,29 @@
 """
 
 import json
-import tempfile
+import shutil
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from django.test import TestCase
 
 from apps.global_.competitions.models import Competition
 from apps.global_.packages import importer
+
+
+@contextmanager
+def _temp_dir():
+    """测试临时目录放在仓库内：Windows/沙箱下系统 temp 可能禁止写入与清理。"""
+    repo_root = Path(__file__).resolve().parents[4]
+    tmp_root = repo_root / '.tmp-test'
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    path = tmp_root / f'gipfel_dashboard_{uuid.uuid4().hex[:8]}'
+    path.mkdir()
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _write(root: Path, name: str, content: dict | str):
@@ -44,26 +60,29 @@ class DashboardImportTests(TestCase):
     def _report(self) -> dict:
         return {'warnings': [], 'errors': [], 'dashboard': {}}
 
-    def test_valid_dashboard_saved(self):
-        with tempfile.TemporaryDirectory() as tmp:
+    def test_valid_dashboard_returns_layout(self):
+        with _temp_dir() as tmp:
             root = Path(tmp)
             _write(root, 'dashboard.json', _VALID)
             report = self._report()
-            importer._load_dashboard(root, {}, self.competition, report)
+            layout = importer._load_dashboard(root, {}, self.competition, report)
             self.assertEqual(report['dashboard']['status'], 'OK')
             self.assertEqual(report['dashboard']['components'], 4)
-            self.competition.refresh_from_db()
-            self.assertEqual(self.competition.dashboard_layout['title'], '经营看板')
-            self.assertEqual(len(self.competition.dashboard_layout['components']), 4)
+            self.assertIsNotNone(layout)
+            assert layout is not None
+            self.assertEqual(layout['title'], '经营看板')
+            self.assertEqual(len(layout['components']), 4)
 
     def test_custom_filename_via_manifest(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _temp_dir() as tmp:
             root = Path(tmp)
             _write(root, 'board.json', _VALID)
             report = self._report()
-            importer._load_dashboard(root, {'dashboard': 'board.json'}, self.competition, report)
+            layout = importer._load_dashboard(
+                root, {'dashboard': 'board.json'}, self.competition, report)
             self.assertEqual(report['dashboard']['status'], 'OK')
             self.assertEqual(report['dashboard']['file'], 'board.json')
+            self.assertIsNotNone(layout)
 
     def test_invalid_dashboard_warns_and_keeps_old_layout(self):
         """仪表盘非法只告警：不阻断导入，也不覆盖旧布局。"""
@@ -74,25 +93,27 @@ class DashboardImportTests(TestCase):
             {'type': 'unknown', 'title': '坏组件', 'bind': {'table': 'entity', 'fieldKey': 'k'}},
             {'type': 'number', 'title': '缺绑定'},
         ]}
-        with tempfile.TemporaryDirectory() as tmp:
+        with _temp_dir() as tmp:
             root = Path(tmp)
             _write(root, 'dashboard.json', bad)
             report = self._report()
-            importer._load_dashboard(root, {}, self.competition, report)
+            layout = importer._load_dashboard(root, {}, self.competition, report)
             self.assertEqual(report['dashboard']['status'], 'INVALID')
             self.assertEqual(report['errors'], [])
             self.assertTrue(report['warnings'])  # 校验失败只告警
+            self.assertIsNone(layout)
             self.competition.refresh_from_db()
             self.assertEqual(self.competition.dashboard_layout, old)  # 旧布局保留
 
     def test_missing_dashboard_skipped(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _temp_dir() as tmp:
             report = self._report()
-            importer._load_dashboard(Path(tmp), {}, self.competition, report)
+            layout = importer._load_dashboard(Path(tmp), {}, self.competition, report)
             self.assertEqual(report['dashboard']['status'], 'SKIPPED')
             self.assertEqual(report['warnings'], [])
+            self.assertIsNone(layout)
 
-    def test_industry_sections_saved(self):
+    def test_industry_sections_returned(self):
         """按产业分屏：industries.<key> 各自组件独立校验与存储。"""
         doc = {
             'title': '经营看板',
@@ -112,15 +133,15 @@ class DashboardImportTests(TestCase):
                 ]},
             },
         }
-        with tempfile.TemporaryDirectory() as tmp:
+        with _temp_dir() as tmp:
             root = Path(tmp)
             _write(root, 'dashboard.json', doc)
             report = self._report()
-            importer._load_dashboard(root, {}, self.competition, report)
+            layout = importer._load_dashboard(root, {}, self.competition, report)
             self.assertEqual(report['dashboard']['status'], 'OK')
             self.assertEqual(report['dashboard']['industries'], {'steel': 1, 'auto': 1})
-            self.competition.refresh_from_db()
-            layout = self.competition.dashboard_layout
+            self.assertIsNotNone(layout)
+            assert layout is not None
             self.assertEqual(layout['industries']['steel']['title'], '钢铁产业看板')
             self.assertEqual(
                 layout['industries']['steel']['components'][0]['bind']['fieldKey'],
@@ -135,12 +156,13 @@ class DashboardImportTests(TestCase):
                 'steel': {'components': [{'type': 'number', 'title': '缺绑定'}]},
             },
         }
-        with tempfile.TemporaryDirectory() as tmp:
+        with _temp_dir() as tmp:
             root = Path(tmp)
             _write(root, 'dashboard.json', doc)
             report = self._report()
-            importer._load_dashboard(root, {}, self.competition, report)
+            layout = importer._load_dashboard(root, {}, self.competition, report)
             self.assertEqual(report['dashboard']['status'], 'INVALID')
             self.assertTrue(any('industries.steel' in w for w in report['warnings']))
+            self.assertIsNone(layout)
             self.competition.refresh_from_db()
             self.assertEqual(self.competition.dashboard_layout, {})

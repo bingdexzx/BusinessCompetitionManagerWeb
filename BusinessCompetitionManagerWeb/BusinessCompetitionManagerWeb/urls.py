@@ -1,12 +1,34 @@
 """根路由。"""
 
 from django.contrib import admin
+from django.db import connections
 from django.http import JsonResponse
 from django.urls import include, path
 
 
 def health(_request):
-    return JsonResponse({'status': 'ok', 'service': 'gipfel'})
+    checks = {}
+    try:
+        with connections['default'].cursor() as cursor:
+            cursor.execute('SELECT 1')
+            cursor.fetchone()
+        checks['database'] = 'ok'
+    except Exception:
+        checks['database'] = 'error'
+    try:
+        from apps.global_.jobs.models import BackgroundJob
+
+        checks['jobs'] = {
+            'pending': BackgroundJob.objects.using('default')
+            .filter(status__in=['PENDING', 'RUNNING']).count(),
+        }
+    except Exception:
+        checks['jobs'] = {'pending': None}
+    ok = checks.get('database') == 'ok'
+    return JsonResponse(
+        {'status': 'ok' if ok else 'error', 'service': 'gipfel', 'checks': checks},
+        status=200 if ok else 503,
+    )
 
 
 urlpatterns = [

@@ -215,8 +215,9 @@ const activeCid = computed(() => {
 
 /** 当前比赛的角色权限矩阵（超管恒为全开）：用来隐藏没有权限的菜单入口 */
 const permissions = ref<Record<string, string[]> | null>(null)
+let permissionRetryTimer: number | undefined
 
-async function loadPermissions(): Promise<void> {
+async function loadPermissions(retry = true): Promise<void> {
   if (!activeCid.value || !auth.isAuthenticated) {
     permissions.value = null
     return
@@ -226,13 +227,19 @@ async function loadPermissions(): Promise<void> {
     permissions.value = data.matrix
   } catch {
     permissions.value = null
+    // 失败时菜单按“无权限”处理（安全默认），但网络抖动值得再试一次
+    if (retry) {
+      window.clearTimeout(permissionRetryTimer)
+      permissionRetryTimer = window.setTimeout(() => void loadPermissions(false), 3000)
+    }
   }
 }
 
 function can(capability: string): boolean {
   if (auth.isSuperuser) return true
   const role = auth.currentMembership?.identity
-  if (!permissions.value || !role) return true // 拿不到矩阵时不隐藏，避免误伤
+  // 权限矩阵是唯一可信来源；拿不到时不展示入口（后端仍会拒绝越权请求）
+  if (!permissions.value || !role) return false
   return (permissions.value[role] ?? []).includes(capability)
 }
 

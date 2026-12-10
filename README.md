@@ -19,12 +19,13 @@ BusinessCompetitionManagerWeb/            # 后端
     common/                               # 比赛上下文、脱敏、中间件、权限、缓存、广播
     global_/                              # 全局域（全局库）
       accounts/ useradmin/ schools/ competitions/ memberships/ teams/ invites/
-      logs/ plugins/ packages/ profiles/ messages/
+      logs/ plugins/ packages/ profiles/ messages/ jobs/ sysconfig/ files/
     competition/                          # 比赛域（每场一个 comp_<id> 库）
       routing.py provisioning.py
       companies/ industries/ contracts/ fiscal/ ledger/ fieldlogs/
-      settlement/ messages/ audit/ stock/ regions/ basedata/ tools/ jobs
-    plugins_runtime/                      # 插件运行时（AST 护栏 / 受控 ctx API / Effect）
+      settlement/ messages/ audit/ stock/ regions/ basedata/ tools/
+  plugins_runtime/                        # 插件运行时（AST 护栏 / 受控 ctx API / Effect）
+  media/                                  # 上传文件（比赛包、插件文件留存）
 BusinessCompetitionManagerWebFrontend/    # 前端（Vue 3 + Vite）
   src/views/  src/components/  src/api/  src/composables/
 deploy/
@@ -32,7 +33,9 @@ deploy/
   nginx/                                  # nginx 反向代理配置与说明
   pgbouncer/                              # PgBouncer（并发 >50 时可选）
 tools/loadtest/                           # 独立压测工具（单文件 .bat）
+tools/package-tools/                      # 比赛包工程工具（init / check / build）
 tools/package-studio/                     # 图形化比赛包制作工具（Python/Tkinter）
+tools/plugin-sdk/                         # 插件开发 SDK
 scripts/                                  # 冒烟 / 压测 / 维护脚本
 docs/                                     # 规范与设计文档（见文末索引）
 ```
@@ -91,13 +94,14 @@ $env:DJANGO_SUPERUSER_PASSWORD='你的密码'
 ## 数据库与多库架构
 
 - **全局库**（`DATABASES_NAME`）：账号、学校、比赛元数据、身份、队伍、激活码、设备、网络日志、
-  插件注册表、比赛包、个人档案；
+  插件注册表、比赛包、个人档案、后台任务、系统配置、上传文件索引；
 - **每场比赛独立库 `comp_<id>`**：创建比赛/导入比赛包时自动建库并迁移全套比赛域表；
 - 比赛域模型读写**必须**处于比赛上下文（URL `/api/competitions/{cid}/...` 或 `X-Competition-Id` 头），
   由 `CompetitionDatabaseRouter` 路由；跨库引用只存整数 ID。
 
 > 网络日志已按月分区（`logs_networklog_pYYYYMM`），月度维护：
 > `manage.py ensure_network_log_partitions --months 6`。
+> 广播流水（`BroadcastEvent`）按 `prune_broadcast_events` 的策略留存，建议做成每日定时任务。
 
 ## 测试与压测
 
@@ -115,7 +119,8 @@ npx vue-tsc --build ; npx eslint src ; npm run build
 [tools/loadtest/README.md](tools/loadtest/README.md)。
 
 **容量基准**：`scripts/load_contract_mgmt.py`、`scripts/load_stock_sync.py`、
-`scripts/load_throughput.py`（最近一次数据见 [docs/数据库优化.md](docs/数据库优化.md) §6）。
+`scripts/load_throughput.py`（最近一次吞吐数据见
+[docs/多核并发与吞吐优化.md](docs/多核并发与吞吐优化.md) §3）。
 
 ## 部署
 
@@ -152,16 +157,11 @@ sudo bash deploy/debian/install.sh \
 | 文档 | 内容 |
 | --- | --- |
 | [docs/更新报告-重构之后.md](docs/更新报告-重构之后.md) | 重构以来的更新总结（专业版，含升级须知） |
-| [docs/压测分析-20261126.md](docs/压测分析-20261126.md) | 500 并发压测报告分析与优化清单 |
 | [docs/API契约.md](docs/API契约.md) | 接口清单、鉴权、多库与错误约定 |
 | [docs/数据迁移.md](docs/数据迁移.md) | 整站数据迁移：旧服务器全量导出 / 新服务器导入（数据库 + media） |
 | [docs/比赛包格式规范.md](docs/比赛包格式规范.md) | 比赛包/插件格式、输入项、`ctx` 方法、Effect、公式与循环检测 |
 | [docs/UI设计规范.md](docs/UI设计规范.md) | 版式、动效、按钮排布、提示分级、确认框、文案细则 |
-| [docs/数据库优化.md](docs/数据库优化.md) | 连接层/索引/分区/缓存/容量实测/部署 |
-| [docs/多核并发与吞吐优化.md](docs/多核并发与吞吐优化.md) | prefork 多进程模型、通道层、吞吐数据 |
-| [docs/安全审计.md](docs/安全审计.md) | 安全基线、已修复问题、残余风险、部署侧清单 |
-| [docs/实时同步覆盖.md](docs/实时同步覆盖.md) | 哪些资源会实时推送、怎么新增 |
-| [docs/股票模块与同步优化.md](docs/股票模块与同步优化.md) | 股票快照+增量协议与防刷新风暴设计 |
+| [docs/多核并发与吞吐优化.md](docs/多核并发与吞吐优化.md) | prefork 多进程模型、通道层、吞吐与容量 |
 | [tools/plugin-sdk/README.md](tools/plugin-sdk/README.md) | 插件开发 SDK：ctx 补全、常量构造函数、插件源码静态校验 |
 | [tools/package-tools/README.md](tools/package-tools/README.md) | 比赛包工程：创建脚手架 / 校验 / 打包 |
 | [tools/package-studio/README.md](tools/package-studio/README.md) | 图形化比赛包工坊（Python/Tkinter）：manifest/插件/表格/仪表盘/区域字段编辑 + 校验打包 |
@@ -172,20 +172,30 @@ sudo bash deploy/debian/install.sh \
 | --- | --- |
 | 启动开发服务 | `scripts\run_servers.py --workers 4 --threads 8`（含 HTTP/WS/后台任务） |
 | 后端测试 | `manage.py test --noinput` |
-| 数据库迁移 | `manage.py migrate` |
+| 数据库迁移 | `manage.py migrate`；存量比赛库再跑 `python scripts/migrate_competition_dbs.py` |
 | 新建比赛库 | 导入比赛包时自动建库；或 `manage.py provision_competition_db` |
+| 归档比赛库 | `manage.py archive_competition --cid <id> --yes`（先 pg_dump 整库，含 FieldLog/AuditLog，再 DROP；归档后比赛 API 返回 410） |
+| 日常维护 | `manage.py run_maintenance`（分区/日志清理/0 股清理/账本与跨库巡检/慢请求；部署脚本已装每日 timer） |
+| 账本巡检 | `manage.py audit_contract_ledger --limit 200`（发现 drift 时退出码非 0 用 `--fail-on-drift`） |
+| 跨库引用巡检 | `manage.py audit_cross_refs --limit 200` |
+| 0 股持仓清理 | `manage.py prune_zero_holdings --days 7` |
 | 网络日志留存 | `manage.py prune_network_logs --days 30 --keep 200000` |
-| 广播流水留存 | `manage.py prune_broadcast_events --days 7 --keep 100000` |
+| 广播流水留存 | `manage.py prune_broadcast_events --days 7 --keep 100000`（建议每日定时） |
 | 慢请求报表 | `manage.py report_slow_requests --hours 24 --top 20` |
-| 后台任务消费 | `manage.py run_jobs --watch`（结算/财年/导入） |
+| 后台任务消费 | `manage.py run_jobs --watch`（结算/财年/导入/规则变更导入） |
 | 整站数据导出 | `manage.py export_data --out backup/bcm-data.zip`（全局库 + 比赛库 + media） |
 | 整站数据导入 | `manage.py import_data --in backup/bcm-data.zip --yes --admin-user postgres` |
 
 ## 约定
 
-- **权限**：页面/接口一律走 `apps/common/authority.py`（超级管理员 / 管理员 / 参赛选手），
+- **权限**：页面/接口一律走 `apps/common/authority.py`（超级管理员 / 管理员 / 参赛代表），
   比赛级身份不再单独存在「比赛超级管理员」；
 - **实时同步**：写接口成功后广播 `resource:changed`（推送只当信号，页面按资源重拉），
-  断线按 `seq` 重放；见 [docs/实时同步覆盖.md](docs/实时同步覆盖.md)；
-- **插件**：只允许导入可信比赛包；插件在进程内执行，导入前 AST 扫描，`ctx` 只读、改数据必须返回 `Effect`；
-- **日志**：网络日志只增、按月分区、按策略留存；敏感字段统一脱敏。
+  断线按 `seq` 重放（含 `hasMore` 续拉）；实现见 `apps/common/broadcast.py`、
+  `apps/global_/accounts/consumers.py` 与 [docs/API契约.md](docs/API契约.md)；
+- **插件**：只允许导入可信比赛包；插件在进程内执行（受信代码，不是安全沙箱），导入前 AST 扫描，
+  `ctx` 只读、改数据必须返回 `Effect`；
+- **日志**：网络日志只增、按月分区、按策略留存；敏感字段统一脱敏；
+- **规则变更**：报名/进行/结算中的比赛重导入比赛包先进入审批（`package-requests`），
+  批准后进入冻结窗口，除审批接口外的比赛写请求返回 423，导入结束自动解冻；
+- **健康检查**：`GET /api/health` 检查数据库连接与后台任务积压，异常时返回 503。

@@ -1,14 +1,13 @@
 """比赛包导入编排。
 
 流程：解压 → manifest/SHA-256 校验 → AST 扫描插件 → 建库即迁移 → 产业字段迁移
-→ 基础数据（数据管理）导入 → 合同实例导入 → 导入报告。
+→ 区域字段/合同实例导入 → 仪表盘布局解析（全部成功后才写）→ 导入报告。
 **公司数据不从比赛包导入**；公司由组队/分配产生。
 失败策略：任一阶段出错 → 全局库/比赛库整体回滚（新建的比赛库直接删除），并持久化 FAILED 报告。"""
 
 import json
 import logging
 import re
-import tempfile
 
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +20,7 @@ from django.core.files.storage import default_storage
 from django.db import transaction
 
 from apps.common import context as ctx
+from apps.common.tempdirs import temporary_dir
 from apps.competition import provisioning
 from apps.competition.contracts import services as contract_services
 from apps.competition.industries import services as industry_services
@@ -176,23 +176,22 @@ def _validate_dashboard_components(where: str, components, problems: list) -> li
 
 
 def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
-    """仪表盘样式文件（可选，包根 `dashboard.json`，manifest 可用 `dashboard:` 指定文件名）。
+    """解析仪表盘样式文件，返回待保存的布局（None = 缺失或非法，保留旧布局）。
 
-    仪表盘是比赛包里的前端样式文件，组件直接绑定产业字段值。布局 v2 按产业分屏：
-    ``components`` 通用区（聚合全部可操作公司）、``industries.<产业key>`` 产业专属页签
-    （**只聚合该产业的公司**，``bind.fieldKey`` 即该产业插件 FIELDS 的字段键）。
-    格式非法只进 warnings（保留旧布局），缺失则 SKIPPED。"""
+    注意：本函数**不写库**。调用方要在整包导入确认无错误后再保存，
+    否则后续阶段报错回滚时会把旧布局覆盖成新包的半成品。
+    """
     rel = str(manifest.get('dashboard') or 'dashboard.json')
     path = root / rel
     report['dashboard'] = {'status': 'SKIPPED', 'file': rel, 'components': 0, 'industries': {}}
     if not path.exists():
-        return
+        return None
     try:
         doc = json.loads(path.read_text(encoding='utf-8'))
     except Exception as exc:
         report['dashboard'].update(status='INVALID')
         report['warnings'].append(f'{rel}：JSON 解析失败（{exc}），仪表盘未更新')
-        return
+        return None
 
     problems: list = []
     components = _validate_dashboard_components(
@@ -219,17 +218,17 @@ def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
         # 仪表盘是可选样式文件，格式非法只告警并保留旧布局，不阻断导入
         report['dashboard'].update(status='INVALID')
         report['warnings'] += [f'{p}' for p in problems]
-        return
+        return None
 
-    competition.dashboard_layout = {
+    layout = {
         'title': str(doc.get('title') or '仪表盘'),
         'components': components,
         'industries': industries,
     }
-    competition.save(update_fields=['dashboard_layout', 'updated_at'])
     report['dashboard'].update(
         status='OK', components=len(components),
         industries={k: len(v['components']) for k, v in industries.items()})
+    return layout
 
 
 def import_package(*, competition, zip_path, file_name, user):
@@ -243,12 +242,12 @@ def import_package(*, competition, zip_path, file_name, user):
     }
     db_created_this_run = False
     created_plugins = {'ids': [], 'files': []}
+    dashboard_layout = None
     try:
         if Path(zip_path).stat().st_size > MAX_PACKAGE_BYTES:
             raise ImportFailure({'errors': [f'包超过大小上限 {MAX_PACKAGE_BYTES // 1024 // 1024}MB']})
 
-        with tempfile.TemporaryDirectory(prefix='gipfel_pkg_') as tmp:
-            root = Path(tmp)
+        with temporary_dir('gipfel_pkg_') as root:
             _extract_package(zip_path, root)
             manifest = _load_manifest(root)
             _validate_manifest(manifest, root, report)
@@ -258,12 +257,17 @@ def import_package(*, competition, zip_path, file_name, user):
             plugins = _load_plugins(root, manifest, report, user, created_plugins)
             db_created_this_run = _provision_database(competition, report)
             _import_data(competition, root, plugins, report, user, manifest)
-            _load_dashboard(root, manifest, competition, report)
+            dashboard_layout = _load_dashboard(root, manifest, competition, report)
 
         if report['errors']:
             # 后续阶段（dashboard 校验 / industries 字段对账等）追加了错误：
             # 即使主体数据已导入，也必须按失败处理（回滚新建库 + 落 FAILED 报告）
             raise ImportFailure(report)
+
+        # 仪表盘最后写：前面任一阶段失败都不会覆盖旧布局
+        if dashboard_layout is not None:
+            competition.dashboard_layout = dashboard_layout
+            competition.save(update_fields=['dashboard_layout', 'updated_at'])
 
         report['status'] = 'SUCCESS'
         report['finishedAt'] = _now()
@@ -432,9 +436,14 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
 
             # industries.xlsx 对账
             _import_industries_sheet(root, industry_modules, report)
+            if report['errors']:
+                # 对账错误必须让比赛库事务回滚，不能只把错误写进报告后照常提交
+                raise ImportFailure(report)
 
             # 区域字段定义（比赛包 region-fields.json）
             _import_region_fields(root, manifest, report)
+            if report['errors']:
+                raise ImportFailure(report)
 
             # 合同实例导入
             contract_modules = {k: {'module': v['module'], 'version': v['version']}

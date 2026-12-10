@@ -112,12 +112,44 @@ class CompetitionContextMiddleware(MiddlewareMixin):
                         {'code': 404, 'message': '比赛不存在或已删除', 'details': ''},
                         status=404)
                 return None
+            request.competition = competition
+            if competition.archived_at:
+                if from_path:
+                    return JsonResponse(
+                        {'code': 410, 'message': '比赛已归档，只保留转储备份', 'details': ''},
+                        status=410)
+                return None
             alias = provisioning.ensure_competition_db(competition.db_name)
             ctx.set_competition_context(competition_id, alias)
 
     def process_response(self, request, response):
         ctx.clear_request_context()
         return response
+
+
+class RuleFreezeMiddleware(MiddlewareMixin):
+    """规则变更冻结窗口：比赛内写请求返回 423，审批/查询接口放行。
+
+    审批通过后 ``Competition.rules_frozen=True``，导入任务结束时解除；
+    冻结期间不允许合同/公司/股票/结算等业务写入，避免规则与已落账数据错位。
+    """
+
+    _ALLOW_PREFIXES = ('/api/health', '/api/auth', '/api/version')
+    _ALLOW_RE = re.compile(r'^/api/competitions/\d+/package-requests(?:/|$)')
+
+    def process_request(self, request):
+        if (request.method or '').upper() in ('GET', 'HEAD', 'OPTIONS'):
+            return None
+        competition = getattr(request, 'competition', None)
+        if competition is None or not getattr(competition, 'rules_frozen', False):
+            return None
+        path = request.path
+        if path.startswith(self._ALLOW_PREFIXES) or self._ALLOW_RE.match(path):
+            return None
+        return JsonResponse(
+            {'code': 423, 'message': '比赛规则变更中，写入已暂停，请稍后重试', 'details': ''},
+            status=423,
+        )
 
 
 class NetworkLogMiddleware(MiddlewareMixin):

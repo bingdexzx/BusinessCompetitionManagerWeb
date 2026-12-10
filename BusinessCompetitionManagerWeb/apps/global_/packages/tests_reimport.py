@@ -7,7 +7,6 @@ media 落盘（避免测试污染 media/）。
 
 import hashlib
 import json
-import tempfile
 from pathlib import Path
 from unittest import mock
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -17,6 +16,7 @@ from django.test import TestCase
 from openpyxl import Workbook
 
 from apps.common import context as ctx
+from apps.common.testing import temporary_dir
 from apps.competition.contracts.models import Contract
 from apps.global_.competitions.models import Competition
 from apps.global_.packages import importer
@@ -118,8 +118,9 @@ class PackageReimportTests(TestCase):
         self.cid = self.competition.pk
         self.user = User.objects.create_user(
             username='pkguser', password='x' * 12, email='pkguser@example.com')
-        self._tmp = tempfile.TemporaryDirectory(prefix='pkg_test_')
-        self.zip_path = _build_package(Path(self._tmp.name))
+        self._tmp_ctx = temporary_dir('pkg_test_')
+        self._tmp = self._tmp_ctx.__enter__()
+        self.zip_path = _build_package(self._tmp)
         # 公司不再由包导入：预置参与方公司
         ctx.set_competition_context(self.cid, ALIAS)
         from apps.competition.companies.models import Company
@@ -129,7 +130,7 @@ class PackageReimportTests(TestCase):
 
     def tearDown(self):
         ctx.clear_request_context()
-        self._tmp.cleanup()
+        self._tmp_ctx.__exit__(None, None, None)
 
     def _import(self) -> Package:
         """导入比赛包（替身：建库 + media 落盘）。"""

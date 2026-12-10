@@ -12,7 +12,7 @@ django.setup()
 from apps.competition import provisioning  # noqa: E402
 from apps.global_.competitions.models import Competition  # noqa: E402
 
-for comp in Competition.objects.exclude(db_name='').order_by('id'):
+for comp in Competition.objects.exclude(db_name='').filter(archived_at__isnull=True).order_by('id'):
     provisioning.create_competition_database(comp.db_name)  # CREATE(若缺) + migrate（幂等）
     print('migrated:', comp.db_name)
 print('done')

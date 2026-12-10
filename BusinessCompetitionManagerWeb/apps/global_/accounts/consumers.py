@@ -13,6 +13,10 @@ from apps.common.devices import parse_user_agent
 
 logger = logging.getLogger(__name__)
 
+# 单次重放上限：与 apps.common.broadcast.events_since 的默认 limit 对齐。
+# 多取 1 条只用于判断“后面还有”，返回给客户端的仍是 REPLAY_LIMIT 条。
+REPLAY_LIMIT = 200
+
 
 def _is_global_scope(content: dict, cid: int) -> bool:
     return str(content.get('scope') or '').strip().lower() == GLOBAL_GROUP or not cid
@@ -63,14 +67,20 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
             last_seq = int(content.get('lastSeq') or 0)
             from apps.common.broadcast import events_since
             if _is_global_scope(content, cid):
-                events = await database_sync_to_async(events_since)(None, last_seq)
+                events = await database_sync_to_async(events_since)(
+                    None, last_seq, REPLAY_LIMIT + 1)
+                has_more = len(events) > REPLAY_LIMIT
                 await self.send_json(
                     {'type': 'resource:replay', 'scope': GLOBAL_GROUP,
-                     'competitionId': None, 'events': events})
+                     'competitionId': None, 'events': events[:REPLAY_LIMIT],
+                     'hasMore': has_more})
                 return
-            events = await database_sync_to_async(events_since)(cid, last_seq)
+            events = await database_sync_to_async(events_since)(
+                cid, last_seq, REPLAY_LIMIT + 1)
+            has_more = len(events) > REPLAY_LIMIT
             await self.send_json(
-                {'type': 'resource:replay', 'competitionId': cid, 'events': events})
+                {'type': 'resource:replay', 'competitionId': cid,
+                 'events': events[:REPLAY_LIMIT], 'hasMore': has_more})
             return
 
     async def _subscribe(self, competition_id: int):

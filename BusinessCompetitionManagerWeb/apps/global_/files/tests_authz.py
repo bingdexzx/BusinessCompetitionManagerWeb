@@ -1,14 +1,10 @@
 """文件读取鉴权与白名单目录测试。"""
 
-import gc
-import shutil
-import tempfile
-import time
-from pathlib import Path
-
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
+
+from apps.common.tempdirs import temporary_dir
 
 
 class ServeFileAuthzTests(TestCase):
@@ -17,21 +13,12 @@ class ServeFileAuthzTests(TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.media_dir = Path(tempfile.mkdtemp(prefix='bcm-files-authz-'))
+        cls._media_ctx = temporary_dir('bcm-files-authz-')
+        cls.media_dir = cls._media_ctx.__enter__()
         cls._override = override_settings(MEDIA_ROOT=cls.media_dir)
         cls._override.enable()
-        cls.addClassCleanup(cls._cleanup)
+        cls.addClassCleanup(cls._media_ctx.__exit__, None, None, None)
         cls.addClassCleanup(cls._override.disable)
-
-    @classmethod
-    def _cleanup(cls):
-        for _ in range(10):
-            gc.collect()
-            shutil.rmtree(cls.media_dir, ignore_errors=True)
-            if not cls.media_dir.exists():
-                return
-            time.sleep(0.1)
-        shutil.rmtree(cls.media_dir, ignore_errors=True)
 
     def setUp(self):
         self.user = get_user_model().objects.create_user(

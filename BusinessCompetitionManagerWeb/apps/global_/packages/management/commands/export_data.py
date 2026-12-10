@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 import django
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from apps.common.tempdirs import temporary_dir
 from apps.global_.competitions.models import Competition
 from apps.global_.packages import data_transfer as dt
 
@@ -101,7 +101,7 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS('dry-run：未执行导出'))
             return
 
-        with tempfile.TemporaryDirectory(prefix='bcm-export-') as tmp:
+        with temporary_dir('bcm-export-') as tmp:
             tmp_dir = Path(tmp)
             dump_dir = tmp_dir / 'db'
             dump_dir.mkdir()

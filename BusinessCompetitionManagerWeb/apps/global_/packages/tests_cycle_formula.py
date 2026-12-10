@@ -1,7 +1,6 @@
 """导入时公式循环：报告提示 + 拒绝计算。"""
 
 import hashlib
-import tempfile
 from pathlib import Path
 from unittest import mock
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -10,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from apps.common import context as ctx
+from apps.common.testing import temporary_dir
 from apps.global_.competitions.models import Competition
 from apps.global_.packages import importer
 from apps.global_.packages.models import Package
@@ -83,12 +83,13 @@ class ImportCycleFormulaTests(TestCase):
             name='循环导入赛', code='CYCIMP', db_name=ALIAS)
         self.user = User.objects.create_user(
             username='cycuser', password='x' * 12, email='cyc@example.com')
-        self._tmp = tempfile.TemporaryDirectory(prefix='pkg_cyc_')
-        self.zip_path = _build_package(Path(self._tmp.name))
+        self._tmp_ctx = temporary_dir('pkg_cyc_')
+        self._tmp = self._tmp_ctx.__enter__()
+        self.zip_path = _build_package(Path(self._tmp))
 
     def tearDown(self):
         ctx.clear_request_context()
-        self._tmp.cleanup()
+        self._tmp_ctx.__exit__(None, None, None)
 
     def _import(self) -> Package:
         with mock.patch.object(

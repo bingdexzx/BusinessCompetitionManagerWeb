@@ -73,7 +73,8 @@ def create_competition_database(db_name: str) -> str:
 def provision_all_competitions() -> list:
     """为所有元数据已存在但库未建的比赛补建库（管理命令 / 启动自检用）。"""
     done = []
-    for competition in Competition.objects.all().order_by('id'):
+    for competition in (Competition.objects.filter(archived_at__isnull=True)
+                        .order_by('id')):
         if competition.db_name:
             create_competition_database(competition.db_name)
             done.append(competition.db_name)

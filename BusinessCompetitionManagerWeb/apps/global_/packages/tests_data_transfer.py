@@ -3,12 +3,12 @@
 import hashlib
 import io
 import json
-import tempfile
 import zipfile
 from pathlib import Path
 
 from django.test import SimpleTestCase
 
+from apps.common.testing import temporary_dir
 from apps.global_.packages import data_transfer as dt
 
 
@@ -31,7 +31,7 @@ class SafeZipMemberTests(SimpleTestCase):
 
 class MediaStatsTests(SimpleTestCase):
     def test_counts_files_and_bytes(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temporary_dir('media_stats_') as tmp:
             root = Path(tmp)
             (root / 'uploads').mkdir()
             (root / 'uploads/a.txt').write_text('hello', encoding='utf-8')
@@ -41,7 +41,7 @@ class MediaStatsTests(SimpleTestCase):
             self.assertEqual(len(list(dt.iter_media_files(root))), 2)
 
     def test_missing_root(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temporary_dir('media_stats_') as tmp:
             self.assertEqual(dt.media_stats(Path(tmp) / 'nope'), (0, 0))
 
 

@@ -20,6 +20,7 @@ from rest_framework.views import APIView
 
 from apps.common.authority import can_manage_competition, can_read_competition
 from apps.common.context import get_competition_alias
+from apps.common.tempdirs import temporary_dir
 
 
 def _f(api, field, kind, **kw):
@@ -826,7 +827,6 @@ class MapImportView(APIView):
     def post(self, request, cid):
         if not can_manage_competition(request.user, cid):
             return _error('没有权限执行此操作', 403)
-        import tempfile
         import zipfile
         from pathlib import Path
 
@@ -844,7 +844,7 @@ class MapImportView(APIView):
 
         try:
             if name.endswith('.qgz'):
-                with tempfile.TemporaryDirectory(prefix='qgis_project_') as tmp:
+                with temporary_dir('qgis_project_') as tmp:
                     target = Path(tmp) / 'project.qgz'
                     with target.open('wb') as handle:
                         for chunk in upload.chunks():
@@ -852,7 +852,7 @@ class MapImportView(APIView):
                     report = import_qgis_project(target, replace=replace)
             else:
                 # ZIP：解压后优先找 .qgz，其次 .qgs（工程与 Shapefile 一起打包的常见形式）
-                with tempfile.TemporaryDirectory(prefix='qgis_zip_') as tmp:
+                with temporary_dir('qgis_zip_') as tmp:
                     target = Path(tmp) / 'project.zip'
                     with target.open('wb') as handle:
                         for chunk in upload.chunks():

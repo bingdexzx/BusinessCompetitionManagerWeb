@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
+from apps.competition.contracts.errors import ContractError
 from apps.competition.contracts.models import Contract
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.global_.competitions.models import Competition
@@ -72,6 +73,17 @@ class ContainerEffectTests(TestCase):
 
         engine.rollback_round(self.contract, operator=self.user)
         self.assertEqual(self._value('tags'), ['a'])
+
+    def test_number_field_rejects_non_numeric(self):
+        IndustryField.objects.create(
+            field_key='cash', name='现金', field_type=IndustryField.FieldType.NUMBER,
+            data_table=IndustryField.DataTable.ENTITY, default_value=0)
+        self._set('cash', 100)
+        with self.assertRaises(ContractError):
+            engine.apply_effects(
+                self.contract, [Effect.set('buyer', 'cash', '不是数字')],
+                source='EXECUTE', operator=self.user)
+        self.assertEqual(self._value('cash'), 100)
 
     def _value(self, key):
         row = CompanyFieldValue.objects.get(

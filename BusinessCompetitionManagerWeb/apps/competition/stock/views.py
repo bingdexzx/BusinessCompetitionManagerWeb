@@ -361,15 +361,25 @@ def _create_order(user, cid, stock, account, side, price, quantity):
     """下单事务：价格限 ±10%，锁账户行防超买超卖，
     未成交挂单合计占用（买占现金、卖占持仓）。
     """
-    from .engine import comp_atomic
+    from .engine import comp_atomic, load_stock_config
 
-    price_limit = stock.current_price * Decimal('0.1')
-    upper_limit = (stock.current_price + price_limit).quantize(Decimal('0.01'))
-    lower_limit = (stock.current_price - price_limit).quantize(Decimal('0.01'))
+    config = load_stock_config(cid)
+    limit_raw = config.get('limitPct')
+    limit_pct = Decimal(str(limit_raw if limit_raw is not None else 0.1))
+    upper_raw = config.get('upperLimitPct')
+    lower_raw = config.get('lowerLimitPct')
+    upper_pct = Decimal(str(upper_raw if upper_raw is not None else limit_pct))
+    lower_pct = Decimal(str(lower_raw if lower_raw is not None else limit_pct))
+    upper_limit = (stock.current_price * (1 + upper_pct)).quantize(Decimal('0.01'))
+    lower_limit = (stock.current_price * (1 - lower_pct)).quantize(Decimal('0.01'))
     if price > upper_limit + Decimal('0.001'):
-        raise StockError(f'委托价不能超过 ￥{upper_limit}（当前价 ￥{stock.current_price} 的 +10%）')
+        raise StockError(
+            f'委托价不能超过 ￥{upper_limit}（当前价 ￥{stock.current_price} 的'
+            f' +{int(upper_pct * 100)}%）')
     if price < lower_limit - Decimal('0.001'):
-        raise StockError(f'委托价不能低于 ￥{lower_limit}（当前价 ￥{stock.current_price} 的 -10%）')
+        raise StockError(
+            f'委托价不能低于 ￥{lower_limit}（当前价 ￥{stock.current_price} 的'
+            f' -{int(lower_pct * 100)}%）')
 
     with comp_atomic():
         locked_account = StockFundsAccount.objects.select_for_update().get(pk=account.id)
@@ -466,6 +476,12 @@ class AdvanceRoundView(APIView):
                 stock_ids = [int(x) for x in stock_ids]
             except (TypeError, ValueError):
                 return _error('stockIds 不是合法整数列表')
+        expected_round = data.get('expectedRound')
+        if expected_round is not None:
+            try:
+                expected_round = int(expected_round)
+            except (TypeError, ValueError):
+                return _error('expectedRound 不是合法整数')
         try:
             result = advance_round(
                 competition_id=cid,
@@ -473,6 +489,7 @@ class AdvanceRoundView(APIView):
                 market_maker=data.get('marketMaker'),
                 stock_config=data.get('stockConfig'),
                 operator=request.user,
+                expected_round=expected_round,
             )
         except StockError as exc:
             return _error(str(exc), exc.code)

@@ -478,7 +478,7 @@ async function onAdvanceRound(): Promise<void> {
   }
   advancing.value = true
   try {
-    await advanceStockRound(props.cid)
+    await advanceStockRound(props.cid, round.value || undefined)
     ElMessage.success('轮次已推进')
     await loadMarket()
     await syncNow(false)
@@ -563,7 +563,6 @@ watch(
           type="primary"
           :loading="advancing"
           :disabled="noStocks"
-          :title="noStocks ? '尚未发行股票，无法推进轮次' : ''"
           @click="onAdvanceRound"
         >
           <el-icon><VideoPlay /></el-icon>

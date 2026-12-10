@@ -247,6 +247,19 @@ class TeamCompanyAssignView(APIView):
 
 
 def _sync_team_company(team: Team, operator, company_name: str = ''):
+    """锁队伍行后同步公司：避免并发分配给同一队伍建出两家公司。"""
+    from django.db import transaction
+
+    with transaction.atomic():
+        locked = Team.objects.select_for_update().get(pk=team.pk)
+        company = _sync_team_company_locked(locked, operator, company_name=company_name)
+        # 调用方可能继续用原对象拼响应：把锁定行上的结果同步回去
+        team.company_id = company.id
+        team.industry_final = locked.industry_final
+        return company
+
+
+def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
     """队伍 → 公司（比赛库）：创建/更新公司并初始化产业字段值。
 
     ``company_name`` 为空时退回队伍名（兼容「调整产业」入口）。

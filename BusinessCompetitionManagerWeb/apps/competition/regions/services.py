@@ -180,3 +180,10 @@ def recompute_region_formulas(region_id: int) -> list:
             values[key] = result
             changed.append(key)
     return changed
+
+
+def map_overview(competition_id=None):
+    """区域总览（含卡片实时值）：委托视图层既有聚合，供股票等模块复用。"""
+    from apps.competition.regions.views import _map_overview
+
+    return _map_overview()

@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import shutil
-import tempfile
 from defusedxml import ElementTree as ET
 import zipfile
 from pathlib import Path
+
+from apps.common.tempdirs import make_temp_dir
 
 from .map_import import (
     GeoJSONError, _Importer, point_in_ring,
@@ -285,7 +286,7 @@ def _snap_edges_to_points(bounds: list[float]) -> None:
 
 def import_qgis_project(project_path: Path, *, replace: bool = False) -> dict:
     project_path = Path(project_path)
-    temp_dir = Path(tempfile.mkdtemp(prefix='qgis_import_'))
+    temp_dir = make_temp_dir('qgis_import_')
     try:
         if project_path.suffix.lower() == '.qgz':
             try:

@@ -99,7 +99,11 @@ function applyPage(page: StockSyncPage): void {
     if (o) orderById.set(orderKey(o), o)
   }
   for (const h of page.holdings ?? []) {
-    if (h) holdingById.set(holdingKey(h), h)
+    if (!h) continue
+    const key = holdingKey(h)
+    // 后端清零持仓时保留 0 股行（删除没有 delta 墓碑）：本地按 0 股移除
+    if (Number(h.shares) <= 0) holdingById.delete(key)
+    else holdingById.set(key, h)
   }
   for (const a of page.accounts ?? []) {
     if (a) accountById.set(accountKey(a), a)

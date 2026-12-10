@@ -155,20 +155,24 @@ def import_contract_instances(rows, contract_modules, *, user=None):
             continue
 
         name = str(row.get('name') or '')[:200]
-        fingerprint = contract_fingerprint(type_key, name, party_entries, inputs or {})
-        if fingerprint in seen_in_run or Contract.objects.filter(
-                import_fingerprint=fingerprint).exists():
-            skipped += 1
-            skip_notes.append(
-                f'contracts：第 {i} 行「{name or type_key}」已存在（重导入去重），已跳过')
-            continue
-        seen_in_run.add(fingerprint)
-
         fiscal_year_no = row.get('fiscalYear') or row.get('fiscalyear')
         fiscal_year = None
         if fiscal_year_no not in (None, ''):
             from apps.competition.fiscal.models import FiscalYear
             fiscal_year = FiscalYear.objects.filter(year=int(fiscal_year_no)).first()
+
+        fingerprint = contract_fingerprint(
+            type_key, name, party_entries, inputs or {}, fiscal_year=fiscal_year_no)
+        # 兼容旧包/旧数据：旧指纹不含财年，命中任一都视为已存在
+        legacy_fingerprint = contract_fingerprint(
+            type_key, name, party_entries, inputs or {})
+        if fingerprint in seen_in_run or Contract.objects.filter(
+                import_fingerprint__in=[fingerprint, legacy_fingerprint]).exists():
+            skipped += 1
+            skip_notes.append(
+                f'contracts：第 {i} 行「{name or type_key}」已存在（重导入去重），已跳过')
+            continue
+        seen_in_run.add(fingerprint)
 
         Contract.objects.create(
             contract_type_key=type_key,

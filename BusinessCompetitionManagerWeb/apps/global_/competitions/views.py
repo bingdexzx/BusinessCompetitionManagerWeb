@@ -192,6 +192,62 @@ class CompetitionTransitionView(APIView):
         return Response(_competition_data(competition))
 
 
+class CompetitionRollbackView(APIView):
+    """受控回退到更早状态（仅超级管理员；审计留痕）。"""
+
+    permission_classes = [IsSystemOrCompetitionSuperAdmin]
+
+    def post(self, request, cid):
+        competition = get_object_or_404(Competition, pk=cid)
+        target = request.data.get('target') or ''
+        try:
+            competition = services.rollback_competition(
+                competition, target, actor=request.user,
+                note=str(request.data.get('note') or '').strip())
+        except ValueError as exc:
+            return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
+        return Response(_competition_data(competition))
+
+
+class CompetitionCancelView(APIView):
+    """取消比赛（仅超级管理员；状态置 CLOSED 并留 CANCEL 审计）。"""
+
+    permission_classes = [IsSystemOrCompetitionSuperAdmin]
+
+    def post(self, request, cid):
+        competition = get_object_or_404(Competition, pk=cid)
+        try:
+            competition = services.cancel_competition(
+                competition, actor=request.user,
+                note=str(request.data.get('note') or '').strip())
+        except ValueError as exc:
+            return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
+        return Response(_competition_data(competition))
+
+
+class CompetitionStatusEventsView(APIView):
+    """比赛状态变更审计（仅超级管理员）。"""
+
+    permission_classes = [IsSystemOrCompetitionSuperAdmin]
+
+    def get(self, request, cid):
+        competition = get_object_or_404(Competition, pk=cid)
+        rows = competition.status_events.all()[:100]
+        return Response([
+            {
+                'id': row.id,
+                'fromStatus': row.from_status,
+                'toStatus': row.to_status,
+                'action': row.action,
+                'note': row.note,
+                'actorId': row.actor_id,
+                'actorUsername': row.actor_username,
+                'createdAt': row.created_at.isoformat(),
+            }
+            for row in rows
+        ])
+
+
 class DashboardLayoutView(APIView):
     """仪表盘布局（比赛包 dashboard.json）。
 

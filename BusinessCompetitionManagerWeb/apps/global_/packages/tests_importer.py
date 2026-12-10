@@ -1,17 +1,17 @@
 """导入报告契约测试：校验报告结构。"""
 
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
 from django.test import SimpleTestCase
 
+from apps.common.testing import temporary_dir
 from apps.global_.packages import importer
 
 
 class ImporterContractTests(SimpleTestCase):
     def test_manifest_missing_file_reported(self):
-        import tempfile
-        from pathlib import Path
-        from zipfile import ZIP_DEFLATED, ZipFile
-
-        with tempfile.TemporaryDirectory() as tmp:
+        with temporary_dir('importer_') as tmp:
             zip_path = Path(tmp) / 'bad.zip'
             with ZipFile(zip_path, 'w', ZIP_DEFLATED) as zf:
                 zf.writestr('manifest.yaml',
@@ -23,11 +23,7 @@ class ImporterContractTests(SimpleTestCase):
             self.assertTrue(any('缺失' in e for e in cm.exception.report['errors']))
 
     def test_manifest_bad_version(self):
-        import tempfile
-        from pathlib import Path
-        from zipfile import ZIP_DEFLATED, ZipFile
-
-        with tempfile.TemporaryDirectory() as tmp:
+        with temporary_dir('importer_') as tmp:
             zip_path = Path(tmp) / 'bad.zip'
             with ZipFile(zip_path, 'w', ZIP_DEFLATED) as zf:
                 zf.writestr('manifest.yaml', 'packageVersion: "2.0"\n')
