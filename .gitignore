@@ -31,6 +31,7 @@ BusinessCompetitionManagerWebFrontend/pnpm-workspace.yaml
 
 .vscode/
 skills/
+.ruff_cache/
 
 /tools/loadtest/reports/
 tools/package-studio/.venv/
