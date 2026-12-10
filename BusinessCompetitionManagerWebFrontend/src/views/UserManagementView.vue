@@ -123,7 +123,7 @@ const editRules: FormRules = {
   email: createRules.email,
 }
 const IDENTITY_LABELS: Record<string, string> = {
-  ADMIN: '管理员（主席团）',
+  ADMIN: '管理员',
   PLAYER: '参赛代表',
 }
 function identityLabel(identity: string): string {

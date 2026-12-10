@@ -5,7 +5,7 @@ export type MemberIdentity = 'ADMIN' | 'PLAYER'
 export const MEMBER_IDENTITIES: MemberIdentity[] = ['ADMIN', 'PLAYER']
 
 export const MEMBER_IDENTITY_LABELS: Record<MemberIdentity, string> = {
-  ADMIN: '管理员（主席团）',
+  ADMIN: '管理员',
   PLAYER: '参赛代表',
 }
 

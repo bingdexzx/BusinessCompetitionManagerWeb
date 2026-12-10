@@ -24,7 +24,7 @@ interface RoleRow {
 }
 const roleRows: RoleRow[] = [
   { key: 'superuser', label: '超级管理员', desc: '系统级管理账号' },
-  { key: 'admin', label: '管理员（主席团）', desc: '比赛内管理员' },
+  { key: 'admin', label: '管理员', desc: '比赛内管理员' },
   { key: 'player', label: '参赛代表', desc: '参赛队伍成员' },
   { key: 'anonymous', label: '匿名 / 无身份', desc: '未登录或无比赛身份的用户' },
 ]

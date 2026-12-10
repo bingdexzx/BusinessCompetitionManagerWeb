@@ -35,7 +35,7 @@ const router = createRouter({
       name: 'competition-teams',
       component: () => import('../views/TeamsView.vue'),
       props: true,
-      // 组队管理仅系统超级管理员可见（主席团/参赛选手不可进入）
+      // 组队管理仅系统超级管理员可见（管理员/参赛选手不可进入）
       meta: { manager: true },
     },
     {
@@ -82,7 +82,7 @@ const router = createRouter({
       name: 'competition-fiscal',
       component: () => import('../views/FiscalView.vue'),
       props: true,
-      // 财年管理仅系统超级管理员可见（主席团/参赛选手不可进入）
+      // 财年管理仅系统超级管理员可见（管理员/参赛选手不可进入）
       meta: { manager: true },
     },
     {

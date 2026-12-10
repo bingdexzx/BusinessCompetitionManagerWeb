@@ -18,7 +18,7 @@ export interface LoginRateLimitConfig {
 export interface ApiPerMinuteLimits {
   /** 超级管理员 */
   superuser: number
-  /** 管理员（主席团） */
+  /** 管理员 */
   admin: number
   /** 参赛代表 */
   player: number

@@ -22,7 +22,7 @@ const props = defineProps<{ cid: string }>()
 const router = useRouter()
 const auth = useAuthStore()
 
-/** 仅系统超级管理员 / 比赛主席团可以创建合同；参赛选手只能查看与确认 */
+/** 仅系统超级管理员 / 管理员可以创建合同；参赛选手只能查看与确认 */
 const canCreateContract = computed(() => {
   if (auth.isSuperuser) return true
   const membership = auth.memberships.find((m) => String(m.id) === String(props.cid))

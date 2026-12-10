@@ -522,7 +522,7 @@ export function getCompanies(
   cid: number | string,
   options: { all?: boolean } = {},
 ): Promise<Company[]> {
-  // all=1：管理员（主席团）/ 超级管理员在「创建合同」时可选全部公司
+  // all=1：管理员/ 超级管理员在「创建合同」时可选全部公司
   return http.get<Company[]>(`/competitions/${cid}/companies${options.all ? '?all=1' : ''}`)
 }
 
