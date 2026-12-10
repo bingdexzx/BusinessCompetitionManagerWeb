@@ -608,7 +608,7 @@ onMounted(() => void load())
         type="info"
         :closable="false"
         show-icon
-        title="分配后队长可操作本公司股票与合同，其他队员只读。"
+        title="分配后公司由所辖管理员管理，参赛代表只读；字段值由超级管理员维护。"
         class="dialog-tip"
       />
       <el-form :model="assignForm" label-width="96px" @submit.prevent>

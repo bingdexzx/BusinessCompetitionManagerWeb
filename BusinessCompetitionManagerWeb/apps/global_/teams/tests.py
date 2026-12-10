@@ -1,6 +1,6 @@
 """队伍分配公司测试。
 
-管理员（系统超级管理员）选产业 + 填公司名称 → 分配公司；分配后**队长可操作、队员只读**
+管理员（系统超级管理员）选产业 + 填公司名称 → 分配公司；分配后**参赛代表只读、管理员管理**
 （apps.common.authority）。多库约定：比赛域模型走 comp_<id>，比赛库 alias 在导入期注册。
 """
 
@@ -152,12 +152,12 @@ class TeamCompanyAssignTests(TestCase):
 
     # ------------------------------------------------------------ 分配后的权限
 
-    def test_captain_operates_member_reads(self):
+    def test_captain_reads_but_cannot_operate(self):
         company_id = self._assign().json()['companyId']
         ctx.set_competition_context(self.cid, ALIAS)
-        # 队长：可查看 + 可操作
+        # 队长：可查看、不可操作（参赛代表只读）
         self.assertTrue(can_view_company(self.captain, company_id, self.cid))
-        self.assertTrue(can_act_for_company(self.captain, company_id, self.cid))
+        self.assertFalse(can_act_for_company(self.captain, company_id, self.cid))
         # 队员：可查看、不可操作
         self.assertTrue(can_view_company(self.mate, company_id, self.cid))
         self.assertFalse(can_act_for_company(self.mate, company_id, self.cid))
@@ -174,8 +174,13 @@ class TeamCompanyAssignTests(TestCase):
         resp = self.client.patch(fields_url, {'fieldKey': 'yinhangzhanghu', 'value': 1}, format='json')
         self.assertEqual(resp.status_code, 403)
 
-        # 队长：可改字段
+        # 队长：同样只读，不能改字段
         self.client.force_authenticate(self.captain)
+        resp = self.client.patch(fields_url, {'fieldKey': 'yinhangzhanghu', 'value': 1}, format='json')
+        self.assertEqual(resp.status_code, 403, resp.content)
+
+        # 系统超管：可改字段
+        self.client.force_authenticate(self.manager)
         resp = self.client.patch(fields_url, {'fieldKey': 'yinhangzhanghu', 'value': 1}, format='json')
         self.assertEqual(resp.status_code, 200, resp.content)
 

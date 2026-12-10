@@ -274,7 +274,7 @@ def owner_account_q(user, competition_id=None):
 
 def account_owned_by_user(account, user, company_ids) -> bool:
     """单账户归属判定（纯函数可单测）：USER=本人（'*' 超级管理员放行）、COMPANY=company_id ∈ 传入集合
-    （读传可查看、写传可操作，仅队长）；未知 owner_type 恒拒绝。
+    （读传可查看、写传可操作；参赛代表没有 act.companies，实际只读）；未知 owner_type 恒拒绝。
     """
     if account.owner_type == 'USER':
         return '*' in company_ids or account.user_id == getattr(user, 'id', None)

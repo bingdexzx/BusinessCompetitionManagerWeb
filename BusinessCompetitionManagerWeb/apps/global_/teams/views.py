@@ -214,8 +214,8 @@ class TeamCompanyAssignView(APIView):
 
     管理员**选择产业 + 填写公司名称**为队伍分配公司：
     - 在比赛库创建/更新对应公司（一队一公司），按产业插件回填初始字段值；
-    - 分配后**队长**获得该公司权限（可操作股票与合同），队员只读
-      （apps.common.authority：user_company_ids 可查看 / user_operable_company_ids 仅队长）。
+    - 分配后公司由**所辖管理员**管理（可操作股票与合同），参赛代表只读
+      （apps.common.authority：user_company_ids 可查看；写操作另需能力开关与所辖范围）。
     """
 
     permission_classes = [IsSystemOrCompetitionSuperAdmin]

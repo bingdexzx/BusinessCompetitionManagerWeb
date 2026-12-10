@@ -107,6 +107,22 @@ class PermissionMatrixTests(TestCase):
             format='json', HTTP_HOST='127.0.0.1')
         self.assertEqual(response.status_code, 400)
 
+    def test_player_defaults_are_read_only(self):
+        response = self.client.get(self._matrix_url(), HTTP_HOST='127.0.0.1')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            sorted(response.json()['matrix']['PLAYER']),
+            ['view.companies', 'view.contracts'],
+        )
+
+    def test_player_cannot_be_granted_operation(self):
+        response = self.client.put(
+            self._matrix_url(),
+            {'matrix': {'PLAYER': ['view.companies', 'act.companies']}},
+            format='json', HTTP_HOST='127.0.0.1')
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('参赛代表不能拥有操作能力', response.json()['message'])
+
     def test_non_superuser_cannot_save(self):
         client = APIClient()
         client.force_authenticate(self.admin)

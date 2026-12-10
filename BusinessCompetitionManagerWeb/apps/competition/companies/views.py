@@ -85,7 +85,7 @@ class CompanyTableView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, cid, pk, table):
-        # 只读：队长与队员都能看本公司（队员只读、操作仅队长）
+        # 只读：队长与队员都能看本公司；写操作仅管理员（所辖公司）
         if not can_view_company(request.user, pk):
             return Response({'code': 403, 'message': '无权查看该公司', 'details': ''}, status=403)
         company = Company.objects.get(pk=pk)
@@ -173,6 +173,10 @@ class CompanyFieldUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def patch(self, request, cid, pk):
+        # 手工改字段值：仅系统超级管理员（管理员也不能改）
+        if not can_manage_competition(request.user, cid):
+            return Response({'code': 403, 'message': '仅超级管理员可修改公司字段值', 'details': ''},
+                            status=403)
         if not can_act_for_company(request.user, pk):
             return Response({'code': 403, 'message': '无权修改该公司', 'details': ''}, status=403)
         company = Company.objects.get(pk=pk)

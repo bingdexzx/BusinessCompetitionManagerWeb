@@ -6,7 +6,8 @@ from rest_framework.views import APIView
 
 from apps.common.authority import can_manage_competition
 from apps.common.capabilities import (
-    CAPABILITIES, CAPABILITY_KEYS, DEFAULT_MATRIX, ROLES, _sanitize, get_matrix,
+    CAPABILITIES, CAPABILITY_KEYS, DEFAULT_MATRIX, PLAYER_FORBIDDEN, ROLES, _sanitize,
+    get_matrix,
 )
 from apps.global_.competitions.models import Competition
 
@@ -50,6 +51,14 @@ class CompetitionPermissionView(APIView):
             if unknown:
                 return Response({'code': 400, 'message': f'未知能力：{", ".join(unknown)}',
                                  'details': ''}, status=400)
+            blocked = [k for k in keys if k in PLAYER_FORBIDDEN]
+            if role == 'PLAYER' and blocked:
+                return Response(
+                    {'code': 400,
+                     'message': f'参赛代表不能拥有操作能力：{", ".join(blocked)}',
+                     'details': ''},
+                    status=400,
+                )
 
         competition.permissions = _sanitize(raw)
         competition.save(update_fields=['permissions', 'updated_at'])

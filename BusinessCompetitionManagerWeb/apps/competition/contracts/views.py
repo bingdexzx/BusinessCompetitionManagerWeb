@@ -96,7 +96,7 @@ class ContractWriteView(APIView):
 
 
 def _is_party_actor(user, contract) -> bool:
-    """是否为该合同某参与方的**可操作**者（分配公司后即队长；超级管理员/所辖管理员亦可）。"""
+    """是否为该合同某参与方的**可操作**者（所辖该公司的管理员或超管；参赛代表只读）。"""
     return any(can_act_for_company(user, p.get('companyId')) for p in contract.parties)
 
 
@@ -327,7 +327,7 @@ class ContractSubmitView(ContractWriteView):
             return denied
         contract = get_object_or_404(Contract, pk=pk)
         if not _is_party_actor(request.user, contract):
-            return _error('只有参与方（公司队长/所辖管理员）可以提交该合同', 403)
+            return _error('只有参与方（所辖管理员）可以提交该合同', 403)
         try:
             engine.submit_contract(contract, user=request.user)
         except ContractError as exc:
@@ -339,8 +339,6 @@ class ContractSubmitView(ContractWriteView):
 
 class ContractConfirmView(ContractWriteView):
     """T3/T4：按参与方顺序确认；确认链完成自动生成编号并自动执行。"""
-
-    permission_classes = [IsAuthenticated]
 
     def post(self, request, cid, pk):
         denied = _require_capability(request, cid, 'act.contracts')
@@ -365,8 +363,6 @@ class ContractConfirmView(ContractWriteView):
 class ContractTerminateView(ContractWriteView):
     """终止合同：参与方可操作者或超级管理员；已落账的先回滚当前轮次。"""
 
-    permission_classes = [IsAuthenticated]
-
     def post(self, request, cid, pk):
         denied = _require_capability(request, cid, 'act.contracts')
         if denied:
@@ -390,8 +386,6 @@ class ContractTerminateView(ContractWriteView):
 
 class ContractRejectView(ContractWriteView):
     """T3'：任一参与方拒绝确认 → 退回草稿，发起方可改后重提。"""
-
-    permission_classes = [IsAuthenticated]
 
     def post(self, request, cid, pk):
         denied = _require_capability(request, cid, 'act.contracts')
@@ -539,7 +533,7 @@ class ContractModifySubmitView(ContractWriteView):
             return denied
         contract = get_object_or_404(Contract, pk=pk)
         if not _is_party_actor(request.user, contract):
-            return _error('只有参与方（公司队长/所辖管理员）可以提交修改', 403)
+            return _error('只有参与方（所辖管理员）可以提交修改', 403)
         try:
             engine.submit_changes(contract, user=request.user,
                                   inputs=request.data.get('inputs'),

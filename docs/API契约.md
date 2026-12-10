@@ -26,7 +26,9 @@
 | 变更 | 说明 |
 | --- | --- |
 | **修正** 比赛级超管身份取消 | 比赛内身份只剩 `ADMIN`（管理员）/ `PLAYER`（参赛代表）；原「比赛超级管理员」身份已由迁移 `0003_restore_admin_identity` 并入管理员，`IsSystemOrCompetitionSuperAdmin` 现等价于 `is_superuser`，`can_manage_competition()` 仅系统超管通过（`memberships/models.py` L11-13、`common/permissions.py` L31-38、`common/authority.py` L103-107） |
-| **修正** 合同写权限 | 创建/提交/重试执行/申请修改/提交修改仅系统超管或管理员；确认/拒绝/终止由参与方可操作者（队长/所辖管理员）执行；参赛代表不再能创建合同（`contracts/views.py` L159-175、L322-571） |
+| **修正** 合同写权限 | 创建/提交/重试执行/申请修改/提交修改仅系统超管或管理员；确认/拒绝/终止由所辖参与方的管理员执行；参赛代表不再能操作任何合同写动作（`contracts/views.py`） |
+| **修正** 参赛代表只读 | 合同创建/提交/确认/拒绝/终止、申请/提交修改只允许系统超管或管理员；能力矩阵禁止给 `PLAYER` 写 `act.*`（`capabilities.py`、`permissions_view.py`） |
+| **修正** 公司字段值仅超管 | 手工修改公司字段值固定仅系统超管（`companies/views.py`）；`act.companies` 现在只表示「操作公司（合同参与方 / 股票账户）」 |
 | **移除** `POST /competitions/{cid}/contracts/{id}/modify/other-party` | 无对应路由/视图，`other_party_approvals` 字段已删除（迁移 `0013_remove_other_party_approvals`） |
 | **修正** 合同删除 | 前端仍传 `?rollback=1\|0`，但后端 `ContractDetailView.delete` **不读取该参数**：固定按当前轮次回滚（含补录同步值）后软删除；仅系统超管可删（`contracts/views.py` L245-293、前端 `api/index.ts` L1028） |
 | **修正** 合同可见性 | 仅系统超管全量；其他角色按可见公司（管理员=所辖∪本队，参赛代表=本队，另含本人创建的合同）过滤（`contracts/views.py` L38-57） |
@@ -81,7 +83,7 @@
 | POST | `/competitions/{cid}/teams/{tid}/join-codes` | 生成组队码 `{maxUses?}`（队长） |
 | POST | `/competitions/{cid}/teams/join` | 凭组队码加入 `{code}`；同样**必须先进入本比赛** |
 | PATCH | `/competitions/{cid}/teams/{tid}/industry` | **手动调整队伍产业** `{industryFinal, industryChoice?, industryAdjustAccepted?}`（系统超管）；同步创建/更新公司并回填产业初始值 |
-| POST | `/competitions/{cid}/teams/{tid}/company` | **分配/修改队伍公司** `{industryKey, companyName}`（系统超管）→ 建/改公司（一队一公司）并按产业回填初始字段值；产业须已导入；分配后**队长可操作**本公司、**队员只读** |
+| POST | `/competitions/{cid}/teams/{tid}/company` | **分配/修改队伍公司** `{industryKey, companyName}`（系统超管）→ 建/改公司（一队一公司）并按产业回填初始字段值；产业须已导入；分配后公司由**所辖管理员**管理，参赛代表只读 |
 | GET | `/competitions/{cid}/industries` | 本比赛**已导入**的产业插件 `[{key, name, version}]`（分配公司选产业用；比赛成员可见） |
 | GET | `/competitions/{cid}/industry-fields` | 本比赛产业字段元数据（默认仅启用字段，`?includeInactive=1` 含停用）：`[{id, key, name, fieldType, dataTable, pluginKey, formula, isCalculated, timerEnabled, group, order, active}]`（比赛成员可见） |
 | PATCH | `/competitions/{cid}/industry-fields/{key}` | 字段治理 `{group?, order?, active?}`（系统超管；写 `SCHEMA_CHANGE` 字段日志） |
@@ -89,10 +91,12 @@
 | GET/POST | `/competitions/{cid}/invites` | 激活码列表 / 生成 `{identity?, maxUses?, validDays?, note?}`（超管） |
 | POST | `/invites/redeem` | 凭激活码加入比赛 `{code}` → 获得比赛内身份 |
 
-> **公司权限口径（2026-10 决策）**：`user_company_ids`（可查看：队长 + 队员）与
-> `user_operable_company_ids`（可操作：**仅队长**，另含所辖管理员/超管）分离——
-> 队员可只读查看本公司合同/行情/公司表格，下单、撤单、合同确认/拒绝/终止等**操作仅队长**；
-> 合同创建/提交另限系统超管或管理员（§5）。
+> **公司权限口径（2026-12 调整）**：`user_company_ids`（可查看：队长 + 队员）与
+> `user_operable_company_ids`（可操作范围：队长、所辖管理员/超管）分离，且叠加能力开关——
+> 参赛代表没有 `act.companies`，**队长与队员都只读**；
+> **公司字段值手工修改仅系统超管**；合同写操作只允许管理员（所辖公司）或系统超管；
+> 参赛代表可查看本公司合同/行情/公司表格，但不能修改字段、不能创建/提交/确认/拒绝/终止合同，
+> 也不能申请或提交修改。
 > **兼任**：管理员同时当队长/队员时，本队公司与所辖公司**取并集**（查看并集；
 > 操作＝所辖公司 ∪ 本人任队长的队伍公司），避免"既当裁判又参赛"的人看不到自己公司。
 >
@@ -123,9 +127,9 @@
 | PATCH | `.../contracts/{id}` | 草稿编辑 `{name?, parties?, inputs?}`（拒绝确认退回草稿后重新提交；仅超管/管理员，非系统超管须为发起方或参与方可操作者） |
 | DELETE | `.../contracts/{id}?rollback=1\|0` | 软删除：后端**忽略 `rollback` 参数**，固定按当前轮次回滚落账（补录合同同步值一并撤回）+ 解冻后置 `deleted_at`；允许 DRAFT/PENDING_PARTY/PENDING_EXEC/EXEC_FAILED/EXECUTED/POSTED；写 `CONTRACT_DELETE` 审计（仅系统超管） |
 | POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者） |
-| POST | `.../contracts/{id}/confirm` | T3 逐方确认（当前待确认参与方的队长/所辖管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5） |
-| POST | `.../contracts/{id}/reject` | T3' 拒绝确认 `{reason?}` → 退回草稿（任一参与方；清空确认链） |
-| POST | `.../contracts/{id}/terminate` | 终止 `{reason?}`（参与方可操作者或超管；已落账先回滚当前轮次并解冻） |
+| POST | `.../contracts/{id}/confirm` | T3 逐方确认（所辖该参与方的管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5） |
+| POST | `.../contracts/{id}/reject` | T3' 拒绝确认 `{reason?}` → 退回草稿（所辖参与方的管理员；清空确认链） |
+| POST | `.../contracts/{id}/terminate` | 终止 `{reason?}`（所辖参与方的管理员或超管；已落账先回滚当前轮次并解冻） |
 | POST | `.../contracts/{id}/retry-execute` | 执行失败后重试（仅超管/管理员且须为参与方可操作者） |
 | GET | `.../contracts/{id}/effects` | 不可变落账审计（before/after/roundNo + `roundStatus: ACTIVE/ROLLED_BACK`）+ **重演值** `replayBefore/replayAfter`（按当前内容重算，上游修改后自动同步；与当时值不一致=上游被改过）。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
 | GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
@@ -136,8 +140,8 @@
 | POST | `/competitions/{cid}/contracts/plugins/{key}/dry-run` | 合同插件试跑 `{pluginVersion?, inputs?, companyIds?}` → check/apply 结果（不写库；仅系统超管） |
 
 > **合同写权限（代码口径，2026-12 核对）**：创建 = 系统超管/管理员；提交/重试/申请修改/提交修改 =
-> 系统超管/管理员且须为参与方可操作者；确认/拒绝/终止 = 参与方可操作者（队长/所辖管理员，
-> 系统超管天然可操作）；审核修改申请/补录 = 系统超管；删除 = 系统超管。
+> 系统超管/管理员且须为参与方可操作者；确认/拒绝/终止 = 所辖参与方的管理员（系统超管天然可操作）；
+> 参赛代表一律只读。审核修改申请/补录 = 系统超管；删除 = 系统超管。
 > 参赛代表只能查看合同正文（timeline/checks/效果/账本不下发）。
 
 ## 6. 公司 / 产业字段（§6.3 实体信息表 / 财务报表）
@@ -180,7 +184,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 |------|------|------|
 | GET | `/competitions/{cid}/companies` | 公司列表（按可见性过滤；`?assigned=1` 仅已分配公司，`?all=1` 管理员/超管可取全部公司） |
 | GET | `.../companies/{id}/tables/{entity\|finance}` | 实体信息表 / 财务报表（字段 `values/versions` 按 fiscalYearId 展开） |
-| PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL）→ `{fieldKey, value, version}` |
+| PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL；**仅系统超管**）→ `{fieldKey, value, version}` |
 | PATCH | `.../companies/{id}/region` | 指派/清除所属区域 `{regionId}`（空=清除；仅系统超管） |
 
 ## 7. 财年 / 补录（M4，§10.2）
@@ -255,7 +259,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | 开关财年 / 调整队伍产业 / 指派成员 | ✅ | ❌ | ❌ |
 | 创建合同 | ✅ | ✅ | ❌ |
 | 提交合同 | ✅ | ✅（须为参与方可操作者） | ❌ |
-| 确认 / 拒绝 / 终止本方合同 | ✅ | ✅（所辖公司） | ✅（队长；队员只读） |
+| 确认 / 拒绝 / 终止本方合同 | ✅ | ✅（所辖公司） | ❌ |
 | 审核修改申请 / 审核补录 | ✅ | ❌ | ❌ |
 | 结算配置 / 运行 / 试算 / 导出 / 获奖 | ✅ | ❌ | ❌ |
 | 个人档案获奖 / 电子奖牌 / 纪念票 | ✅ | ✅ | ✅（本人） |
@@ -263,11 +267,14 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | 合同审计（时间线/检查/效果与账本/资金账本链） | ✅ 全量 | ✅（**仅所辖公司**） | ❌ |
 | 审计日志 | ✅ | ❌ | ❌ |
 | 查看网络日志 / 设备 / 导出 | ✅ | ❌ | ❌ |
-| 改公司字段值 | ✅ | ✅（所辖公司） | ✅（本队队长；队员只读） |
+| 改公司字段值 | ✅ | ❌ | ❌ |
 
 > **身份与能力开关（2026-12）**：比赛内身份只有 `ADMIN` / `PLAYER`；`GET/PUT /competitions/{cid}/permissions`
 > 维护能力矩阵（`view.companies`、`view.contracts`、`view.fieldlogs`、`act.companies`、`act.contracts`、
-> `act.contracts_modify`），默认值见 `common/capabilities.py`。上表为默认口径，字段日志等可按比赛调整。
+> `act.contracts_modify`），默认值见 `common/capabilities.py`。参赛代表默认且**只能**拥有查看能力
+> （`view.companies`、`view.contracts`；`view.fieldlogs` 可按比赛开启），`act.*` 写入会被拒绝；
+> 管理员可配置查看类与操作类能力。`act.companies` 表示「操作公司（合同参与方 / 股票账户）」，
+> **手工修改公司字段值不在矩阵内，固定仅系统超管**。
 
 ## 11. 2026-10 缺口补齐新增接口（旧功能对齐）
 
@@ -332,7 +339,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 ## 12. 股票 / 模拟交易（比赛域）
 
 > 路径前缀 `/api/competitions/{cid}/stock`。读 = 本比赛成员（行情/持仓/委托/账户按可见范围过滤）；
-> 下单/撤单 = 可操作公司者（分配公司后仅队长）或本人 `USER` 账户；行情与账户维护 = 系统超管。
+> 下单/撤单 = 所辖该公司的管理员（公司资金账户），或本人 `USER` 账户（参赛代表用个人账户）；行情与账户维护 = 系统超管。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|

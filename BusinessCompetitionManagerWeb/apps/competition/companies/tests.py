@@ -8,6 +8,8 @@ from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.industries.models import IndustryField
 from apps.global_.competitions.models import Competition
+from apps.global_.memberships.models import CompetitionMembership
+from apps.global_.teams.models import Team
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 
 ALIAS = 'comp_unittest'
@@ -62,3 +64,34 @@ class CompanyFieldUpdateTests(TestCase):
                     self._url(), {'fieldKey': 'capacity', 'value': value}, format='json')
                 self.assertEqual(resp.status_code, 200, resp.content)
                 self.assertEqual(resp.json()['value'], value)
+
+    def test_player_captain_cannot_edit_company_field(self):
+        """参赛代表（即使本队队长）不能修改公司字段值。"""
+        player = get_user_model().objects.create_user(
+            username='req_player', password='x' * 12, email='req_player@test.local')
+        CompetitionMembership.objects.create(
+            user=player, competition=self.competition,
+            identity=CompetitionMembership.Identity.PLAYER)
+        Team.objects.create(
+            name='玩家队', competition=self.competition,
+            captain=player, company_id=self.company.id)
+        client = APIClient()
+        client.force_authenticate(player)
+        resp = client.patch(
+            self._url(), {'fieldKey': 'capacity', 'value': 5}, format='json')
+        self.assertEqual(resp.status_code, 403, resp.content)
+
+    def test_admin_cannot_edit_company_field(self):
+        """管理员（即使所辖该公司）也不能手工改字段值，只有系统超管可以。"""
+        admin = get_user_model().objects.create_user(
+            username='req_admin2', password='x' * 12, email='req_admin2@test.local')
+        CompetitionMembership.objects.create(
+            user=admin, competition=self.competition,
+            identity=CompetitionMembership.Identity.ADMIN,
+            managed_companies=[self.company.id])
+        client = APIClient()
+        client.force_authenticate(admin)
+        resp = client.patch(
+            self._url(), {'fieldKey': 'capacity', 'value': 5}, format='json')
+        self.assertEqual(resp.status_code, 403, resp.content)
+        self.assertIn('仅超级管理员', resp.json()['message'])

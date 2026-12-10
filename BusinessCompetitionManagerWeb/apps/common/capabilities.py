@@ -1,7 +1,8 @@
 """角色权限矩阵：不新增角色，只配置「参赛代表 / 管理员」各自能看什么、能操作什么。
 
+参赛代表固定为只读（查看公司/合同）；公司字段与合同的写操作只能由管理员执行。
 存储：``Competition.permissions``（全局库 JSON）形如 ``{"PLAYER": ["view.contracts", ...]}``；
-缺省值 = 系统当前默认行为，未配置时不改变任何现有表现。系统超级管理员始终拥有全部能力。
+缺省值 = 系统当前默认行为。系统超级管理员始终拥有全部能力。
 """
 
 from apps.common.context import get_competition_id
@@ -11,7 +12,7 @@ CAPABILITIES = [
     {'key': 'view.companies', 'label': '查看公司信息（含字段表）', 'group': '查看'},
     {'key': 'view.contracts', 'label': '查看合同', 'group': '查看'},
     {'key': 'view.fieldlogs', 'label': '查看字段日志', 'group': '查看'},
-    {'key': 'act.companies', 'label': '修改公司字段值', 'group': '操作'},
+    {'key': 'act.companies', 'label': '操作公司（合同参与方 / 股票账户）', 'group': '操作'},
     {'key': 'act.contracts', 'label': '创建 / 提交 / 确认 / 终止合同', 'group': '操作'},
     {'key': 'act.contracts_modify', 'label': '申请修改合同 / 提交修改内容', 'group': '操作'},
 ]
@@ -23,17 +24,21 @@ ROLES = [
     {'key': 'ADMIN', 'label': '管理员'},
 ]
 
-# 默认矩阵：两类角色权限相同（查看公司/合同、改字段、合同动作）
+# 默认矩阵：参赛代表只读（查看公司与合同）；写操作仅管理员
 DEFAULT_MATRIX = {
-    'PLAYER': ['view.companies', 'view.contracts', 'act.companies',
-               'act.contracts', 'act.contracts_modify'],
+    'PLAYER': ['view.companies', 'view.contracts'],
     'ADMIN': ['view.companies', 'view.contracts', 'act.companies',
               'act.contracts', 'act.contracts_modify'],
 }
 
+# 参赛代表**永远不能**拥有的能力：即使矩阵里写入也会被丢弃，接口也会拒绝保存
+PLAYER_FORBIDDEN = frozenset({
+    'act.companies', 'act.contracts', 'act.contracts_modify',
+})
+
 
 def _sanitize(matrix) -> dict:
-    """清洗外部输入：只保留已知角色与已知能力。"""
+    """清洗外部输入：只保留已知角色与已知能力；参赛代表的操作能力一律剔除。"""
     result = {}
     if not isinstance(matrix, dict):
         return result
@@ -41,6 +46,8 @@ def _sanitize(matrix) -> dict:
         raw = matrix.get(role)
         if not isinstance(raw, list):
             continue
+        if role == 'PLAYER':
+            raw = [key for key in raw if key not in PLAYER_FORBIDDEN]
         result[role] = [key for key in CAPABILITY_KEYS if key in raw]
     return result
 

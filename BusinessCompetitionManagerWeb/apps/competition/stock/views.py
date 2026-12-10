@@ -1,9 +1,9 @@
 """股票 API：行情与交易 + 快照/增量同步协议。路由见 urls.py；
 错误响应统一 ``{'code', 'message', 'details'}``。
 
-权限（队员只读、操作仅队长）：
+权限（参赛代表只读）：
 - 读行情/持仓/委托/资金 = 任何比赛成员（本公司数据队长与队员都能看）；
-- 下单/撤单 = 可操作本公司者（COMPANY 账户 can_act_for_company，分配公司后仅队长；USER=本人）；
+- 下单/撤单 = 所辖该公司的管理员（COMPANY 账户 can_act_for_company），或本人 USER 账户（参赛代表用个人账户）；
 - advance = 超级管理员（apps.common.authority.can_manage_competition）。
 """
 
@@ -338,7 +338,7 @@ class OrderListCreateView(APIView):
         except (TypeError, ValueError):
             return _error('fundsAccountId 不是合法整数')
 
-        # 下单 = 操作：COMPANY 账户要求「可操作」本公司（分配公司后仅队长；队员只读）
+        # 下单 = 操作：COMPANY 账户要求「可操作」本公司（仅所辖管理员/超管；参赛代表只读）
         if not account_owned_by_user(
             account, request.user, user_operable_company_ids(request.user, cid),
         ):

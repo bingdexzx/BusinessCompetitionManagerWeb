@@ -1,7 +1,8 @@
 """权限/主体解析：用户 ↔ 公司 的**可查看** / **可操作**关系。
 
-可查看：队长与队员都能看本队公司（队员只读）；可操作：仅队长。管理员按所辖公司，
-系统超级管理员不受限。比赛超级管理员身份已取消，权限并入系统超级管理员（``is_superuser``）。
+可查看：队长与队员都能看本队公司；可操作范围：队长/所辖管理员/超管，但参赛代表没有
+``act.companies`` 能力，实际为只读。管理员按所辖公司，系统超级管理员不受限。
+比赛超级管理员身份已取消，权限并入系统超级管理员（``is_superuser``）。
 """
 
 from apps.common.context import get_competition_id
@@ -22,7 +23,7 @@ def user_membership(user, competition_id=None):
 def user_company_ids(user, competition_id=None) -> set:
     """用户在当前比赛**可查看**的公司 ID 集合（'*' = 全部）。
 
-    参赛代表取本队公司（队长与队员都在内，队员只读）；管理员取所辖公司 ∪ 本队公司，
+    参赛代表取本队公司（队长与队员都在内）；管理员取所辖公司 ∪ 本队公司，
     避免兼任队长的管理员看不到自己队伍。
     """
     competition_id = competition_id or get_competition_id()
@@ -43,10 +44,10 @@ def user_company_ids(user, competition_id=None) -> set:
 
 
 def user_operable_company_ids(user, competition_id=None) -> set:
-    """用户在当前比赛**可操作**的公司 ID 集合（'*' = 全部）。
+    """用户在当前比赛**可操作范围**的公司 ID 集合（'*' = 全部）。
 
-    仅队长能操作本队公司（下单/撤单、合同创建/确认/申请修改等），队员只读；
-    管理员按所辖公司操作（兼任队长时并上本队公司），系统超级管理员全部可操作。
+    范围包含：本队队长、所辖管理员（兼任队长并上本队公司）、系统超级管理员。
+    是否真正能操作还要过能力开关（``act.companies``）：参赛代表没有该能力，实际只读。
     """
     competition_id = competition_id or get_competition_id()
     if not (user and user.is_authenticated and competition_id):
@@ -91,7 +92,7 @@ def can_view_company(user, company_id, competition_id=None) -> bool:
 
 
 def can_act_for_company(user, company_id, competition_id=None) -> bool:
-    """能否**操作**该公司（仅队长 / 所辖管理员 / 系统超级管理员；受「修改公司字段值」开关约束）。"""
+    """能否**操作**该公司（队长/所辖管理员/系统超管，且需 ``act.companies``；参赛代表无此能力）。"""
     from apps.common.capabilities import has_capability
 
     if not has_capability(user, 'act.companies', competition_id):
@@ -143,7 +144,7 @@ def company_actor_ids(company_id) -> set:
 
 
 def company_strict_actor_ids(company_id) -> set:
-    """对某公司可**表态/操作**的**严格**用户 ID 集（**仅队长** + 所辖该公司的管理员）。
+    """对某公司可**表态/操作**的**严格**用户 ID 集（队长 + 所辖该公司的管理员；用于通知对象）。
 
     与 ``company_actor_ids`` 相比：不含队员（只读），不含系统超级管理员
     （超级权限不自动替公司投票）。

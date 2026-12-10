@@ -32,7 +32,8 @@ class FieldUpdateGuardTests(TestCase):
         ctx.set_competition_context(self.cid, ALIAS)
         self.company = Company.objects.create(name='字段公司')
         self.user = User.objects.create_user(
-            username='fguard', password='x' * 12, email='fguard@test.local')
+            username='fguard', password='x' * 12, email='fguard@test.local',
+            is_superuser=True)
         CompetitionMembership.objects.create(
             user=self.user, competition=self.competition,
             identity=CompetitionMembership.Identity.ADMIN,

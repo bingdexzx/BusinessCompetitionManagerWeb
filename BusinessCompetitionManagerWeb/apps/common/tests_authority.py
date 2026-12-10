@@ -2,9 +2,9 @@
 
 - 可查看：``user_company_ids`` / ``can_view_company`` —— 队长与队员都能看本公司；
   管理员另加所辖公司；系统超级管理员全部；
-- 可操作：``user_operable_company_ids`` / ``can_act_for_company`` —— **仅队长**；
-  管理员按所辖公司；系统超级管理员全部；
-- 其他方表态（``company_strict_actor_ids``）收紧到队长 + 所辖管理员。
+- 可操作范围：``user_operable_company_ids`` —— 队长、所辖管理员、超管；
+  但参赛代表默认没有 ``act.companies`` 能力，``can_act_for_company`` 对队长为 False（只读）；
+- 其他方表态（``company_strict_actor_ids``）收紧到队长 + 所辖管理员（仅用于通知对象）。
 
 公司 ID 只是队伍上的整数列，不触比赛库，故本测试只需默认库。
 """
@@ -86,11 +86,11 @@ class CompanyPermissionTests(TestCase):
 
     # ------------------------------------------------------------ 可操作
 
-    def test_only_captain_can_operate(self):
+    def test_player_captain_is_read_only(self):
+        # 范围仍在（通知/展示用），但参赛代表没有 act.companies 能力，不能操作
         self.assertEqual(user_operable_company_ids(self.captain, self.cid), {42})
-        # 队员只读：可操作集合为空
         self.assertEqual(user_operable_company_ids(self.mate, self.cid), set())
-        self.assertTrue(can_act_for_company(self.captain, 42, self.cid))
+        self.assertFalse(can_act_for_company(self.captain, 42, self.cid))
         self.assertFalse(can_act_for_company(self.mate, 42, self.cid))
         self.assertFalse(can_act_for_company(self.other, 42, self.cid))
 
