@@ -95,7 +95,7 @@ class ManifestTab(ttk.Frame):
             ('包格式版本', 'packageVersion'),
             ('比赛名称', 'name'),
             ('封面图 URL', 'coverImage'),
-            ('主席团信息', 'staffingInfo'),
+            ('人员配置信息', 'staffingInfo'),
             ('仪表盘文件', 'dashboard'),
             ('区域字段文件', 'regionFields'),
         ]

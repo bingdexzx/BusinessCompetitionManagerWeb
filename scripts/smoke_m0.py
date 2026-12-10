@@ -65,7 +65,7 @@ def main():
 
     # ------------------------------------------------------------ 创建比赛 + 自动建库
     resp = client.post('/api/competitions', data=json.dumps({
-        'name': 'M0冒烟测试赛', 'location': '线上', 'staffingInfo': '主席团3人',
+        'name': 'M0冒烟测试赛', 'location': '线上', 'staffingInfo': '工作人员3人',
         'hostSchoolId': school_id, 'coverImage': 'https://example.com/cover.png',
     }), content_type='application/json', **auth)
     ok = resp.status_code == 201

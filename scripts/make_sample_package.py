@@ -205,7 +205,7 @@ def build(out_dir: Path) -> Path:
         'competition': {
             'name': '2025 商业对抗赛（示例）',
             'coverImage': '',
-            'staffingInfo': '主席团 5 人',
+            'staffingInfo': '工作人员 5 人',
         },
         'plugins': [
             {'file': f, 'kind': k, 'key': key, 'name': name, 'version': ver,
