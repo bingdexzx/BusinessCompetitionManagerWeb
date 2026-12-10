@@ -1,4 +1,4 @@
-"""取消「管理员（主席团）」身份：存量 ADMIN → 比赛超管，并移除所辖公司字段。"""
+"""取消 ADMIN 身份：存量 ADMIN → 比赛超管，并移除所辖公司字段。"""
 
 from django.db import migrations, models
 

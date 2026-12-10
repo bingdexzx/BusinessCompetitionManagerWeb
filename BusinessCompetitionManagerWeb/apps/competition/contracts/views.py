@@ -49,7 +49,7 @@ def _visible_contracts(request):
         q |= Q(parties__contains=[{'companyId': int(company_id)}])
         has_scope = True
     if _is_competition_chair(request.user):
-        # 主席团创建合同时可为全部公司选参与方，因此也要能看到自己创建的合同
+        # 管理员创建合同时可为全部公司选参与方，因此也要能看到自己创建的合同
         q |= Q(created_by=request.user.id)
         has_scope = True
     if not has_scope:
@@ -63,7 +63,7 @@ def _visible_contract_or_none(request, pk):
 
 
 def _is_competition_chair(user) -> bool:
-    """当前比赛的主席团（比赛管理员）。"""
+    """当前比赛的管理员。"""
     from apps.common.context import get_competition_id
     from apps.global_.memberships.models import CompetitionMembership
 
@@ -77,7 +77,7 @@ def _is_competition_chair(user) -> bool:
 
 
 class IsContractOperator(BasePermission):
-    """合同的写操作（提交/确认/拒绝/终止/修改/补录审核）：仅超管或比赛主席团。"""
+    """合同的写操作（提交/确认/拒绝/终止/修改/补录审核）：仅超管或管理员。"""
 
     message = '参赛选手只能查看合同'
 
@@ -166,7 +166,7 @@ class ContractListCreateView(APIView):
         contract_type_key = (request.data.get('contractTypeKey') or '').strip()
         if not contract_type_key:
             return _error('缺少合同类型 contractTypeKey')
-        # 仅系统超级管理员 / 比赛主席团可创建合同，参赛选手只能查看与确认
+        # 仅系统超级管理员 / 管理员可创建合同，参赛选手只能查看与确认
         if not (request.user.is_superuser or _is_competition_chair(request.user)):
             return _error('仅管理员可创建合同', 403)
         parties = request.data.get('parties') or []
@@ -435,7 +435,7 @@ class ContractRetryExecuteView(ContractWriteView):
 class ContractEffectsView(APIView):
     """效果审计：每行带轮次状态与重演值（replayBefore/replayAfter，上游修改后重算）。
 
-    可见范围按 ``audit_company_ids``：参赛代表不可见；主席团按所辖公司过滤；系统超级管理员看全部。
+    可见范围按 ``audit_company_ids``：参赛代表不可见；管理员按所辖公司过滤；系统超级管理员看全部。
     """
 
     permission_classes = [IsAuthenticated]
@@ -463,7 +463,7 @@ class ContractEffectsView(APIView):
 class ContractLedgerView(APIView):
     """资金账本链（查账）：(公司, 字段) 全链——初始值 → 各合同节点（当时值+重演值）→ 当前值。
 
-    可见范围按 ``audit_company_ids``：参赛代表不可见；主席团按所辖公司过滤；系统超级管理员看全部。
+    可见范围按 ``audit_company_ids``：参赛代表不可见；管理员按所辖公司过滤；系统超级管理员看全部。
     """
 
     permission_classes = [IsAuthenticated]

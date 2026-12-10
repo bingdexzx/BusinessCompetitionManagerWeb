@@ -63,7 +63,7 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
                    company_map=None, viewer=None) -> dict:
     """合同序列化；列表/增量走 thin=True（裁剪 inputs 等大字段）。
 
-    ``with_timeline`` 受审计可见范围约束：参赛代表不可见；主席团按所辖公司；系统超级管理员看全部。
+    ``with_timeline`` 受审计可见范围约束：参赛代表不可见；管理员按所辖公司；系统超级管理员看全部。
     """
     data = {
         'id': contract.id,

@@ -50,7 +50,7 @@ class CompanyPermissionTests(TestCase):
         ):
             CompetitionMembership.objects.create(
                 user=user, competition=self.competition, identity=identity)
-        # 管理员（主席团）：所辖 7 与 42
+        # 管理员：所辖 7 与 42
         CompetitionMembership.objects.create(
             user=self.admin, competition=self.competition,
             identity=CompetitionMembership.Identity.ADMIN,

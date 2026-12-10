@@ -19,7 +19,7 @@ class Migration(migrations.Migration):
             name='CompetitionMembership',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('identity', models.CharField(choices=[('COMP_SUPER_ADMIN', '比赛超级管理员'), ('ADMIN', '管理员（主席团）'), ('PLAYER', '参赛代表')], max_length=32, verbose_name='比赛内身份')),
+                ('identity', models.CharField(choices=[('COMP_SUPER_ADMIN', '比赛超级管理员'), ('ADMIN', '管理员'), ('PLAYER', '参赛代表')], max_length=32, verbose_name='比赛内身份')),
                 ('managed_companies', models.JSONField(blank=True, default=list, verbose_name='所辖公司')),
                 ('is_active', models.BooleanField(default=True, verbose_name='有效')),
                 ('created_at', models.DateTimeField(auto_now_add=True, verbose_name='创建时间')),

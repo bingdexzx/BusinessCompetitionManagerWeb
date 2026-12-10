@@ -20,7 +20,7 @@ CAPABILITY_KEYS = [item['key'] for item in CAPABILITIES]
 
 ROLES = [
     {'key': 'PLAYER', 'label': '参赛代表'},
-    {'key': 'ADMIN', 'label': '管理员（主席团）'},
+    {'key': 'ADMIN', 'label': '管理员'},
 ]
 
 # 默认矩阵：两类角色权限相同（查看公司/合同、改字段、合同动作）

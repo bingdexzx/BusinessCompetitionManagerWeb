@@ -88,7 +88,7 @@ def _require_player(request, competition):
         inactive = CompetitionMembership.objects.filter(
             user=request.user, competition=competition).exists()
         if inactive:
-            return None, '你的参赛身份已被停用，请联系比赛管理员'
+            return None, '你的参赛身份已被停用，请联系管理员'
         return None, '请先加入本比赛（激活码 / 管理员添加）后再组队'
     return membership, None
 

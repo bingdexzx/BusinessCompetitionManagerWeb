@@ -1,6 +1,6 @@
 """比赛内身份：一个账号可持多个比赛身份，共用一套用户名密码。
 
-身份仅两种：管理员（主席团，按所辖公司管理）/ 参赛代表。
+身份仅两种：管理员（按所辖公司管理）/ 参赛代表。
 """
 
 from django.conf import settings
@@ -9,7 +9,7 @@ from django.db import models, transaction
 
 class CompetitionMembership(models.Model):
     class Identity(models.TextChoices):
-        ADMIN = 'ADMIN', '管理员（主席团）'
+        ADMIN = 'ADMIN', '管理员'
         PLAYER = 'PLAYER', '参赛代表'
 
     user = models.ForeignKey(
@@ -21,7 +21,7 @@ class CompetitionMembership(models.Model):
         on_delete=models.CASCADE, related_name='memberships',
     )
     identity = models.CharField('比赛内身份', max_length=32, choices=Identity.choices)
-    managed_companies = models.JSONField('所辖公司', default=list, blank=True)  # 管理员（主席团）所辖公司
+    managed_companies = models.JSONField('所辖公司', default=list, blank=True)  # 管理员所辖公司
     is_active = models.BooleanField('有效', default=True)
     # 纪念券票号：比赛内自增，从 1 开始（展示时补足 5 位）
     ticket_no = models.PositiveIntegerField('纪念券票号', null=True, blank=True)

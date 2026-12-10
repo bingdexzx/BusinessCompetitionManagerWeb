@@ -1,4 +1,4 @@
-"""取消「比赛超级管理员」身份：存量 COMP_SUPER_ADMIN → 管理员（主席团），恢复所辖公司字段。"""
+"""取消「比赛超级管理员」身份：存量 COMP_SUPER_ADMIN → 管理员，恢复所辖公司字段。"""
 
 from django.db import migrations, models
 
@@ -25,7 +25,7 @@ class Migration(migrations.Migration):
             model_name='competitionmembership',
             name='identity',
             field=models.CharField(
-                choices=[('ADMIN', '管理员（主席团）'), ('PLAYER', '参赛代表')],
+                choices=[('ADMIN', '管理员'), ('PLAYER', '参赛代表')],
                 max_length=32, verbose_name='比赛内身份',
             ),
         ),
