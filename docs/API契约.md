@@ -5,7 +5,7 @@
 > 请求头约定：`X-Competition-Id`（缺省时按 URL 解析）、`X-Trace-Id`、`X-Device-Screen`。
 > 错误响应统一：`{ code, message, details }`；成功响应均为 camelCase JSON。
 >
-> **维护约定（2026-11 起）**：接口以代码为准，本文随改动同步；最近一次核对：2026-11-25。
+> **维护约定（2026-11 起）**：接口以代码为准，本文随改动同步；最近一次核对：2026-12-10。
 
 ## 2026-11 接口变更
 
@@ -19,6 +19,31 @@
 | 基础数据下拉 | `GET /competitions/{cid}/basedata/{table}?nodeType=城市点位` 等，支持按节点类型过滤 |
 | WebSocket | `ws://.../ws/notifications?token=<access>`；token 只用于握手，不写入访问日志 |
 
+## 2026-12 接口变更
+
+> 本轮按代码逐条核对（HEAD 8bc70e4）。`补录` = 代码已存在但 2026-11 文档漏记；`修正` = 原文档与代码不符；`新增` = 2026-11-25 之后新增。不重复 2026-11 变更。
+
+| 变更 | 说明 |
+| --- | --- |
+| **修正** 比赛级超管身份取消 | 比赛内身份只剩 `ADMIN`（管理员）/ `PLAYER`（参赛代表）；原「比赛超级管理员」身份已由迁移 `0003_restore_admin_identity` 并入管理员，`IsSystemOrCompetitionSuperAdmin` 现等价于 `is_superuser`，`can_manage_competition()` 仅系统超管通过（`memberships/models.py` L11-13、`common/permissions.py` L31-38、`common/authority.py` L103-107） |
+| **修正** 合同写权限 | 创建/提交/重试执行/申请修改/提交修改仅系统超管或管理员；确认/拒绝/终止由参与方可操作者（队长/所辖管理员）执行；参赛代表不再能创建合同（`contracts/views.py` L159-175、L322-571） |
+| **移除** `POST /competitions/{cid}/contracts/{id}/modify/other-party` | 无对应路由/视图，`other_party_approvals` 字段已删除（迁移 `0013_remove_other_party_approvals`） |
+| **修正** 合同删除 | 前端仍传 `?rollback=1\|0`，但后端 `ContractDetailView.delete` **不读取该参数**：固定按当前轮次回滚（含补录同步值）后软删除；仅系统超管可删（`contracts/views.py` L245-293、前端 `api/index.ts` L1028） |
+| **修正** 合同可见性 | 仅系统超管全量；其他角色按可见公司（管理员=所辖∪本队，参赛代表=本队，另含本人创建的合同）过滤（`contracts/views.py` L38-57） |
+| **文档补充（非新增）** 健康检查 | `GET /api/health` 早已存在，本文此前漏记：公开，豁免限流与数据库背压（仍记网络日志）（`urls.py` L8-14、`sysconfig/middleware.py` L89、`common/middleware.py` L43） |
+| **补录** 更新日志 | `GET/POST /update-logs`、`GET /update-logs/latest`、`POST /update-logs/{id}/read`（`accounts/urls.py` L13-15） |
+| **补录** 角色权限矩阵 | `GET/PUT /competitions/{cid}/permissions`（`competitions/urls.py` L12-13） |
+| **补录** 合同操作 | `PATCH /contracts/{id}`、`POST .../reject`、`.../terminate`、`.../retry-execute`、`POST /contracts/plugins/{key}/dry-run`（`contracts/urls.py` L7-16） |
+| **补录** 区域字段（公式 2026-11-27 新增） | `GET /competitions/{cid}/region-fields`、`GET/PATCH /regions/by-name/{name}/field-values[/{key}]`，支持公式与内置键 `consumerDemand`（`regions/urls.py` L18-23） |
+| **补录** 产业字段治理 | `PATCH /industry-fields/{key}`（分组/顺序/启停）、`POST /industry-fields/reorder`（`industries/urls.py` L9-12） |
+| **补录** 公司区域 | `PATCH /companies/{id}/region`（`companies/urls.py` L12） |
+| **补录** 字段日志 | `GET /competitions/{cid}/logs/fields/companies`；字段日志查看改由 `view.fieldlogs` 能力控制（默认仅系统超管）（`fieldlogs/views.py` L24-56） |
+| **补录** 结算试算 / 导出 | `POST /settlement/preview`、`GET /settlement/export`（xlsx）（`settlement/urls.py` L11-12） |
+| **补录** 地图配置 / QGIS 导入 | `GET /basedata/map-settings`、`POST /basedata/map-import`（`.zip` / `.qgz`）（`basedata/urls.py` L9-10） |
+| **补录** 股票模块 | `/competitions/{cid}/stock/*`（11 条路由：行情/交易/资金账户/同步），见 §12（`stock/urls.py`） |
+| **补录** 学校详情 / 我的纪念票 | `GET/PATCH/DELETE /schools/{id}`、`GET /me/tickets`（`schools/urls.py` L7、`profiles/urls.py` L7） |
+| **新增（2026-12-01）** 字段类型 | 产业字段新增 `DICT` / `LIST`；合同效果 `ADD/SUB` 支持字典/列表容器语义（提交 `7b54745`、`1d84299`） |
+
 ## 1. 账号 / 认证
 
 | 方法 | 路径 | 说明 |
@@ -27,20 +52,25 @@
 | POST | `/auth/login` | 登录 `{username, password}` → `{access, refresh, user}` |
 | POST | `/auth/refresh` | 刷新 `{refresh}` → `{access}` |
 | GET | `/me` | 个人信息（含 memberships：各比赛身份） |
-| PATCH | `/me` | 更新 `{displayName?, email?, schoolId?}` |
+| PATCH | `/me` | 更新 `{displayName?, avatar?, email?, schoolId?}` → 用户信息（含 memberships） |
 | GET | `/me/devices` | 本人登录设备列表 |
+| GET/POST | `/update-logs` | 更新日志列表（最近 100 条）/ 发布 `{version, title, content}`（仅系统超管；版本号唯一） |
+| GET | `/update-logs/latest` | 当前账号是否需要看更新：`{log, shouldShow}`（按已读游标；无日志时 `log=null`） |
+| POST | `/update-logs/{id}/read` | 关闭更新弹窗后推进已读游标 `{seen}`（只前进不后退） |
 
 ## 2. 学校 / 比赛 / 成员
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET/POST | `/schools` | 学校列表（GET 公开，`?q=`）/ 创建（超管） |
-| GET/POST | `/competitions` | 比赛列表 / 创建 `{name, code?, coverImage?, hostSchoolId?, location?, staffingInfo?}`（超管） |
-| GET | `/competitions/{cid}` | 比赛详情（含 code、status） |
-| PATCH | `/competitions/{cid}/meta` | 完善比赛信息（超管/比赛超管） |
-| POST | `/competitions/{cid}/transition` | 生命周期 `{target}`：PACKAGE_IMPORTED→ENROLLING→RUNNING→SETTLING→CLOSED |
-| GET/POST | `/competitions/{cid}/members` | 成员列表 / 指派 `{username, identity, managedCompanies?}`（系统超管；identity ∈ COMP_SUPER_ADMIN/ADMIN/PLAYER） |
-| PATCH | `/competitions/{cid}/members/{mid}` | 调整 `{identity?, managedCompanies?, isActive?}` |
+| GET/POST | `/schools` | 学校列表（GET 公开，`?q=`，最多 200 条）/ 创建 `{name, region?}`（系统超管） |
+| GET/PATCH/DELETE | `/schools/{id}` | 学校详情（公开）/ 改名、改地区 / 删除（写=系统超管；删除后账号的学校置空） |
+| GET/POST | `/competitions` | 比赛列表（系统超管全量；其他用户仅本人有身份的比赛）/ 创建 `{name, code?, coverImage?, ticketImage?, hostSchoolIds[]（必填，兼容 hostSchoolId）, location?, staffingInfo?}`（系统超管） |
+| GET | `/competitions/{cid}` | 比赛详情（含 code/status；非成员 403） |
+| PATCH | `/competitions/{cid}/meta` | 完善比赛信息 `{name?, code?, coverImage?, ticketImage?, hostSchoolIds?, location?, staffingInfo?}`（系统超管） |
+| POST | `/competitions/{cid}/transition` | 生命周期 `{target}`：CREATED→PACKAGE_IMPORTED→ENROLLING→RUNNING→SETTLING→CLOSED（系统超管） |
+| GET/PUT | `/competitions/{cid}/permissions` | 角色权限矩阵：GET 返回 `{roles, capabilities, matrix, defaults}`（登录用户）；PUT `{matrix}` 整体保存（系统超管） |
+| GET/POST | `/competitions/{cid}/members` | 成员列表（仅 `isActive=true`）/ 指派 `{username, identity, managedCompanies?}`（系统超管；identity ∈ ADMIN/PLAYER） |
+| PATCH | `/competitions/{cid}/members/{mid}` | 调整 `{identity?, managedCompanies?, isActive?}`（系统超管） |
 
 ## 3. 组队 / 激活码（M2）
 
@@ -50,32 +80,35 @@
 | GET | `/competitions/{cid}/teams/{tid}` | 队伍详情（成员、产业志愿） |
 | POST | `/competitions/{cid}/teams/{tid}/join-codes` | 生成组队码 `{maxUses?}`（队长） |
 | POST | `/competitions/{cid}/teams/join` | 凭组队码加入 `{code}`；同样**必须先进入本比赛** |
-| PATCH | `/competitions/{cid}/teams/{tid}/industry` | **管理员手动调整** `{industryFinal, industryChoice?, industryAdjustAccepted?}`；同步创建/更新公司并回填产业初始值 |
-| POST | `/competitions/{cid}/teams/{tid}/company` | **分配/修改队伍公司** `{industryKey, companyName}`（系统超管 / 比赛超管）→ 建/改公司（一队一公司）并按产业回填初始字段值；分配后**队长可操作**本公司、**队员只读** |
+| PATCH | `/competitions/{cid}/teams/{tid}/industry` | **手动调整队伍产业** `{industryFinal, industryChoice?, industryAdjustAccepted?}`（系统超管）；同步创建/更新公司并回填产业初始值 |
+| POST | `/competitions/{cid}/teams/{tid}/company` | **分配/修改队伍公司** `{industryKey, companyName}`（系统超管）→ 建/改公司（一队一公司）并按产业回填初始字段值；产业须已导入；分配后**队长可操作**本公司、**队员只读** |
 | GET | `/competitions/{cid}/industries` | 本比赛**已导入**的产业插件 `[{key, name, version}]`（分配公司选产业用；比赛成员可见） |
-| GET | `/competitions/{cid}/industry-fields` | 本比赛全部产业字段元数据 `[{id, key, name, fieldType, dataTable, pluginKey}]`（前端把 `cash` 这类字段键显示成中文名；比赛成员可见） |
+| GET | `/competitions/{cid}/industry-fields` | 本比赛产业字段元数据（默认仅启用字段，`?includeInactive=1` 含停用）：`[{id, key, name, fieldType, dataTable, pluginKey, formula, isCalculated, timerEnabled, group, order, active}]`（比赛成员可见） |
+| PATCH | `/competitions/{cid}/industry-fields/{key}` | 字段治理 `{group?, order?, active?}`（系统超管；写 `SCHEMA_CHANGE` 字段日志） |
+| POST | `/competitions/{cid}/industry-fields/reorder` | 按 `{keys: [...]}` 顺序重排字段（系统超管）→ `{ok, count}` |
 | GET/POST | `/competitions/{cid}/invites` | 激活码列表 / 生成 `{identity?, maxUses?, validDays?, note?}`（超管） |
 | POST | `/invites/redeem` | 凭激活码加入比赛 `{code}` → 获得比赛内身份 |
 
 > **公司权限口径（2026-10 决策）**：`user_company_ids`（可查看：队长 + 队员）与
 > `user_operable_company_ids`（可操作：**仅队长**，另含所辖管理员/超管）分离——
-> 队员可只读查看本公司合同/行情/公司表格，下单、建单、确认、申请修改等**操作仅队长**。
-> **兼任**：管理员（主席团）同时当队长/队员时，本队公司与所辖公司**取并集**（查看并集；
+> 队员可只读查看本公司合同/行情/公司表格，下单、撤单、合同确认/拒绝/终止等**操作仅队长**；
+> 合同创建/提交另限系统超管或管理员（§5）。
+> **兼任**：管理员同时当队长/队员时，本队公司与所辖公司**取并集**（查看并集；
 > 操作＝所辖公司 ∪ 本人任队长的队伍公司），避免"既当裁判又参赛"的人看不到自己公司。
 >
 > **组队准入（2026-10）**：**队伍归属比赛**——没进入比赛就不能建队/进队。建队与
 > 凭组队码进队都要求调用者已有**有效**成员身份（激活码兑换或管理员添加），否则 403：
 > 未加入 →「请先加入本比赛（激活码 / 管理员添加）后再组队」；身份被停用 →
-> 「你的参赛身份已被停用，请联系比赛管理员」。**不会**因为组队而自动补成员身份。
+> 「你的参赛身份已被停用，请联系管理员」。**不会**因为组队而自动补成员身份。
 
 ## 4. 比赛包 / 合同类型 / 插件（M1）
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/competitions/{cid}/package` | 上传比赛包（multipart `file`）→ 导入报告。**无比赛状态限制**：报名中/进行中也可重导入；合同实例按指纹幂等去重（报告 `contractsSkipped`，见《比赛包格式规范》§7.1） |
-| GET | `/competitions/{cid}/packages` | 导入历史（含报告） |
-| GET | `/competitions/{cid}/contract-types` | 合同类型 schema（partyRoles / inputSchema / numberPrefix） |
-| GET | `/plugins` | 插件注册表（系统超管，`?kind=CONTRACT\|INDUSTRY`） |
+| POST | `/competitions/{cid}/package` | 上传比赛包（multipart `file`，系统超管）→ 比赛包记录（`report` 含导入报告）；`?async=1` 入队返回 202 `{job}`，导入失败 422。**无比赛状态限制**：报名中/进行中也可重导入；比赛包不导入基础数据与公司数据；合同实例按指纹幂等去重（报告 `contractsSkipped`，见《比赛包格式规范》§7.1） |
+| GET | `/competitions/{cid}/packages` | 导入历史（最近 20 条，含报告；系统超管） |
+| GET | `/competitions/{cid}/contract-types` | 合同类型 schema `[{key, name, version, numberPrefix, partyRoles, inputSchema}]`（比赛成员可见） |
+| GET | `/plugins` | 插件注册表（系统超管，`?kind=CONTRACT\|INDUSTRY`、`?competitionId=` 只看该比赛导入的插件） |
 
 ## 5. 合同（M3/M4，状态机见《重构方案》§3）
 
@@ -84,18 +117,28 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/competitions/{cid}/contracts` | 合同列表（**服务端分页 + 薄字段**）：`?page&pageSize&status&q` → `{items, total, page, pageSize}`；**增量同步**：`?updatedAfter=<ISO>` → `{items, serverTime, hasMore, mode:'delta'}`（游标用上次 `serverTime`）。可见性：系统/比赛超管全量，其余按可操作公司过滤（JSONB containment + GIN 索引） |
-| POST | `/competitions/{cid}/contracts` | 创建草稿 `{contractTypeKey, pluginVersion?, name?, parties[{role, companyId}], inputs{}, isBackfill?, fiscalYearId?}` |
-| GET | `/competitions/{cid}/contracts/{id}` | 详情 **含 timeline**（§14.6 确认时间线：谁/何时/设备/IP）与 **checks**（§7.3 四检查点落库：`roundStatus: ACTIVE/HISTORY`，修改后按轮次回放当时的检查内容）。两者按 `audit_company_ids` 下发：**参赛代表不下发**；主席团只下发所辖公司相关的字段节点/依据；系统超管与比赛超管全量 |
-| POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行） |
-| POST | `.../contracts/{id}/confirm` | T3 逐方确认；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5） |
-| GET | `.../contracts/{id}/effects` | 不可变落账审计（before/after/roundNo + `roundStatus: ACTIVE/ROLLED_BACK`）+ **重演值** `replayBefore/replayAfter`（按当前内容重算，上游修改后自动同步；与当时值不一致=上游被改过）。可见范围同 timeline：选手 ❌、主席团仅所辖公司、超管全量 |
-| GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果。可见范围同 timeline：选手 ❌、主席团仅所辖公司、超管全量 |
-| POST | `.../contracts/{id}/request-modify` | T6 申请修改 `{reason}`（任意参与方） |
+| GET | `/competitions/{cid}/contracts` | 合同列表（**服务端分页 + 薄字段**）：`?page&pageSize&status&q`（`q` 匹配名称/统一编号）→ `{items, total, page, pageSize}`；**增量同步**：`?updatedAfter=<ISO>&limit=` → `{items, serverTime, hasMore, mode:'delta'}`（游标用上次 `serverTime`）。可见性：系统超管全量；其余按 `user_company_ids` 过滤（管理员=所辖∪本队∪本人创建的合同、参赛代表=本队），JSONB containment + GIN 索引 |
+| POST | `/competitions/{cid}/contracts` | 创建草稿 `{contractTypeKey, pluginVersion?, name?, parties[{role, companyId}], inputs{}, isBackfill?, fiscalYearId?}`（仅系统超管/管理员） |
+| GET | `/competitions/{cid}/contracts/{id}` | 详情 **含 timeline**（§14.6 确认时间线：谁/何时/设备/IP）与 **checks**（§7.3 四检查点落库：`roundStatus: ACTIVE/HISTORY`，修改后按轮次回放当时的检查内容）。两者按 `audit_company_ids` 下发：**参赛代表不下发**；管理员只下发所辖公司相关的字段节点/依据；系统超管全量 |
+| PATCH | `.../contracts/{id}` | 草稿编辑 `{name?, parties?, inputs?}`（拒绝确认退回草稿后重新提交；仅超管/管理员，非系统超管须为发起方或参与方可操作者） |
+| DELETE | `.../contracts/{id}?rollback=1\|0` | 软删除：后端**忽略 `rollback` 参数**，固定按当前轮次回滚落账（补录合同同步值一并撤回）+ 解冻后置 `deleted_at`；允许 DRAFT/PENDING_PARTY/PENDING_EXEC/EXEC_FAILED/EXECUTED/POSTED；写 `CONTRACT_DELETE` 审计（仅系统超管） |
+| POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者） |
+| POST | `.../contracts/{id}/confirm` | T3 逐方确认（当前待确认参与方的队长/所辖管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5） |
+| POST | `.../contracts/{id}/reject` | T3' 拒绝确认 `{reason?}` → 退回草稿（任一参与方；清空确认链） |
+| POST | `.../contracts/{id}/terminate` | 终止 `{reason?}`（参与方可操作者或超管；已落账先回滚当前轮次并解冻） |
+| POST | `.../contracts/{id}/retry-execute` | 执行失败后重试（仅超管/管理员且须为参与方可操作者） |
+| GET | `.../contracts/{id}/effects` | 不可变落账审计（before/after/roundNo + `roundStatus: ACTIVE/ROLLED_BACK`）+ **重演值** `replayBefore/replayAfter`（按当前内容重算，上游修改后自动同步；与当时值不一致=上游被改过）。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
+| GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
+| POST | `.../contracts/{id}/request-modify` | T6 申请修改 `{reason}`（仅超管/管理员且须为参与方可操作者） |
 | POST | `.../contracts/{id}/modify/review` | T7/T7' 超管审核 `{action: approve\|reject, note?}` |
-| POST | `.../contracts/{id}/modify/other-party` | T8/T8' 其他方表态 `{action: approve\|reject, note?}` |
-| POST | `.../contracts/{id}/modify/submit` | T9/T10 修改定稿 `{inputs?, parties?}` → 回滚旧落账 → 重检查 → 自动执行 → 重落账 |
+| POST | `.../contracts/{id}/modify/submit` | T9/T10 修改定稿 `{inputs?, parties?}` → 回滚旧落账 → 重检查 → 自动执行 → 重落账（仅超管/管理员且须为参与方） |
 | POST | `.../contracts/{id}/backfill/review` | 补录合同超管审核 `{action: approve\|reject, note?}` |
+| POST | `/competitions/{cid}/contracts/plugins/{key}/dry-run` | 合同插件试跑 `{pluginVersion?, inputs?, companyIds?}` → check/apply 结果（不写库；仅系统超管） |
+
+> **合同写权限（代码口径，2026-12 核对）**：创建 = 系统超管/管理员；提交/重试/申请修改/提交修改 =
+> 系统超管/管理员且须为参与方可操作者；确认/拒绝/终止 = 参与方可操作者（队长/所辖管理员，
+> 系统超管天然可操作）；审核修改申请/补录 = 系统超管；删除 = 系统超管。
+> 参赛代表只能查看合同正文（timeline/checks/效果/账本不下发）。
 
 ## 6. 公司 / 产业字段（§6.3 实体信息表 / 财务报表）
 
@@ -105,6 +148,8 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
+| GET | `/competitions/{cid}/basedata/map-settings` | 地图设置 `{mode, bounds, regions, layers, source, importedAt}`（QGIS 导入后 `mode=GEO`） |
+| POST | `/competitions/{cid}/basedata/map-import` | 导入 QGIS 工程（multipart `file`：`.zip` / `.qgz`；`replace=true` 先清空地图节点/边）→ 导入报告（仅系统超管） |
 | GET | `/competitions/{cid}/basedata/{table}?page&pageSize&q` | 列表 `{items, total, page, pageSize}`，`q` 过滤名称（map_edges 按起终点名/ID） |
 | POST | `/api/competitions/{cid}/basedata/{table}` | 新增（超管）→ 行；body 可带 `relations` 嵌套数组 |
 | GET | `/api/competitions/{cid}/basedata/{table}/{id}` | 行（含 `relations`） |
@@ -129,13 +174,14 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
   **外部引用**（删除会破坏其他主数据，如 fuel 被 vehicles 引用、part 被 products 引用、
   map_node 被 map_edges 引用）→ 前端提示并拒绝删除；自身级联子配置计入 `refs`（展示
   「将级联删除」）但不阻塞。
-- 权限：查看=本比赛成员；写入=系统超管或本比赛超管；错误响应 `{code,message,details}`（中文）。
+- 权限：查看=本比赛成员；写入=系统超管（`can_manage_competition`）；错误响应 `{code,message,details}`（中文）。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/competitions/{cid}/companies` | 公司列表（按可见性过滤） |
-| GET | `.../companies/{id}/tables/{entity\|finance}` | 实体信息表 / 财务报表（值按财年展开） |
-| PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?}`（冻结字段拒绝，source=MANUAL） |
+| GET | `/competitions/{cid}/companies` | 公司列表（按可见性过滤；`?assigned=1` 仅已分配公司，`?all=1` 管理员/超管可取全部公司） |
+| GET | `.../companies/{id}/tables/{entity\|finance}` | 实体信息表 / 财务报表（字段 `values/versions` 按 fiscalYearId 展开） |
+| PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL）→ `{fieldKey, value, version}` |
+| PATCH | `.../companies/{id}/region` | 指派/清除所属区域 `{regionId}`（空=清除；仅系统超管） |
 
 ## 7. 财年 / 补录（M4，§10.2）
 
@@ -151,7 +197,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 
 ## 8. 结算 / 获奖 / 奖牌（M5，§11；2026-10 需求变更）
 
-> **权限口径（需求方确认）：结算与获奖（配置/结果/榜单/发放）仅超管可见**（系统超管 / 比赛超管）。
+> **权限口径（需求方确认）：结算与获奖（配置/结果/榜单/发放）仅系统超管可见**。
 > 参赛代表与管理员的**获奖记录与电子奖牌在个人档案**（`/me/awards`、`/me/medals`）查看。
 >
 > **结算只算分**：产出各公司得分与名次，**不再按名次自动评奖**。
@@ -163,16 +209,19 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 |------|------|------|
 | GET/POST | `/competitions/{cid}/settlement/config` | 评分准则 + 奖项定义；GET 返回 `{criteria, awards}`；POST `{kind:'criterion', name, fieldKey, aggregation, direction, weight}` 或 `{kind:'award', name, awardKind:'INDIVIDUAL'\|'COLLECTIVE', description?, medalLevel?}` |
 | DELETE | `.../settlement/config/{criterion\|award}/{id}` | 删除准则 / 奖项定义（删奖项定义会**连带撤销**其已发放记录，返回 `revokedRecords`） |
-| POST | `.../settlement/run` | 开始结算（超管）→ 只算得分与名次 |
-| GET | `.../settlement/result` | 最近结算结果（`entries: companyId/companyName/rank/score/detail`） |
+| POST | `.../settlement/run` | 开始结算（系统超管，同步执行）→ `{runId, status}`，只算得分与名次 |
+| POST | `.../settlement/preview` | 结算试算（不落库）：`{criteria, entries}`（系统超管） |
+| GET | `.../settlement/export` | 导出最近一次成功结算报告（xlsx：名次/公司/总分/各准则得分；系统超管） |
+| GET | `.../settlement/result` | 最近结算结果 `{run: {id, createdAt, criteria}, entries: companyId/companyName/rank/score/detail}` |
 | GET | `.../settlement/candidates?q=` | 个人奖候选人（本比赛全部成员，含所属公司） |
 | GET | `.../awards` | 本比赛结算名次（companyId/companyName/rank/score） |
 | GET | `.../awards/grants` | 已发放奖项记录（奖项/类型/发放对象/受益人数/备注/发放人/时间） |
 | POST | `.../awards/grants` | 发放：个人奖 `{awardId, userId, note?}`；集体奖 `{awardId, companyId, note?}` → `{id, recipientCount, recipients[]}` |
 | DELETE | `.../awards/grants/{id}` | 撤销发放（回收个人档案对应记录）→ `{ok, removed}` |
-| GET | `/me/awards` | 个人档案：获奖记录（`awardName/awardKind/awardKindLabel/competitionName/teamName/medalId/medalName/createdAt`） |
+| GET | `/me/awards` | 个人档案：获奖记录（`id/competitionId/competitionName/teamName/awardName/awardKind/awardKindLabel/rank/awardLevel/score/medalId/medalName/createdAt`） |
+| GET | `/me/tickets` | 个人档案：我的纪念票（`competitionId/competitionName/ticketNo/ticketImage/identity/identityLabel/userName/joinedAt`） |
 | GET | `/me/medals`、`/me/medals/{id}` | 电子奖牌（**仅在线展示**，D12） |
-| POST | `/medals` | 奖牌资产管理（系统超管） |
+| POST | `/medals` | 奖牌资产管理（系统超管；按 `awardLevel` upsert：`{awardLevel, displayName?, displayAsset?, meta?}`） |
 
 ## 9. 站内信 / 日志 / 审计（M6，§14）
 
@@ -183,34 +232,42 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | GET | `/messages` | 收件箱（站内信/公告/系统通知统一收件箱；`?unread=1&kind=&limit&offset`，返回 total/unread/items） |
 | GET | `/messages/sent` | 我发送的（含收件人阅读状态） |
 | POST | `/messages/send` | **已关闭发送**（2026-11）：管理员与参赛选手均返回 403；仅保留历史查看 |
-| POST | `/messages/{recipientId}/read` | 标记已读（按收件人记录） |
+| POST | `/messages/{pk}/read` | 标记已读（`pk` 为收件人记录 id；仅本人记录） |
 | POST | `/messages/read-all` | 全部已读 |
 | GET | `/messages/address-book` | 收件人多选框数据：比赛（选中=全员）+ 个人 |
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/logs/network` | 网络日志（仅系统超管；`?userId&competitionId&deviceId&traceId&status&method&path&from&to&limit&offset`，返回 `total/items`；总数缓存 10s） |
-| POST | `/logs/network/export` | 导出网络日志（仅系统超管） |
-| GET | `/logs/devices` | 设备管理（仅系统超管） |
-| GET | `/competitions/{cid}/logs/fields` | 字段日志（**仅系统超管 / 比赛超管**；`?companyId&fieldKey&contractId&operatorId&source&event&traceId&from&to`） |
-| POST | `.../logs/fields/export` | 导出字段日志（同上，仅超管） |
-| GET | `/competitions/{cid}/audit-logs` | 比赛内审计（超管） |
+| GET | `/logs/network` | 网络日志（仅系统超管；`?userId&competitionId&deviceId&traceId&status&method&path&from&to&limit&offset`，limit 默认 50/上限 200，返回 `{total, items}`；总数缓存 10s） |
+| POST | `/logs/network/export` | 导出网络日志（仅系统超管；`{ids?}`，缺省最近 1000 条，返回 JSON） |
+| GET | `/logs/devices` | 设备管理（仅系统超管；`?userId`，最多 200 条） |
+| GET | `/competitions/{cid}/logs/fields` | 字段日志（由 `view.fieldlogs` 能力控制，默认仅系统超管；`?companyId&fieldKey&contractId&operatorId&source&event&traceId&from&to&limit&offset` → `{total, items}`） |
+| GET | `.../logs/fields/companies` | 字段日志的「公司」筛选项（只列本比赛有字段日志的公司；权限同上） |
+| POST | `.../logs/fields/export` | 导出字段日志 `{ids?, format:'xlsx'}`（默认 JSON；权限同上） |
+| GET | `/competitions/{cid}/audit-logs` | 比赛内审计（系统超管；`?actorId&actor&action&target&from&to&limit`，返回数组，limit≤200） |
 
 ## 10. 权限矩阵（§15.2 摘要）
 
-| 动作 | 系统超管 | 比赛超管 | 管理员(主席团) | 参赛代表 |
-|------|:---:|:---:|:---:|:---:|
-| 创建比赛/导入比赛包 | ✅ | ✅（本比赛） | ❌ | ❌ |
-| 开关财年 / 调整队伍产业 | ✅ | ✅ | ❌ | ❌ |
-| 成员管理（身份指派/所辖公司） | ✅ | ❌ | ❌ | ❌ |
-| 创建/确认本方合同 | ✅ | ✅ | ✅（所辖公司） | ✅（本队公司） |
-| 审核修改申请 / 审核补录 | ✅ | ✅ | ❌ | ❌ |
-| 结算配置/运行/结果/获奖 | ✅ | ✅ | ❌ | ❌ |
-| 个人档案获奖/电子奖牌 | ✅ | ✅ | ✅ | ✅（本人） |
-| 查看字段日志 | ✅ | ✅（本比赛） | ❌ | ❌ |
-| 合同审计（确认时间线/检查记录/效果与账本/资金账本链） | ✅ | ✅ | ✅（**仅所辖公司**） | ❌ |
-| 审计日志 | ✅ | ✅（本比赛） | ❌ | ❌ |
-| 查看网络日志/设备/导出 | ✅ | ❌ | ❌ | ❌ |
+| 动作 | 系统超管 | 管理员 | 参赛代表 |
+|------|:---:|:---:|:---:|
+| 创建比赛 / 导入比赛包 / 生命周期转移 / 完善比赛信息 | ✅ | ❌ | ❌ |
+| 角色权限矩阵保存 | ✅ | ❌ | ❌ |
+| 开关财年 / 调整队伍产业 / 指派成员 | ✅ | ❌ | ❌ |
+| 创建合同 | ✅ | ✅ | ❌ |
+| 提交合同 | ✅ | ✅（须为参与方可操作者） | ❌ |
+| 确认 / 拒绝 / 终止本方合同 | ✅ | ✅（所辖公司） | ✅（队长；队员只读） |
+| 审核修改申请 / 审核补录 | ✅ | ❌ | ❌ |
+| 结算配置 / 运行 / 试算 / 导出 / 获奖 | ✅ | ❌ | ❌ |
+| 个人档案获奖 / 电子奖牌 / 纪念票 | ✅ | ✅ | ✅（本人） |
+| 查看字段日志（默认） | ✅ | ❌ | ❌ |
+| 合同审计（时间线/检查/效果与账本/资金账本链） | ✅ 全量 | ✅（**仅所辖公司**） | ❌ |
+| 审计日志 | ✅ | ❌ | ❌ |
+| 查看网络日志 / 设备 / 导出 | ✅ | ❌ | ❌ |
+| 改公司字段值 | ✅ | ✅（所辖公司） | ✅（本队队长；队员只读） |
+
+> **身份与能力开关（2026-12）**：比赛内身份只有 `ADMIN` / `PLAYER`；`GET/PUT /competitions/{cid}/permissions`
+> 维护能力矩阵（`view.companies`、`view.contracts`、`view.fieldlogs`、`act.companies`、`act.contracts`、
+> `act.contracts_modify`），默认值见 `common/capabilities.py`。上表为默认口径，字段日志等可按比赛调整。
 
 ## 11. 2026-10 缺口补齐新增接口（旧功能对齐）
 
@@ -228,8 +285,8 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 
 **区域 / 消费者需求（比赛域，comp_<id> 库）**
 
-> **区域总览 = 旧系统口径（2026-10 需求：与旧版一致）**：区域**在地图管理里创建**
-> （地图节点的 `region` 字段），区域总览页**不提供**区域新建/重命名/删除。
+> **区域总览 = 旧系统口径（2026-10 需求：与旧版一致）**：区域主要**在地图管理里创建**
+> （地图节点的 `region` 字段）；后端同时保留区域实体 CRUD（下表，写操作仅系统超管）。
 > - 区域列表 = `MapNode.region`（去重，按节点创建顺序）∪ 已有 Region 实体；
 > - 区域内公司 = 公司「**所在地**」（`field_key=location`）字段值 == 该区域下某个地图节点名；
 >   该字段由产业插件字段迁移时自动补建（照旧系统的 `_ensure_location_field`），值需人工填写；
@@ -238,32 +295,55 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | 方法 | 路径 | 说明 | 权限 |
 |------|------|------|------|
 | **GET** | `/api/competitions/{cid}/regions/map-overview` | **区域总览数据源**：`[{id, region, companies:[{id,name,industryKey}], cards:[{id,displayName,companyId,industryFieldId,zone,value,valid,fieldType}]}]`（卡片由服务端算好当前值；`valid=false` 表示公司/字段已失效） | 读=成员 |
-| **PUT** | `/api/competitions/{cid}/regions/by-name/{区域名}/overview-cards` | **按区域名**保存卡片 `{cards:[{id,displayName,companyId,industryFieldId,zone}]}` → `{success:true}`（无 Region 行则补建；区域名需 URL 编码） | 写=比赛超管 |
+| **PUT** | `/api/competitions/{cid}/regions/by-name/{区域名}/overview-cards` | **按区域名**保存卡片 `{cards:[{id,displayName,companyId,industryFieldId,zone}]}` → `{success:true}`（无 Region 行则补建；区域名需 URL 编码） | 写=系统超管 |
 | GET | `/api/competitions/{cid}/companies/{pk}/industry-fields` | 该公司可选的产业字段 `[{id,key,name,fieldType}]`（数据框「产业字段」下拉） | 可查看该公司 |
-| GET/POST | `/api/competitions/{cid}/regions` | 区域列表（含 demandCount）/ 新建（名称唯一） | 读=成员；写=比赛超管 |
-| GET/PATCH/DELETE | `/api/competitions/{cid}/regions/{id}` | 区域详情 / 改名 / 删除 | 同上 |
-| GET/PUT/PATCH | `/api/competitions/{cid}/regions/{id}/overview-cards` | 按区域 id 整表替换卡片（与 by-name 等价，保留兼容） | 同上 |
-| GET/POST | `/api/competitions/{cid}/consumer-demands` | 需求列表（?regionId，含 `regionName`）/ 新建（**`region` 区域名** 或 `regionId`、productId、quantity、note） | 同上 |
-| GET/PATCH/DELETE | `/api/competitions/{cid}/consumer-demands/{id}` | 需求详情 / 修改 / 删除（变更触发所在区域公司字段重算，公式可用 `consumerDemand` 特殊键） | 同上 |
+| GET/POST | `/api/competitions/{cid}/regions` | 区域列表（`?q=` 按名过滤，含 demandCount）/ 新建 `{name, description?}`（名称唯一） | 读=成员；写=系统超管 |
+| GET/PATCH/DELETE | `/api/competitions/{cid}/regions/{id}` | 区域详情 / 改名、改描述 / 删除（区域下仍有地图节点时拒绝删除） | 读=成员；写=系统超管 |
+| GET/PUT/PATCH | `/api/competitions/{cid}/regions/{id}/overview-cards` | 按区域 id 读取/整表替换卡片（与 by-name 等价，保留兼容） | 读=成员；写=系统超管 |
+| GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,condition,formula}]` | 读=成员 |
+| GET | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values` | 某区域的全部区域字段值（无值时回落默认值） | 读=成员 |
+| PATCH | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values/{key}` | 手工改区域字段值 `{value}` → `{key,value,version}`（公式字段拒绝；写 REGION 字段日志） | 写=系统超管 |
+| GET/POST | `/api/competitions/{cid}/consumer-demands` | 需求列表（?regionId，含 `regionName`）/ 新建（**`region` 区域名** 或 `regionId`、productId、productName?、quantity、note） | 读=成员；写=系统超管 |
+| GET/PATCH/DELETE | `/api/competitions/{cid}/consumer-demands/{id}` | 需求详情 / 修改 / 删除（变更触发所在区域公司字段重算，公式可用 `consumerDemand` 特殊键） | 读=成员；写=系统超管 |
 
 **合同删除**
 | 方法 | 路径 | 说明 | 权限 |
 |------|------|------|------|
-| DELETE | `/api/competitions/{cid}/contracts/{id}?rollback=1\|0` | 删除（回滚）=按轮次回滚落账+解冻后删；不回滚删除=仅限无落账效果合同；写 CONTRACT_DELETE 审计 | 比赛超管/系统超管 |
+| DELETE | `/api/competitions/{cid}/contracts/{id}?rollback=1\|0` | 软删除：`rollback` 参数由前端携带但后端**不读取**，固定按当前轮次回滚落账（含补录同步值）+ 解冻后置 `deleted_at`；允许 DRAFT/PENDING_PARTY/PENDING_EXEC/EXEC_FAILED/EXECUTED/POSTED；写 CONTRACT_DELETE 审计 | 系统超管 |
 
 **系统管理**
 | 方法 | 路径 | 说明 | 权限 |
 |------|------|------|------|
-| GET/PUT | `/api/system/rate-limit` | 流量限制配置查询/保存（登录限流三参数 + API 每分钟五角色限额 + 开关；PUT 整体校验） | 系统超管 |
+| GET/PUT | `/api/system/rate-limit` | 流量限制配置查询/保存（登录限流三参数 + API 每分钟四类角色限额 `superuser/admin/player/anonymous` + 开关；PUT 整体校验） | 系统超管 |
 | POST | `/api/system/rate-limit/reset` | 恢复默认配置 | 系统超管 |
 | DELETE | `/api/system/rate-limit/records` | 清空限流记录（RequestThrottle + LoginThrottle） | 系统超管 |
+| GET | `/api/health` | 健康检查 `{status:'ok', service:'gipfel'}`（公开；豁免限流与数据库背压，仍记网络日志） | 公开 |
 | POST | `/api/files/upload` | 通用文件上传（≤100MB，扩展名白名单） | 登录用户 |
 | GET | `/api/files/view/<path>` | 读取已上传文件（拒绝路径穿越） | 登录用户 |
-| GET/POST/PATCH/DELETE | `/api/competitions/{cid}/files/map-background` | 地图背景服务端持久化（multipart 文件或 url + transform） | 读=成员；写=比赛超管 |
+| GET/POST/PATCH/DELETE | `/api/competitions/{cid}/files/map-background` | 地图背景服务端持久化（multipart 文件或 url + transform） | 读=登录用户；写=系统超管 |
 | POST | `/api/messages/upload-image` | 消息图片（≤5MB，≤9 张） | 登录用户 |
 
 **仪表盘 / 实时广播**
 | 方法 | 路径 | 说明 | 权限 |
 |------|------|------|------|
 | GET | `/api/competitions/{cid}/dashboard` | 仪表盘布局（比赛包 `dashboard.json`，组件绑定产业字段值） | 本比赛成员 |
-| WS | `/ws/notifications`（新增帧） | `subscribe/unsubscribe/replay` 请求；`resource:changed/replay/subscribed/denied` 事件（写接口成功即广播，seq 单调可重放） | 登录用户（订阅须本比赛成员） |
+| WS | `/ws/notifications?token=<access>` | 请求帧：`ping`（回 `pong`）、`subscribe` / `unsubscribe` / `replay`（`{competitionId}` 或 `{scope:'global'}`）；事件：`resource:changed` / `resource:replay` / `resource:subscribed` / `resource:unsubscribed` / `resource:denied`、`stock-updated` 及个人通知帧（写接口成功即广播，seq 单调可重放） | 登录用户（订阅须本比赛成员或可见公司） |
+
+## 12. 股票 / 模拟交易（比赛域）
+
+> 路径前缀 `/api/competitions/{cid}/stock`。读 = 本比赛成员（行情/持仓/委托/账户按可见范围过滤）；
+> 下单/撤单 = 可操作公司者（分配公司后仅队长）或本人 `USER` 账户；行情与账户维护 = 系统超管。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET/POST | `/stock/stocks` | 股票列表（`?page&pageSize` → `{items,total,page,pageSize}`，薄字段含 `changePct`）/ 新增（系统超管）`{code, name, totalShares?, initNetProfit?, initPrice?, currentPrice?, industryPe?, currentCarbon?, companyId?, pbCompanyId?, pbFieldId?}` |
+| GET/PATCH/DELETE | `/stock/stocks/{code}` | 详情（指标全字段）/ 维护（系统超管）/ 删除（有委托或持仓时拒绝） |
+| GET | `/stock/stocks/{code}/candles` | K 线：`?fromRound&limit`（默认 200/上限 2000）→ `{items, hasMore, nextFromRound}`，keyset 升序 |
+| GET | `/stock/book` | 我的持仓 + 资金账户 `{accounts, holdings}`（本人/本队/所辖公司） |
+| GET/POST | `/stock/accounts` | 资金账户列表 / 新增（系统超管）：`{name, ownerType:'USER'\|'COMPANY', userId?, companyId?, cashBalance?, bindFieldId?}` |
+| PATCH/DELETE | `/stock/accounts/{id}` | 账户维护 / 删除（系统超管；有委托或持仓拒绝） |
+| GET/POST | `/stock/orders` | 我的委托（`?status&page&pageSize`）/ 下单 `{code, side:'BUY'\|'SELL', price, quantity, fundsAccountId?}`（价格限当前价 ±10%，校验现金/持仓） |
+| DELETE | `/stock/orders/{id}` | 撤单（仅 `PENDING`，本人/所辖公司） |
+| POST | `/stock/round/advance` | 推进轮次（系统超管）：`{stockIds?, marketMaker?, stockConfig?}` → 撮合 + 定价 + K 线 + 做市商 |
+| GET | `/stock/market` | 市场概览 `{round, stockCount, updatedAt}` |
+| GET | `/stock/sync` | 同步协议：`?since&limit`（`since` 空=snapshot，否则 delta；limit 默认 500/上限 2000）→ `{mode, serverTime, round, hasMore, stocks, candles, orders, holdings, accounts}`；游标用上次 `serverTime`，orders/holdings/accounts 只含我的 |

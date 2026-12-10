@@ -1,7 +1,9 @@
-# 《UI 设计与动效规范》v1.0
+# 《UI 设计与动效规范》v1.1
 
 > 2026-10 全量 UI 优化落地后形成的约定。目标：**信息按类型选展示方式**、**动效精致克制**、
 > 新增页面不必再从零发明样式。
+>
+> 最后核对：2026-12-10（v1.1 按当前前端代码核对更新）。
 >
 > 相关文件：
 > - 设计变量：[`variables.scss`](../BusinessCompetitionManagerWebFrontend/src/assets/styles/variables.scss)
@@ -43,7 +45,7 @@
 |---|---|---|---|
 | 交互反馈（hover / press / focus） | `--dur-fast` (160ms) | 0–2px | `--ease-standard` |
 | 元素入场（卡片、列表项） | `--dur-base`~`--dur-slow` (240–400ms) | 8–16px | `--ease-out-expo` |
-| 页面转场 | 离场 120ms / 入场 280ms | 12px | `--ease-out-expo` |
+| 页面转场 | 离场 120ms / 入场 280ms | 入场 12px / 离场 8px | 入场 `--ease-out-expo` / 离场 `--ease-standard` |
 | 数值滚动 | 600ms | — | easeOutExpo |
 | 强调（新增项落位） | ≤400ms | ≤16px | `--ease-spring`（**仅此场景**） |
 
@@ -92,16 +94,27 @@ watch(() => row.value, flash)
 
 ```scss
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+  // 悬停/按下位移全部取消（避免前庭不适），保留颜色与阴影反馈
+  .hover-lift:hover,
+  .metric-card:hover,
+  .pressable:active {
+    transform: none !important;
   }
 }
 ```
 
-只压缩时长、不移除属性——依赖 `transitionend` 的逻辑仍会触发。JS 动画（`useCountUp`/`useFlash`）
-在实现里自行判断，无需页面处理。
+只压缩时长/延迟、不移除属性——依赖 `transitionend` 的逻辑仍会触发；悬停与按下的位移直接取消，
+只保留颜色与阴影反馈。JS 动画（`useCountUp`/`useFlash`）在实现里自行判断，无需页面处理。
 
 ---
 
@@ -149,12 +162,13 @@ watch(() => row.value, flash)
 2. 正文 = **影响说明**：会发生什么、是否可恢复（`删除后不可恢复`、`对应档案记录会一并删除`）；
 3. `confirmButtonText` = 动作词（`删除` / `移除` / `发放` / `撤销` / `开始结算`），`cancelButtonText` 固定 `取消`；
 4. 危险操作统一 `type: 'warning'`；
-5. 不再依赖 Element 默认的「确定」。
+5. 不再依赖 Element 默认的「确定」；
+6. 需要级联/引用检查的实体删除走 `@/utils/deleteConfirm` 的 `confirmDeleteWithImpact`：被外部引用→「无法删除」阻断，有级联子数据→「级联删除警告」，否则普通「删除」确认（均 `type: 'warning'`，确认词「删除」/「确认级联删除」）。
 
 ### 10.4 文案规范
 
 - 中文全角标点；省略号统一 `…`（技术 URL 里的 `...` 除外）；
-- 数字、金额、日期分别走 `formatNumber` / `formatDateTime`，不手写格式；
+- 数字、金额、日期统一格式化，不手写格式：日期用 `formatDateTime`（`@/utils/format`），工具箱的数字/金额用 `formatNumber`（`@/views/tools/toolUtils`）；
 - 同一动作只用一个词：
 
 | 场景 | 统一用词 | 不要用 |
@@ -181,7 +195,7 @@ watch(() => row.value, flash)
 | 统一写法 | 不再使用 |
 |---|---|
 | 超级管理员 | 系统超级管理员、超管、系统超管 |
-| 主席团 | 管理员（指主席团时仍写「主席团」） |
+| 管理员 | —（2026-12 起统一叫「管理员」） |
 | 参赛选手 / 队长 / 队员 | 选手、玩家 |
 
 > 比赛级「超级管理员」身份已取消，权限并入系统超级管理员；界面一律写「超级管理员」。
@@ -190,7 +204,7 @@ watch(() => row.value, flash)
 
 格式：**`<对象>已<动作>`**（不加句号）。
 
-- ✅ 学校已删除、比赛信息已保存、账号已创建、字段值已更新
+- ✅ 学校已删除、比赛信息已更新、账号已创建、字段值已更新
 - ❌ 已删除、保存成功、删除成功
 
 **例外（认证/自身动作类事件）**：登录成功、注册成功、密码已修改，请重新登录、已加入比赛「X」、已加入队伍「X」、已推进至「X」。
@@ -198,7 +212,7 @@ watch(() => row.value, flash)
 ### 3. 失败 / 警告 / 权限提示
 
 - 有原因：**`<动作>失败：<原因>`**，如「复制失败：请手动复制」「比赛包导入失败：请查看导入报告」
-- 无原因：**`操作失败，请稍后重试`**
+- 无原因：**`<动作>失败`**（如「保存失败」「加载失败」，即 `errorMessage` 的兜底文案）
 - 权限：
   - 页面级：**`仅超级管理员可<动作>`**（或「仅超级管理员可见」）
   - 操作级：**`无权<动作>`**，如「无权查看该比赛」「无权操作地图背景」
@@ -240,7 +254,7 @@ watch(() => row.value, flash)
 ### 7. 空态
 
 - 无数据：**`暂无<对象>`**，如「暂无合同」「暂无财年」
-- 搜索无结果：**`没有匹配的记录`**
+- 搜索无结果：**`暂无匹配记录`**
 - 受限页面：`仅超级管理员可查看XX` / `仅超级管理员可见`
 
 ### 8. Placeholder

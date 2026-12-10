@@ -183,7 +183,7 @@ sudo bash deploy/debian/install.sh \
 
 ## 约定
 
-- **权限**：页面/接口一律走 `apps/common/authority.py`（超级管理员 / 主席团 / 参赛选手），
+- **权限**：页面/接口一律走 `apps/common/authority.py`（超级管理员 / 管理员 / 参赛选手），
   比赛级身份不再单独存在「比赛超级管理员」；
 - **实时同步**：写接口成功后广播 `resource:changed`（推送只当信号，页面按资源重拉），
   断线按 `seq` 重放；见 [docs/实时同步覆盖.md](docs/实时同步覆盖.md)；
