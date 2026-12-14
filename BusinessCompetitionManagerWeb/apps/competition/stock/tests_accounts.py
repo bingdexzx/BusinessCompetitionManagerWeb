@@ -1,0 +1,72 @@
+"""资金账户：个人（USER）归属不绑定产业字段。"""
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from apps.common import context as ctx
+from apps.competition.companies.models import Company
+from apps.competition.stock.models import StockFundsAccount
+from apps.global_.competitions.models import Competition
+from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+
+ALIAS = 'comp_stock_accounts'
+register_competition_db(ALIAS)
+
+User = get_user_model()
+
+
+class StockAccountBindFieldTests(TestCase):
+    databases = {'default', ALIAS}
+
+    def setUp(self):
+        self.competition = Competition.objects.create(
+            name='资金账户测试', code='STA', db_name=ALIAS)
+        ctx.set_competition_context(self.competition.id, ALIAS)
+        self.admin = User.objects.create_superuser(
+            'acct_admin', 'acct_admin@example.com', 'adminpass123')
+        self.owner = User.objects.create_user(
+            'acct_owner', 'acct_owner@example.com', 'ownerpass123')
+        self.company = Company.objects.create(name='账户测试公司')
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        self.base = f'/api/competitions/{self.competition.id}/stock/accounts'
+
+    def tearDown(self):
+        ctx.clear_request_context()
+
+    def _create(self, **payload):
+        body = {'name': '账户A', **payload}
+        return self.client.post(self.base, body, format='json')
+
+    def test_user_account_ignores_bind_field(self):
+        resp = self._create(ownerType='USER', userId=self.owner.id, bindFieldId=9)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertIsNone(resp.json()['bindFieldId'])
+        ctx.set_competition_context(self.competition.id, ALIAS)
+        self.assertIsNone(StockFundsAccount.objects.get(name='账户A').bind_field_id)
+
+    def test_company_account_keeps_bind_field(self):
+        resp = self._create(
+            ownerType='COMPANY', companyId=self.company.id, bindFieldId=9)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(resp.json()['bindFieldId'], 9)
+
+    def test_switching_company_to_user_clears_bind_field(self):
+        resp = self._create(
+            ownerType='COMPANY', companyId=self.company.id, bindFieldId=9)
+        account_id = resp.json()['id']
+        resp = self.client.patch(
+            f'{self.base}/{account_id}',
+            {'ownerType': 'USER', 'userId': self.owner.id, 'companyId': None},
+            format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertIsNone(resp.json()['bindFieldId'])
+
+    def test_patching_user_account_cannot_set_bind_field(self):
+        resp = self._create(ownerType='USER', userId=self.owner.id)
+        account_id = resp.json()['id']
+        resp = self.client.patch(
+            f'{self.base}/{account_id}', {'bindFieldId': 9}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertIsNone(resp.json()['bindFieldId'])

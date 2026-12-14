@@ -666,7 +666,9 @@ class AccountListCreateView(APIView):
             name=name, owner_type=owner_type,
             user_id=request.data.get('userId') or None,
             company_id=request.data.get('companyId') or None,
-            bind_field_id=request.data.get('bindFieldId') or None,
+            # 个人账户不绑定产业字段（绑定字段只在公司账户下有意义）
+            bind_field_id=(request.data.get('bindFieldId') or None)
+            if owner_type == 'COMPANY' else None,
         )
         if request.data.get('cashBalance') not in (None, ''):
             account.cash_balance = _parse_decimal(request.data.get('cashBalance'),
@@ -705,6 +707,8 @@ class AccountItemView(APIView):
         if request.data.get('cashBalance') not in (None, ''):
             account.cash_balance = _parse_decimal(request.data.get('cashBalance'),
                                                   'cashBalance')
+        if account.owner_type == 'USER':
+            account.bind_field_id = None
         account.save()
         return Response(_serialize_account_admin(account))
 

@@ -515,6 +515,7 @@ const accountRules = computed<FormRules>(() => ({
 function onOwnerTypeChange(): void {
   accountForm.userId = undefined
   accountForm.companyId = undefined
+  accountForm.bindFieldId = undefined
 }
 
 function openAccountCreate(): void {
@@ -541,7 +542,7 @@ function buildAccountPayload(): Partial<StockAccount> {
     userId: accountForm.ownerType === 'USER' ? (accountForm.userId ?? null) : null,
     companyId: accountForm.ownerType === 'COMPANY' ? (accountForm.companyId ?? null) : null,
     cashBalance: toNum(accountForm.cashBalance),
-    bindFieldId: accountForm.bindFieldId ?? null,
+    bindFieldId: accountForm.ownerType === 'COMPANY' ? (accountForm.bindFieldId ?? null) : null,
   }
 }
 
@@ -932,7 +933,11 @@ watch(
             style="width: 100%"
           />
         </el-form-item>
-        <el-form-item label="绑定字段" prop="bindFieldId">
+        <el-form-item
+          v-if="accountForm.ownerType === 'COMPANY'"
+          label="绑定字段"
+          prop="bindFieldId"
+        >
           <el-select
             v-model="accountForm.bindFieldId"
             placeholder="选择产业字段（可空）"
