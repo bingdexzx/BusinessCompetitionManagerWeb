@@ -847,11 +847,11 @@ class _RegionsVisual(ttk.Frame):
 
         left = ttk.Frame(body)
         left.grid(row=0, column=0, sticky='nsew')
-        columns = ('key', 'name', 'type', 'default')
+        columns = ('key', 'name', 'type', 'default', 'visible')
         self.tree = ttk.Treeview(left, columns=columns, show='headings', height=14)
         for column, title, width in (
             ('key', '字段 key', 130), ('name', '名称', 110), ('type', '类型', 70),
-            ('default', '默认值', 80),
+            ('default', '默认值', 80), ('visible', '展示', 60),
         ):
             self.tree.heading(column, text=title)
             self.tree.column(column, width=width, anchor='w')
@@ -874,6 +874,7 @@ class _RegionsVisual(ttk.Frame):
         self.var_type = tk.StringVar(value='NUMBER')
         self.var_default = tk.StringVar()
         self.var_formula = tk.StringVar()
+        self.var_visible = tk.BooleanVar(value=True)
         self._auto_key = True
         key_row = ttk.Frame(form)
         key_row.pack(fill='x', pady=2)
@@ -904,6 +905,13 @@ class _RegionsVisual(ttk.Frame):
             side='left', fill='x', expand=True)
         ttk.Button(formula_row, text='可视化编辑…', command=self._open_formula).pack(
             side='left', padx=(6, 0))
+        visible_row = ttk.Frame(form)
+        visible_row.pack(fill='x', pady=2)
+        ttk.Label(visible_row, text='展示', width=10).pack(side='left')
+        ttk.Checkbutton(
+            visible_row, text='在区域总览展示（取消勾选则不显示）',
+            variable=self.var_visible,
+        ).pack(side='left')
         ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01',
                   foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
@@ -919,7 +927,8 @@ class _RegionsVisual(ttk.Frame):
                                font=('Microsoft YaHei', 9))
         self.preview.pack(fill='both', expand=True)
 
-        for var in (self.var_key, self.var_name, self.var_type, self.var_default):
+        for var in (self.var_key, self.var_name, self.var_type, self.var_default,
+                    self.var_visible):
             var.trace_add('write', lambda *a: self._commit_form())
 
     # -- 数据 -----------------------------------------------------
@@ -955,7 +964,8 @@ class _RegionsVisual(ttk.Frame):
         for i, field in enumerate(self.data.get('fields') or []):
             self.tree.insert('', 'end', iid=str(i), values=(
                 field.get('key', ''), field.get('name', ''), field.get('type', ''),
-                _fmt(field.get('default'))))
+                _fmt(field.get('default')),
+                '展示' if field.get('visible', True) is not False else '隐藏'))
 
     def _current(self):
         fields = self.data.get('fields') or []
@@ -981,6 +991,7 @@ class _RegionsVisual(ttk.Frame):
             self.var_type.set(str(field.get('type') or 'NUMBER'))
             self.var_default.set(_fmt(field.get('default')))
             self.var_formula.set(str(field.get('formula') or ''))
+            self.var_visible.set(field.get('visible', True) is not False)
             self._on_type_change()
             self._auto_key = not str(field.get('key') or '').strip()
         finally:
@@ -992,6 +1003,7 @@ class _RegionsVisual(ttk.Frame):
             for var in (self.var_key, self.var_name, self.var_default,
                         self.var_formula):
                 var.set('')
+            self.var_visible.set(True)
             self._auto_key = True
         finally:
             self._loading = False
@@ -1044,6 +1056,10 @@ class _RegionsVisual(ttk.Frame):
             field['formula'] = formula
         else:
             field.pop('formula', None)
+        if self.var_visible.get():
+            field.pop('visible', None)
+        else:
+            field['visible'] = False
         field.pop('condition', None)
         self._refresh_tree()
         if self.index is not None and self.tree.exists(str(self.index)):
@@ -1104,6 +1120,8 @@ class _RegionsVisual(ttk.Frame):
                 problems.append(f'字段 {key or "(空)"} 缺名称')
             if field.get('type') not in FIELD_TYPES:
                 problems.append(f'字段 {key} 类型非法：{field.get("type")}')
+            if 'visible' in field and not isinstance(field.get('visible'), bool):
+                problems.append(f'字段 {key} 的 visible 必须是布尔值')
         problems.extend(_region_formula_problems(fields))
         if problems:
             messagebox.showerror(APP_TITLE, '保存前请先修正：\n\n' + '\n'.join(problems))
@@ -1127,7 +1145,8 @@ class _RegionsVisual(ttk.Frame):
             lines.append(
                 f"· {field.get('name') or '(未命名)'}（{field.get('key')}）"
                 f"　{field.get('type')}　默认 {_fmt(field.get('default')) or '—'}"
-                + (f"　公式：{formula}" if formula else ''))
+                + (f"　公式：{formula}" if formula else '')
+                + ('　（隐藏）' if field.get('visible', True) is False else ''))
         self.preview.configure(state='normal')
         self.preview.delete('1.0', 'end')
         self.preview.insert('1.0', '\n'.join(lines))
