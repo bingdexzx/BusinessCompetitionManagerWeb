@@ -375,7 +375,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | GET | `/stock/pe-field-options` | 行业 PE 多选候选：所有「公司 × 数值型产业字段」当前值 `{items:[{companyId,companyName,fieldId,fieldKey,fieldName,value}]}`（系统超管） |
 | GET | `/stock/stocks/{code}/candles` | K 线：`?fromRound&limit`（默认 200/上限 2000）→ `{items, hasMore, nextFromRound}`，keyset 升序 |
 | GET | `/stock/book` | 我的持仓 + 资金账户 `{accounts, holdings}`（本人/本队/所辖公司） |
-| GET/POST | `/stock/accounts` | 资金账户列表 / 新增（系统超管）：`{name, ownerType:'USER'\|'COMPANY', userId?, companyId?, cashBalance?, bindFieldId?}`；`cashBalance` 仅 USER 账户有效（COMPANY 不手工填金额，忽略该字段），`bindFieldId` 仅 COMPANY 账户有效（USER 忽略并清空） |
+| GET/POST | `/stock/accounts` | 资金账户列表 / 新增（系统超管）：`{name, ownerType:'USER'\|'COMPANY', userId?, companyId?, cashBalance?, bindFieldId?}`；`cashBalance` 仅 USER 账户有效（COMPANY 不手工填金额，忽略该字段），`bindFieldId` 仅 COMPANY 账户有效（USER 忽略并清空），且必须是该归属公司所属产业的字段（按产业 `plugin_key` 匹配；未分配产业的公司不可绑定） |
 | PATCH/DELETE | `/stock/accounts/{id}` | 账户维护 / 删除（系统超管；有委托或持仓拒绝） |
 | GET/POST | `/stock/orders` | 我的委托（`?status&page&pageSize`）/ 下单 `{code, side:'BUY'\|'SELL', price, quantity, fundsAccountId?}`（价格限当前价 ±10%，校验现金/持仓） |
 | DELETE | `/stock/orders/{id}` | 撤单（仅 `PENDING`，本人/所辖公司） |

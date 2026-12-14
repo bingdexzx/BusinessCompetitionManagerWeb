@@ -635,6 +635,26 @@ def _serialize_account_admin(account) -> dict:
     }
 
 
+def _validate_company_bind_field(company_id, bind_field_id):
+    """公司账户的绑定字段必须是该公司所属产业的字段；返回错误消息或 None。"""
+    if not bind_field_id:
+        return None
+    from apps.competition.companies.models import Company
+    from apps.competition.industries.models import IndustryField
+
+    company = Company.objects.filter(pk=company_id).first()
+    if company is None:
+        return '归属公司不存在'
+    if not company.industry_key:
+        return '归属公司尚未分配产业，不能绑定产业字段'
+    field = IndustryField.objects.filter(pk=bind_field_id).first()
+    if field is None:
+        return '绑定字段不存在'
+    if field.plugin_key != company.industry_key:
+        return '绑定字段必须属于该公司对应的产业'
+    return None
+
+
 class AccountListCreateView(APIView):
     """GET/POST /stock/accounts —— 资金账户管理（超级管理员）：新增资金账户。"""
 
@@ -662,13 +682,20 @@ class AccountListCreateView(APIView):
             return _error('COMPANY 账户缺少 companyId')
         if StockFundsAccount.objects.filter(name=name).exists():
             return _error(f'账户名 {name} 已存在')
+        bind_field_id = (
+            (request.data.get('bindFieldId') or None) if owner_type == 'COMPANY' else None
+        )
+        if bind_field_id:
+            bind_error = _validate_company_bind_field(
+                request.data.get('companyId'), bind_field_id)
+            if bind_error:
+                return _error(bind_error)
         account = StockFundsAccount(
             name=name, owner_type=owner_type,
             user_id=request.data.get('userId') or None,
             company_id=request.data.get('companyId') or None,
             # 个人账户不绑定产业字段（绑定字段只在公司账户下有意义）
-            bind_field_id=(request.data.get('bindFieldId') or None)
-            if owner_type == 'COMPANY' else None,
+            bind_field_id=bind_field_id,
         )
         # 公司账户的可用资金来自所绑定的产业字段，不走手工金额
         if owner_type == 'USER' and request.data.get('cashBalance') not in (None, ''):
@@ -710,6 +737,11 @@ class AccountItemView(APIView):
                                                   'cashBalance')
         if account.owner_type == 'USER':
             account.bind_field_id = None
+        elif account.bind_field_id:
+            bind_error = _validate_company_bind_field(
+                account.company_id, account.bind_field_id)
+            if bind_error:
+                return _error(bind_error)
         account.save()
         return Response(_serialize_account_admin(account))
 

@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
+from apps.competition.industries.models import IndustryField
 from apps.competition.stock.models import StockFundsAccount
 from apps.global_.competitions.models import Competition
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
@@ -29,7 +30,17 @@ class StockAccountBindFieldTests(TestCase):
             'acct_admin', 'acct_admin@example.com', 'adminpass123')
         self.owner = User.objects.create_user(
             'acct_owner', 'acct_owner@example.com', 'ownerpass123')
-        self.company = Company.objects.create(name='账户测试公司')
+        self.field = IndustryField.objects.create(
+            field_key='manufacturer_cash', name='制造业现金',
+            field_type=IndustryField.FieldType.NUMBER, plugin_key='manufacturer')
+        self.other_field = IndustryField.objects.create(
+            field_key='other_cash', name='其他产业现金',
+            field_type=IndustryField.FieldType.NUMBER, plugin_key='industry2')
+        self.company = Company.objects.create(
+            name='账户测试公司', industry_key='manufacturer')
+        self.no_industry_company = Company.objects.create(name='未分配产业公司')
+        self.other_company = Company.objects.create(
+            name='其他产业公司', industry_key='industry2')
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
         self.base = f'/api/competitions/{self.competition.id}/stock/accounts'
@@ -50,13 +61,13 @@ class StockAccountBindFieldTests(TestCase):
 
     def test_company_account_keeps_bind_field(self):
         resp = self._create(
-            ownerType='COMPANY', companyId=self.company.id, bindFieldId=9)
+            ownerType='COMPANY', companyId=self.company.id, bindFieldId=self.field.id)
         self.assertEqual(resp.status_code, 201, resp.content)
-        self.assertEqual(resp.json()['bindFieldId'], 9)
+        self.assertEqual(resp.json()['bindFieldId'], self.field.id)
 
     def test_switching_company_to_user_clears_bind_field(self):
         resp = self._create(
-            ownerType='COMPANY', companyId=self.company.id, bindFieldId=9)
+            ownerType='COMPANY', companyId=self.company.id, bindFieldId=self.field.id)
         account_id = resp.json()['id']
         resp = self.client.patch(
             f'{self.base}/{account_id}',
@@ -64,6 +75,30 @@ class StockAccountBindFieldTests(TestCase):
             format='json')
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertIsNone(resp.json()['bindFieldId'])
+
+    def test_company_bind_field_must_belong_to_company_industry(self):
+        resp = self._create(
+            ownerType='COMPANY', companyId=self.company.id,
+            bindFieldId=self.other_field.id)
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertIn('产业', resp.json()['message'])
+
+    def test_company_without_industry_cannot_bind_field(self):
+        resp = self._create(
+            ownerType='COMPANY', companyId=self.no_industry_company.id,
+            bindFieldId=self.field.id)
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertIn('产业', resp.json()['message'])
+
+    def test_changing_company_with_invalid_existing_bind_rejected(self):
+        resp = self._create(
+            ownerType='COMPANY', companyId=self.company.id, bindFieldId=self.field.id)
+        account_id = resp.json()['id']
+        resp = self.client.patch(
+            f'{self.base}/{account_id}',
+            {'companyId': self.other_company.id}, format='json')
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(self._account().bind_field_id, self.field.id)
 
     def test_patching_user_account_cannot_set_bind_field(self):
         resp = self._create(ownerType='USER', userId=self.owner.id)

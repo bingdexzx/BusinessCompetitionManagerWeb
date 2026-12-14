@@ -51,14 +51,6 @@ function companyOptions(extra?: number | null): Array<{ id: number; name: string
   return list
 }
 
-/** 产业字段下拉（PE 绑定字段 / 账户绑定字段）：显示中文名而不是字段 ID */
-const fieldOptions = computed(() =>
-  catalog.fields.value.map((f) => ({
-    id: f.id,
-    label: f.name && f.name !== f.key ? `${f.name}（${f.key}）` : f.name || f.key,
-  })),
-)
-
 function fieldLabelById(id: number | null | undefined): string {
   if (id == null) return '—'
   const hit = catalog.fields.value.find((f) => f.id === id)
@@ -500,6 +492,43 @@ const editingAccountId = ref<number | null>(null)
 const accountFormRef = ref<FormInstance>()
 const accountForm = reactive<AccountForm>(emptyAccountForm())
 
+/** 所选公司（带 industryKey，用于限定可绑定的产业字段） */
+const accountCompany = computed(() => companies.value.find((c) => c.id === accountForm.companyId))
+
+/** 账户绑定字段候选：只能是该公司对应产业（pluginKey 相同）的字段 */
+const accountFieldOptions = computed(() => {
+  const company = accountCompany.value
+  if (!company?.industryKey) return []
+  return catalog.fields.value
+    .filter((f) => (f.pluginKey || '') === company.industryKey)
+    .map((f) => ({
+      id: f.id,
+      label: f.name && f.name !== f.key ? `${f.name}（${f.key}）` : f.name || f.key,
+    }))
+})
+
+const catalogReady = computed(() => catalog.ready.value)
+
+// 绑定的字段必须属于所选公司的产业：目录就绪/公司变化后，清掉不属于该产业的旧绑定
+watch(
+  [
+    () => accountForm.bindFieldId,
+    () => accountForm.companyId,
+    () => accountForm.ownerType,
+    accountFieldOptions,
+    catalogReady,
+  ],
+  () => {
+    if (!catalogReady.value || accountForm.ownerType !== 'COMPANY' || !accountForm.companyId) return
+    if (
+      accountForm.bindFieldId != null &&
+      !accountFieldOptions.value.some((opt) => opt.id === accountForm.bindFieldId)
+    ) {
+      accountForm.bindFieldId = undefined
+    }
+  },
+)
+
 const accountRules = computed<FormRules>(() => ({
   name: [{ required: true, message: '请输入账户名', trigger: 'blur' }],
   userId:
@@ -517,6 +546,10 @@ function onOwnerTypeChange(): void {
   accountForm.companyId = undefined
   accountForm.bindFieldId = undefined
   accountForm.cashBalance = undefined
+}
+
+function onAccountCompanyChange(): void {
+  accountForm.bindFieldId = undefined
 }
 
 function openAccountCreate(): void {
@@ -917,6 +950,7 @@ watch(
             clearable
             filterable
             style="width: 100%"
+            @change="onAccountCompanyChange"
           >
             <el-option
               v-for="c in companyOptions(accountForm.companyId)"
@@ -945,13 +979,36 @@ watch(
         >
           <el-select
             v-model="accountForm.bindFieldId"
-            placeholder="选择产业字段（可空）"
+            :disabled="!accountForm.companyId"
+            :placeholder="accountCompany?.industryKey ? '选择该公司对应产业的字段（可空）' : '请先选择公司'"
             clearable
             filterable
             style="width: 100%"
           >
-            <el-option v-for="opt in fieldOptions" :key="opt.id" :label="opt.label" :value="opt.id" />
+            <el-option
+              v-for="opt in accountFieldOptions"
+              :key="opt.id"
+              :label="opt.label"
+              :value="opt.id"
+            />
           </el-select>
+          <div
+            v-if="accountForm.companyId && accountCompany && !accountCompany.industryKey"
+            class="stock-form-hint stock-form-hint--warn"
+          >
+            该公司尚未分配产业，不能绑定产业字段
+          </div>
+          <div
+            v-else-if="
+              accountForm.companyId &&
+              accountCompany?.industryKey &&
+              catalogReady &&
+              accountFieldOptions.length === 0
+            "
+            class="stock-form-hint stock-form-hint--warn"
+          >
+            该公司对应产业暂无可绑定字段
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
