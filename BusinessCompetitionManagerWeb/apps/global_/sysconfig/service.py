@@ -144,3 +144,53 @@ def validate_config(payload):
         },
     }
     return config, None
+
+
+# ---------------------------------------------------------------- 系统开关
+
+NETWORK_LOG_CACHE_SECONDS = 5.0
+
+_network_log_lock = threading.Lock()
+_network_log_state = {'loaded_at': 0.0, 'value': True}
+
+
+def invalidate_network_log_cache() -> None:
+    """失效网络日志开关缓存（保存后 / 测试隔离）。"""
+    with _network_log_lock:
+        _network_log_state['loaded_at'] = 0.0
+        _network_log_state['value'] = True
+
+
+def network_log_enabled() -> bool:
+    """是否记录网络日志（5 秒进程内缓存）。
+
+    中间件每个请求都会问一次，不能每次查库；读不到配置时**按开启处理**（宁多记、不漏记）。
+    多 worker 下保存后最多 5 秒生效。
+    """
+    now = time.monotonic()
+    with _network_log_lock:
+        if now - _network_log_state['loaded_at'] < NETWORK_LOG_CACHE_SECONDS:
+            return _network_log_state['value']
+    try:
+        from apps.global_.sysconfig.models import SystemConfig
+
+        # 读路径不建行：没保存过就是默认开启（避免只读请求产生写入）
+        row = SystemConfig.objects.filter(pk=1).only('network_log_enabled').first()
+        value = True if row is None else bool(row.network_log_enabled)
+    except Exception:  # noqa: BLE001 —— 配置读不到时保持记录
+        return True
+    with _network_log_lock:
+        _network_log_state['loaded_at'] = now
+        _network_log_state['value'] = value
+    return value
+
+
+def set_network_log_enabled(enabled: bool) -> bool:
+    """保存网络日志开关（单例行），返回生效值。"""
+    from apps.global_.sysconfig.models import SystemConfig
+
+    row = SystemConfig.load()
+    row.network_log_enabled = bool(enabled)
+    row.save(update_fields=['network_log_enabled', 'updated_at'])
+    invalidate_network_log_cache()
+    return bool(row.network_log_enabled)

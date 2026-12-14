@@ -350,6 +350,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | GET/PUT | `/api/system/rate-limit` | 流量限制配置查询/保存（登录限流三参数 + API 每分钟四类角色限额 `superuser/admin/player/anonymous` + 开关；PUT 整体校验） | 系统超管 |
 | POST | `/api/system/rate-limit/reset` | 恢复默认配置 | 系统超管 |
 | DELETE | `/api/system/rate-limit/records` | 清空限流记录（RequestThrottle + LoginThrottle） | 系统超管 |
+| GET/PUT | `/api/system/network-log` | 网络日志记录开关 `{networkLogEnabled}`；关闭后中间件不再写 `NetworkLog`（历史日志保留可查），保存后最多 5 秒在各 worker 生效 | 系统超管 |
 | GET | `/api/health` | 健康检查 `{status, service, checks:{database, jobs:{pending}}}`（公开；数据库不可用时 503；豁免限流与数据库背压，仍记网络日志） | 公开 |
 | POST | `/api/files/upload` | 通用文件上传（≤100MB，扩展名白名单） | 登录用户 |
 | GET | `/api/files/view/<path>` | 读取已上传文件（拒绝路径穿越） | 登录用户 |

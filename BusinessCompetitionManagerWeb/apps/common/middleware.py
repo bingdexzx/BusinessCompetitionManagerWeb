@@ -217,6 +217,11 @@ class NetworkLogMiddleware(MiddlewareMixin):
         emit_resource_changed(competition_id, resource, action, {'path': path[:200]})
 
     def _write_log(self, request, response, started):
+        # 系统设置可关闭网络日志：高并发/压测时关闭，避免写日志拖慢业务请求
+        from apps.global_.sysconfig.service import network_log_enabled
+
+        if not network_log_enabled():
+            return
         from apps.global_.logs.models import NetworkLog
 
         if (request.path.startswith('/static/') or request.path == '/favicon.ico'):

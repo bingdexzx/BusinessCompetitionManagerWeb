@@ -59,6 +59,12 @@ export interface ClearRateLimitRecordsResult {
   cleared: number
 }
 
+/** 网络日志记录开关（GET/PUT /api/system/network-log） */
+export interface NetworkLogSetting {
+  /** false = 暂停记录网络日志（历史日志保留） */
+  networkLogEnabled: boolean
+}
+
 // ---------- 接口 ----------
 
 /** GET /api/system/rate-limit 读取配置 + 统计 */
@@ -79,4 +85,17 @@ export function resetRateLimit(): Promise<RateLimitConfig> {
 /** DELETE /api/system/rate-limit/records 清空全部限流记录（含登录限流） */
 export function clearRateLimitRecords(): Promise<ClearRateLimitRecordsResult> {
   return http.delete<ClearRateLimitRecordsResult>('/system/rate-limit/records')
+}
+
+/** GET /api/system/network-log 读取网络日志开关 */
+export function getNetworkLogSetting(): Promise<NetworkLogSetting> {
+  return http.get<NetworkLogSetting>('/system/network-log')
+}
+
+/** PUT /api/system/network-log 切换网络日志记录（关闭后不再写入新日志） */
+export function saveNetworkLogSetting(enabled: boolean): Promise<NetworkLogSetting> {
+  return request<NetworkLogSetting>('/system/network-log', {
+    method: 'PUT',
+    body: { networkLogEnabled: enabled },
+  })
 }

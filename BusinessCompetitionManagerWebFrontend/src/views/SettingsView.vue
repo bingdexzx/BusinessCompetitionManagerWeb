@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 系统设置 — 流量限制（仅系统超级管理员）：登录限流 + API 每分钟限流 + 限流记录清理
+// 系统设置（仅系统超级管理员）：登录限流 + API 每分钟限流 + 限流记录清理 + 网络日志开关
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -7,8 +7,10 @@ import { Refresh } from '@element-plus/icons-vue'
 import { useCountUp } from '@/composables/useMotion'
 import {
   clearRateLimitRecords,
+  getNetworkLogSetting,
   getRateLimit,
   resetRateLimit,
+  saveNetworkLogSetting,
   saveRateLimit,
   type ApiPerMinuteLimits,
   type RateLimitConfig,
@@ -57,6 +59,8 @@ const form = ref<RateLimitConfig>(defaultConfig())
 /** 锁定时长按「分钟」编辑，保存时换算成秒（后端存 lockSeconds） */
 const lockMinutes = ref(15)
 const stats = ref<RateLimitStats>({ throttleRecords: 0, activeLocks: 0 })
+const networkLogEnabled = ref(true)
+const savingNetworkLog = ref(false)
 // 统计数字：随实时刷新平滑滚动（useCountUp 首次赋值不播动画）
 const throttleShown = useCountUp(computed(() => stats.value.throttleRecords))
 const activeLocksShown = useCountUp(computed(() => stats.value.activeLocks))
@@ -73,13 +77,35 @@ function applyConfig(config: RateLimitConfig): void {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const res = await getRateLimit()
+    const [res, networkLog] = await Promise.all([
+      getRateLimit(),
+      // 旧后端没有该接口时不阻断整页加载（开关保持默认开启）
+      getNetworkLogSetting().catch(() => null),
+    ])
     applyConfig(res.config)
     stats.value = res.stats
+    if (networkLog) networkLogEnabled.value = networkLog.networkLogEnabled
   } catch (err) {
     ElMessage.error(errorMessage(err, '加载失败'))
   } finally {
     loading.value = false
+  }
+}
+/** 网络日志开关：切换即保存（关闭后中间件不再写日志，历史保留） */
+async function toggleNetworkLog(value: boolean): Promise<void> {
+  if (savingNetworkLog.value || value === networkLogEnabled.value) return
+  const previous = networkLogEnabled.value
+  networkLogEnabled.value = value
+  savingNetworkLog.value = true
+  try {
+    const saved = await saveNetworkLogSetting(value)
+    networkLogEnabled.value = saved.networkLogEnabled
+    ElMessage.success(saved.networkLogEnabled ? '已开启网络日志记录' : '已关闭网络日志记录')
+  } catch (err) {
+    networkLogEnabled.value = previous
+    ElMessage.error(errorMessage(err, '保存失败'))
+  } finally {
+    savingNetworkLog.value = false
   }
 }
 // 实时刷新：系统设置（/api/system/rate-limit → 资源名 system）变更广播后重拉配置与统计
@@ -243,6 +269,23 @@ onMounted(() => void load())
         <el-table-column prop="desc" label="说明" min-width="200" show-overflow-tooltip />
       </el-table>
     </section>
+    <!-- ===== 网络日志 ===== -->
+    <section class="panel settings-panel anim-fade-in-up">
+      <h2 class="section-title">网络日志</h2>
+      <div class="switch-row">
+        <el-switch
+          :model-value="networkLogEnabled"
+          :loading="savingNetworkLog"
+          active-text="记录网络日志"
+          inactive-text="已暂停记录"
+          @change="toggleNetworkLog"
+        />
+      </div>
+      <p class="section-hint">
+        关闭后不再写入新的网络日志（方法 / 路径 / 状态码 / 耗时 / IP 都不记录），历史日志仍可查询；
+        压测或高并发下写日志拖慢业务时可临时关闭，排查完再打开。保存后最多几秒在各个 worker 生效。
+      </p>
+    </section>
     <!-- ===== 操作（常驻底部，长页面滚动时也可达） ===== -->
     <div class="sticky-actions">
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
@@ -287,6 +330,13 @@ onMounted(() => void load())
 .switch-row {
   margin-bottom: 12px;
 }
+.section-hint {
+  margin: 0;
+  max-width: 860px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  line-height: 1.6;
+}
 /* 页面本身用 gap 排版，操作条不再叠加全局 margin-top */
 .settings-view .sticky-actions {
   margin-top: 0;
@@ -301,4 +351,4 @@ onMounted(() => void load())
     margin-top: 2px;
   }
 }
-</style>
+</style>

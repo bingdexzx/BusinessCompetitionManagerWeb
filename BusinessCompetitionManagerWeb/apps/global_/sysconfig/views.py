@@ -11,8 +11,8 @@ from apps.common.permissions import IsSystemSuperAdmin
 from apps.global_.accounts.models import LoginThrottle
 from apps.global_.sysconfig.models import RequestThrottle
 from apps.global_.sysconfig.service import (
-    get_effective_config, invalidate_config_cache, reset_config, save_config,
-    validate_config,
+    get_effective_config, invalidate_config_cache, network_log_enabled,
+    reset_config, save_config, set_network_log_enabled, validate_config,
 )
 
 
@@ -65,3 +65,21 @@ class RateLimitRecordsView(APIView):
         cleared += LoginThrottle.objects.all().delete()[0]
         invalidate_config_cache()
         return Response({'ok': True, 'cleared': cleared})
+
+
+class NetworkLogSettingView(APIView):
+    """GET/PUT 网络日志记录开关（仅系统超级管理员）。
+
+    关闭后 ``NetworkLogMiddleware`` 不再写入任何 ``NetworkLog``（历史日志保留可查）。
+    """
+
+    permission_classes = [IsSystemSuperAdmin]
+
+    def get(self, request):
+        return Response({'networkLogEnabled': network_log_enabled()})
+
+    def put(self, request):
+        enabled = request.data.get('networkLogEnabled')
+        if not isinstance(enabled, bool):
+            return _error('networkLogEnabled 必须是布尔值')
+        return Response({'networkLogEnabled': set_network_log_enabled(enabled)})
