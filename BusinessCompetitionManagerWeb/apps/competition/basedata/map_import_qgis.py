@@ -7,14 +7,21 @@
 from __future__ import annotations
 
 import shutil
+import uuid
+
 from defusedxml import ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from django.conf import settings
+from django.core.files.base import File
+from django.core.files.storage import default_storage
+
+from apps.common import context as ctx
 from apps.common.tempdirs import make_temp_dir
 
 from .map_import import (
-    GeoJSONError, _Importer, point_in_ring,
+    GeoJSONError, _Importer, has_ore_field, is_mine_type, ore_name, point_in_ring,
 )
 from .models import MapEdge, MapNode, MapSettings
 
@@ -23,16 +30,32 @@ POLYGON_COLORS = [
     '#E6C56B', '#93C6C0', '#D8A7B1', '#A9C47F', '#C9B79C',
 ]
 _NAME_PRIORITY = (
-    'city_name', '城市名', '市名', '省份名', '省份', 'name',
+    # 名称字段优先：之前把 city_name/省份 放在 name 前面，矿点会被命名成城市/省份
+    'name', 'Name', 'NAME', '名称',
+    'mine_name', 'mine', '矿点', '矿点名称', '矿山', '矿山名称', '矿名', '矿床名称', 'ore_name',
+    'city_name', '城市名', '市名', '省份名', '省份',
     '机场', '火车站', '码头', '高速站口', '高速站', '种类', '水路', '铁路干线', '航空线',
 )
 _MAX_POLYGON_FEATURES = 4000
+
+# 浏览器可直接显示的背景图格式；GeoTIFF 需另行导出为图片
+_RASTER_IMAGE_EXTS = {
+    '.png': '.png', '.jpg': '.jpg', '.jpeg': '.jpg',
+    '.webp': '.webp', '.gif': '.gif',
+}
 
 # 点图层的省份属性：DBF 字段名常为大写、中文也可能是「省份名/所在省」，多种写法都认；
 # 读不到就退回按面图层几何归属。
 _PROVINCE_FIELDS = (
     'province', 'prov', 'province_name', 'provincename', 'prov_name', 'city_province',
     'provinceid', 'prov_id', '省份', '省', '省份名', '省名', '所在省', '所在省份',
+    '所属地区', '所在地区', '归属地区', '地区',
+)
+
+_CITY_FIELDS = (
+    'city', 'city_name', 'cityname', 'city_id', 'cityid',
+    '归属城市', '所属城市', '归属城市节点', '所属城市节点', '城市节点',
+    '城市', '城市名', '所在城市', '归属地',
 )
 
 
@@ -41,11 +64,21 @@ def _norm_key(name) -> str:
 
 
 _PROVINCE_KEYS = {_norm_key(item) for item in _PROVINCE_FIELDS}
+_CITY_KEYS = {_norm_key(item) for item in _CITY_FIELDS}
 
 
 def _province_of(props: dict) -> str:
     for key, value in (props or {}).items():
         if _norm_key(key) in _PROVINCE_KEYS:
+            text = _text(value)
+            if text:
+                return text
+    return ''
+
+
+def _city_of(props: dict) -> str:
+    for key, value in (props or {}).items():
+        if _norm_key(key) in _CITY_KEYS:
             text = _text(value)
             if text:
                 return text
@@ -67,7 +100,23 @@ def _local(tag: str) -> str:
     return tag.rsplit('}', 1)[-1]
 
 
-def _read_layers(qgs_path: Path) -> list[dict]:
+def _read_extent(node) -> list[float] | None:
+    """读取 QGIS maplayer/extent 的 [minX, minY, maxX, maxY]（与工程图层同坐标系）。"""
+    for child in list(node):
+        if _local(child.tag) not in ('extent', 'wgs84extent'):
+            continue
+        values = {_local(item.tag): (item.text or '').strip() for item in list(child)}
+        try:
+            bounds = [float(values['xmin']), float(values['ymin']),
+                      float(values['xmax']), float(values['ymax'])]
+        except (KeyError, ValueError):
+            continue
+        if bounds[0] < bounds[2] and bounds[1] < bounds[3]:
+            return bounds
+    return None
+
+
+def _read_layers(qgs_path: Path) -> tuple[list[dict], list[dict]]:
     if qgs_path.stat().st_size > 64 * 1024 * 1024:
         raise GeoJSONError('QGIS 工程文件超过 64MB，拒绝解析')
     try:
@@ -84,16 +133,28 @@ def _read_layers(qgs_path: Path) -> list[dict]:
         visible_by_id[layer_id] = checked not in ('Qt::Unchecked', 'false', '0')
 
     layers: list[dict] = []
+    rasters: list[dict] = []
     for node in root.iter():
         if _local(node.tag) != 'maplayer':
             continue
         layer_id = node.attrib.get('id') or ''
         values = {_local(child.tag): child.text or '' for child in list(node)}
         source = (values.get('datasource') or '').strip().strip('"')
+        layer_type = node.attrib.get('type') or ''
+        name = (values.get('layername') or values.get('name')
+                or Path(source.split('|', 1)[0]).stem).strip()
+        if layer_type == 'raster' or values.get('provider') in ('gdal', 'wms', 'xyz'):
+            rasters.append({
+                'id': layer_id,
+                'name': name,
+                'source': source,
+                'provider': values.get('provider') or '',
+                'visible': visible_by_id.get(layer_id, True),
+                'bounds': _read_extent(node),
+            })
+            continue
         if not source.lower().endswith('.shp'):
             continue
-        name = (values.get('layername') or values.get('name')
-                or Path(source).stem).strip()
         layers.append({
             'id': layer_id,
             'name': name,
@@ -102,7 +163,7 @@ def _read_layers(qgs_path: Path) -> list[dict]:
         })
     if not layers:
         raise GeoJSONError('工程中未找到 Shapefile 矢量图层（暂不支持 GeoPackage）')
-    return layers
+    return layers, rasters
 
 
 def _resolve_source(source: str, project_dir: Path, original_dir: Path | None = None) -> Path:
@@ -179,6 +240,11 @@ def _parts(shape) -> list[list[tuple[float, float]]]:
 
 
 def _feature_name(props: dict, fields: list[str], layer: str, index: int) -> str:
+    # 矿点图层的名字必须是矿种：原料名取矿点节点名，取成地名会生成一堆假原料
+    if is_mine_type(layer):
+        ore = ore_name(props)
+        if ore:
+            return ore
     for key in _NAME_PRIORITY:
         value = _text((props or {}).get(key))
         if value:
@@ -284,6 +350,89 @@ def _snap_edges_to_points(bounds: list[float]) -> None:
             node.delete()
 
 
+def _resolve_raster_source(source: str, project_dir: Path, original_dir: Path | None):
+    """背景图只允许来自上传包目录内，避免 QGIS 工程引用服务器任意文件。"""
+    raw = str(source or '').strip().strip('"').replace('\\', '/')
+    if raw.startswith('file://'):
+        raw = raw[7:]
+    path = _resolve_source(raw, project_dir, original_dir).resolve()
+    allowed = []
+    for base in (project_dir, original_dir):
+        if base:
+            allowed.append(Path(base).resolve())
+    if not any(path.is_relative_to(base) for base in allowed):
+        raise GeoJSONError('背景图层不在工程/上传目录内')
+    return path
+
+
+def _import_raster_background(rasters: list[dict], project_dir: Path,
+                              original_dir: Path | None) -> dict:
+    """把 QGIS 工程里的可见栅格背景存为比赛地图背景（仅浏览器可显示的图片）。"""
+    if not rasters:
+        return {'status': 'NONE'}
+    competition_id = ctx.get_competition_id()
+    if not competition_id:
+        return {'status': 'SKIPPED', 'reason': '没有比赛上下文，无法保存背景图'}
+
+    # QGIS 工程图层顺序是「上 → 下」；可见图层里取最下面一层作为背景
+    visible = [item for item in rasters if item.get('visible')]
+    hidden = [item for item in rasters if not item.get('visible')]
+    ordered = list(reversed(visible)) + list(reversed(hidden))
+    reason = '未找到可导入的背景图层'
+    for raster in ordered:
+        source = str(raster.get('source') or '')
+        path_part = source.split('|', 1)[0].strip()
+        suffix = Path(path_part).suffix.lower()
+        if suffix not in _RASTER_IMAGE_EXTS:
+            if suffix in ('.tif', '.tiff'):
+                reason = '背景图层是 GeoTIFF，浏览器无法直接显示；请另存为 PNG/JPEG 后用「导入背景」上传'
+            elif source.lower().startswith(('http://', 'https://')) or 'url=' in source.lower():
+                reason = '背景图层是在线底图/XYZ，服务端不会下载；请用「导入背景」上传图片或填写图片地址'
+            else:
+                reason = f'背景图层不是可显示的图片：{path_part[:160] or raster.get("name") or "（空）"}'
+            continue
+        try:
+            path = _resolve_raster_source(path_part, project_dir, original_dir)
+        except GeoJSONError as exc:
+            reason = str(exc)
+            continue
+        if path.stat().st_size > settings.UPLOAD_MAX_BYTES:
+            reason = '背景图超过上传大小上限'
+            continue
+
+        from apps.global_.files.models import MapBackground
+
+        extension = _RASTER_IMAGE_EXTS[suffix]
+        with open(path, 'rb') as handle:
+            relative = default_storage.save(
+                f'map_backgrounds/{competition_id}/qgis-{uuid.uuid4().hex}{extension}',
+                File(handle),
+            )
+        url = f'/api/files/view/{relative}'
+        previous = MapBackground.objects.filter(competition_id=competition_id).first()
+        MapBackground.objects.update_or_create(
+            competition_id=competition_id,
+            defaults={
+                'file_path': relative,
+                'url': url,
+                'transform': None,
+                'bounds': raster.get('bounds'),
+            },
+        )
+        if previous and previous.file_path and previous.file_path != relative:
+            try:
+                default_storage.delete(previous.file_path)
+            except Exception:
+                pass
+        return {
+            'status': 'IMPORTED',
+            'name': raster.get('name') or '',
+            'file': relative,
+            'url': url,
+        }
+    return {'status': 'SKIPPED', 'reason': reason}
+
+
 def import_qgis_project(project_path: Path, *, replace: bool = False) -> dict:
     project_path = Path(project_path)
     temp_dir = make_temp_dir('qgis_import_')
@@ -299,7 +448,7 @@ def import_qgis_project(project_path: Path, *, replace: bool = False) -> dict:
             qgs_path = project_path
         else:
             raise GeoJSONError('只支持 .qgz / .qgs 工程')
-        layers = _read_layers(qgs_path)
+        layers, rasters = _read_layers(qgs_path)
         resolved = []
         missing = []
         for layer in layers:
@@ -313,6 +462,14 @@ def import_qgis_project(project_path: Path, *, replace: bool = False) -> dict:
             raise GeoJSONError(
                 '找不到图层数据源。请把 .qgz 和同目录的 .shp/.dbf/.shx/.prj 一起打成 ZIP 上传')
         report = _import_layers(resolved, replace=replace)
+        try:
+            report['background'] = _import_raster_background(
+                rasters, qgs_path.parent, project_path.parent)
+        except Exception as exc:  # 背景不是主流程：失败只报告，不阻断地图导入
+            report['background'] = {
+                'status': 'SKIPPED',
+                'reason': f'背景图导入失败：{type(exc).__name__}: {exc}',
+            }
         if missing:
             report['missingLayers'] = missing
         return report
@@ -344,6 +501,13 @@ def _import_layers(layers: list[dict], *, replace: bool) -> dict:
         fields = list(features[0][1].keys())
         feature_layers.append({**item, 'features': features, 'kind': kind, 'fields': fields})
 
+    # 矿点图层没有矿种列时节点名会退化成地名，原料名跟着错：导入报告里明确提示
+    for item in feature_layers:
+        if (item['kind'] in ('POINT', 'MULTIPOINT') and is_mine_type(item['name'])
+                and not has_ore_field(item['fields'])):
+            importer.report.setdefault('warnings', []).append(
+                f'矿点图层「{item["name"]}」没有矿种字段（种类/矿种/矿物…），原料名可能取到地名')
+
     # 1) 面图层：省级图层建区域，其余作为面图层（可开关）
     for order, item in enumerate(feature_layers):
         if item['kind'] != 'POLYGON':
@@ -373,14 +537,17 @@ def _import_layers(layers: list[dict], *, replace: bool) -> dict:
             region_layers.add(item['name'])
             layer_meta.append({
                 'name': item['name'], 'kind': 'POLYGON', 'role': 'REGION',
-                'color': province_color, 'visible': True, 'features': features_out,
+                # 省份平面图只作区位参考，默认关闭；前端图例可手动勾开
+                'color': province_color, 'visible': False, 'features': features_out,
             })
         else:
             layer_meta.append({
                 'name': item['name'], 'kind': 'POLYGON',
                 'role': 'DECORATION',
                 'color': POLYGON_COLORS[order % len(POLYGON_COLORS)],
-                'visible': False,
+                # QGIS 里勾选的背景/装饰面图层应当显示；之前统一隐藏，
+                # 导致带行政边界/底图面的工程导入后“没有背景”。
+                'visible': bool(item.get('visible', True)),
                 'features': features_out,
             })
 
@@ -397,7 +564,7 @@ def _import_layers(layers: list[dict], *, replace: bool) -> dict:
                         all_points.append((lon, lat))
                         importer.node_at(
                             lon, lat, name=name, node_type=item['name'], region=region,
-                            unique_name=False, reuse_coord=False)
+                            city=_city_of(props), unique_name=False, reuse_coord=False)
             node_type = importer.node_type(item['name'])
             layer_meta.append({
                 'name': item['name'], 'kind': 'POINT', 'role': 'NODE',
@@ -451,9 +618,9 @@ def _import_layers(layers: list[dict], *, replace: bool) -> dict:
     # 统一做一次拓扑重建（端点吸附 + T 型接头 + 交点打断），导航才有真正的路网可用。
     from .map_rebuild import rebuild_topology
     topology = rebuild_topology(apply=True)
-    # 矿点按最近城市归入原料（产地 + 空价），价格后续人工填
+    # 矿点按「所属地区」归入原料（产地 + 空价），价格后续人工填；旧版按地名生成的假原料顺手清掉
     from .map_materials import sync_mine_materials
-    materials = sync_mine_materials(apply=True)
+    materials = sync_mine_materials(apply=True, prune=True)
 
     importer.report['bounds'] = bounds
     importer.report['layers'] = len(layer_meta)

@@ -169,7 +169,7 @@ class MapBackgroundTests(MediaRootTestCase):
     def test_map_background_default_is_empty(self):
         resp = self.client.get(self._url())
         self.assertEqual(resp.status_code, 200, resp.content)
-        self.assertEqual(resp.json(), {'url': '', 'transform': None})
+        self.assertEqual(resp.json(), {'url': '', 'transform': None, 'bounds': None})
 
     def test_map_background_upload_lifecycle(self):
         # POST：上传背景图（form 字段 transform 随附）
@@ -208,7 +208,8 @@ class MapBackgroundTests(MediaRootTestCase):
         self.assertFalse(MapBackground.objects.filter(competition_id=self.cid).exists())
         self.assertFalse(saved.exists())
         self.assertEqual(
-            self.client.get(self._url()).json(), {'url': '', 'transform': None})
+            self.client.get(self._url()).json(),
+            {'url': '', 'transform': None, 'bounds': None})
 
     def test_map_background_url_mode(self):
         # POST：JSON {url, transform}（外链图片模式）
@@ -227,7 +228,7 @@ class MapBackgroundTests(MediaRootTestCase):
         self.assertIsNone(resp.json()['transform'])
         self.assertEqual(
             self.client.get(self._url()).json(),
-            {'url': 'https://example.com/map.png', 'transform': None})
+            {'url': 'https://example.com/map.png', 'transform': None, 'bounds': None})
 
         # PATCH：缺 transform → 400
         resp = self.client.patch(self._url(), {'oops': 1}, format='json')

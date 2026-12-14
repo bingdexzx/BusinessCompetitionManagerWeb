@@ -1,14 +1,15 @@
 """地图节点 → 所属城市。
 
 命名规律：城市点位是城市本体；火车站/高速口为「城市名+方位」；码头为「城市名+方位+港」；
-机场为「城市名+（方位）+机场」；矿点/默认节点不含城市名，按坐标取就近城市。
+机场为「城市名+（方位）+机场」；矿点必须读导入的归属城市属性，不再按坐标就近兜底；
+其他不含城市名的节点（如默认节点）仍按坐标取就近城市。
 
 匹配顺序（每步记入摘要，便于人工复核）：
 1. ``prefix``：节点名以城市名开头（最长匹配优先）；
 2. ``suffix-strip``：去掉方位/设施后缀后与城市名完全相同；
 3. ``fuzzy-region``：同省城市中编辑距离 ≤1（抓「漳港 → 樟港」这类错别字）；
 4. ``first-char-region``：同省城市中首字相同（兜底）；
-5. ``nearest``：名字不含城市信息时按坐标取最近城市（优先同省）。
+5. ``nearest``：非矿点且名字不含城市信息时按坐标取最近城市（优先同省）。
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ SUFFIXES = (
 )
 
 CITY_NODE_TYPE = '城市点位'
+MINE_NODE_TYPE = '矿点'
 EXCLUDED_NODE_TYPES = (CITY_NODE_TYPE, '行政区域划分')
 
 
@@ -140,8 +142,13 @@ def assign_nodes_to_cities(*, node_types=None, overwrite: bool = False,
     for node in query:
         if node.city and not overwrite:
             continue
-        city, rule = _resolve_by_name(node.name, node.region, cities)
-        if not city and use_nearest:
+        if node.node_type.name == MINE_NODE_TYPE:
+            # 矿点只使用导入属性里已经写入的 city；空值就是未归属，不再按名字/坐标猜
+            city, rule = (node.city, 'attribute') if node.city else ('', 'unmatched')
+        else:
+            city, rule = _resolve_by_name(node.name, node.region, cities)
+        # 矿点的归属城市只认导入属性，不做坐标就近猜测
+        if not city and use_nearest and node.node_type.name != MINE_NODE_TYPE:
             city, city_region = _nearest_city(node, city_points)
             rule = 'nearest' if city else 'unmatched'
             if city and fill_region and not node.region and city_region:

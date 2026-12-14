@@ -3,6 +3,8 @@
 约定（QGIS 导出 GeoJSON，CRS 选 EPSG:4326）：
 - 点要素 → 节点；`properties.name`/`名称` 为节点名，`nodeType`/`节点类型` 为类型（缺省「默认节点」），
   `region`/`区域` 为所属区域。
+- 矿点（`nodeType` = 矿点）的节点名取矿种字段（`种类`/`矿种`/`矿物`/`ore`…）：原料名 = 矿点节点名，
+  取成城市/省份地名会生成一堆假原料。
 - 线要素 → 边；首尾坐标为端点，自动建点/复用同名节点；距离优先 `properties.distance`/`距离`，
   否则按经纬度球面距离（km）。
 - 面要素 → 区域；`properties.name`/`名称` 为区域名，面内节点自动归入，已指定区域的不覆盖。
@@ -28,7 +30,12 @@ PATH_COLORS = ['#67C23A', '#409EFF', '#E6A23C', '#F56C6C', '#909399']
 _NAME_KEYS = ('name', 'Name', 'NAME', '名称')
 _NODE_TYPE_KEYS = ('nodeType', 'node_type', 'NodeType', '节点类型')
 _PATH_TYPE_KEYS = ('pathType', 'path_type', 'PathType', '路径类型')
-_REGION_KEYS = ('region', 'Region', '区域')
+_REGION_KEYS = ('region', 'Region', '区域', '所属地区', '所在地区', '归属地区', '地区')
+_CITY_KEYS = (
+    'city', 'City', 'CITY', 'cityName', 'city_name',
+    '归属城市', '所属城市', '归属城市节点', '所属城市节点', '城市节点',
+    '城市', '城市名', '所在城市',
+)
 _DISTANCE_KEYS = ('distance', 'Distance', '距离')
 _FROM_KEYS = ('from', 'fromName', '起点')
 _TO_KEYS = ('to', 'toName', '终点')
@@ -60,6 +67,48 @@ def _prop(props, keys, default=''):
         if value not in (None, ''):
             return value
     return default
+
+
+MINE_NODE_TYPE = '矿点'
+# 矿种字段：矿点节点名 = 矿种（原料名取矿点节点名），绝不能落成城市/省份地名
+_ORE_KEYS = (
+    '种类', '矿种', '矿物', '矿产', '矿石', '矿产品', '品种', '资源', '资源名称', '矿物名称',
+    'ore', 'oreName', 'ore_name', 'oreType', 'ore_type', 'oretype',
+    'mineral', 'mineralName', 'mineral_name', 'mineralType', 'mineral_type', 'resource',
+)
+
+
+def _norm_field(name) -> str:
+    """字段名归一：忽略大小写、空白、下划线与连字符。"""
+    return (str(name or '').strip().lower()
+            .replace(' ', '').replace('_', '').replace('-', ''))
+
+
+_ORE_KEY_SET = {_norm_field(item) for item in _ORE_KEYS}
+
+
+def has_ore_field(fields) -> bool:
+    """图层字段里是否有矿种列。"""
+    return any(_norm_field(field) in _ORE_KEY_SET for field in (fields or ()))
+
+
+def ore_name(props) -> str:
+    """矿点要素的矿种（= 原料名）；没有矿种字段时返回空串。"""
+    for key, value in (props or {}).items():
+        if _norm_field(key) in _ORE_KEY_SET:
+            text = '' if value is None else str(value).strip()
+            if text:
+                return text
+    return ''
+
+
+def is_mine_type(node_type) -> bool:
+    """节点类型/图层名是否是矿点（矿点、矿山、mine/mineral/ore 图层）。"""
+    text = str(node_type or '').strip()
+    if not text:
+        return False
+    lowered = text.lower()
+    return MINE_NODE_TYPE in text or 'mine' in lowered or lowered.startswith('ore')
 
 
 def _coord(value):
@@ -227,17 +276,22 @@ class _Importer:
             index += 1
         return f'{base}-{index}'
 
-    def node_at(self, lon, lat, name='', node_type='', region='', unique_name=True, reuse_coord=True):
+    def node_at(self, lon, lat, name='', node_type='', region='', city='',
+                unique_name=True, reuse_coord=True):
         """坐标就近复用节点；否则用 name 新建（默认重名自动加序号）。"""
         key = self._coord_key(lon, lat)
         existing = self.by_coord.get(key) if reuse_coord else None
         if existing is not None:
+            city = str(city or '').strip()
+            if city and existing.city != city:
+                existing.city = city
+                existing.save(update_fields=['city', 'updated_at'])
             self.report['nodesReused'] += 1
             return existing
         name = self.unique_node_name(name) if unique_name else (str(name or '').strip() or '节点')
         node = MapNode.objects.create(
-            name=name, region=str(region or ''), node_type=self.node_type(node_type),
-            x=lon, y=lat,
+            name=name, region=str(region or ''), city=str(city or '').strip(),
+            node_type=self.node_type(node_type), x=lon, y=lat,
         )
         self.nodes[name] = node
         self.by_coord[key] = node
@@ -314,11 +368,15 @@ def import_geojson(payload, *, replace=False):
         importer = _Importer()
 
         for lon, lat, props in points:
+            node_type = _prop(props, _NODE_TYPE_KEYS, '')
+            name = _prop(props, _NAME_KEYS, '')
+            if is_mine_type(node_type):
+                # 矿点名取矿种，原料名（= 矿点节点名）才是「铁」「煤」，不是地名
+                name = ore_name(props) or name
             importer.node_at(
-                lon, lat,
-                name=_prop(props, _NAME_KEYS, ''),
-                node_type=_prop(props, _NODE_TYPE_KEYS, ''),
+                lon, lat, name=name, node_type=node_type,
                 region=_prop(props, _REGION_KEYS, ''),
+                city=_prop(props, _CITY_KEYS, ''),
             )
             region = str(_prop(props, _REGION_KEYS, '') or '').strip()
             if region:
@@ -349,16 +407,16 @@ def import_geojson(payload, *, replace=False):
         # 线要素同样要平面化：端点吸附 + T 型接头 + 交点打断，导航才有真正的路网
         from .map_rebuild import rebuild_topology
         topology = rebuild_topology(apply=True)
-        # 矿点按最近城市归入原料（产地 + 空价），价格后续人工填
+        # 矿点按「所属地区」归入原料（产地 + 空价），价格后续人工填
         from .map_materials import sync_mine_materials
-        materials = sync_mine_materials(apply=True)
+        materials = sync_mine_materials(apply=True, prune=True)
         # 城市节点归区：把节点 region 文本对到 Region 实体（缺的自动建、名称归一）
         from apps.competition.regions import nodes as region_nodes
         try:
             regions_sync = region_nodes.assign_nodes_to_regions()
         except Exception as exc:  # noqa: BLE001 —— 归区失败不影响导入结果
             regions_sync = {'error': f'{type(exc).__name__}: {exc}'}
-        # 其他节点归城市：车站/机场/码头按命名规律，矿点等按就近城市兜底
+        # 其他节点归城市：车站/机场/码头按命名规律；矿点只认导入的归属城市属性
         from apps.competition.regions import city_nodes
         try:
             cities_sync = city_nodes.assign_nodes_to_cities()

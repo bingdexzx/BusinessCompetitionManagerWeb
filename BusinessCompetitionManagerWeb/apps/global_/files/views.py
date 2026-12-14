@@ -108,8 +108,8 @@ def _parse_transform(raw):
 
 def _map_background_data(bg: MapBackground | None) -> dict:
     if bg is None:
-        return {'url': '', 'transform': None}
-    return {'url': bg.url, 'transform': bg.transform}
+        return {'url': '', 'transform': None, 'bounds': None}
+    return {'url': bg.url, 'transform': bg.transform, 'bounds': bg.bounds}
 
 
 class FileUploadView(APIView):
@@ -215,7 +215,9 @@ class MapBackgroundView(APIView):
 
         bg, _created = MapBackground.objects.update_or_create(
             competition=competition,
-            defaults={'url': url, 'file_path': file_path, 'transform': transform},
+            # 手动上传/外链图片没有地理范围，替换 QGIS 背景时要把旧 bounds 清掉
+            defaults={'url': url, 'file_path': file_path, 'transform': transform,
+                      'bounds': None},
         )
         if old_file_path and old_file_path != file_path:
             _delete_media_file(old_file_path)  # 替换旧背景：磁盘文件尽力删除

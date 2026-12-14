@@ -35,6 +35,8 @@ export interface MapBackground {
   /** 背景图地址（无背景时为空串） */
   url: string
   transform: MapBackgroundTransform | null
+  /** QGIS 栅格自带的地理范围 [minX, minY, maxX, maxY]（与地图坐标同系） */
+  bounds: number[] | null
 }
 
 /** 保存地图背景：上传文件或图片 URL 二选一，可带 transform */

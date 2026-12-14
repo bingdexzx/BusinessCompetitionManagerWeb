@@ -164,7 +164,7 @@
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/competitions/{cid}/basedata/map-settings` | 地图设置 `{mode, bounds, regions, layers, source, importedAt}`（QGIS 导入后 `mode=GEO`） |
-| POST | `/competitions/{cid}/basedata/map-import` | 导入 QGIS 工程（multipart `file`：`.zip` / `.qgz`；`replace=true` 先清空地图节点/边）→ 导入报告（仅系统超管） |
+| POST | `/competitions/{cid}/basedata/map-import` | 导入 QGIS 工程（multipart `file`：`.zip` / `.qgz`；`replace=true` 先清空地图节点/边）→ 导入报告（仅系统超管）。工程内可见的 PNG/JPEG/WebP/GIF 背景图层会自动转存为比赛地图背景；GeoTIFF/在线底图需用「导入背景」单独上传 |
 | GET | `/competitions/{cid}/basedata/{table}?page&pageSize&q` | 列表 `{items, total, page, pageSize}`，`q` 过滤名称（map_edges 按起终点名/ID） |
 | POST | `/api/competitions/{cid}/basedata/{table}` | 新增（超管）→ 行；body 可带 `relations` 嵌套数组 |
 | GET | `/api/competitions/{cid}/basedata/{table}/{id}` | 行（含 `relations`） |
@@ -349,7 +349,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | GET | `/api/health` | 健康检查 `{status, service, checks:{database, jobs:{pending}}}`（公开；数据库不可用时 503；豁免限流与数据库背压，仍记网络日志） | 公开 |
 | POST | `/api/files/upload` | 通用文件上传（≤100MB，扩展名白名单） | 登录用户 |
 | GET | `/api/files/view/<path>` | 读取已上传文件（拒绝路径穿越） | 登录用户 |
-| GET/POST/PATCH/DELETE | `/api/competitions/{cid}/files/map-background` | 地图背景服务端持久化（multipart 文件或 url + transform） | 读=登录用户；写=系统超管 |
+| GET/POST/PATCH/DELETE | `/api/competitions/{cid}/files/map-background` | 地图背景服务端持久化（multipart 文件或 url + transform；QGIS 栅格导入时额外记录 `bounds`，用于精确铺放） | 读=登录用户；写=系统超管 |
 | POST | `/api/messages/upload-image` | 消息图片（≤5MB，≤9 张） | 登录用户 |
 
 **仪表盘 / 实时广播**

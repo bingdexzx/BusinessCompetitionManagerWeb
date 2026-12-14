@@ -1,5 +1,7 @@
 """把其他节点归属到所属城市：按命名规律解析，解析不到就按坐标取就近城市。
 
+矿点例外：只保留导入时写入的 city 属性，不按名字/坐标猜归属。
+
 用法：
     python manage.py assign_map_cities                       # 全部比赛
     python manage.py assign_map_cities --competition 51
@@ -16,7 +18,7 @@ from BusinessCompetitionManagerWeb.settings.databases import register_competitio
 
 
 class Command(BaseCommand):
-    help = '把车站/机场/码头/矿点等节点归属到所属城市（命名规律 + 就近城市兜底）'
+    help = '把车站/机场/码头等节点归属到所属城市（命名规律 + 就近城市兜底；矿点只认导入属性）'
 
     def add_arguments(self, parser):
         parser.add_argument('--competition', type=int, default=0, help='只处理指定比赛')

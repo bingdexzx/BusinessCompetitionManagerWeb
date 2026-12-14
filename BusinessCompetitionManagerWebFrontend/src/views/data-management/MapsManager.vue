@@ -22,7 +22,7 @@
           >清除背景</el-button
         >
         <el-button
-          v-if="canEdit && backgroundMeta && !isGeo"
+          v-if="canEdit && backgroundMeta"
           :type="bgEditMode ? 'success' : 'default'"
           @click="toggleBgEditMode"
           >{{ bgEditMode ? "完成背景编辑" : "背景编辑" }}</el-button
@@ -101,6 +101,34 @@
         <div class="map-import-report__bounds">
           经纬度范围：{{ importReport.bounds.map((v: number) => v.toFixed(4)).join("，") }}
         </div>
+        <div v-if="materialsSummary" class="map-import-report__bounds">
+          {{ materialsSummary }}
+        </div>
+        <el-alert
+          v-for="warning in importReport.warnings || []"
+          :key="warning"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="map-import-missing"
+          :title="warning"
+        />
+        <el-alert
+          v-if="importReport.materials?.skipped?.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="map-import-missing"
+          :title="`矿点名与地图地名相同、未计入原料：${importReport.materials.skipped.join('、')}`"
+        />
+        <el-alert
+          v-if="importReport.materials?.pruned?.length"
+          type="success"
+          :closable="false"
+          show-icon
+          class="map-import-missing"
+          :title="`已清理 ${importReport.materials.pruned.length} 个旧版按地名生成的原料：${importReport.materials.pruned.join('、')}`"
+        />
         <el-alert
           v-if="importReport.missingLayers?.length"
           type="warning"
@@ -108,6 +136,30 @@
           show-icon
           class="map-import-missing"
           :title="`缺少数据源，未导入：${importReport.missingLayers.join('、')}`"
+        />
+        <el-alert
+          v-if="importReport.background?.status === 'IMPORTED'"
+          type="success"
+          :closable="false"
+          show-icon
+          class="map-import-missing"
+          :title="`已导入背景图：${importReport.background.name || 'QGIS 背景图层'}`"
+        />
+        <el-alert
+          v-else-if="importReport.background?.status === 'SKIPPED'"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="map-import-missing"
+          :title="`背景图层未导入：${importReport.background.reason || '未知原因'}`"
+        />
+        <el-alert
+          v-if="importReport.materials?.unmatched?.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="map-import-missing"
+          :title="`矿点没有所属地区：${importReport.materials.unmatched.join('、')}`"
         />
       </div>
       <template #footer>
@@ -976,6 +1028,7 @@ import type {
 } from "@/api/mapTypes";
 import { confirmDeleteWithImpact } from "@/utils/deleteConfirm";
 import { useAuthStore } from "@/stores/auth";
+import { ensureFreshAccessToken, getAccessToken } from "@/api/client";
 import MobileCards from "@/components/common/MobileCards.vue";
 import { errorMessage } from "@/utils/errors";
 import { formatDateTime } from "@/utils/format";
@@ -1020,6 +1073,19 @@ const hiddenNodeTypes = ref<number[]>([]);
 const isolatedNodes = ref<Set<number>>(new Set());
 const hiddenPathTypes = ref<number[]>([]);
 const hiddenLayers = ref<string[]>([]);
+// 省份平面图/区位图/划分线只作参考底图，默认不显示；图例里仍可手动勾开
+const DEFAULT_HIDDEN_POLYGON_KEYWORDS = ["省份平面图", "区位图", "省份划分线"];
+
+function isDefaultHiddenPolygon(layer: MapLayerSetting): boolean {
+  return (
+    layer.kind === "POLYGON" &&
+    (layer.role === "REGION" ||
+      !layer.visible ||
+      DEFAULT_HIDDEN_POLYGON_KEYWORDS.some((keyword) =>
+        layer.name.includes(keyword),
+      ))
+  );
+}
 const pickedRegion = ref("");
 const navMode = ref(props.navigationOnly === true);
 const navStart = ref<MapNode | null>(null);
@@ -1208,6 +1274,14 @@ const importFileName = ref("");
 const importReport = ref<MapImportReport | null>(null);
 const importFileInput = ref<HTMLInputElement | null>(null);
 
+const materialsSummary = computed(() => {
+  const materials = importReport.value?.materials;
+  if (!materials) return "";
+  return `原料：${materials.mines} 个矿点 → ${materials.materials} 种（新建 ${
+    materials.created ?? 0
+  } / 补齐 ${materials.updated ?? 0}）`;
+});
+
 function openMapImport() {
   if (!props.cid) {
     ElMessage.warning("请先在「比赛列表」中选择一个比赛");
@@ -1251,6 +1325,8 @@ async function confirmMapImport() {
       `导入完成：新增节点 ${report.nodesCreated}、边 ${report.edgesCreated}、区域 ${report.regions}`,
     );
     await loadData();
+    // QGIS 工程里的背景图由后端转存为比赛地图背景，导入后立即重载
+    await loadBackground();
     recomputeBBoxIfAuto();
   } catch (err) {
     ElMessage.error(errorMessage(err, "导入失败"));
@@ -2651,7 +2727,7 @@ async function loadData() {
       .filter((layer) => layer.kind === "LINE" && !layer.visible && layer.pathTypeId != null)
       .map((layer) => layer.pathTypeId as number);
     hiddenLayers.value = mapLayers.value
-      .filter((layer) => layer.kind === "POLYGON" && !layer.visible)
+      .filter(isDefaultHiddenPolygon)
       .map((layer) => layer.name);
     // 矿点、行政区域划分只是背景信息（不参与运输、导航不可选），城市点位默认也不显示；
     // 车站/机场/码头等按需在图例里勾开，刷新后回到默认隐藏。
@@ -3383,6 +3459,16 @@ const bgEditMode = ref(false);
 // transform 为 null 时按节点包围盒自动适配
 const bgTransform = ref<{ x: number; y: number; scale: number } | null>(null);
 const BG_PADDING = 160; // 留白，避免边缘节点压图边
+// /api/files/view 需要 Bearer；<img src> 不会带 header，因此先 fetch 成 object URL
+let bgObjectUrl: string | null = null;
+let bgLoadSeq = 0;
+
+function releaseBackgroundObjectUrl() {
+  if (bgObjectUrl) {
+    URL.revokeObjectURL(bgObjectUrl);
+    bgObjectUrl = null;
+  }
+}
 
 function computeBBox(): { x: number; y: number; w: number; h: number } | null {
   if (!nodes.value.length) return null;
@@ -3405,10 +3491,38 @@ function computeBBox(): { x: number; y: number; w: number; h: number } | null {
 }
 
 // auto 显示矩形：等比 cover 铺满包围盒并居中；编辑态/重置复用它，切换时不跳尺寸
+function getGeoBackgroundRect(): { x: number; y: number; w: number; h: number } | null {
+  const g = geoView.value;
+  if (!g) return null;
+  const bounds = backgroundMeta.value?.bounds;
+  if (bounds && bounds.length === 4) {
+    const nw = geoPoint(Number(bounds[0]), Number(bounds[3]));
+    const se = geoPoint(Number(bounds[2]), Number(bounds[1]));
+    return {
+      x: Math.min(nw.x, se.x),
+      y: Math.min(nw.y, se.y),
+      w: Math.abs(se.x - nw.x),
+      h: Math.abs(se.y - nw.y),
+    };
+  }
+  return { x: g.x, y: g.y, w: g.w, h: g.h };
+}
+
 function getAutoRect(): { x: number; y: number; w: number; h: number } {
   const img = backgroundImage.value;
   const iw = img?.naturalWidth || 800;
   const ih = img?.naturalHeight || 600;
+  const geoRect = getGeoBackgroundRect();
+  if (geoRect) {
+    // GEO：优先按栅格自带的 extent 精确铺放，避免整图拉伸到节点范围产生偏移
+    const cover = Math.max(geoRect.w / iw, geoRect.h / ih);
+    return {
+      x: geoRect.x,
+      y: geoRect.y,
+      w: iw * cover,
+      h: ih * cover,
+    };
+  }
   const box = bgBBox.value || { x: 0, y: 0, w: iw, h: ih };
   const cover = Math.max(box.w / iw, box.h / ih);
   const dw = iw * cover;
@@ -3440,9 +3554,61 @@ watch(
   { deep: false },
 );
 
+async function loadBackgroundImage(url: string): Promise<void> {
+  const seq = ++bgLoadSeq;
+  releaseBackgroundObjectUrl();
+  const protectedUrl =
+    url.startsWith("/api/files/view/") ||
+    url.startsWith(`${window.location.origin}/api/files/view/`);
+  let src = url;
+  if (protectedUrl) {
+    try {
+      let token = getAccessToken();
+      let response = await fetch(
+        url,
+        token ? { headers: { Authorization: `Bearer ${token}` } } : {},
+      );
+      if (response.status === 401) {
+        await ensureFreshAccessToken();
+        token = getAccessToken();
+        response = await fetch(
+          url,
+          token ? { headers: { Authorization: `Bearer ${token}` } } : {},
+        );
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      bgObjectUrl = URL.createObjectURL(await response.blob());
+      src = bgObjectUrl;
+    } catch {
+      if (seq === bgLoadSeq) {
+        backgroundImage.value = null;
+        bgBBox.value = null;
+        ElMessage.error("背景图加载失败");
+      }
+      return;
+    }
+  }
+  if (seq !== bgLoadSeq) return;
+  const img = new Image();
+  img.onload = () => {
+    if (seq !== bgLoadSeq) return;
+    backgroundImage.value = img;
+    recomputeBBoxIfAuto();
+  };
+  img.onerror = () => {
+    if (seq !== bgLoadSeq) return;
+    backgroundImage.value = null;
+    bgBBox.value = null;
+    ElMessage.error("背景图加载失败");
+  };
+  img.src = src;
+}
+
 function applyBackgroundMeta(meta: BackgroundMeta | null) {
   backgroundMeta.value = meta || null;
   if (!meta || !meta.url) {
+    bgLoadSeq += 1;
+    releaseBackgroundObjectUrl();
     backgroundImage.value = null;
     bgBBox.value = null;
     bgTransform.value = null;
@@ -3450,18 +3616,7 @@ function applyBackgroundMeta(meta: BackgroundMeta | null) {
     return;
   }
   bgTransform.value = meta.transform ? { ...meta.transform } : null;
-  const img = new Image();
-  // 不设 crossOrigin：跨源仅影响 toDataURL 导出（非核心路径）
-  img.onload = () => {
-    backgroundImage.value = img;
-    recomputeBBoxIfAuto();
-  };
-  img.onerror = () => {
-    backgroundImage.value = null;
-    bgBBox.value = null;
-    ElMessage.error("背景图加载失败");
-  };
-  img.src = meta.url;
+  void loadBackgroundImage(meta.url);
 }
 
 async function loadBackground() {
@@ -3560,20 +3715,6 @@ async function clearBackground() {
 const backgroundConfig = computed(() => {
   if (!backgroundImage.value) return undefined;
   const img = backgroundImage.value;
-  // GEO 模式：底图按导入的经纬度范围铺满画布（QGIS 导出图与数据同范围）
-  const g = geoView.value;
-  if (g) {
-    return {
-      image: img,
-      x: g.x,
-      y: g.y,
-      width: g.w,
-      height: g.h,
-      draggable: false,
-      listening: false,
-      opacity: 0.85,
-    };
-  }
   const t = bgTransform.value;
   if (t) {
     // 手动模式按图片原始尺寸 × scale 显示，与节点无关，重进界面可完全复现
@@ -3586,6 +3727,20 @@ const backgroundConfig = computed(() => {
       height: (img.naturalHeight || 1) * scale,
       draggable: bgEditMode.value,
       listening: bgEditMode.value,
+      opacity: 0.85,
+    };
+  }
+  // GEO 模式：有 QGIS 栅格 extent 时按真实范围铺放；没有时才退化为整幅地图范围
+  const geoRect = getGeoBackgroundRect();
+  if (geoRect) {
+    return {
+      image: img,
+      x: geoRect.x,
+      y: geoRect.y,
+      width: geoRect.w,
+      height: geoRect.h,
+      draggable: false,
+      listening: false,
       opacity: 0.85,
     };
   }
@@ -3728,6 +3883,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  releaseBackgroundObjectUrl();
   resizeObserver?.disconnect();
   document.removeEventListener("click", closeContextMenu);
   if (phoneMq?.removeEventListener) {

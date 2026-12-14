@@ -102,6 +102,24 @@ export interface MapImportReport {
   layers?: number
   regionPolygons?: number
   missingLayers?: string[]
+  background?: {
+    status: 'IMPORTED' | 'SKIPPED' | 'NONE'
+    name?: string
+    file?: string
+    url?: string
+    reason?: string
+  }
+  materials?: {
+    mines: number
+    origins: number
+    materials: number
+    created?: number
+    updated?: number
+    pruned?: string[]
+    skipped?: string[]
+    unmatched: string[]
+  }
+  warnings?: string[]
   regions: number
   bounds: number[]
 }

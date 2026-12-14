@@ -148,7 +148,7 @@ class PathType(models.Model):
 class MapNode(models.Model):
     name = models.CharField('名称', max_length=128)
     region = models.CharField('所属区域', max_length=128, default="")
-    # 所属城市（= 同名「城市点位」节点）；车站/机场/码头/矿点等按命名规律或就近城市归属
+    # 所属城市（= 同名「城市点位」节点）；矿点读导入属性，其他设施按命名规律/就近城市归属
     city = models.CharField('所属城市', max_length=128, default="", blank=True)
     node_type = models.ForeignKey(
         MapNodeType,

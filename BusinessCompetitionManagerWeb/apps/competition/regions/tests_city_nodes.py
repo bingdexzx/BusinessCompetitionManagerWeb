@@ -61,18 +61,21 @@ class AssignNodesToCityTests(TestCase):
         wrong.refresh_from_db()
         self.assertEqual(wrong.city, '樟港')
 
-    def test_nearest_city_for_mine(self):
+    def test_mine_without_city_attribute_stays_unmatched(self):
         mine = self._node('矿点', '煤', '长平省', 10, 90)
-        city_nodes.assign_nodes_to_cities()
+        summary = city_nodes.assign_nodes_to_cities()
         mine.refresh_from_db()
-        self.assertEqual(mine.city, '松平')
+        self.assertEqual(mine.city, '')
+        self.assertIn({'type': '矿点', 'name': '煤', 'region': '长平省'},
+                      summary['unmatched'])
 
     def test_region_filled_from_city_when_missing(self):
-        mine = self._node('矿点', '木材', '', 5, 95)
+        # 非矿点仍保留就近城市兜底与区域回填
+        node = self._node('火车站', '木材', '', 5, 95)
         city_nodes.assign_nodes_to_cities()
-        mine.refresh_from_db()
-        self.assertEqual(mine.city, '松平')
-        self.assertEqual(mine.region, '长平省')
+        node.refresh_from_db()
+        self.assertEqual(node.city, '松平')
+        self.assertEqual(node.region, '长平省')
 
     def test_existing_city_not_overwritten_without_flag(self):
         node = self._node('火车站', '松平南', '长平省', 5, 105)

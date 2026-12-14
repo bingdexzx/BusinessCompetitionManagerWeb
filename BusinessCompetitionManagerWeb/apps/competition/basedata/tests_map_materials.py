@@ -1,0 +1,116 @@
+"""原料产地：原料名取节点名，所属地区只读矿点导入的 region 属性。"""
+
+import json
+
+from django.test import TestCase
+
+from apps.common import context as ctx
+from apps.competition.basedata.map_materials import (
+    plan_mine_materials, sync_mine_materials,
+)
+from apps.competition.basedata.models import MapNode, MapNodeType, Material
+from apps.global_.competitions.models import Competition
+from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+
+ALIAS = 'comp_map_materials'
+register_competition_db(ALIAS)
+
+
+class MineMaterialOriginTests(TestCase):
+    databases = {'default', ALIAS}
+
+    def setUp(self):
+        self.competition = Competition.objects.create(
+            name='原料归属测试', code='MATCITY', db_name=ALIAS)
+        ctx.set_competition_context(self.competition.id, ALIAS)
+        city_type = MapNodeType.objects.create(name='城市点位', color='#111111')
+        mine_type = MapNodeType.objects.create(name='矿点', color='#222222')
+        self.city_a = MapNode.objects.create(
+            name='北安市', node_type=city_type, x=0, y=0, region='北安省')
+        self.city_b = MapNode.objects.create(
+            name='南平市', node_type=city_type, x=100, y=100, region='南平省')
+        self.iron = MapNode.objects.create(
+            name='铁矿', node_type=mine_type, x=1, y=1, region='北安市')
+        self.coal = MapNode.objects.create(
+            name='煤矿', node_type=mine_type, x=99, y=99, region='南平市')
+        # 离北安最近，但没有所属地区字段：必须保持未归属，不能就近兜底
+        self.copper = MapNode.objects.create(
+            name='铜矿', node_type=mine_type, x=2, y=2, region='')
+
+    def tearDown(self):
+        ctx.clear_request_context()
+
+    def test_plan_uses_region_attribute_not_nearest(self):
+        plan = plan_mine_materials()['plan']
+        self.assertEqual(plan['铁矿']['origins'], {'北安市'})
+        self.assertEqual(plan['铁矿']['priceNodes'], {self.city_a.id: '北安市'})
+        self.assertEqual(plan['煤矿']['origins'], {'南平市'})
+        self.assertEqual(plan['煤矿']['priceNodes'], {self.city_b.id: '南平市'})
+        self.assertNotIn('铜矿', plan)
+        self.assertIn('铜矿', plan_mine_materials()['unmatched'])
+
+    def test_sync_writes_origin_and_prices_from_region(self):
+        sync_mine_materials(apply=True)
+        iron = Material.objects.get(name='铁矿')
+        self.assertEqual(json.loads(iron.origin), ['北安市'])
+        self.assertEqual(json.loads(iron.node_prices), {str(self.city_a.id): 0})
+        self.assertFalse(Material.objects.filter(name='铜矿').exists())
+
+    def test_sync_removes_old_nearest_origin_without_manual_price(self):
+        Material.objects.create(
+            name='铁矿',
+            origin=json.dumps(['南平市'], ensure_ascii=False),
+            node_prices=json.dumps({str(self.city_b.id): 0}),
+            carbon_emission_coefficient=0,
+        )
+        sync_mine_materials(apply=True)
+        iron = Material.objects.get(name='铁矿')
+        self.assertEqual(json.loads(iron.origin), ['北安市'])
+        self.assertEqual(json.loads(iron.node_prices), {str(self.city_a.id): 0})
+
+    def test_mine_named_like_city_is_not_a_material(self):
+        """矿点名等于城市名 = 旧版把地名当矿种：不能拿来建原料。"""
+        MapNode.objects.filter(pk=self.iron.pk).update(name='北安')
+        computed = plan_mine_materials()
+        self.assertNotIn('北安', computed['plan'])
+        self.assertIn('北安', computed['skipped'])
+
+    def test_prune_removes_legacy_place_material(self):
+        """旧版按地名生成的原料（产地只有自己、没填价、价格挂在矿点上）导入时清掉。"""
+        Material.objects.create(
+            name='北安',
+            origin=json.dumps(['北安'], ensure_ascii=False),
+            node_prices=json.dumps({str(self.iron.id): 0}),
+            carbon_emission_coefficient=0,
+        )
+        report = sync_mine_materials(apply=True, prune=True)
+        self.assertEqual(report['pruned'], ['北安'])
+        self.assertFalse(Material.objects.filter(name='北安').exists())
+
+    def test_prune_keeps_manual_prices_and_text_origins(self):
+        Material.objects.create(
+            name='北安',
+            origin=json.dumps(['北安'], ensure_ascii=False),
+            node_prices=json.dumps({str(self.iron.id): 12}),
+            carbon_emission_coefficient=0,
+        )
+        Material.objects.create(
+            name='南区', origin='南区',
+            node_prices=json.dumps({str(self.iron.id): 0}),
+            carbon_emission_coefficient=0,
+        )
+        report = sync_mine_materials(apply=True, prune=True)
+        self.assertEqual(report['pruned'], [])
+        self.assertTrue(Material.objects.filter(name='北安').exists())
+        self.assertTrue(Material.objects.filter(name='南区').exists())
+
+    def test_prune_is_opt_in(self):
+        Material.objects.create(
+            name='北安',
+            origin=json.dumps(['北安'], ensure_ascii=False),
+            node_prices=json.dumps({str(self.iron.id): 0}),
+            carbon_emission_coefficient=0,
+        )
+        report = sync_mine_materials(apply=True)
+        self.assertEqual(report['pruned'], [])
+        self.assertTrue(Material.objects.filter(name='北安').exists())
