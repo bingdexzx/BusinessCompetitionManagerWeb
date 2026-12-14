@@ -28,6 +28,7 @@ import package_tools
 logger = logging.getLogger(__name__)
 
 TEMPLATES = TOOLS / 'plugin-sdk' / 'templates'
+TEST_FILE = 'tests/cases.json'
 
 class StudioError(Exception):
     pass
@@ -551,6 +552,56 @@ def write_text(path: str | Path, file: str, content: str) -> None:
     target.write_text(content, encoding='utf-8')
 
 
+def _normalize_test_case_document(doc) -> list[dict]:
+    """把测试文件（cases 列表 / 对象数组 / 单对象 / 合同分组）统一成用例列表。"""
+    if isinstance(doc, list):
+        raw = doc
+    elif isinstance(doc, dict) and isinstance(doc.get('cases'), list):
+        raw = doc['cases']
+    elif isinstance(doc, dict) and doc and any(
+            key in doc for key in ('parties', 'inputs', 'fields', 'name', 'contract')):
+        raw = [doc]
+    elif isinstance(doc, dict) and doc:
+        raw = []
+        for key, value in doc.items():
+            items = value if isinstance(value, list) else [value]
+            for item in items:
+                if not isinstance(item, dict):
+                    raise StudioError(f'测试用例分组 {key} 的每一项必须是对象')
+                case = dict(item)
+                case.setdefault('contract', key)
+                raw.append(case)
+    else:
+        raw = []
+    cases = []
+    for index, item in enumerate(raw, 1):
+        if not isinstance(item, dict):
+            raise StudioError(f'测试用例第 {index} 项必须是对象')
+        cases.append(dict(item))
+    return cases
+
+
+def read_test_cases(path: str | Path) -> list[dict]:
+    """读取工作区的 tests/cases.json；不存在返回空列表。"""
+    root = _root(path)
+    content, exists = read_text(root, TEST_FILE)
+    if not exists or not content.strip():
+        return []
+    content = content.lstrip('\ufeff')
+    try:
+        doc = json.loads(content)
+    except ValueError as exc:
+        raise StudioError(f'测试文件 JSON 不合法：{exc}') from exc
+    return _normalize_test_case_document(doc)
+
+
+def write_test_cases(path: str | Path, cases: list[dict]) -> None:
+    if not isinstance(cases, list) or not all(isinstance(case, dict) for case in cases):
+        raise StudioError('测试用例必须是对象数组')
+    write_text(_root(path), TEST_FILE,
+               json.dumps({'cases': cases}, ensure_ascii=False, indent=2))
+
+
 def _cell(value):
     from datetime import date, datetime, time
     from decimal import Decimal
@@ -729,6 +780,51 @@ def validate(path: str | Path) -> tuple[bool, str]:
     out = io.StringIO()
     with redirect_stdout(out), redirect_stderr(out):
         code = package_tools.check_directory(root)
+    return code == 0, out.getvalue()
+
+
+def test_contract_case(path: str | Path, contract_key: str,
+                       case: dict) -> tuple[bool, str]:
+    """只运行一个合同用例，返回 (无执行错误, 详细输出)。"""
+    root = _root(path)
+    manifest = _read_manifest(root)
+    entry = next((
+        item for item in manifest.get('plugins') or []
+        if str(item.get('kind') or '').upper() == 'CONTRACT'
+        and str(item.get('key') or '') == contract_key
+    ), None)
+    if entry is None:
+        return False, f'找不到合同插件：{contract_key}'
+    plugin_path = root / str(entry.get('file') or '')
+    if not plugin_path.is_file():
+        return False, f'合同插件文件不存在：{entry.get("file")}'
+    try:
+        from bcm_plugin_sdk import runner
+        module = runner.load_plugin_local(plugin_path)
+        result = runner.run_contract_case(module, case)
+    except Exception as exc:  # noqa: BLE001
+        return False, f'试跑失败：{type(exc).__name__}: {exc}'
+    lines = [
+        f'插件文件：{entry.get("file")}',
+        f'合同类型：{getattr(module, "CONTRACT_NAME", "")}，key={contract_key}',
+        f'用例：{result.get("caseName", "")}',
+        '试跑方式：执行 check/apply 并模拟落账，不写入数据库',
+        '',
+        '\n'.join(runner.format_result(result)),
+    ]
+    return not result.get('errors'), '\n'.join(lines)
+
+
+def test_package(path: str | Path, *, strict: bool = False) -> tuple[bool, str]:
+    """按 tests/cases.json 运行整包试跑，返回 (通过, 详细输出)。"""
+    root = _root(path)
+    if not (root / TEST_FILE).is_file():
+        return False, f'还没有保存的测试文件：{TEST_FILE}'
+    out = io.StringIO()
+    code = 1
+    with redirect_stdout(out), redirect_stderr(out):
+        code = package_tools.cmd_test(argparse.Namespace(
+            path=str(root), case=str(root / TEST_FILE), strict=strict))
     return code == 0, out.getvalue()
 
 

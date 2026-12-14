@@ -136,7 +136,7 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
 
 1. 按当前文件重算 `manifest.yaml` 里的 `sha256`；
 2. 跑一遍 `check`；
-3. 通过后打包为 zip（含 manifest 与全部文件）。
+3. 通过后打包为 zip（含 manifest 与全部文件；`tests/` 本地测试用例和 `__pycache__` 不会打进 zip）。
 
 > 导入系统会校验 sha256，所以**改完插件/表格后必须重新 build**，否则导入会失败。
 
@@ -145,5 +145,6 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
 - 本工具负责**结构与格式**校验（不启动 Django）；
 - [plugin-sdk](../plugin-sdk/README.md) 负责**编辑器类型提示**（`ctx` 方法、`Effect`、`INPUT_SCHEMA` 键补全）；
 - 两者配合：写插件有补全，提交前用 `check` 卡住结构错误。
+- 工坊「测试」页签生成的用例保存在 `tests/cases.json`，可直接用 `test my_package --case tests/cases.json` 复跑。
 
 > 想用图形界面制作/编辑比赛包，见 [tools/package-studio](../package-studio/README.md)。

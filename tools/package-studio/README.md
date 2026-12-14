@@ -5,6 +5,7 @@ Python/Tkinter 图形化制作比赛包，独立于 BCM 主系统：不连数据
 - 界面：Tkinter 原生窗口；
 - 工作区：直接读写本机比赛包目录，支持导入/导出 zip；
 - 校验/打包：复用 `tools/package-tools`；
+- 本地试跑：复用 `tools/plugin-sdk` 的 runner，不写数据库；
 - 依赖：uv 管理（`pyproject.toml` + `uv.lock`）。
 
 ## 启动
@@ -44,6 +45,7 @@ uv run python app.py
 |---|---|
 | 包信息 | manifest 表单、插件清单、哈希状态 |
 | 插件 | 左侧插件列表，右侧 Python 编辑器；**可视化新建/编辑合同·产业插件**（填表生成代码）；保存/删除 |
+| 测试 | **可视化新建/编辑测试用例并本地试跑**；字段初值按参与方填写，输入项按 `INPUT_SCHEMA` 生成；可只跑当前用例或整包运行 |
 | 产业表 | 选 `industries.xlsx`（industries 与 fields 两个工作表），双击单元格编辑、增删行列；新建包不含 `contracts.xlsx` |
 | 仪表盘 | **可视化**：页签（通用 + 产业）→ 组件列表 → 属性表单 → 预览；另有 JSON 源码子页签 |
 | 区域字段 | **可视化**：字段列表 + 属性/条件表单 + 预览；另有 JSON 源码子页签 |
@@ -86,6 +88,7 @@ tools/package-studio/
 ├── app.py             # Tkinter 界面（主窗口 + 各页签）
 ├── core.py            # 工作区/插件/表格/校验/打包逻辑
 ├── editors.py         # 仪表盘 / 区域字段 可视化编辑器
+├── test_ui.py         # 测试用例可视化编辑与本地试跑
 ├── plugin_builder.py  # 合同 / 产业插件 可视化创建器
 ├── pyproject.toml
 ├── uv.lock
@@ -119,6 +122,31 @@ tools/package-studio/
    类型合法、公式可解析且不成环。
 
 需要直接改 JSON 时切到「JSON 源码」子页签；可视化保存后源码页签会同步更新。
+
+### 测试用例
+
+「测试」页签用于可视化创建合同测试用例并在本机试跑，不连后端、不写数据库，也不需要启动 Django。
+
+1. 左侧用例列表：`新增用例`、`复制用例`、`删除用例`；
+2. 右侧顶部填用例名称、选择合同插件（来自 manifest 里的 CONTRACT 插件）；
+3. 「参与方模拟数据」页签：左边列出插件 `PARTY_ROLES` 的角色，选中后填公司名，再逐条添加字段初值。
+   字段 key 下拉会列出插件里 `ctx.company_field(...)` 直接读取的字段和产业字段；类型可选
+   `NUMBER/TEXT/BOOL/DATE/DICT/LIST`，DICT/LIST 的值写 JSON；
+4. 「输入项」页签：按选中合同的 `INPUT_SCHEMA` 自动生成表单，`LIST:*` 输入项用行编辑对话框逐行添加；
+   可选输入项可留空，必填输入项在保存/运行前会检查；
+5. 「高级 JSON」页签：编辑 `parties/inputs/field_types` 以外的字段，例如 `items`、`basedata`、
+   `material_prices`、`node_regions`、`node_cities`、`region_fields`；
+6. 工具栏：`保存测试`、`运行当前用例`、`运行全部用例`、`重新读取`；
+7. 结果区显示与命令行相同的试跑输出：每个参与方的字段初值和终值、`check` 问题、`apply` 效果、
+   落账前后预览、警告和错误。
+
+测试文件保存在工作区的 `tests/cases.json`，格式与 `package-tools test --case` / SDK runner 一致；
+可在「JSON 源码」子页签直接编辑。`tests/` 是本地测试目录，**不会打进比赛包 zip**。
+命令行仍可复跑：
+
+```bash
+python tools/package-tools/package_tools.py test my_package --case tests/cases.json
+```
 
 ### 合同 / 产业插件
 

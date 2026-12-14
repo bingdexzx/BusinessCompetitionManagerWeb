@@ -20,6 +20,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import core
 import editors
 import plugin_builder
+import test_ui
 
 logger = logging.getLogger(__name__)
 
@@ -752,12 +753,14 @@ class App:
         self.notebook.pack(fill='both', expand=True, padx=12, pady=(0, 12))
         self.manifest_tab = ManifestTab(self.notebook, self)
         self.plugin_tab = PluginTab(self.notebook, self)
+        self.test_tab = test_ui.TestTab(self.notebook, self)
         self.sheet_tab = SheetTab(self.notebook, self)
         self.dashboard_tab = editors.DashboardTab(self.notebook, self)
         self.regions_tab = editors.RegionsTab(self.notebook, self)
         self.build_tab = BuildTab(self.notebook, self)
         for tab, title in (
             (self.manifest_tab, '包信息'), (self.plugin_tab, '插件'),
+            (self.test_tab, '测试'),
             (self.sheet_tab, '产业表'),
             (self.dashboard_tab, '仪表盘'), (self.regions_tab, '区域字段'),
             (self.build_tab, '校验 / 打包'),
@@ -962,13 +965,15 @@ class App:
             messagebox.showerror(APP_TITLE, str(exc))
             return
         wanted = set(parts) if parts else {
-            'manifest', 'plugins', 'sheets', 'dashboard', 'regions'}
+            'manifest', 'plugins', 'tests', 'sheets', 'dashboard', 'regions'}
         self.summary = data
         self.path_var.set(data['path'])
         if 'manifest' in wanted:
             self.manifest_tab.load(data)
         if 'plugins' in wanted:
             self.plugin_tab.load(data)
+        if 'tests' in wanted:
+            self.test_tab.load(data)
         if 'sheets' in wanted:
             self.sheet_tab.load(data)
         if 'dashboard' in wanted:
@@ -984,6 +989,7 @@ class App:
         self.path_var.set(data['path'])
         self.manifest_tab.load(data)
         self.plugin_tab.load(data)
+        self.test_tab.load(data)
         self.sheet_tab.load(data)
         self.dashboard_tab.load(data)
         self.regions_tab.load(data)

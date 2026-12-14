@@ -1123,7 +1123,8 @@ def cmd_build(args) -> int:
 
     out = Path(args.out).resolve() if args.out else root.parent / f'{root.name}.zip'
     out.parent.mkdir(parents=True, exist_ok=True)
-    exclude = {'.vscode', 'pyrightconfig.json'}
+    # tests/ 是工坊/作者的本地试跑用例，不进比赛包（import 时会被当成未声明文件告警）
+    exclude = {'.vscode', 'pyrightconfig.json', 'tests', '__pycache__'}
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(root.rglob('*')):
             if not path.is_file():
