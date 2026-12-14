@@ -652,6 +652,10 @@ def _validate_company_bind_field(company_id, bind_field_id):
         return '绑定字段不存在'
     if field.plugin_key != company.industry_key:
         return '绑定字段必须属于该公司对应的产业'
+    if field.field_type != IndustryField.FieldType.NUMBER:
+        return '绑定字段必须是数值字段'
+    if field.is_calculated or (field.formula or '').strip():
+        return '绑定字段不能是公式/计算字段（会被公式重算覆盖）'
     return None
 
 

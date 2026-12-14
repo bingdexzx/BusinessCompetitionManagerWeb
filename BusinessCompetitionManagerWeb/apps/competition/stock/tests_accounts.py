@@ -83,6 +83,22 @@ class StockAccountBindFieldTests(TestCase):
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertIn('产业', resp.json()['message'])
 
+    def test_company_bind_field_must_be_plain_numeric(self):
+        text_field = IndustryField.objects.create(
+            field_key='cash_text', name='文本现金', field_type=IndustryField.FieldType.TEXT,
+            plugin_key='manufacturer')
+        calc_field = IndustryField.objects.create(
+            field_key='cash_calc', name='公式现金',
+            field_type=IndustryField.FieldType.NUMBER, plugin_key='manufacturer',
+            is_calculated=True, formula='cash_text * 2')
+        for field in (text_field, calc_field):
+            with self.subTest(field=field.field_key):
+                resp = self._create(
+                    f'账户_{field.field_key}',
+                    ownerType='COMPANY', companyId=self.company.id,
+                    bindFieldId=field.id)
+                self.assertEqual(resp.status_code, 400, resp.content)
+
     def test_company_without_industry_cannot_bind_field(self):
         resp = self._create(
             ownerType='COMPANY', companyId=self.no_industry_company.id,

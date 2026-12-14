@@ -500,7 +500,13 @@ const accountFieldOptions = computed(() => {
   const company = accountCompany.value
   if (!company?.industryKey) return []
   return catalog.fields.value
-    .filter((f) => (f.pluginKey || '') === company.industryKey)
+    .filter(
+      (f) =>
+        (f.pluginKey || '') === company.industryKey &&
+        f.fieldType === 'NUMBER' &&
+        !f.isCalculated &&
+        !(f.formula || '').trim(),
+    )
     .map((f) => ({
       id: f.id,
       label: f.name && f.name !== f.key ? `${f.name}（${f.key}）` : f.name || f.key,
@@ -1007,7 +1013,7 @@ watch(
             "
             class="stock-form-hint stock-form-hint--warn"
           >
-            该公司对应产业暂无可绑定字段
+            该公司对应产业暂无可绑定的数值字段（金额字段不能是公式字段）
           </div>
         </el-form-item>
       </el-form>

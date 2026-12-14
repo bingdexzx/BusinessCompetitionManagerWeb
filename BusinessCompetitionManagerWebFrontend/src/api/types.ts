@@ -370,6 +370,8 @@ export interface IndustryFieldMeta {
   fieldType: string
   dataTable?: string
   pluginKey?: string
+  formula?: string
+  isCalculated?: boolean
 }
 
 export type PluginKind = 'CONTRACT' | 'INDUSTRY'
