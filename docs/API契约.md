@@ -272,6 +272,9 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
   `{"type":"replay","scope":"global","lastSeq":<本地游标>}`。
 - `resource:replay` 每次最多 200 条，响应带 `hasMore`；客户端应带本批最后一条 `seq` 继续请求，
   直到 `hasMore=false`（上限 200 条/页，避免一次推全量）。
+- 权限相关事件：`permissions`（角色权限矩阵保存）与 `members`（比赛成员身份 / 所辖公司调整）会触发
+  客户端重拉 `/me` 与权限矩阵；全局流 `users`（账号禁用 / 超管调整）会触发 `/me` 重拉。
+  菜单与按钮随事件实时更新，接口权限始终以服务端每次请求的判定为准。
 
 ## 10. 权限矩阵（摘要）
 

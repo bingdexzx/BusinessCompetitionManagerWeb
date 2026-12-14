@@ -1,0 +1,107 @@
+// 权限实时同步：权限矩阵 / 成员身份 / 账号变更后，刷新本人身份与菜单权限
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+
+type Loader = () => unknown
+const subscriptions: Array<{ resources: string[] | 'all'; loader: Loader }> = []
+const fetchMe = vi.fn(() => Promise.resolve())
+const getCompetitionPermissions = vi.fn(() =>
+  Promise.resolve({ matrix: { ADMIN: ['view.companies'] } }),
+)
+
+vi.mock('@/composables/useNotifications', () => ({
+  subscribeCompetition: vi.fn(),
+  subscribeGlobal: vi.fn(),
+  unsubscribeCompetition: vi.fn(),
+  useResourceRefresh: (resources: string[] | 'all', loader: Loader) => {
+    subscriptions.push({ resources, loader })
+    return { connected: { value: true } }
+  },
+}))
+
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({
+    booting: false,
+    isAuthenticated: true,
+    isSuperuser: false,
+    selectedCompetitionId: 1,
+    currentMembership: { id: 1, identity: 'ADMIN', competitionName: '测试比赛' },
+    user: { id: 1, memberships: [] },
+    selectCompetition: vi.fn(),
+    fetchMe,
+  }),
+}))
+
+vi.mock('@/api', () => ({
+  getCompetitionPermissions,
+  getCompetition: vi.fn(() => Promise.resolve({ name: '测试比赛' })),
+}))
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { cid: '1' }, path: '/competitions/1', fullPath: '/competitions/1' }),
+}))
+
+function findSubscription(resource: string) {
+  return subscriptions.find((item) => item.resources !== 'all' && item.resources.includes(resource))
+}
+
+// 侧栏用到 Element Plus 组件与图标（应用里全局注册）；测试里 stub 掉，避免解析告警
+const COMPONENT_STUBS = Object.fromEntries(
+  [
+    'el-icon', 'el-menu', 'el-menu-item', 'el-menu-item-group', 'el-sub-menu', 'el-tag',
+    'Bell', 'Box', 'Calendar', 'DataLine', 'Document', 'Files', 'Grid', 'InfoFilled',
+    'MapLocation', 'Monitor', 'Notebook', 'Odometer', 'OfficeBuilding', 'Record', 'School',
+    'Setting', 'TrendCharts', 'Trophy', 'TrophyBase', 'User', 'UserFilled',
+    'router-link', 'RouterLink',
+  ].map((name) => [name, true]),
+)
+
+describe('权限实时同步', () => {
+  beforeEach(() => {
+    subscriptions.length = 0
+    fetchMe.mockClear()
+    getCompetitionPermissions.mockClear()
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    )
+  })
+
+  it('侧栏订阅 permissions/members，收到事件后重拉身份与权限矩阵', async () => {
+    const { default: AppSidebar } = await import('@/components/layout/AppSidebar.vue')
+    shallowMount(AppSidebar, {
+      props: { drawer: false, open: false },
+      global: { stubs: COMPONENT_STUBS },
+    })
+    await flushPromises()
+
+    const subscription = findSubscription('permissions')
+    expect(subscription?.resources).toEqual(['permissions', 'members'])
+    expect(getCompetitionPermissions).toHaveBeenCalledWith('1')
+
+    getCompetitionPermissions.mockClear()
+    await subscription!.loader()
+    expect(fetchMe).toHaveBeenCalledTimes(1)
+    expect(getCompetitionPermissions).toHaveBeenCalledWith('1')
+  })
+
+  it('布局订阅账号变更（users），收到事件后刷新本人会话', async () => {
+    const { default: AppLayout } = await import('@/components/layout/AppLayout.vue')
+    shallowMount(AppLayout, {
+      slots: { default: '<div />' },
+      global: { stubs: COMPONENT_STUBS },
+    })
+    await flushPromises()
+
+    const subscription = findSubscription('users')
+    expect(subscription?.resources).toEqual(['users'])
+
+    fetchMe.mockClear()
+    await subscription!.loader()
+    expect(fetchMe).toHaveBeenCalledTimes(1)
+  })
+})

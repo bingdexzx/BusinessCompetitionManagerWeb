@@ -33,6 +33,7 @@ import {
   subscribeCompetition,
   subscribeGlobal,
   unsubscribeCompetition,
+  useResourceRefresh,
 } from '@/composables/useNotifications'
 import { useAuthStore } from '@/stores/auth'
 
@@ -83,6 +84,12 @@ watch(isCompact, (compact) => {
 // 系统级资源变更订阅（全局库）：登录后常驻，任何页面都能收到全局广播
 subscribeGlobal()
 
+// 账号级变更（禁用 / 超管调整 / 重置密码）：刷新本人会话，避免界面继续用旧账号状态
+useResourceRefresh(['users'], () => {
+  if (!auth.user) return
+  return auth.fetchMe().catch(() => undefined)
+})
+
 // 进入比赛页时同步比赛上下文（X-Competition-Id 依赖它），并集中订阅该比赛广播，各比赛页面无需自行订阅
 let subscribedCid = ''
 watch(
@@ -93,6 +100,10 @@ watch(
     if (subscribedCid && subscribedCid !== cid) unsubscribeCompetition(subscribedCid)
     subscribedCid = cid
     subscribeCompetition(cid)
+    // 进入比赛时刷新一次身份：在比赛外被改角色 / 所辖公司时，避免继续用旧身份渲染菜单与按钮
+    if (auth.user) {
+      auth.fetchMe().catch(() => undefined)
+    }
   },
   { immediate: true },
 )

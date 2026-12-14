@@ -179,6 +179,7 @@ import { useRoute } from 'vue-router'
 import * as api from '@/api'
 import { getCompetitionPermissions } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useResourceRefresh } from '@/composables/useNotifications'
 import FiscalYearBadge from '@/components/common/FiscalYearBadge.vue'
 
 defineProps<{
@@ -250,6 +251,17 @@ watch(
   },
   { immediate: true },
 )
+
+// 权限矩阵 / 成员身份变更后实时同步本人身份与菜单：推送到的是资源信号，这里按需重拉
+useResourceRefresh(['permissions', 'members'], async () => {
+  try {
+    await auth.fetchMe()
+  } catch {
+    // 网络抖动：保留旧身份，下一次事件或页面刷新再同步（后端每次请求都会重新判定权限）
+  }
+  await loadPermissions()
+})
+
 const hasCompetition = computed(() => activeCid.value !== '')
 
 /** 本比赛超级管理员 / 系统超级管理员（与后端 can_manage_competition 口径一致） */
