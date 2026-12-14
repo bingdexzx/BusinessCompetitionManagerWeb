@@ -1,10 +1,132 @@
-# Gipfel 商业竞争管理系统（重构版）
+# Gipfel 商业竞争管理系统
 
-面向商赛（商业模拟比赛）的办赛平台：比赛管理、组队与公司、产业与财年、合同全流程、
-股票市场、结算与获奖档案、区域总览、数据管理与工具箱。
+面向商赛（商业模拟比赛）的办赛平台，覆盖比赛筹备、报名组队、公司经营、合同往来、财年推进到
+结算颁奖的完整流程，并提供区域与地图、股票市场、数据管理、消息中心与工具箱等配套能力。
 
-技术栈：**Django 6（DRF + SimpleJWT + 多库路由）+ Vue 3（Vite + Pinia + Element Plus）+
-PostgreSQL**。HTTP 走 waitress 多进程/多线程，WebSocket 走 daphne，跨进程推送用 PostgreSQL 通道层。
+## 技术栈
+
+- **后端**：Python 3.12、Django 6（DRF、SimpleJWT、多库路由）、PostgreSQL；
+- **前端**：Vue 3（Vite、Pinia、Element Plus）+ TypeScript，地图画布基于 Konva；
+- **实时**：HTTP 由 waitress 多进程/多线程承载，WebSocket 由 daphne 承载，
+  跨进程推送使用 PostgreSQL 通道层；
+- **部署**：Debian 一键部署脚本（nginx + PostgreSQL，可选 PgBouncer），Web 端为 nginx 托管的静态站点。
+
+## 系统概览
+
+- **角色与权限**：系统超级管理员、管理员、参赛代表。页面与接口的权限判断统一收敛在
+  `apps/common/authority.py`；管理员按所辖公司、所在队伍与本人创建的合同过滤可见数据。
+- **比赛生命周期**：已创建 → 已导入比赛包 → 报名中 → 进行中 → 结算中 → 已结束；
+  每一跳都通过状态机推进并记录状态变更审计。比赛可归档：先对整库做转储，再移除比赛库，
+  归档后仅保留只读访问。
+- **实时同步**：写接口成功后广播 `resource:changed` 信号（推送只当信号，页面按资源重新拉取）；
+  断线重连按 `seq` 重放，增量拉取支持 `hasMore` 续拉。实现见 `apps/common/broadcast.py` 与
+  `apps/global_/accounts/consumers.py`。
+- **插件模型**：比赛包内的合同插件与产业插件在服务进程内执行（受信代码，不是安全沙箱），
+  导入前做 AST 静态扫描；插件拿到的 `ctx` 只读，修改数据必须返回 `Effect`。
+- **审计与留存**：合同效果是不可变审计（账本可重演），字段日志只增；网络日志按月分区、
+  按策略留存，敏感字段统一脱敏。
+
+## 功能模块
+
+### 比赛与身份
+
+- **比赛**：创建与配置、生命周期状态推进、封面与票据、主办学校、比赛归档；
+  报名/进行/结算期间重新导入比赛包先进入规则变更审批，批准后进入冻结窗口，
+  除审批接口外的比赛写请求返回 423，导入完成自动解冻。
+- **账号与学校**：账号、学校、用户管理、注册与登录（JWT）、设备与登录记录、登录失败限流。
+- **成员与身份**：比赛成员及身份（管理员 / 参赛代表）、激活码、队伍与队长、公司分配。
+- **个人档案**：个人资料、参赛记录、纪念票。
+
+### 公司与产业
+
+- **公司**：公司列表与详情、所属区域、管理范围与可见性。
+- **产业字段**：实体信息表与财务报表两类数据表；字段类型支持数值、文本、布尔、引用、日期、
+  字典、列表；公式字段支持依赖排序与循环依赖检测；字段值按财年或实体维度存储，变更写入字段日志。
+- **产业类型**：由比赛包内的产业插件声明字段与默认值，导入时按插件版本迁移。
+
+### 合同管理
+
+- **合同类型**：比赛包内的合同插件以 `check(ctx)` / `apply(ctx)` 描述前置校验与字段效果；
+  输入项支持文本、数值、日期、布尔与清单（LIST）等类型，参与方支持可选成员。
+- **流程**：草稿 → 待确认 → 待执行 → 已落账；支持修改（回滚上一轮落账 → 重新检查 → 重新落账）、
+  终止、软删除；落账前再次检查，失败留痕。
+- **落账与审计**：效果算子 ADD / SUB / SET 覆盖数值与字典、列表等容器值；每次落账生成不可变的
+  效果审计与字段日志，账本可按合同编号重演任意字段的变更链。
+- **资源冻结**：合同落账时冻结占用的资源，修改、终止或删除时回滚并解冻。
+
+### 财年与结算
+
+- **财年**：财年推进、财年备份（公司字段快照）、财年定时器（财年开始/结束触发的重置与结算）。
+- **结算**：评分准则、奖项定义、获奖候选、结算批次、试算、结果导出与奖项发放。
+
+### 股票市场
+
+- 股票与行情、K 线、买卖盘、资金账户、委托与持仓、轮次推进与增量同步。
+- 管理端提供股票维护、资金账户、订单与行情管理。
+
+### 区域与地图
+
+- **区域**：区域字段、区域总览、消费者需求。
+- **地图**：QGIS 工程导入（点 → 节点、线 → 边、面 → 区域/装饰图层、栅格背景），
+  地图设置、节点类型与路径类型、图例、导航与背景图管理。
+- **地图数据服务**：节点与边分页查询、面图层几何按需加载、背景图持久化与地理范围铺放。
+
+### 基础数据与数据管理
+
+- **基础数据**：原料、零件、产品、燃料、仓库、载具、基建、生产线、科技树，以及原料配比、
+  零件配比、科技前置等关系数据。
+- **数据管理**：各基础数据表的增删改查、删除影响分析、分页与筛选；地图管理（导入、背景、图例、节点编辑）。
+
+### 消息与通知
+
+- 消息中心与系统通知（财年、结算、规则变更、合同状态），消息图片上传。
+
+### 审计与日志
+
+- 审计日志（操作留痕）、字段日志（值变更 / 结构变更）、网络日志（按月分区、按策略留存）、
+  慢请求报表、更新日志。
+
+### 工具箱
+
+- 原料价格查询、零件原料配比、产品零件配比、地图导航、比赛计时器。
+
+### 系统管理
+
+- 系统配置、插件与比赛包注册及版本管理、后台任务（结算 / 财年 / 导入）、
+  文件上传与访问、整站数据导出与导入。
+
+## 架构设计
+
+### 多库与数据隔离
+
+- **全局库**：账号、学校、比赛元数据、身份、队伍、激活码、设备、网络日志、插件注册表、
+  比赛包、个人档案、后台任务、系统配置、上传文件索引；
+- **比赛库**：每场比赛一个独立库 `comp_<id>`，创建比赛或导入比赛包时自动建库并执行全套比赛域迁移；
+- 比赛域模型读写必须处于比赛上下文（URL `/api/competitions/{cid}/...` 或 `X-Competition-Id` 头），
+  由 `CompetitionDatabaseRouter` 路由；跨库引用只存整数 ID。
+
+### 请求链路
+
+- 中间件按“数据库背压 → gzip → 安全响应头 → 会话 → CORS → CSRF → 鉴权 → 比赛上下文 →
+  规则冻结 → 限流 → 网络日志 → 错误渲染”的顺序处理请求；
+- 比赛上下文由 `CompetitionContextMiddleware` 解析并注册比赛库连接；
+- 权限判断统一走 `apps/common/authority.py`，比赛域读写按成员资格与公司归属收敛。
+
+### 实时同步
+
+- 写操作成功后在事务内广播资源变更信号，客户端按资源重新拉取，避免推送携带大对象；
+- WebSocket 消费端用 `seq` 记录事件序号，断线重连按序号重放；增量接口用 `serverTime` 游标与
+  `hasMore` 续拉，截断时回拨游标防止漏行，重复投递按主键幂等合并。
+
+### 缓存
+
+- 进程内命名空间缓存 + 版本号失效：读多写少的目录型数据（基础数据、合同类型、产业字段、
+  公司列表等）按命名空间缓存，写操作只递增版本号，过期键自然失效；缓存不可用时回退直读数据库。
+
+### 插件运行时
+
+- 比赛包内的 Python 插件在服务进程内加载执行；导入前做 AST 静态扫描（禁止危险导入与文件访问），
+  运行期通过受控 `ctx` 只读访问数据，字段修改以 `Effect` 列表返回，由引擎统一落账与审计。
 
 ## 目录结构
 
@@ -40,162 +162,16 @@ scripts/                                  # 冒烟 / 压测 / 维护脚本
 docs/                                     # 规范与设计文档（见文末索引）
 ```
 
-## 快速开始（本地开发）
-
-**1. 准备配置**
-
-```powershell
-Copy-Item .env.example .env     # 填 DATABASES_* 与 SECRET_KEY（生成命令见 .env.example 注释）
-```
-
-**2. 后端**
-
-```powershell
-uv sync                          # 安装依赖（项目要求 Python 3.12+）
-.venv\Scripts\python.exe BusinessCompetitionManagerWeb\manage.py migrate
-.venv\Scripts\python.exe scripts\run_servers.py --workers 4 --threads 8
-```
-
-- HTTP API：`http://127.0.0.1:8000`（waitress）
-- WebSocket：`ws://127.0.0.1:8001`（daphne）
-- 健康检查：`GET /api/health`
-- 后台任务：`run_servers.py` 已自动带 `run_jobs --watch`（结算/财年/导入等；单实例）；
-  如需单独消费，用 `run_servers.py --no-jobs` 后再起 `manage.py run_jobs --watch`
-
-**3. 前端**
-
-```powershell
-cd BusinessCompetitionManagerWebFrontend
-npm ci
-npm run dev                      # http://localhost:5173（/api、/ws 已代理到 8000/8001）
-```
-
-生产构建：`npm run build`（产物 `dist/`，由 nginx 托管）。
-
-**4. 首个超级管理员**
-
-```powershell
-$env:DJANGO_SUPERUSER_PASSWORD='你的密码'
-.venv\Scripts\python.exe BusinessCompetitionManagerWeb\manage.py createsuperuser --username admin --email admin@example.com
-```
-
-## 配置
-
-所有可调项集中在根目录 `.env`（完整说明见 [.env.example](.env.example)）：
-
-- 数据库连接、`SECRET_KEY`、`DEBUG`、`ALLOWED_HOSTS`；
-- CORS / CSRF / HTTPS / HSTS / 反向代理信任；
-- worker 数与数据库并发预算、缓存 TTL、日志留存；
-- 上传与比赛包体积、合同分页/同步上限、基础数据分页、计时器上限。
-
-前端开发代理可用 `BusinessCompetitionManagerWebFrontend/.env` 的
-`VITE_API_TARGET` / `VITE_WS_TARGET` 覆盖（见该目录 `.env.example`）。
-
-## 数据库与多库架构
-
-- **全局库**（`DATABASES_NAME`）：账号、学校、比赛元数据、身份、队伍、激活码、设备、网络日志、
-  插件注册表、比赛包、个人档案、后台任务、系统配置、上传文件索引；
-- **每场比赛独立库 `comp_<id>`**：创建比赛/导入比赛包时自动建库并迁移全套比赛域表；
-- 比赛域模型读写**必须**处于比赛上下文（URL `/api/competitions/{cid}/...` 或 `X-Competition-Id` 头），
-  由 `CompetitionDatabaseRouter` 路由；跨库引用只存整数 ID。
-
-> 网络日志已按月分区（`logs_networklog_pYYYYMM`），月度维护：
-> `manage.py ensure_network_log_partitions --months 6`。
-> 广播流水（`BroadcastEvent`）按 `prune_broadcast_events` 的策略留存，建议做成每日定时任务。
-
-## 测试与压测
-
-```powershell
-# 后端全量测试
-.venv\Scripts\python.exe BusinessCompetitionManagerWeb\manage.py test --noinput
-
-# 前端类型检查 / lint / 构建
-cd BusinessCompetitionManagerWebFrontend
-npx vue-tsc --build ; npx eslint src ; npm run build
-```
-
-**独立压测工具**（单文件，可不依赖仓库运行）：双击 `tools/loadtest/loadtest.bat`，
-输入网址 + 超管账号即可生成 Markdown/HTML 报告；说明见
-[tools/loadtest/README.md](tools/loadtest/README.md)。
-
-**容量基准**：`scripts/load_contract_mgmt.py`、`scripts/load_stock_sync.py`、
-`scripts/load_throughput.py`（最近一次吞吐数据见
-[docs/多核并发与吞吐优化.md](docs/多核并发与吞吐优化.md) §3）。
-
-## 部署
-
-**全新 Debian 服务器（脚本自动装齐）**
-
-```bash
-sudo bash deploy/debian/install.sh
-# 默认自动安装并启动 PgBouncer（127.0.0.1:6432）；不需要可加 --no-pgbouncer
-# 自动按 CPU/内存调整 worker/线程、PostgreSQL max_connections/shared_buffers、PgBouncer 池；
-# 不想改 PostgreSQL 参数可加 --no-db-tune
-# 域名部署默认自动申请 Let's Encrypt 证书（--no-tls 可关闭）
-# 没有域名、纯 IP 部署（不写 --ip 会自动检测本机 IP）：
-# sudo bash deploy/debian/install.sh --ip 203.0.113.10 --yes
-# 默认就是系统 nginx；想用 1Panel 配站点：--nginx-mode manual（80 被占用时 --stop-openresty）
-```
-
-**已用 1Panel 装好 PostgreSQL / Nginx**
-
-```bash
-sudo bash deploy/debian/install.sh \
-  --domain bcm.example.com \
-  --db-mode existing --db-host 127.0.0.1 --db-port 5432 \
-  --db-name bcm --db-user bcm --db-password '***' \
-  --nginx-mode manual --yes
-```
-
-脚本会检测已存在的组件并跳过安装，只导出 nginx 站点配置供 1Panel 使用。
-详见 [deploy/debian/README.md](deploy/debian/README.md)；纯手工 nginx 见
-[deploy/nginx/README.md](deploy/nginx/README.md)；高并发连接池见
-[deploy/pgbouncer/README.md](deploy/pgbouncer/README.md)。
-
 ## 文档索引
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/更新报告-重构之后.md](docs/更新报告-重构之后.md) | 重构以来的更新总结（专业版，含升级须知） |
-| [docs/API契约.md](docs/API契约.md) | 接口清单、鉴权、多库与错误约定 |
-| [docs/数据迁移.md](docs/数据迁移.md) | 整站数据迁移：旧服务器全量导出 / 新服务器导入（数据库 + media） |
+| [docs/开发与运维.md](docs/开发与运维.md) | 本地开发、配置、测试与压测、部署、常用命令与约定 |
+| [docs/API契约.md](docs/API契约.md) | 接口清单、鉴权、多库、实时同步与错误约定 |
 | [docs/比赛包格式规范.md](docs/比赛包格式规范.md) | 比赛包/插件格式、输入项、`ctx` 方法、Effect、公式与循环检测 |
+| [docs/数据迁移.md](docs/数据迁移.md) | 整站数据导出 / 导入：全局库、比赛库与 media 的全量备份与恢复 |
 | [docs/UI设计规范.md](docs/UI设计规范.md) | 版式、动效、按钮排布、提示分级、确认框、文案细则 |
 | [docs/多核并发与吞吐优化.md](docs/多核并发与吞吐优化.md) | prefork 多进程模型、通道层、吞吐与容量 |
 | [tools/plugin-sdk/README.md](tools/plugin-sdk/README.md) | 插件开发 SDK：ctx 补全、常量构造函数、插件源码静态校验 |
 | [tools/package-tools/README.md](tools/package-tools/README.md) | 比赛包工程：创建脚手架 / 校验 / 打包 |
 | [tools/package-studio/README.md](tools/package-studio/README.md) | 图形化比赛包工坊（Python/Tkinter）：manifest/插件/表格/仪表盘/区域字段编辑 + 校验打包 |
-
-## 常用命令
-
-| 操作 | 命令 |
-| --- | --- |
-| 启动开发服务 | `scripts\run_servers.py --workers 4 --threads 8`（含 HTTP/WS/后台任务） |
-| 后端测试 | `manage.py test --noinput` |
-| 数据库迁移 | `manage.py migrate`；存量比赛库再跑 `python scripts/migrate_competition_dbs.py` |
-| 新建比赛库 | 导入比赛包时自动建库；或 `manage.py provision_competition_db` |
-| 归档比赛库 | `manage.py archive_competition --cid <id> --yes`（先 pg_dump 整库，含 FieldLog/AuditLog，再 DROP；归档后比赛 API 返回 410） |
-| 日常维护 | `manage.py run_maintenance`（分区/日志清理/0 股清理/账本与跨库巡检/慢请求；部署脚本已装每日 timer） |
-| 账本巡检 | `manage.py audit_contract_ledger --limit 200`（发现 drift 时退出码非 0 用 `--fail-on-drift`） |
-| 跨库引用巡检 | `manage.py audit_cross_refs --limit 200` |
-| 0 股持仓清理 | `manage.py prune_zero_holdings --days 7` |
-| 网络日志留存 | `manage.py prune_network_logs --days 30 --keep 200000` |
-| 广播流水留存 | `manage.py prune_broadcast_events --days 7 --keep 100000`（建议每日定时） |
-| 慢请求报表 | `manage.py report_slow_requests --hours 24 --top 20` |
-| 后台任务消费 | `manage.py run_jobs --watch`（结算/财年/导入/规则变更导入） |
-| 整站数据导出 | `manage.py export_data --out backup/bcm-data.zip`（全局库 + 比赛库 + media） |
-| 整站数据导入 | `manage.py import_data --in backup/bcm-data.zip --yes --admin-user postgres` |
-
-## 约定
-
-- **权限**：页面/接口一律走 `apps/common/authority.py`（超级管理员 / 管理员 / 参赛代表），
-  比赛级身份不再单独存在「比赛超级管理员」；
-- **实时同步**：写接口成功后广播 `resource:changed`（推送只当信号，页面按资源重拉），
-  断线按 `seq` 重放（含 `hasMore` 续拉）；实现见 `apps/common/broadcast.py`、
-  `apps/global_/accounts/consumers.py` 与 [docs/API契约.md](docs/API契约.md)；
-- **插件**：只允许导入可信比赛包；插件在进程内执行（受信代码，不是安全沙箱），导入前 AST 扫描，
-  `ctx` 只读、改数据必须返回 `Effect`；
-- **日志**：网络日志只增、按月分区、按策略留存；敏感字段统一脱敏；
-- **规则变更**：报名/进行/结算中的比赛重导入比赛包先进入审批（`package-requests`），
-  批准后进入冻结窗口，除审批接口外的比赛写请求返回 423，导入结束自动解冻；
-- **健康检查**：`GET /api/health` 检查数据库连接与后台任务积压，异常时返回 503。
