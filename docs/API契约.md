@@ -327,7 +327,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 
 | 方法 | 路径 | 说明 | 权限 |
 |------|------|------|------|
-| **GET** | `/api/competitions/{cid}/regions/map-overview` | **区域总览数据源**：`[{id, region, companies:[{id,name,industryKey}], cards:[{id,displayName,companyId,industryFieldId,zone,value,valid,fieldType}]}]`（卡片由服务端算好当前值；`valid=false` 表示公司/字段已失效） | 读=成员 |
+| **GET** | `/api/competitions/{cid}/regions/map-overview` | **区域总览数据源**：`[{id, region, companies:[{id,name,industryKey}], cards:[{id,displayName,companyId,industryFieldId,zone,value,valid,fieldType}]}]`（卡片由服务端算好当前值；`valid=false` 表示公司/字段已失效）。存在省份面数据时，从地图节点自动收集的区域只保留省份面名称（城市等文本不展示），显式新建的 Region 不受影响 | 读=成员 |
 | **PUT** | `/api/competitions/{cid}/regions/by-name/{区域名}/overview-cards` | **按区域名**保存卡片 `{cards:[{id,displayName,companyId,industryFieldId,zone}]}` → `{success:true}`（无 Region 行则补建；区域名需 URL 编码） | 写=系统超管 |
 | GET | `/api/competitions/{cid}/companies/{pk}/industry-fields` | 该公司可选的产业字段 `[{id,key,name,fieldType}]`（数据框「产业字段」下拉） | 可查看该公司 |
 | GET/POST | `/api/competitions/{cid}/regions` | 区域列表（`?q=` 按名过滤，含 demandCount）/ 新建 `{name, description?}`（名称唯一） | 读=成员；写=系统超管 |

@@ -155,15 +155,38 @@ def _resolve_cards(cards: list) -> list:
     return out
 
 
+def _province_polygon_names() -> set[str]:
+    """地图配置里的省级面名称（QGIS 导入的「省」图层）；空集 = 该地图没有省份面数据。"""
+    try:
+        from apps.competition.basedata.models import MapSettings
+
+        settings = MapSettings.load()
+    except Exception:  # noqa: BLE001 —— 地图配置缺失时退回旧行为
+        return set()
+    names: set[str] = set()
+    for item in settings.regions or []:
+        if not isinstance(item, dict):
+            continue
+        name = item.get('name')
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip())
+    return names
+
+
 def _map_overview() -> list:
-    """区域概览聚合：地图节点区域（首次出现顺序）∪ 已有 Region 实体。"""
+    """区域概览聚合：地图节点区域（首次出现顺序）∪ 已有 Region 实体。
+
+    有省份面数据时，地图节点自动收集的区域只保留省份（避免矿点等节点的城市文本被当成
+    区域）；显式建过的 Region 实体（区域管理里新建）仍全部展示。
+    """
     from apps.competition.basedata.models import MapNode
 
+    province_names = _province_polygon_names()
     names, seen = [], set()
     for name in (
         MapNode.objects.exclude(region='').order_by('id').values_list('region', flat=True)
     ):
-        if name and name not in seen:
+        if name and name not in seen and (not province_names or name in province_names):
             seen.add(name)
             names.append(name)
 

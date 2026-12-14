@@ -11,7 +11,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
-from apps.competition.basedata.models import MapNode, MapNodeType
+from apps.competition.basedata.models import MapNode, MapNodeType, MapSettings
 from apps.competition.companies.models import Company
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
@@ -92,6 +92,25 @@ class RegionOverviewTests(TestCase):
     def test_region_entity_without_map_node_also_listed(self):
         Region.objects.create(name='华南')
         self.assertIn('华南', self._overview())
+
+    def test_node_regions_filtered_to_provinces_when_province_polygons_exist(self):
+        """有省份面数据时：只有省份面的区域会从地图节点自动收集，城市文本不展示。"""
+        settings = MapSettings.load()
+        settings.regions = [{'name': '华北省', 'rings': [[[0, 0], [1, 0], [1, 1]]]}]
+        settings.save()
+        node_type = MapNodeType.objects.get(name='城市')
+        MapNode.objects.create(name='某矿', region='湖安', node_type=node_type)
+        MapNode.objects.create(name='石家庄', region='华北省', node_type=node_type)
+
+        rows = self._overview()
+        self.assertIn('华北省', rows)
+        self.assertNotIn('湖安', rows)      # 城市文本不是省份，不自动成区域
+        self.assertNotIn('华东', rows)      # 已有节点区域但不在省份面列表里
+
+        # 显式新建的 Region 不受过滤影响
+        ctx.set_competition_context(self.cid, ALIAS)
+        Region.objects.create(name='自定义区')
+        self.assertIn('自定义区', self._overview())
 
     def test_delete_region_blocked_while_map_nodes_use_it(self):
         """区域名下仍有地图节点时不允许删除。"""
