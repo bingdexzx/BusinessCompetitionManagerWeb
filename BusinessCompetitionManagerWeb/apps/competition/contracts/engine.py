@@ -536,7 +536,11 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
 
 
 def rollback_round(contract: Contract, *, operator, round_no=None):
-    """回滚旧落账 = 按效果审计逆序重放（修改 = 回滚 + 重做）。"""
+    """回滚旧落账 = 按效果审计逆序重放（修改 = 回滚 + 重做）。
+
+    算子语义在 ``plugins_runtime.ops``：数值走算术逆；容器字段落账后没被再改过时
+    恢复落账前快照，被后续合同/手工改过时只撤销本条效果自己的贡献。
+    """
     fiscal_year = contract.fiscal_year
     target_round = contract.round_no if round_no is None else round_no
     effects = list(contract.effects.filter(round_no=target_round).order_by('-created_at', '-id'))
@@ -552,7 +556,8 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
                 continue
             before = read_region_value(region.id, effect.field_key)
             after, inverse_op = ops.inverse_apply(
-                before, effect.op, effect.value_raw, effect.before_raw)
+                before, effect.op, effect.value_raw, effect.before_raw,
+                effect.after_raw)
             write_region_value(region.id, effect.field_key, after)
             write_field_log(
                 company=company, region=region, field_key=effect.field_key, op=inverse_op,
@@ -564,7 +569,8 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
             continue
         before = _read_value(company, effect.field_key, fiscal_year)
         after, inverse_op = ops.inverse_apply(
-            before, effect.op, effect.value_raw, effect.before_raw)
+            before, effect.op, effect.value_raw, effect.before_raw,
+            effect.after_raw)
         _write_value(company, effect.field_key, after, fiscal_year)
         write_field_log(
             company=company, field_key=effect.field_key, op=inverse_op,
@@ -1377,7 +1383,8 @@ def rollback_backfill_sync(contract: Contract, *, operator):
         company = effect.company
         current = _read_value(company, effect.field_key, None)
         after, inverse_op = ops.inverse_apply(
-            current, effect.op, effect.value_raw, effect.before_raw)
+            current, effect.op, effect.value_raw, effect.before_raw,
+            effect.after_raw)
         _write_base_value(company, effect.field_key, after)
         write_field_log(
             company=company, field_key=effect.field_key, op=inverse_op,

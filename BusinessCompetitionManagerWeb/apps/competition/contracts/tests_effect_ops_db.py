@@ -40,6 +40,9 @@ class ContainerEffectTests(TestCase):
         IndustryField.objects.create(
             field_key='tags', name='标签', field_type=IndustryField.FieldType.LIST,
             data_table=IndustryField.DataTable.ENTITY, default_value=['a'])
+        IndustryField.objects.create(
+            field_key='empty_dict', name='空字典', field_type=IndustryField.FieldType.DICT,
+            data_table=IndustryField.DataTable.ENTITY, default_value={})
         self._set('guquan', {'A': 1})
         self._set('tags', ['a'])
         self.contract = Contract.objects.create(
@@ -53,6 +56,15 @@ class ContainerEffectTests(TestCase):
         CompanyFieldValue.objects.update_or_create(
             company=self.company, field_key=key, fiscal_year=None,
             defaults={'value': value, 'version': 1})
+
+    def _other_contract(self, number):
+        return Contract.objects.create(
+            contract_type_key='purchase', name='后一张容器合同',
+            status=Contract.Status.POSTED,
+            parties=[{'role': 'buyer', 'companyId': self.company.id, 'confirmOrder': 0}],
+            inputs={}, unified_number=number, round_no=0,
+            numbered_at=timezone.now(), posted_at=timezone.now(),
+            created_by=self.user.id)
 
     def test_dict_add_merges_and_rollback_restores(self):
         engine.apply_effects(
@@ -73,6 +85,53 @@ class ContainerEffectTests(TestCase):
 
         engine.rollback_round(self.contract, operator=self.user)
         self.assertEqual(self._value('tags'), ['a'])
+
+    def test_rollback_keeps_later_contract_dict_change(self):
+        """落账后另一张合同又改了同一字典：回滚只撤自己的键，别人的保留。"""
+        engine.apply_effects(
+            self.contract, [Effect.add('buyer', 'guquan', {'B': 2})],
+            source='EXECUTE', operator=self.user)
+        later = self._other_contract('CBOX-FY0-00002')
+        engine.apply_effects(
+            later, [Effect.add('buyer', 'guquan', {'C': 3})],
+            source='EXECUTE', operator=self.user)
+        self.assertEqual(self._value('guquan'), {'A': 1, 'B': 2, 'C': 3})
+
+        engine.rollback_round(self.contract, operator=self.user)
+        self.assertEqual(self._value('guquan'), {'A': 1, 'C': 3})
+
+    def test_rollback_keeps_later_contract_list_change(self):
+        engine.apply_effects(
+            self.contract, [Effect.add('buyer', 'tags', ['b'])],
+            source='EXECUTE', operator=self.user)
+        later = self._other_contract('CBOX-FY0-00003')
+        engine.apply_effects(
+            later, [Effect.add('buyer', 'tags', ['c'])],
+            source='EXECUTE', operator=self.user)
+        self.assertEqual(self._value('tags'), ['a', 'b', 'c'])
+
+        engine.rollback_round(self.contract, operator=self.user)
+        self.assertEqual(self._value('tags'), ['a', 'c'])
+
+    def test_rollback_keeps_manual_dict_edit(self):
+        """落账后有人手工补了字典项：回滚不能把他的改动一起抹掉。"""
+        engine.apply_effects(
+            self.contract, [Effect.add('buyer', 'guquan', {'B': 2})],
+            source='EXECUTE', operator=self.user)
+        self._set('guquan', {'A': 1, 'B': 2, 'M': 9})
+
+        engine.rollback_round(self.contract, operator=self.user)
+        self.assertEqual(self._value('guquan'), {'A': 1, 'M': 9})
+
+    def test_rollback_restores_empty_dict_when_field_had_no_value(self):
+        """字段原本没有值行：回滚恢复空字典，不在字典字段里留下数字 0。"""
+        engine.apply_effects(
+            self.contract, [Effect.add('buyer', 'empty_dict', {'A': 1})],
+            source='EXECUTE', operator=self.user)
+        self.assertEqual(self._value('empty_dict'), {'A': 1})
+
+        engine.rollback_round(self.contract, operator=self.user)
+        self.assertEqual(self._value('empty_dict'), {})
 
     def test_number_field_rejects_non_numeric(self):
         IndustryField.objects.create(

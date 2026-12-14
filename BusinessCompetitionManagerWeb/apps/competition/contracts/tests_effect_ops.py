@@ -42,6 +42,55 @@ class DictOpsTests(SimpleTestCase):
         self.assertEqual(ops.inverse_apply(applied, ops.ADD, {'B': 2}, before),
                          (before, ops.SET))
 
+    def test_conflict_compensation_keeps_other_contracts_changes(self):
+        """落账后又有人改了字典：只撤自己的增量，别人的键保留。"""
+        base = {'A': 1}
+        after = ops.apply(base, ops.ADD, {'B': 2})
+        current = ops.apply(after, ops.ADD, {'C': 3})
+        self.assertEqual(
+            ops.inverse_apply(current, ops.ADD, {'B': 2}, base, after),
+            ({'A': 1, 'C': 3}, ops.SET))
+
+    def test_conflict_compensation_subtracts_own_delta(self):
+        base = {'A': 10}
+        after = ops.apply(base, ops.ADD, {'A': 5})
+        current = ops.apply(after, ops.SUB, {'A': 2})
+        self.assertEqual(
+            ops.inverse_apply(current, ops.ADD, {'A': 5}, base, after),
+            ({'A': 8}, ops.SET))
+
+    def test_conflict_compensation_keeps_later_addition_on_new_key(self):
+        """自己新增的键又被后面的合同加了数值：只扣自己那份，留下对方的增量。"""
+        base = {'A': 1}
+        after = ops.apply(base, ops.ADD, {'B': 2})
+        current = ops.apply(after, ops.ADD, {'B': 3})
+        self.assertEqual(
+            ops.inverse_apply(current, ops.ADD, {'B': 2}, base, after),
+            ({'A': 1, 'B': 3}, ops.SET))
+
+    def test_conflict_compensation_for_dict_sub(self):
+        base = {'A': 10, 'B': 5}
+        after = ops.apply(base, ops.SUB, {'A': 3})
+        current = ops.apply(after, ops.ADD, {'C': 3})
+        self.assertEqual(
+            ops.inverse_apply(current, ops.SUB, {'A': 3}, base, after),
+            ({'A': 10, 'B': 5, 'C': 3}, ops.SET))
+
+    def test_conflict_with_set_falls_back_to_snapshot(self):
+        """SET 没有可补偿的增量：仍按快照恢复（会覆盖后续改动，文档已声明）。"""
+        base = {'A': 1}
+        after = {'Z': 9}
+        current = {'Z': 9, 'Y': 2}
+        self.assertEqual(
+            ops.inverse_apply(current, ops.SET, {'Z': 9}, base, after),
+            (base, ops.SET))
+
+    def test_rollback_to_empty_dict_when_field_had_no_value(self):
+        """字段原本没有值（引擎用 0 表示缺失）：回滚恢复空字典，不把数字写进容器字段。"""
+        self.assertEqual(
+            ops.inverse_apply({'B': 2}, ops.ADD, {'B': 2}, 0, {'B': 2}),
+            ({}, ops.SET))
+
 
 class ListOpsTests(SimpleTestCase):
     def test_add_is_union_with_dedupe(self):
@@ -63,3 +112,24 @@ class ListOpsTests(SimpleTestCase):
         applied = ops.apply(before, ops.ADD, ['b'])
         self.assertEqual(ops.inverse_apply(applied, ops.ADD, ['b'], before),
                          (before, ops.SET))
+
+    def test_conflict_compensation_removes_own_items_only(self):
+        base = ['a']
+        after = ops.apply(base, ops.ADD, ['b'])
+        current = ops.apply(after, ops.ADD, ['c'])
+        self.assertEqual(
+            ops.inverse_apply(current, ops.ADD, ['b'], base, after),
+            (['a', 'c'], ops.SET))
+
+    def test_conflict_compensation_inserts_removed_items_back(self):
+        base = ['a', 'b', 'c']
+        after = ops.apply(base, ops.SUB, ['b'])
+        current = ops.apply(after, ops.ADD, ['d'])
+        self.assertEqual(
+            ops.inverse_apply(current, ops.SUB, ['b'], base, after),
+            (['a', 'b', 'c', 'd'], ops.SET))
+
+    def test_rollback_to_empty_list_when_field_had_no_value(self):
+        self.assertEqual(
+            ops.inverse_apply(['b'], ops.ADD, ['b'], 0, ['b']),
+            ([], ops.SET))
