@@ -154,18 +154,21 @@ python -m bcm_plugin_sdk run plugins/contract_x.py --strict
 ```json
 {
   "name": "库存充足",
-  "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+  "parties": {
+    "buyer": {"company": "买方公司", "fields": {"cash": 1000}},
+    "seller": {"company": "卖方公司", "fields": {"原料库存": {"铁": 10}}}
+  },
   "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
-  "fields": {"seller": {"原料库存": {"铁": 10}, "cash": 1000}},
   "field_types": {"原料库存": "DICT", "cash": "NUMBER"},
   "industries": {"seller": "manufacturer"},
   "items": {"materials": {"铁": {"price": 10}}}
 }
 ```
 
-- `fields` 按参与方 `role` 写初值（也接受公司名）；`field_types` 可选，对 `NUMBER` 字段按服务端口径校验写入类型；
+- 每个参与方在 `parties.<role>.fields` 里给模拟数据初值；也可写 `parties` 数组 `[{role, company, fields}]`；兼容顶层 `fields`，同名字段顶层覆盖参与方内值；
+- 输出按参与方列出字段初值和字段终值，再列 `check` 问题、`apply` 效果与 `before → after`；`field_types` 可选，对 `NUMBER` 字段按服务端口径校验写入类型；
 - `items` / `basedata` / `material_prices` / `node_regions` / `node_cities` / `region_fields` 分别对应 `ctx.item(s)`、`ctx.basedata`、`ctx.price`、`ctx.node_region`、`ctx.node_city` 和区域字段效果；
-- 输出包含 `check` 的问题列表、`apply` 的效果列表，以及用 `plugins_runtime.ops` 在内存里模拟的 `before → after`（不写库、不跑公式）；
+- 落账模拟不写库、不跑公式；
 - `--strict`：check 未通过或出现警告时返回非 0（插件执行错误始终返回非 0）；不传 `--case` 时按 `INPUT_SCHEMA` 自动造占位输入，只适合冒烟；
 - 产业插件仍是静态校验（`check`）；本地跑只支持合同插件的 `check/apply`。
 

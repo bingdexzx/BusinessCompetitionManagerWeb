@@ -114,6 +114,45 @@ class LocalRunnerTests(unittest.TestCase):
         result = self._run(_case(5, 10))[0]
         self.assertTrue(any('未知公司' in error for error in result['errors']))
 
+    def test_party_scoped_fields_and_final_state(self):
+        case = {
+            'name': '每个参与方给定模拟数据',
+            'parties': {
+                'buyer': {'company': '买方公司', 'fields': {'cash': 100}},
+                'seller': {'company': '卖方公司', 'fields': {'raw_stock': {'铁': 10}}},
+            },
+            'inputs': {'materials': [{'item': '铁', 'quantity': 5}]},
+            'field_types': {'raw_stock': 'DICT', 'cash': 'NUMBER'},
+        }
+        result = self._run(case)[0]
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(result['parties']['buyer'], '买方公司')
+        self.assertEqual(result['parties']['seller'], '卖方公司')
+        self.assertEqual(result['initialFields']['buyer'], {'cash': 100})
+        self.assertEqual(result['initialFields']['seller'], {'raw_stock': {'铁': 10}})
+        self.assertEqual(result['finalFields']['buyer'], {'cash': 100})
+        self.assertEqual(result['finalFields']['seller'], {'raw_stock': {'铁': 5.0}})
+
+        text = '\n'.join(runner.format_result(result))
+        self.assertIn('参与方模拟：', text)
+        self.assertIn('buyer = 买方公司', text)
+        self.assertIn('seller = 卖方公司', text)
+        self.assertIn('字段终值：', text)
+
+    def test_parties_list_format(self):
+        case = {
+            'name': '参与方数组',
+            'parties': [
+                {'role': 'buyer', 'company': '买方公司', 'fields': {'cash': 10}},
+                {'role': 'seller', 'company': '卖方公司', 'fields': {'raw_stock': {'铁': 10}}},
+            ],
+            'inputs': {'materials': [{'item': '铁', 'quantity': 5}]},
+        }
+        result = self._run(case)[0]
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(result['parties']['buyer'], '买方公司')
+        self.assertEqual(result['finalFields']['seller'], {'raw_stock': {'铁': 5.0}})
+
 
 if __name__ == '__main__':
     unittest.main()

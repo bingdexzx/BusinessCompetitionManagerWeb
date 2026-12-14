@@ -9,19 +9,23 @@
 
     {
       "name": "库存充足",
-      "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+      "parties": {
+        "buyer": {"company": "买方公司", "fields": {"cash": 1000}},
+        "seller": {"company": "卖方公司", "fields": {"原料库存": {"铁": 10}}}
+      },
       "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
-      "fields": {"seller": {"原料库存": {"铁": 10}}},
       "field_types": {"原料库存": "DICT", "cash": "NUMBER"},
       "industries": {"seller": "manufacturer"},
       "items": {"materials": {"铁": {"price": 10}}},
       "region_fields": {"长平省": {"capacity": 100}}
     }
 
-- ``fields`` 按角色（参与方 role）给初值；也可以按公司名写（自动映射到对应角色，ctx 内按角色存）；
+- ``parties`` 每个参与方可以直接带 ``fields`` 作为该参与方的模拟数据；
+  也支持数组写法 ``[{"role": "buyer", "company": "...", "fields": {...}}]``；
+- 兼容旧的顶层 ``fields`` 写法；同一字段两处都写时顶层 ``fields`` 覆盖参与方内的值；
 - ``items`` 对应 ``ctx.item/items``；``basedata`` 对应 ``ctx.basedata``；
 - 不写 ``parties`` 时，角色默认映射为角色名本身；
-- 不写 ``--case`` 时按 INPUT_SCHEMA 自动生成一份占位输入（仅用于冒烟）。
+- 不写 ``--case`` 时按 INPUT_SCHEMA 自动生成一份占位输入，用于冒烟。
 
 输出 check 的问题、apply 产出的效果，以及**用 plugins_runtime 算子模拟落账后的字段值**
 （不写任何真实数据）；数值字段会按服务端口径校验写入类型。
@@ -159,27 +163,63 @@ def _read_case_file(path) -> list[dict]:
     return cases
 
 
-def _build_context(module, case):
-    """按用例构造 ContractContext，并返回 parties / 原始字段。"""
+def _parse_party_specs(module, case):
+    """解析 parties：支持角色 → 公司名、角色 → 模拟对象，或参与方数组。"""
     roles = [str(r.get('role')) for r in (getattr(module, 'PARTY_ROLES', []) or [])
              if isinstance(r, dict) and r.get('role')]
     raw_parties = case.get('parties') or {}
-    if not isinstance(raw_parties, dict):
-        raise LocalRunError('parties 必须是对象，格式为角色 → 公司名')
-    parties = {role: str(raw_parties.get(role) or role) for role in roles}
-    for role, company in raw_parties.items():
-        parties.setdefault(str(role), str(company))
+    parties = {role: role for role in roles}
+    party_fields = {}
+    party_industries = {}
+
+    def add_party(role, spec):
+        role = str(role)
+        if isinstance(spec, str):
+            company = spec or role
+            fields = {}
+            industry = None
+        elif isinstance(spec, dict):
+            company = str(spec.get('company') or spec.get('name') or role)
+            fields = spec.get('fields') or {}
+            if not isinstance(fields, dict):
+                raise LocalRunError(f'参与方 {role} 的 fields 必须是对象')
+            industry = spec.get('industry')
+        else:
+            raise LocalRunError(f'参与方 {role} 必须是公司名或对象')
+        parties[role] = company or role
+        if fields:
+            party_fields.setdefault(role, {}).update(fields)
+        if industry:
+            party_industries[role] = industry
+
+    if isinstance(raw_parties, dict):
+        for role, spec in raw_parties.items():
+            add_party(role, spec)
+    elif isinstance(raw_parties, list):
+        for index, item in enumerate(raw_parties, 1):
+            if not isinstance(item, dict) or not item.get('role'):
+                raise LocalRunError(f'parties[{index}] 必须包含 role')
+            add_party(item['role'], item)
+    else:
+        raise LocalRunError(
+            'parties 必须是对象或数组：角色 → 公司名/模拟对象，或 {role, company, fields}')
+    name_to_role = {company: role for role, company in parties.items()}
+    return parties, party_fields, party_industries, name_to_role
+
+
+def _build_context(module, case):
+    """按用例构造 ContractContext，并返回 parties / 原始字段。"""
+    parties, party_fields, party_industries, name_to_role = _parse_party_specs(module, case)
 
     inputs = case.get('inputs') or {}
     if not isinstance(inputs, dict):
         raise LocalRunError('inputs 必须是对象')
-    raw_fields = case.get('fields') or {}
-    if not isinstance(raw_fields, dict):
+    top_fields = case.get('fields') or {}
+    if not isinstance(top_fields, dict):
         raise LocalRunError('fields 必须是对象')
 
-    name_to_role = {company: role for role, company in parties.items()}
-    fields = {}
-    for key, values in raw_fields.items():
+    raw_fields = {role: dict(values) for role, values in party_fields.items()}
+    for key, values in top_fields.items():
         if not isinstance(values, dict):
             raise LocalRunError(f'fields.{key} 必须是对象')
         if key in parties:
@@ -188,10 +228,21 @@ def _build_context(module, case):
             role = name_to_role[key]
         else:
             role = key
+        raw_fields.setdefault(role, {}).update(values)
+
+    fields = {}
+    for key, values in raw_fields.items():
         for field, value in values.items():
-            fields[(role, field)] = value
+            fields[(key, field)] = value
 
     industries = {}
+    for key, value in party_industries.items():
+        if key in parties:
+            industries[key] = value
+        elif key in name_to_role:
+            industries[name_to_role[key]] = value
+        else:
+            industries[key] = value
     raw_industries = case.get('industries') or {}
     if isinstance(raw_industries, dict):
         for key, value in raw_industries.items():
@@ -345,6 +396,7 @@ def run_contract_case(module, case: dict) -> dict:
     changes = []
     missing_noted = set()
     for index, effect in enumerate(raw_effects, 1):
+        target_role = ''
         company = getattr(effect, 'company', None)
         field = getattr(effect, 'field', None)
         op = getattr(effect, 'op', None)
@@ -367,6 +419,7 @@ def run_contract_case(module, case: dict) -> dict:
 
         if region:
             target = f'@{region}'
+            target_role = ''
             before_map = region_state.setdefault(str(region), {})
             before = before_map.get(field, 0)
             label = f'区域[{region}].{field}'
@@ -376,6 +429,7 @@ def run_contract_case(module, case: dict) -> dict:
             if target_error:
                 errors.append(f'效果 #{index}：{target_error}')
                 target = company
+            target_role = target
             before_map = company_state.setdefault(target, {})
             before = before_map.get(field, 0)
             if field not in before_map and (target, field) not in missing_noted:
@@ -402,6 +456,7 @@ def run_contract_case(module, case: dict) -> dict:
         changes.append({
             'index': index,
             'company': company,
+            'role': target_role,
             'region': region,
             'field': field,
             'op': op,
@@ -410,6 +465,8 @@ def run_contract_case(module, case: dict) -> dict:
             'after': after,
         })
 
+    final_company_state = copy.deepcopy(company_state)
+    final_region_state = copy.deepcopy(region_state)
     return {
         'caseName': str(case.get('name') or '未命名用例'),
         'parties': parties,
@@ -420,6 +477,12 @@ def run_contract_case(module, case: dict) -> dict:
         },
         'initialRegionFields': {
             region: values for region, values in initial_region_state.items() if values
+        },
+        'finalFields': {
+            name: values for name, values in final_company_state.items() if values
+        },
+        'finalRegionFields': {
+            region: values for region, values in final_region_state.items() if values
         },
         'check': {
             'passed': bool(not check_problems and not check_error),
@@ -457,13 +520,38 @@ def format_result(result: dict) -> list[str]:
     for note in result.get('notes') or []:
         lines.append(f'说明：{note}')
 
+    def add_field_block(title, values):
+        if values:
+            lines.append(f'    {title}：')
+            for field, value in values.items():
+                lines.append(f'      {field} = {_text(value)}')
+        else:
+            lines.append(f'    {title}：无')
+
     parties = result.get('parties') or {}
+    initial_fields = result.get('initialFields') or {}
+    final_fields = result.get('finalFields') or {}
+    lines.append('参与方模拟：')
     if parties:
-        lines.append('参与方：')
         for role, company in parties.items():
             lines.append(f'  {role} = {company}')
+            add_field_block('字段初值', initial_fields.get(role) or {})
+            add_field_block('字段终值', final_fields.get(role) or {})
     else:
-        lines.append('参与方：无')
+        lines.append('  无')
+
+    other_names = [
+        name for name in list(initial_fields) + list(final_fields)
+        if name not in parties
+    ]
+    # 去重并保持出现顺序
+    other_names = list(dict.fromkeys(other_names))
+    if other_names:
+        lines.append('其他对象模拟：')
+        for name in other_names:
+            lines.append(f'  {name}')
+            add_field_block('字段初值', initial_fields.get(name) or {})
+            add_field_block('字段终值', final_fields.get(name) or {})
 
     inputs = result.get('inputs') or {}
     if inputs:
@@ -473,21 +561,15 @@ def format_result(result: dict) -> list[str]:
     else:
         lines.append('输入项：无')
 
-    initial_fields = result.get('initialFields') or {}
-    if initial_fields:
-        lines.append('字段初值：')
-        for name, values in initial_fields.items():
-            for field, value in values.items():
-                lines.append(f'  {name}.{field} = {_text(value)}')
-    else:
-        lines.append('字段初值：无')
-
-    region_fields = result.get('initialRegionFields') or {}
-    if region_fields:
-        lines.append('区域字段初值：')
-        for region, values in region_fields.items():
-            for field, value in values.items():
-                lines.append(f'  区域 {region}.{field} = {_text(value)}')
+    initial_regions = result.get('initialRegionFields') or {}
+    final_regions = result.get('finalRegionFields') or {}
+    region_names = list(dict.fromkeys(list(initial_regions) + list(final_regions)))
+    if region_names:
+        lines.append('区域字段模拟：')
+        for region in region_names:
+            lines.append(f'  区域 {region}')
+            add_field_block('字段初值', initial_regions.get(region) or {})
+            add_field_block('字段终值', final_regions.get(region) or {})
 
     field_types = result.get('fieldTypes') or {}
     if field_types:

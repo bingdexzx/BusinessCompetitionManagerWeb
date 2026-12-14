@@ -114,9 +114,11 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
     {
       "contract": "inventory_check_demo",
       "name": "库存充足",
-      "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+      "parties": {
+        "buyer": {"company": "买方公司", "fields": {"cash": 1000}},
+        "seller": {"company": "卖方公司", "fields": {"原料库存": {"铁": 10}}}
+      },
       "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
-      "fields": {"seller": {"原料库存": {"铁": 10}}},
       "field_types": {"原料库存": "DICT"}
     }
   ]
@@ -124,7 +126,8 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
 ```
 
 - `contract` = manifest 里合同插件的 `key`；也可以写成 `{"inventory_check_demo": [用例...]}` 的分组对象；
-- 字段含义与 `python -m bcm_plugin_sdk run <plugin.py> --case ...` 相同（parties/inputs/fields/field_types/items/...）；
+- 每个参与方在 `parties.<role>.fields` 里给模拟数据初值；也支持 `parties` 数组和顶层 `fields`；字段含义与 `python -m bcm_plugin_sdk run <plugin.py> --case ...` 相同；
+- 输出按参与方列出字段初值与终值，并给出 `check`、`apply`、落账预览和各插件汇总；
 - 没有对应用例的合同插件会提示并跳过，`--strict` 下视为警告；
 - 不传 `--case` 时只做结构/静态校验，不执行 check/apply；
 - 退出码：结构错误、插件执行错误、用例指向未知插件 → `1`；`--strict` 且存在 check 未通过/警告 → `1`。

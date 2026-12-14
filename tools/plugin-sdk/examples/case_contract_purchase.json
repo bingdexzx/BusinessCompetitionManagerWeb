@@ -2,15 +2,15 @@
   "cases": [
     {
       "name": "采购示例：资金与原料均可",
-      "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+      "parties": {
+        "buyer": {"company": "买方公司", "fields": {"cash": 1000}},
+        "seller": {"company": "卖方公司", "fields": {"cash": 100}},
+        "bank": {"company": "银行", "fields": {"cash": 500}}
+      },
       "inputs": {
         "quantity": 2,
         "unitPrice": 50,
         "materials": [{"item": "铁", "quantity": 5}]
-      },
-      "fields": {
-        "buyer": {"cash": 1000},
-        "seller": {"cash": 100}
       },
       "field_types": {"cash": "NUMBER"},
       "items": {"materials": {"铁": {"price": 10}}}
