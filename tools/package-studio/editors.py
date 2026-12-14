@@ -65,6 +65,13 @@ def _fmt(value) -> str:
     return str(value)
 
 
+def _json_signature(data) -> str:
+    try:
+        return json.dumps(data, ensure_ascii=False, sort_keys=True)
+    except Exception:
+        return repr(data)
+
+
 class _SourceMixin:
     """可视化页签 + 原始 JSON 页签的组合。"""
 
@@ -87,7 +94,16 @@ class _SourceMixin:
     def sync_source(self):
         """把可视化页签的当前内容同步到 JSON 源码页签。"""
         self.source.set_text(
-            json.dumps(self.collect(), ensure_ascii=False, indent=2))
+            json.dumps(self.collect(), ensure_ascii=False, indent=2), saved=True)
+
+    def is_dirty(self) -> bool:
+        visual = getattr(self, 'visual', None)
+        source = getattr(self, 'source', None)
+        visual_dirty = bool(
+            visual is not None and hasattr(visual, 'is_dirty') and visual.is_dirty())
+        source_dirty = bool(
+            source is not None and hasattr(source, 'is_dirty') and source.is_dirty())
+        return visual_dirty or source_dirty
 
 
 class JsonTab(ttk.Frame):
@@ -97,6 +113,7 @@ class JsonTab(ttk.Frame):
         super().__init__(master, padding=12)
         self.app = app
         self.file = file
+        self._baseline = ''
         toolbar = ttk.Frame(self)
         toolbar.pack(fill='x', pady=(0, 6))
         ttk.Button(toolbar, text='保存 JSON', command=self.save).pack(side='left')
@@ -115,9 +132,17 @@ class JsonTab(ttk.Frame):
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
 
-    def set_text(self, content: str) -> None:
+    def set_text(self, content: str, *, saved: bool = False) -> None:
         self.text.delete('1.0', 'end')
         self.text.insert('1.0', content)
+        if saved:
+            self._baseline = content
+
+    def mark_saved(self) -> None:
+        self._baseline = self.text.get('1.0', 'end-1c')
+
+    def is_dirty(self) -> bool:
+        return self.text.get('1.0', 'end-1c') != self._baseline
 
     def load(self, summary):
         try:
@@ -125,7 +150,7 @@ class JsonTab(ttk.Frame):
         except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
             return
-        self.set_text(content if exists else self._example_text())
+        self.set_text(content if exists else self._example_text(), saved=True)
 
     def _example_text(self):
         if 'dashboard' in self.file:
@@ -165,6 +190,7 @@ class JsonTab(ttk.Frame):
             core.write_text(self.app.summary['path'], self.file,
                             json.dumps(parsed, ensure_ascii=False, indent=2))
             messagebox.showinfo(APP_TITLE, '已保存')
+            self._baseline = content
         except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
 
@@ -198,6 +224,7 @@ class _DashboardVisual(ttk.Frame):
         self.page = '通用'
         self.index: int | None = None
         self._loading = False
+        self._saved_signature = ''
 
         top = ttk.Frame(self)
         top.pack(fill='x')
@@ -348,6 +375,10 @@ class _DashboardVisual(ttk.Frame):
             self._reload_catalog()
         finally:
             self._loading = False
+        self._saved_signature = _json_signature(self.collect())
+
+    def is_dirty(self) -> bool:
+        return _json_signature(self.collect()) != self._saved_signature
 
     def collect(self):
         return {
@@ -703,6 +734,7 @@ class _DashboardVisual(ttk.Frame):
         except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
             return
+        self._saved_signature = _json_signature(self.collect())
         self.master.sync_source()
         messagebox.showinfo(APP_TITLE, 'dashboard.json 已保存')
 
@@ -838,6 +870,7 @@ class _RegionsVisual(ttk.Frame):
         self.data: dict = {'fields': []}
         self.index: int | None = None
         self._loading = False
+        self._saved_signature = ''
 
         body = ttk.Frame(self)
         body.pack(fill='both', expand=True)
@@ -955,6 +988,10 @@ class _RegionsVisual(ttk.Frame):
             self._draw_preview()
         finally:
             self._loading = False
+        self._saved_signature = _json_signature(self.collect())
+
+    def is_dirty(self) -> bool:
+        return _json_signature(self.collect()) != self._saved_signature
 
     def collect(self):
         return {'fields': self.data.get('fields') or []}
@@ -1132,6 +1169,7 @@ class _RegionsVisual(ttk.Frame):
         except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
             return
+        self._saved_signature = _json_signature(self.collect())
         self.master.sync_source()
         messagebox.showinfo(APP_TITLE, 'region-fields.json 已保存')
 

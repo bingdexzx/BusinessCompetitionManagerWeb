@@ -21,17 +21,23 @@ FORBIDDEN_MODULES = {
     'django', 'apps', 'plugins_runtime',
     'tempfile', 'signal', 'threading', 'multiprocessing',
     'webbrowser', 'ftplib', 'telnetlib',
+    'io', 'pty', 'platform', 'runpy', 'pkgutil', 'gc', 'inspect',
+    'traceback', 'code', 'codeop', 'tkinter', '_tkinter',
 }
 FORBIDDEN_CALLS = {
     'eval', 'exec', 'compile', 'open', '__import__', 'getattr', 'setattr',
     'delattr', 'globals', 'locals', 'vars', 'input', 'breakpoint',
     'memoryview', 'exit', 'quit',
+    '__builtins__', '__loader__', '__spec__', '__package__',
 }
 FORBIDDEN_ATTRS = {
     'system', 'popen', 'spawn', 'fork', 'execv', 'execve',
     'urlopen', 'create_connection', 'check_output', 'check_call',
     'f_globals', 'f_locals', 'gi_frame', 'tb_frame', 'cr_frame',
     '__subclasses__', '__bases__', '__mro__', '__globals__',
+    '__builtins__', '__loader__', '__spec__', '__dict__', '__code__',
+    '__closure__', '__class__', '__getattribute__', 'f_back', 'f_code',
+    '__reduce__', '__reduce_ex__',
 }
 VALID_FIELD_TYPES = {
     'NUMBER', 'TEXT', 'BOOLEAN', 'BOOL',
@@ -161,6 +167,9 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
             problems.append(f'禁止访问 {node.attr}')
         elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRS:
             problems.append(f'禁止访问 {node.attr}')
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in FORBIDDEN_CALLS:
+                problems.append(f'禁止引用 {node.id}')
 
     constants = _literal_constants(tree)
     functions = _functions(tree)

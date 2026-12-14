@@ -24,7 +24,8 @@
   也支持数组写法 ``[{"role": "buyer", "company": "...", "fields": {...}}]``；
 - 兼容旧的顶层 ``fields`` 写法；同一字段两处都写时顶层 ``fields`` 覆盖参与方内的值；
 - ``items`` 对应 ``ctx.item/items``；``basedata`` 对应 ``ctx.basedata``；
-- 不写 ``parties`` 时，角色默认映射为角色名本身；
+- 必选参与方需要在 ``parties`` 中给出；缺失时仍会用角色名占位跑 check/apply，
+  但「提交前校验」会报缺少参与方或缺少公司；
 - 不写 ``--case`` 时按 INPUT_SCHEMA 自动生成一份占位输入，用于冒烟。
 
 输出 check 的问题、apply 产出的效果，以及**用 plugins_runtime 算子模拟落账后的字段值**
@@ -128,7 +129,7 @@ def _synthesize_inputs(schema) -> dict:
         elif field_type.startswith('BOOL'):
             values[key] = True
         elif field_type.startswith('REF'):
-            values[key] = ''
+            values[key] = '示例'
         else:
             values[key] = '示例'
     return values
@@ -205,6 +206,141 @@ def _parse_party_specs(module, case):
             'parties 必须是对象或数组：角色 → 公司名/模拟对象，或 {role, company, fields}')
     name_to_role = {company: role for role, company in parties.items()}
     return parties, party_fields, party_industries, name_to_role
+
+
+def _provided_parties(case: dict) -> tuple[dict[str, str], list[str]]:
+    """只读取 case.parties 里显式给出的参与方，不做默认补全，供预检查使用。"""
+    raw = case.get('parties')
+    provided: dict[str, str] = {}
+    problems: list[str] = []
+    if raw is None:
+        return provided, problems
+    if isinstance(raw, dict):
+        for role, spec in raw.items():
+            role_text = str(role).strip()
+            if not role_text:
+                problems.append('parties 中存在空角色')
+                continue
+            if isinstance(spec, str):
+                company = spec.strip()
+            elif isinstance(spec, dict):
+                company = str(spec.get('company') or spec.get('name') or '').strip()
+            else:
+                problems.append(f'参与方 {role_text} 必须是公司名或对象')
+                continue
+            provided[role_text] = company
+    elif isinstance(raw, list):
+        for index, item in enumerate(raw, 1):
+            if not isinstance(item, dict) or not str(item.get('role') or '').strip():
+                problems.append(f'parties[{index}] 必须包含 role')
+                continue
+            role = str(item['role']).strip()
+            if role in provided:
+                problems.append(f'参与方角色重复 {role}')
+                continue
+            company = str(item.get('company') or item.get('name') or '').strip()
+            provided[role] = company
+    else:
+        problems.append('parties 必须是对象或数组')
+    return provided, problems
+
+
+def _precheck_case(module, case: dict) -> tuple[list[str], list[str]]:
+    """模拟正式提交前的输入校验；REF/LIST 基础表存在性本地无法校验。"""
+    problems: list[str] = []
+    notes: list[str] = []
+    provided, party_problems = _provided_parties(case)
+    problems.extend(party_problems)
+    roles = [r for r in (getattr(module, 'PARTY_ROLES', []) or [])
+             if isinstance(r, dict) and r.get('role')]
+    known = {str(role['role']): role for role in roles}
+    for role, spec in known.items():
+        label = str(spec.get('label') or role)
+        if not spec.get('optional') and role not in provided:
+            problems.append(f'缺少必选参与方 {label}')
+        if role in provided and not provided[role]:
+            problems.append(f'参与方 {label} 缺少公司')
+    for role in provided:
+        if role not in known:
+            problems.append(f'未知参与方角色 {role}')
+
+    inputs = case.get('inputs')
+    if inputs is None:
+        inputs = {}
+    if not isinstance(inputs, dict):
+        problems.append('inputs 必须是对象')
+        inputs = {}
+    unresolved_refs: list[str] = []
+    for schema in getattr(module, 'INPUT_SCHEMA', []) or []:
+        if not isinstance(schema, dict) or not schema.get('key'):
+            continue
+        key = str(schema['key'])
+        label = str(schema.get('label') or key)
+        raw_type = str(schema.get('type') or '').upper()
+        value = inputs.get(key)
+        if raw_type.startswith('LIST'):
+            if ':' in raw_type:
+                unresolved_refs.append(label)
+            rows = value if isinstance(value, list) else None
+            if not rows:
+                if not schema.get('optional'):
+                    problems.append(f'缺少输入项 {label}')
+                continue
+            item_label = str(schema.get('itemLabel') or '条目')
+            for index, row in enumerate(rows, 1):
+                if not isinstance(row, dict):
+                    problems.append(f'{label} 第 {index} 行格式不正确')
+                    continue
+                if not str(row.get('item') or '').strip():
+                    problems.append(f'{label} 第 {index} 行缺少{item_label}')
+                    continue
+                for sub in schema.get('fields') or []:
+                    if not isinstance(sub, dict) or not sub.get('key'):
+                        continue
+                    sub_key = str(sub['key'])
+                    sub_label = str(sub.get('label') or sub_key)
+                    cell = row.get(sub_key)
+                    if cell is None or str(cell).strip() == '':
+                        problems.append(f'{label} 第 {index} 行缺少{sub_label}')
+                        continue
+                    if str(sub.get('type') or 'NUMBER').upper().startswith('NUMBER'):
+                        try:
+                            number = float(cell)
+                        except (TypeError, ValueError):
+                            problems.append(f'{label} 第 {index} 行的{sub_label}不是数字')
+                            continue
+                        if sub.get('min') is not None and number < float(sub['min']):
+                            problems.append(
+                                f'{label} 第 {index} 行的{sub_label}小于最小值 {sub["min"]}')
+                        if sub.get('max') is not None and number > float(sub['max']):
+                            problems.append(
+                                f'{label} 第 {index} 行的{sub_label}大于最大值 {sub["max"]}')
+            continue
+        if raw_type.startswith('REF') or raw_type.startswith('LIST'):
+            unresolved_refs.append(label)
+        if raw_type.startswith('BOOL'):
+            if value is None:
+                problems.append(f'缺少输入项 {label}')
+        else:
+            checked = value.strip() if isinstance(value, str) else value
+            if checked in (None, '') or checked == [] or checked == {}:
+                problems.append(f'缺少输入项 {label}')
+        for bound, word, less in (('min', '小于最小值', True),
+                                  ('max', '大于最大值', False)):
+            limit = schema.get(bound)
+            if limit is None:
+                continue
+            try:
+                number = float(value)
+                bound_value = float(limit)
+            except (TypeError, ValueError):
+                continue
+            if (number < bound_value) if less else (number > bound_value):
+                problems.append(f'{label} {word} {limit}')
+    if unresolved_refs:
+        names = '、'.join(dict.fromkeys(unresolved_refs))
+        notes.append(f'本地试跑不校验 REF/LIST 引用的基础数据是否存在：{names}')
+    return problems, notes
 
 
 def _build_context(module, case):
@@ -353,6 +489,7 @@ def _resolve_target(company, parties, name_to_role, company_state):
 def run_contract_case(module, case: dict) -> dict:
     """跑一个合同测试用例，返回可序列化结果（不写库）。"""
     case = dict(case or {})
+    precheck_problems, precheck_notes = _precheck_case(module, case)
     context, parties, raw_fields, name_to_role = _build_context(module, case)
     field_types = case.get('field_types') if isinstance(case.get('field_types'), dict) else {}
     company_state, region_state = _initial_state(case, parties, raw_fields, name_to_role)
@@ -361,7 +498,7 @@ def run_contract_case(module, case: dict) -> dict:
 
     warnings: list[str] = []
     errors: list[str] = []
-    notes = [str(n) for n in (case.get('notes') or [])]
+    notes = [str(n) for n in (case.get('notes') or [])] + precheck_notes
 
     check_problems: list[str] = []
     check_error = ''
@@ -484,6 +621,10 @@ def run_contract_case(module, case: dict) -> dict:
         'finalRegionFields': {
             region: values for region, values in final_region_state.items() if values
         },
+        'precheck': {
+            'passed': not precheck_problems,
+            'problems': precheck_problems,
+        },
         'check': {
             'passed': bool(not check_problems and not check_error),
             'problems': check_problems,
@@ -580,6 +721,16 @@ def format_result(result: dict) -> list[str]:
                     lines.append(f'  {key}.{field} = {field_type}')
             else:
                 lines.append(f'  {key} = {value}')
+
+    precheck = result.get('precheck')
+    if isinstance(precheck, dict):
+        problems = precheck.get('problems') or []
+        if problems:
+            lines.append(f'提交前校验：未通过，共 {len(problems)} 个问题：')
+            for index, problem in enumerate(problems, 1):
+                lines.append(f'  {index}. {problem}')
+        else:
+            lines.append('提交前校验：通过，共 0 个问题')
 
     check = result.get('check') or {}
     if check.get('error'):
@@ -681,11 +832,13 @@ def main(argv=None) -> int:
         print(f'合同类型：{plugin_name}，key={plugin_key}')
         print(f'用例文件：{args.case or "未提供，使用自动生成的占位输入"}')
         print(f'用例数量：{len(results)}')
-        print('试跑方式：执行 check/apply 并模拟落账，不写入数据库')
+        print('试跑方式：执行插件代码 check/apply 并模拟落账，不写入数据库')
         print()
         print(format_results(results))
 
     if any(result['errors'] for result in results):
+        return 1
+    if any((result.get('precheck') or {}).get('problems') for result in results):
         return 1
     if args.strict and any(
         not result['check']['passed'] or result['warnings'] for result in results

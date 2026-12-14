@@ -45,17 +45,23 @@ FORBIDDEN_MODULES = {
     'django', 'apps', 'plugins_runtime',
     'tempfile', 'signal', 'threading', 'multiprocessing',
     'webbrowser', 'ftplib', 'telnetlib',
+    'io', 'pty', 'platform', 'runpy', 'pkgutil', 'gc', 'inspect',
+    'traceback', 'code', 'codeop', 'tkinter', '_tkinter',
 }
 FORBIDDEN_CALLS = {
     'eval', 'exec', 'compile', 'open', '__import__', 'getattr', 'setattr',
     'delattr', 'globals', 'locals', 'vars', 'input', 'breakpoint',
     'memoryview', 'exit', 'quit',
+    '__builtins__', '__loader__', '__spec__', '__package__',
 }
 FORBIDDEN_ATTRS = {
     'system', 'popen', 'spawn', 'fork', 'execv', 'execve',
     'urlopen', 'create_connection', 'check_output', 'check_call',
     'f_globals', 'f_locals', 'gi_frame', 'tb_frame', 'cr_frame',
     '__subclasses__', '__bases__', '__mro__', '__globals__',
+    '__builtins__', '__loader__', '__spec__', '__dict__', '__code__',
+    '__closure__', '__class__', '__getattribute__', 'f_back', 'f_code',
+    '__reduce__', '__reduce_ex__',
 }
 INDUSTRY_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'DATE', 'DICT', 'LIST'}
 
@@ -83,6 +89,21 @@ def ok(message: str) -> None:
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _contained_path(root: Path, rel) -> Path | None:
+    """相对路径解析到包内；绝对路径、盘符或 ../ 越界返回 None。"""
+    text = str(rel or '').strip()
+    if not text:
+        return None
+    candidate = Path(text)
+    if candidate.is_absolute() or candidate.drive or candidate.anchor:
+        return None
+    root_abs = root.resolve()
+    target = (root_abs / candidate).resolve()
+    if target == root_abs or root_abs not in target.parents:
+        return None
+    return target
 
 
 # ---------------------------------------------------------------- 创建工程
@@ -322,6 +343,9 @@ def scan_plugin(path: Path) -> ast.Module | None:
             error(f'{path.name}: 禁止访问 {node.attr}')
         elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRS:
             error(f'{path.name}: 禁止访问 {node.attr}')
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in FORBIDDEN_CALLS:
+                error(f'{path.name}: 禁止引用 {node.id}')
     return tree
 
 
@@ -526,7 +550,10 @@ def validate_manifest(root: Path) -> dict | None:
         file_rel = entry.get('file')
         if not file_rel:
             continue
-        plugin_path = root / file_rel
+        plugin_path = _contained_path(root, file_rel)
+        if plugin_path is None:
+            error(f'插件路径越界：{file_rel}（必须是包内相对路径）')
+            continue
         if not plugin_path.exists():
             error(f'插件文件不存在：{file_rel}')
             continue
@@ -551,13 +578,20 @@ def validate_manifest(root: Path) -> dict | None:
         if not isinstance(entry, dict) or not entry.get('file'):
             error('sheets 条目缺少 file')
             continue
-        sheet_path = root / entry['file']
+        sheet_path = _contained_path(root, entry['file'])
+        if sheet_path is None:
+            error(f'表格路径越界：{entry["file"]}（必须是包内相对路径）')
+            continue
         if not sheet_path.exists():
             error(f'表格不存在：{entry["file"]}')
             continue
         if entry.get('sha256') and entry['sha256'] != sha256_file(sheet_path):
             error(f'{entry["file"]}: sha256 与 manifest 不一致')
         validate_sheet(sheet_path, root, manifest)
+    for key, label in (('dashboard', '仪表盘'), ('regionFields', '区域字段')):
+        rel = manifest.get(key)
+        if rel and _contained_path(root, rel) is None:
+            error(f'{label}路径越界：{rel}（必须是包内相对路径）')
     return manifest
 
 
@@ -668,7 +702,9 @@ def _validate_dashboard_components(where: str, components) -> None:
 
 def validate_dashboard(root: Path, manifest: dict) -> None:
     rel = str(manifest.get('dashboard') or 'dashboard.json')
-    path = root / rel
+    path = _contained_path(root, rel)
+    if path is None:
+        return
     if manifest.get('dashboard') and not path.exists():
         error(f'manifest 声明的仪表盘文件不存在：{rel}')
         return
@@ -705,7 +741,9 @@ REGION_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'DATE'}
 
 def validate_region_fields(root: Path, manifest: dict) -> None:
     rel = str(manifest.get('regionFields') or 'region-fields.json')
-    path = root / rel
+    path = _contained_path(root, rel)
+    if path is None:
+        return
     if manifest.get('regionFields') and not path.exists():
         error(f'manifest 声明的区域字段文件不存在：{rel}')
         return
@@ -838,8 +876,7 @@ def extract_zip(zip_path: Path, target: Path) -> bool:
             names = archive.namelist()
             for name in names:
                 dest = (target / name).resolve()
-                if not str(dest).startswith(str(target.resolve()) + '\\') and \
-                        not str(dest).startswith(str(target.resolve()) + '/'):
+                if not dest.is_relative_to(target.resolve()):
                     error(f'压缩包含非法路径：{name}')
                     return False
             archive.extractall(target)
@@ -998,11 +1035,13 @@ def _test_directory(root: Path, args) -> int:
 
     errors_count = 0
     check_failed = 0
+    precheck_failed = 0
     runner_warning_count = 0
     executed_cases = 0
     missing_case_plugins: list[str] = []
     failed_check_cases: list[str] = []
-    print('\n合同插件试跑：本地执行 check/apply 并模拟落账，不写入数据库')
+    failed_precheck_cases: list[str] = []
+    print('\n合同插件试跑：本地执行插件代码 check/apply 并模拟落账，不写入数据库')
     for key, entry in contracts.items():
         plugin_cases = grouped.get(key) or []
         print(f'\n合同插件 {key}')
@@ -1015,7 +1054,10 @@ def _test_directory(root: Path, args) -> int:
             missing_case_plugins.append(key)
             continue
         try:
-            module = runner.load_plugin_local(root / str(entry.get('file') or ''))
+            plugin_path = _contained_path(root, entry.get('file'))
+            if plugin_path is None:
+                raise ValueError('插件路径越界')
+            module = runner.load_plugin_local(plugin_path)
         except Exception as exc:  # noqa: BLE001
             print(f'  执行结果：加载插件失败：{exc}')
             errors_count += 1
@@ -1025,6 +1067,7 @@ def _test_directory(root: Path, args) -> int:
         print()
         print(runner.format_results(results))
         plugin_check_failed = 0
+        plugin_precheck_failed = 0
         plugin_warnings = 0
         plugin_errors = 0
         for result in results:
@@ -1035,13 +1078,17 @@ def _test_directory(root: Path, args) -> int:
             if not result['check']['passed']:
                 plugin_check_failed += 1
                 failed_check_cases.append(f'{key} / {result["caseName"]}')
+            if (result.get('precheck') or {}).get('problems'):
+                plugin_precheck_failed += 1
+                failed_precheck_cases.append(f'{key} / {result["caseName"]}')
         errors_count += plugin_errors
         check_failed += plugin_check_failed
+        precheck_failed += plugin_precheck_failed
         runner_warning_count += plugin_warnings
         print(
             f'插件汇总：用例 {len(results)} 个，check 通过 {len(results) - plugin_check_failed} 个，'
             f'check 未通过 {plugin_check_failed} 个，警告 {plugin_warnings} 条，'
-            f'错误 {plugin_errors} 条'
+            f'提交前校验未通过 {plugin_precheck_failed} 个，错误 {plugin_errors} 条'
         )
 
     if industries:
@@ -1063,6 +1110,7 @@ def _test_directory(root: Path, args) -> int:
     print(f'  已执行用例：{executed_cases} 个')
     print(f'  check 通过：{executed_cases - check_failed} 个')
     print(f'  check 未通过：{check_failed} 个')
+    print(f'  提交前校验未通过：{precheck_failed} 个')
     print(f'  用例警告：{runner_warning_count} 条')
     print(f'  包校验警告：{package_warnings} 条')
     print(f'  错误：{errors_count} 条')
@@ -1074,7 +1122,11 @@ def _test_directory(root: Path, args) -> int:
         print('  check 未通过用例：')
         for item in failed_check_cases:
             print(f'    - {item}')
-    if errors_count:
+    if failed_precheck_cases:
+        print('  提交前校验未通过用例：')
+        for item in failed_precheck_cases:
+            print(f'    - {item}')
+    if errors_count or precheck_failed:
         return 1
     if args.strict and (check_failed or warning_count):
         return 1
@@ -1106,12 +1158,12 @@ def cmd_build(args) -> int:
         return 1
     manifest = yaml.safe_load(manifest_path.read_text(encoding='utf-8')) or {}
     for entry in manifest.get('plugins') or []:
-        path = root / entry['file']
-        if path.exists():
+        path = _contained_path(root, entry.get('file'))
+        if path is not None and path.exists():
             entry['sha256'] = sha256_file(path)
     for entry in manifest.get('sheets') or []:
-        path = root / entry['file']
-        if path.exists():
+        path = _contained_path(root, entry.get('file'))
+        if path is not None and path.exists():
             entry['sha256'] = sha256_file(path)
     manifest_path.write_text(
         yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding='utf-8')

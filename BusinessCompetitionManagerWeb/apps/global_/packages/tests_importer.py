@@ -31,3 +31,16 @@ class ImporterContractTests(SimpleTestCase):
                 importer.import_package(
                     competition=None, zip_path=zip_path, file_name='bad.zip', user=None)
             self.assertTrue(any('packageVersion' in e for e in cm.exception.report['errors']))
+
+    def test_manifest_plugin_path_escape_reported(self):
+        with temporary_dir('importer_') as tmp:
+            root = Path(tmp) / 'pkg'
+            root.mkdir()
+            manifest = {
+                'packageVersion': '1.0',
+                'plugins': [{'file': '../outside/contract_x.py',
+                             'kind': 'CONTRACT', 'key': 'x'}],
+            }
+            report = {'errors': [], 'warnings': []}
+            importer._validate_manifest(manifest, root, report)
+            self.assertTrue(any('路径越界' in e for e in report['errors']))

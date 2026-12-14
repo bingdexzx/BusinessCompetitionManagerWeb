@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import ast
 import copy
+import hashlib
 import json
+import os
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -341,6 +343,7 @@ class TestTab(ttk.Notebook):
         super().__init__(master)
         self.app = app
         self.summary = None
+        self._plugins_stale = False
         self.visual = _TestVisual(
             self, app, on_refresh=self.reload_from_disk, on_saved=self.sync_source)
         self.source = _TestSourceTab(self, app, self.file, on_saved=self.source_saved)
@@ -350,6 +353,7 @@ class TestTab(ttk.Notebook):
 
     def load(self, summary):
         self.summary = summary
+        self._plugins_stale = False
         cases: list[dict] = []
         error = ''
         try:
@@ -363,9 +367,10 @@ class TestTab(ttk.Notebook):
             content, exists = '', False
         content = content.lstrip('\ufeff')
         if exists:
-            self.source.set_text(content)
+            self.source.set_text(content, saved=True)
         else:
-            self.source.set_text(json.dumps({'cases': cases}, ensure_ascii=False, indent=2))
+            self.source.set_text(
+                json.dumps({'cases': cases}, ensure_ascii=False, indent=2), saved=True)
         if error:
             self.visual.set_output(f'读取测试文件失败：{error}')
 
@@ -374,7 +379,18 @@ class TestTab(ttk.Notebook):
             self.load(self.summary)
 
     def sync_source(self, cases):
-        self.source.set_text(json.dumps({'cases': cases}, ensure_ascii=False, indent=2))
+        self.source.set_text(
+            json.dumps({'cases': cases}, ensure_ascii=False, indent=2), saved=True)
+
+    def is_dirty(self) -> bool:
+        return self.visual.is_dirty() or self.source.is_dirty()
+
+    def mark_plugins_changed(self):
+        self._plugins_stale = True
+        self.visual.set_notice('合同插件已更新，请保存测试后点「重新读取」或重新打开比赛包')
+
+    def needs_refresh(self) -> bool:
+        return self._plugins_stale
 
     def source_saved(self):
         self.reload_from_disk()
@@ -403,6 +419,7 @@ class _TestSourceTab(editors.JsonTab):
         except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc))
             return
+        self.mark_saved()
         if self._on_saved:
             self._on_saved()
         messagebox.showinfo(APP_TITLE, '测试文件已保存')
@@ -431,6 +448,11 @@ class _TestVisual(ttk.Frame):
         self.input_states: dict[str, dict] = {}
         self.extra_inputs: dict = {}
         self.suppress = False
+        self._trusted_signature = None
+        self.dirty = False
+        self._advanced_loading = False
+        self._field_editor_loading = False
+        self.extra_field_types: dict = {}
         self._build_ui()
 
     # ---------------------------------------------------------------- 界面
@@ -439,6 +461,9 @@ class _TestVisual(ttk.Frame):
         toolbar.pack(fill='x', pady=(0, 6))
         ttk.Label(toolbar, text=f'测试文件：{core.TEST_FILE}',
                   foreground='#6b7280').pack(side='left')
+        self.var_notice = tk.StringVar()
+        ttk.Label(toolbar, textvariable=self.var_notice,
+                  foreground='#b45309').pack(side='left', padx=(12, 0))
         ttk.Button(toolbar, text='重新读取', command=self._reload).pack(side='right')
         ttk.Button(toolbar, text='运行全部用例', command=self.run_all).pack(
             side='right', padx=(6, 0))
@@ -482,7 +507,8 @@ class _TestVisual(ttk.Frame):
         vpane = ttk.Panedwindow(right, orient='vertical')
         vpane.pack(fill='both', expand=True)
         editor = ttk.Frame(vpane)
-        output_frame = ttk.LabelFrame(vpane, text='运行结果', padding=4)
+        output_frame = ttk.LabelFrame(
+            vpane, text='运行结果 · 试跑会执行插件代码', padding=4)
         vpane.add(editor, weight=3)
         vpane.add(output_frame, weight=2)
         self._build_editor(editor)
@@ -501,6 +527,7 @@ class _TestVisual(ttk.Frame):
         top.columnconfigure(3, weight=1)
         ttk.Label(top, text='用例名称').grid(row=0, column=0, sticky='w', padx=(0, 6))
         self.var_case_name = tk.StringVar()
+        self.var_case_name.trace_add('write', self._on_form_edit)
         ttk.Entry(top, textvariable=self.var_case_name).grid(
             row=0, column=1, sticky='we', padx=(0, 12))
         ttk.Label(top, text='合同插件').grid(row=0, column=2, sticky='w', padx=(0, 6))
@@ -544,6 +571,7 @@ class _TestVisual(ttk.Frame):
         company_row.pack(fill='x', pady=(0, 6))
         ttk.Label(company_row, text='公司名').pack(side='left')
         self.var_company = tk.StringVar()
+        self.var_company.trace_add('write', self._on_form_edit)
         company_entry = ttk.Entry(company_row, textvariable=self.var_company, width=30)
         company_entry.pack(side='left', padx=(6, 0))
         company_entry.bind('<FocusOut>', self._on_company_focus_out)
@@ -589,6 +617,8 @@ class _TestVisual(ttk.Frame):
         self.var_field_value = tk.StringVar()
         ttk.Entry(editor, textvariable=self.var_field_value).grid(
             row=0, column=5, sticky='we')
+        for var in (self.var_field_key, self.var_field_type, self.var_field_value):
+            var.trace_add('write', self._on_field_editor_change)
         editor.columnconfigure(5, weight=1)
         buttons = ttk.Frame(fields_frame)
         buttons.pack(fill='x', pady=(6, 0))
@@ -625,6 +655,7 @@ class _TestVisual(ttk.Frame):
         xscroll = ttk.Scrollbar(body, orient='horizontal', command=self.advanced_text.xview)
         self.advanced_text.configure(yscrollcommand=yscroll.set,
                                      xscrollcommand=xscroll.set)
+        self.advanced_text.bind('<<Modified>>', self._on_advanced_modified)
         self.advanced_text.grid(row=0, column=0, sticky='nsew')
         yscroll.grid(row=0, column=1, sticky='ns')
         xscroll.grid(row=1, column=0, sticky='ew')
@@ -651,7 +682,10 @@ class _TestVisual(ttk.Frame):
                 continue
             key = str(entry.get('key') or '')
             rel = str(entry.get('file') or '')
-            path = self.root / rel
+            try:
+                path = core.package_path(self.root, rel, '合同插件')
+            except Exception:
+                continue
             if not key or not path.is_file():
                 continue
             try:
@@ -689,6 +723,30 @@ class _TestVisual(ttk.Frame):
         self.contract_box.configure(values=list(self.contract_display_to_key))
         return display
 
+    def _mark_dirty(self, *_args):
+        if not self.suppress:
+            self.dirty = True
+
+    def _on_form_edit(self, *_args):
+        self._mark_dirty()
+
+    def _on_field_editor_change(self, *_args):
+        if self.suppress or self._field_editor_loading:
+            return
+        self.dirty = True
+
+    def _on_advanced_modified(self, _event=None):
+        modified = self.advanced_text.edit_modified()
+        self.advanced_text.edit_modified(False)
+        if modified and not self.suppress and not self._advanced_loading:
+            self.dirty = True
+
+    def is_dirty(self) -> bool:
+        return bool(self.dirty)
+
+    def set_notice(self, text: str):
+        self.var_notice.set(text or '')
+
     def load(self, summary, cases):
         self.summary = summary
         self.root = Path(summary['path'])
@@ -706,6 +764,8 @@ class _TestVisual(ttk.Frame):
                 self._populate_empty()
         finally:
             self.suppress = False
+        self.dirty = False
+        self.set_notice('')
         self.set_output('')
 
     def _refresh_case_list(self, select=None):
@@ -746,10 +806,12 @@ class _TestVisual(ttk.Frame):
             self.var_field_value.set('')
             self.input_states = {}
             self.extra_inputs = {}
+            self.extra_field_types = {}
             self.inputs_scroll.clear()
             self.var_inputs_notice.set('')
             self.advanced_text.delete('1.0', 'end')
             self.advanced_text.insert('1.0', '{}')
+            self.advanced_text.edit_modified(False)
         finally:
             self.suppress = previous
 
@@ -769,19 +831,16 @@ class _TestVisual(ttk.Frame):
                 self.set_output(f'用例 parties 格式有误：{exc}')
                 parties = {}
             roles = []
-            spec_roles = []
             if spec:
                 for item in spec.get('roles') or []:
                     role = str(item.get('role') or '').strip()
                     if role:
-                        spec_roles.append(role)
                         roles.append((role, str(item.get('label') or role)))
                         if role not in parties:
                             parties[role] = {'company': role, 'fields': {}, 'industry': ''}
-            if not spec or spec.get('error') or not spec_roles:
-                for role, data in parties.items():
-                    if not any(existing == role for existing, _label in roles):
-                        roles.append((role, ''))
+            for role, data in parties.items():
+                if not any(existing == role for existing, _label in roles):
+                    roles.append((role, ''))
             self.role_order = []
             self.role_states = {}
             field_types = case.get('field_types')
@@ -801,15 +860,42 @@ class _TestVisual(ttk.Frame):
                     'industry': str(data.get('industry') or ''),
                     'fields': fields,
                 }
+            original_types = (case.get('field_types')
+                              if isinstance(case.get('field_types'), dict) else {})
+            used_by_role = {
+                role: set(state['fields']) for role, state in self.role_states.items()
+            }
+            all_used = set().union(*used_by_role.values()) if used_by_role else set()
+            self.extra_field_types = {}
+            for key, value in original_types.items():
+                key = str(key)
+                if isinstance(value, dict):
+                    used = used_by_role.get(key, set())
+                    kept = {
+                        str(field): field_type for field, field_type in value.items()
+                        if str(field) not in used
+                    }
+                    if kept:
+                        self.extra_field_types[key] = kept
+                elif isinstance(value, str):
+                    if key not in all_used:
+                        self.extra_field_types[key] = value
+                else:
+                    self.extra_field_types[key] = value
             self.selected_role = ''
             self._clear_field_editor()
             self._refresh_roles_tree(select_role=self.role_order[0] if self.role_order else None)
             case_inputs = case.get('inputs') if isinstance(case.get('inputs'), dict) else {}
             self._build_inputs_ui(spec, case_inputs)
             extras = {key: value for key, value in case.items() if key not in CASE_RESERVED}
-            self.advanced_text.delete('1.0', 'end')
-            self.advanced_text.insert(
-                '1.0', json.dumps(extras, ensure_ascii=False, indent=2) if extras else '{}')
+            self._advanced_loading = True
+            try:
+                self.advanced_text.delete('1.0', 'end')
+                self.advanced_text.insert(
+                    '1.0', json.dumps(extras, ensure_ascii=False, indent=2) if extras else '{}')
+                self.advanced_text.edit_modified(False)
+            finally:
+                self._advanced_loading = False
             if spec and spec.get('error'):
                 self.set_output(
                     f'插件源码无法解析：{spec["error"]}\n'
@@ -882,9 +968,14 @@ class _TestVisual(ttk.Frame):
         if role == self.selected_role:
             return
         self._sync_company()
-        self.selected_role = role
-        self._clear_field_editor()
-        self._show_role(role)
+        previous = self.suppress
+        self.suppress = True
+        try:
+            self.selected_role = role
+            self._clear_field_editor()
+            self._show_role(role)
+        finally:
+            self.suppress = previous
 
     def _on_company_focus_out(self, _event=None):
         if self.suppress:
@@ -932,9 +1023,13 @@ class _TestVisual(ttk.Frame):
             return
         row = state['fields'][field]
         kind = row.get('type') or 'TEXT'
-        self.var_field_key.set(field)
-        self.var_field_type.set(kind)
-        self.var_field_value.set(_value_to_text(kind, row.get('value')))
+        self._field_editor_loading = True
+        try:
+            self.var_field_key.set(field)
+            self.var_field_type.set(kind)
+            self.var_field_value.set(_value_to_text(kind, row.get('value')))
+        finally:
+            self._field_editor_loading = False
 
     def _on_field_key_pick(self, _event=None):
         if self.suppress:
@@ -983,6 +1078,7 @@ class _TestVisual(ttk.Frame):
             return
         self.role_states[role]['fields'][key] = {'type': kind, 'value': value}
         self._refresh_fields_tree(select_field=key)
+        self._mark_dirty()
 
     def _delete_field(self):
         if self.suppress:
@@ -997,11 +1093,16 @@ class _TestVisual(ttk.Frame):
         state['fields'].pop(selection[0], None)
         self._clear_field_editor()
         self._refresh_fields_tree()
+        self._mark_dirty()
 
     def _clear_field_editor(self):
-        self.var_field_key.set('')
-        self.var_field_type.set('NUMBER')
-        self.var_field_value.set('')
+        self._field_editor_loading = True
+        try:
+            self.var_field_key.set('')
+            self.var_field_type.set('NUMBER')
+            self.var_field_value.set('')
+        finally:
+            self._field_editor_loading = False
         if self.fields_tree.selection():
             try:
                 self.fields_tree.selection_remove(self.fields_tree.selection())
@@ -1026,6 +1127,9 @@ class _TestVisual(ttk.Frame):
                 '以下输入项不在 INPUT_SCHEMA 中，已原样保留：' + '、'.join(self.extra_inputs))
         if not schema and not self.extra_inputs:
             notices.append('该合同没有输入项' if spec else '没有合同插件信息')
+        if any(str(item.get('type') or '').upper().startswith(('REF', 'LIST'))
+               for item in schema):
+            notices.append('本地试跑不校验 REF/LIST 引用的基础数据是否存在')
         self.var_inputs_notice.set('；'.join(notices))
         for field in schema:
             if not isinstance(field, dict) or not field.get('key'):
@@ -1033,7 +1137,7 @@ class _TestVisual(ttk.Frame):
             key = str(field['key'])
             label = str(field.get('label') or key)
             field_type = str(field.get('type') or 'TEXT').upper()
-            optional = bool(field.get('optional'))
+            optional = bool(field.get('optional')) and field_type.startswith('LIST')
             title = f'{label}  [{key}]  {field_type}  ' + ('可选' if optional else '必填')
             frame = ttk.LabelFrame(self.inputs_scroll.body, text=title, padding=6)
             frame.pack(fill='x', pady=(0, 6))
@@ -1041,6 +1145,7 @@ class _TestVisual(ttk.Frame):
                 self.input_states[key] = self._build_list_input(frame, field, case_inputs.get(key))
             elif field_type in ('BOOL', 'BOOLEAN'):
                 var = tk.StringVar(value=self._bool_display(case_inputs, key))
+                var.trace_add('write', self._on_form_edit)
                 box = ttk.Combobox(frame, textvariable=var, state='readonly',
                                    values=('未设置', '是', '否'), width=12)
                 box.pack(side='left')
@@ -1052,6 +1157,7 @@ class _TestVisual(ttk.Frame):
                 raw = case_inputs.get(key)
                 if raw is not None:
                     var.set(str(raw))
+                var.trace_add('write', self._on_form_edit)
                 width = 60 if field_type.startswith('REF') else 40
                 entry = ttk.Entry(frame, textvariable=var, width=width)
                 entry.pack(side='left', fill='x', expand=True)
@@ -1152,6 +1258,7 @@ class _TestVisual(ttk.Frame):
             return
         state['rows'].append(dialog.result)
         self._refresh_list_tree(state)
+        self._mark_dirty()
 
     def _edit_list_row(self, state):
         index = self._selected_list_row(state)
@@ -1164,6 +1271,7 @@ class _TestVisual(ttk.Frame):
             return
         state['rows'][index] = dialog.result
         self._refresh_list_tree(state)
+        self._mark_dirty()
 
     def _delete_list_row(self, state):
         index = self._selected_list_row(state)
@@ -1172,6 +1280,7 @@ class _TestVisual(ttk.Frame):
             return
         del state['rows'][index]
         self._refresh_list_tree(state)
+        self._mark_dirty()
 
     def _collect_inputs(self, validate_required: bool) -> tuple[dict, list[str]]:
         errors: list[str] = []
@@ -1179,8 +1288,8 @@ class _TestVisual(ttk.Frame):
         for key, state in self.input_states.items():
             field = state.get('schema') or {}
             label = str(field.get('label') or key)
-            optional = bool(field.get('optional'))
             kind = state['kind']
+            optional = bool(field.get('optional')) and kind == 'LIST'
             if kind == 'LIST':
                 rows = []
                 for row in state['rows']:
@@ -1299,6 +1408,15 @@ class _TestVisual(ttk.Frame):
             else:
                 for field, types in field_types_by_field.items():
                     field_types[field] = next(iter(types))
+        for key, value in self.extra_field_types.items():
+            if isinstance(value, dict):
+                current = field_types.get(key)
+                if isinstance(current, dict):
+                    current.update(value)
+                elif current is None:
+                    field_types[key] = dict(value)
+            elif key not in field_types:
+                field_types[key] = value
         case = dict(extras)
         if contract_key:
             case['contract'] = contract_key
@@ -1392,7 +1510,18 @@ class _TestVisual(ttk.Frame):
                 self.suppress = previous
             return
         self.current_contract_key = new_key
+        new_spec = self.contract_by_key.get(new_key)
+        if new_spec and not new_spec.get('error') and new_spec.get('roles'):
+            new_roles = {
+                str(item.get('role')) for item in new_spec.get('roles') or []
+                if isinstance(item, dict) and item.get('role')
+            }
+            raw_parties = case.get('parties') if isinstance(case.get('parties'), dict) else {}
+            case['parties'] = {
+                role: data for role, data in raw_parties.items() if role in new_roles
+            }
         self._populate_case(case)
+        self.dirty = True
 
     # ---------------------------------------------------------------- 工具栏操作
     def _require_workspace(self) -> bool:
@@ -1430,6 +1559,7 @@ class _TestVisual(ttk.Frame):
         self.selected_index = len(self.cases) - 1
         self._refresh_case_list(select=self.selected_index)
         self._populate_case(case)
+        self.dirty = True
         self.case_tree.focus_set()
 
     def copy_case(self):
@@ -1446,6 +1576,7 @@ class _TestVisual(ttk.Frame):
         self.selected_index = len(self.cases) - 1
         self._refresh_case_list(select=self.selected_index)
         self._populate_case(case)
+        self.dirty = True
 
     def delete_case(self):
         if not self._require_workspace():
@@ -1463,6 +1594,7 @@ class _TestVisual(ttk.Frame):
             self._populate_case(self.cases[self.selected_index])
         else:
             self._populate_empty()
+        self.dirty = True
 
     def save(self):
         if not self._require_workspace():
@@ -1476,6 +1608,7 @@ class _TestVisual(ttk.Frame):
             messagebox.showerror(APP_TITLE, str(exc))
             return
         self.on_saved(self.cases)
+        self.dirty = False
         messagebox.showinfo(APP_TITLE, f'测试文件已保存：{core.TEST_FILE}')
 
     def _run(self, func):
@@ -1491,6 +1624,61 @@ class _TestVisual(ttk.Frame):
         self.set_output(output or ('试跑成功' if ok else '试跑失败'))
         return ok
 
+    def _plugin_signature(self):
+        try:
+            manifest = core._read_manifest(self.root)
+        except Exception:
+            manifest = {}
+        parts = [str(self.root)]
+        for entry in manifest.get('plugins') or []:
+            if str(entry.get('kind') or '').upper() != 'CONTRACT':
+                continue
+            rel = str(entry.get('file') or '')
+            try:
+                path = core.package_path(self.root, rel, '合同插件')
+            except Exception:
+                path = None
+            digest = ''
+            try:
+                if path is not None and path.is_file():
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                digest = '读取失败'
+            parts.append(f'{rel}:{digest}')
+        return tuple(sorted(parts))
+
+    def _execution_allowed(self) -> bool:
+        if os.name == 'nt' and core.integrity_level() in ('high', 'system', 'unknown'):
+            messagebox.showwarning(
+                APP_TITLE,
+                '当前工坊以管理员/高完整性运行，或无法确认当前权限级别。'
+                '为避免本地试跑把插件代码以管理员权限执行，试跑已禁用。\n\n'
+                '请关闭工坊后用普通权限重新启动，再运行测试。',
+                parent=self)
+            return False
+        signature = self._plugin_signature()
+        if signature == self._trusted_signature:
+            return True
+        try:
+            manifest = core._read_manifest(self.root)
+        except Exception:
+            manifest = {}
+        files = [
+            str(entry.get('file') or '')
+            for entry in manifest.get('plugins') or []
+            if str(entry.get('kind') or '').upper() == 'CONTRACT'
+        ]
+        listing = '\n'.join(f'  {item}' for item in files) or '  （没有合同插件）'
+        if not messagebox.askyesno(
+                APP_TITLE,
+                '本地试跑会在工坊进程内执行以下插件文件中的 Python 代码：\n\n'
+                f'{listing}\n\n'
+                '请只对确认可信的比赛包继续。确定运行？',
+                icon='warning', parent=self):
+            return False
+        self._trusted_signature = signature
+        return True
+
     def run_current(self):
         if not self._require_workspace():
             return
@@ -1498,6 +1686,8 @@ class _TestVisual(ttk.Frame):
             messagebox.showinfo(APP_TITLE, '先新增一个用例')
             return
         if not self._commit_current(validate_required=True, show_errors=True):
+            return
+        if not self._execution_allowed():
             return
         case = self.cases[self.selected_index]
         contract_key = str(case.get('contract') or '')
@@ -1516,6 +1706,8 @@ class _TestVisual(ttk.Frame):
         if self.selected_index >= 0 and not self._commit_current(
                 validate_required=True, show_errors=True):
             return
+        if not self._execution_allowed():
+            return
         if not self.cases:
             return
         try:
@@ -1524,6 +1716,7 @@ class _TestVisual(ttk.Frame):
             messagebox.showerror(APP_TITLE, str(exc))
             return
         self.on_saved(self.cases)
+        self.dirty = False
         self._run(lambda: core.test_package(self.summary['path']))
 
     # ---------------------------------------------------------------- 输出

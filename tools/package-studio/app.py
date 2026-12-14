@@ -30,9 +30,8 @@ EDITOR_FONT = ('Consolas', 10)
 LOW_INTEGRITY_HINT = (
     '工坊当前以「低完整性级别」运行，无法在桌面、文档等目录创建文件夹。\n\n'
     '常见原因：由 DSH/沙箱、受限终端或计划任务拉起。\n'
-    '解决办法：在资源管理器里双击\n'
-    '    tools\\package-studio\\start.bat\n'
-    '启动后状态栏会显示「管理员 · 高」，此时才能新建比赛包文件夹。\n\n'
+    '解决办法：在资源管理器里双击 tools\\package-studio\\start.bat 正常启动；'
+    '如果仍受保护目录限制，可使用顶部「提权重启」按钮。\n\n'
     '现在仍可打开已有比赛包查看，但新建/保存可能被拒绝。')
 
 
@@ -397,6 +396,7 @@ class SheetTab(ttk.Frame):
         self.current_sheet = ''
         self.catalog: dict = {}
         self.plugin_files: list[dict] = []
+        self._cell_maps: dict = {}
 
         top = ttk.Frame(self)
         top.pack(fill='x', pady=(0, 8))
@@ -433,11 +433,7 @@ class SheetTab(ttk.Frame):
 
     def load(self, summary):
         self.files = core.list_sheets(summary['path'])
-        try:
-            self.catalog = core.plugin_catalog(summary['path'])
-            self.plugin_files = core.list_plugins(summary['path'])
-        except Exception:
-            self.catalog, self.plugin_files = {}, []
+        self.refresh_catalog(summary['path'])
         files = [item['file'] for item in self.files
                  if Path(item['file']).name in ('industries.xlsx', 'contracts.xlsx')]
         self.file_box['values'] = files
@@ -455,6 +451,16 @@ class SheetTab(ttk.Frame):
             preferred = files[0]
         self.file_var.set(preferred)
         self.select_file(preferred)
+
+    def refresh_catalog(self, path=None):
+        """插件变化后刷新下拉选项；不重载当前表格，避免冲掉未保存的编辑。"""
+        path = path or self.app.summary['path']
+        try:
+            self.catalog = core.plugin_catalog(path)
+            self.plugin_files = core.list_plugins(path)
+        except Exception:
+            self.catalog, self.plugin_files = {}, []
+        self._cell_maps = {}
 
     def select_file(self, file=None):
         file = file or self.file_var.get()
@@ -769,6 +775,7 @@ class App:
         self.status = ttk.Label(
             root, text=f'{role_text()} · 请选择或新建一个比赛包目录', padding=(12, 4))
         self.status.pack(fill='x')
+        self.notebook.bind('<<NotebookTabChanged>>', self._on_tab_changed)
         root.protocol('WM_DELETE_WINDOW', self.on_close)
 
     def set_busy(self, busy):
@@ -776,11 +783,15 @@ class App:
         self.root.update_idletasks()
 
     def open_workspace(self):
+        if not self._confirm_discard('打开其他比赛包'):
+            return
         path = filedialog.askdirectory(parent=self.root, title='选择比赛包目录')
         if path:
-            self.load(path)
+            self.load(path, confirm=False)
 
     def new_workspace(self):
+        if not self._confirm_discard('新建比赛包'):
+            return
         parent = filedialog.askdirectory(
             parent=self.root, title='选择上级目录（比赛包文件夹将在其中创建）')
         if not parent:
@@ -797,7 +808,7 @@ class App:
             return
         finally:
             self.set_busy(False)
-        self.load(path, create=True)
+        self.load(path, create=True, confirm=False)
 
     def elevate(self):
         """以管理员/高完整性重启自己，并重新打开当前比赛包。"""
@@ -815,6 +826,8 @@ class App:
             '    tools\\package-studio\\start.bat')
 
     def import_zip(self):
+        if not self._confirm_discard('导入其他比赛包'):
+            return
         zip_path = filedialog.askopenfilename(
             parent=self.root, title='选择比赛包 zip',
             filetypes=[('比赛包 zip', '*.zip'), ('所有文件', '*.*')])
@@ -842,7 +855,7 @@ class App:
         if not messagebox.askyesno(
                 APP_TITLE,
                 f'将授予当前用户对以下目录的完全控制：\n{path}\n\n'
-                '并尝试把 python.exe 加入 Windows 受控文件夹访问允许列表。继续？'):
+                '仅处理包含 manifest.yaml 的比赛包目录。继续？'):
             return
         self.set_busy(True)
         try:
@@ -866,7 +879,45 @@ class App:
         text.configure(state='disabled')
         ttk.Button(window, text='关闭', command=window.destroy).pack(side='bottom', pady=8)
 
-    def load(self, path, create=False):
+    def _unsaved_tabs(self) -> list[str]:
+        labels = []
+        for label, tab in (
+            ('插件', getattr(self, 'plugin_tab', None)),
+            ('测试', getattr(self, 'test_tab', None)),
+            ('仪表盘', getattr(self, 'dashboard_tab', None)),
+            ('区域字段', getattr(self, 'regions_tab', None)),
+        ):
+            try:
+                if tab is not None and tab.is_dirty():
+                    labels.append(label)
+            except Exception:
+                logger.debug('检查页签未保存状态失败：%s', label, exc_info=True)
+        return labels
+
+    def _confirm_discard(self, action: str) -> bool:
+        tabs = self._unsaved_tabs()
+        if not tabs:
+            return True
+        listing = '\n'.join(f'  - {tab}' for tab in tabs)
+        return messagebox.askyesno(
+            APP_TITLE,
+            f'以下页签有未保存修改：\n\n{listing}\n\n'
+            f'{action}会丢失这些修改，确定继续？')
+
+    def _on_tab_changed(self, _event=None):
+        if not self.summary:
+            return
+        try:
+            if self.notebook.select() != str(self.test_tab):
+                return
+        except Exception:
+            return
+        if self.test_tab.needs_refresh() and not self.test_tab.is_dirty():
+            self.refresh(('tests',))
+
+    def load(self, path, create=False, *, confirm=True):
+        if confirm and self.summary is not None and not self._confirm_discard('打开其他比赛包'):
+            return
         self.set_busy(True)
         try:
             data = core.create_workspace(path) if create else core.open_workspace(path)
@@ -950,8 +1001,7 @@ class App:
             self.status.configure(text='请选择或新建一个比赛包目录（下次会记住）')
 
     def on_close(self):
-        if self.plugin_tab.is_dirty() and not messagebox.askyesno(
-                APP_TITLE, '插件编辑区有未保存修改，退出会丢失。确定退出？'):
+        if not self._confirm_discard('退出'):
             return
         self.root.destroy()
 
@@ -972,8 +1022,12 @@ class App:
             self.manifest_tab.load(data)
         if 'plugins' in wanted:
             self.plugin_tab.load(data)
-        if 'tests' in wanted:
-            self.test_tab.load(data)
+            self.sheet_tab.refresh_catalog(data['path'])
+        if 'plugins' in wanted or 'tests' in wanted:
+            if self.test_tab.is_dirty():
+                self.test_tab.mark_plugins_changed()
+            else:
+                self.test_tab.load(data)
         if 'sheets' in wanted:
             self.sheet_tab.load(data)
         if 'dashboard' in wanted:
@@ -1002,18 +1056,6 @@ def main():
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--workspace', default='')
     args, _unknown = parser.parse_known_args()
-
-    if os.name == 'nt' and not is_admin():
-        if relaunch_as_admin(args.workspace) > 32:
-            return
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror(
-            APP_TITLE,
-            '需要管理员权限才能写比赛包目录；UAC 提权被取消。\n'
-            '请重新双击 start.bat，或在 UAC 窗口选择「是」。')
-        root.destroy()
-        sys.exit(1)
 
     root = tk.Tk()
     if os.name == 'nt' and core.is_low_integrity():

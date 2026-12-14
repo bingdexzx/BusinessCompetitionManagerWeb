@@ -56,6 +56,7 @@ python -m bcm_plugin_sdk check --all plugins/
 
 - `packageVersion` 存在；
 - `plugins` 每项含 `file/kind/key/sha256`，`kind ∈ CONTRACT/INDUSTRY`，`key` 不重复；
+- `file` / `sheets[].file` / `dashboard` / `regionFields` 必须是包内相对路径，绝对路径或 `../` 越界会被拒绝；
 - `sheets` 每项文件存在、sha256 一致；
 - 未列入 manifest 的 `plugins/*.py` 给出警告（导入不会生效）。
 
@@ -128,9 +129,12 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
 - `contract` = manifest 里合同插件的 `key`；也可以写成 `{"inventory_check_demo": [用例...]}` 的分组对象；
 - 每个参与方在 `parties.<role>.fields` 里给模拟数据初值；也支持 `parties` 数组和顶层 `fields`；字段含义与 `python -m bcm_plugin_sdk run <plugin.py> --case ...` 相同；
 - 输出按参与方列出字段初值与终值，并给出 `check`、`apply`、落账预览和各插件汇总；
+- 每个用例先做「提交前校验」：参与方角色/公司、必填输入项、数值上下限、清单行；缺必选参与方或必填输入会直接失败；
+  `REF`/`LIST` 的基础数据存在性本地无法校验，结果中会注明；
 - 没有对应用例的合同插件会提示并跳过，`--strict` 下视为警告；
 - 不传 `--case` 时只做结构/静态校验，不执行 check/apply；
-- 退出码：结构错误、插件执行错误、用例指向未知插件 → `1`；`--strict` 且存在 check 未通过/警告 → `1`。
+- 退出码：结构错误、插件执行错误、用例指向未知插件、提交前校验未通过 → `1`；`--strict` 且存在 check 未通过/警告 → `1`。
+- 试跑会执行插件里的 Python 代码，请只对可信来源的比赛包运行。
 
 ## build
 

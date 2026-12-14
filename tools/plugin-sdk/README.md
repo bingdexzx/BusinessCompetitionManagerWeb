@@ -167,9 +167,11 @@ python -m bcm_plugin_sdk run plugins/contract_x.py --strict
 
 - 每个参与方在 `parties.<role>.fields` 里给模拟数据初值；也可写 `parties` 数组 `[{role, company, fields}]`；兼容顶层 `fields`，同名字段顶层覆盖参与方内值；
 - 输出按参与方列出字段初值和字段终值，再列 `check` 问题、`apply` 效果与 `before → after`；`field_types` 可选，对 `NUMBER` 字段按服务端口径校验写入类型；
+- 试跑前会做「提交前校验」：参与方角色/公司、必填输入项、数值上下限、清单行字段；与正式提交一样，缺必选参与方或必填输入会报错；
+- 依赖基础数据的 `REF`/`LIST` 引用存在性本地无法校验，结果里会用「说明」标出，正式提交时仍会检查；
 - `items` / `basedata` / `material_prices` / `node_regions` / `node_cities` / `region_fields` 分别对应 `ctx.item(s)`、`ctx.basedata`、`ctx.price`、`ctx.node_region`、`ctx.node_city` 和区域字段效果；
 - 落账模拟不写库、不跑公式；
-- `--strict`：check 未通过或出现警告时返回非 0（插件执行错误始终返回非 0）；不传 `--case` 时按 `INPUT_SCHEMA` 自动造占位输入，只适合冒烟；
+- 试跑会执行插件里的 Python 代码，请只对可信插件运行；`--strict`：check 未通过或出现警告时返回非 0，插件执行错误/提交前校验失败始终返回非 0；不传 `--case` 时按 `INPUT_SCHEMA` 自动造占位输入，只适合冒烟；
 - 产业插件仍是静态校验（`check`）；本地跑只支持合同插件的 `check/apply`。
 
 要**作用于整个比赛包**（结构校验 + 全部合同插件按用例试跑），用 package-tools 的 `test`：

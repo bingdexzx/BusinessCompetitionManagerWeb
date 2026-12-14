@@ -46,6 +46,21 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _package_path(root: Path, rel) -> Path | None:
+    """解析比赛包内相对路径；绝对路径、盘符或 ../ 越界返回 None。"""
+    text = str(rel or '').strip()
+    if not text:
+        return None
+    candidate = Path(text)
+    if candidate.is_absolute() or candidate.drive or candidate.anchor:
+        return None
+    root_abs = root.resolve()
+    target = (root_abs / candidate).resolve()
+    if target == root_abs or root_abs not in target.parents:
+        return None
+    return target
+
+
 def _load_manifest(root: Path) -> dict:
     path = root / 'manifest.yaml'
     if not path.exists():
@@ -73,7 +88,10 @@ def _validate_manifest(manifest: dict, root: Path, report: dict):
             errors.append('plugins 清单存在无 file 的条目')
             continue
         declared.add(file_rel)
-        path = root / file_rel
+        path = _package_path(root, file_rel)
+        if path is None:
+            errors.append(f'插件路径越界：{file_rel}（必须是包内相对路径）')
+            continue
         if not path.exists():
             errors.append(f'插件文件缺失：{file_rel}')
             continue
@@ -91,7 +109,10 @@ def _validate_manifest(manifest: dict, root: Path, report: dict):
         if not file_rel:
             continue
         declared.add(file_rel)
-        path = root / file_rel
+        path = _package_path(root, file_rel)
+        if path is None:
+            errors.append(f'表格路径越界：{file_rel}（必须是包内相对路径）')
+            continue
         if not path.exists():
             errors.append(f'表格文件缺失：{file_rel}')
             continue
@@ -104,6 +125,10 @@ def _validate_manifest(manifest: dict, root: Path, report: dict):
     declared.add(str(manifest.get('dashboard') or 'dashboard.json'))
     # 区域字段定义文件（manifest.regionFields 可改名，默认 region-fields.json）
     declared.add(str(manifest.get('regionFields') or 'region-fields.json'))
+    for key, label in (('dashboard', '仪表盘'), ('regionFields', '区域字段')):
+        rel = manifest.get(key)
+        if rel and _package_path(root, rel) is None:
+            errors.append(f'{label}路径越界：{rel}（必须是包内相对路径）')
 
     for path in root.rglob('*'):
         if path.is_file():
@@ -182,9 +207,9 @@ def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
     否则后续阶段报错回滚时会把旧布局覆盖成新包的半成品。
     """
     rel = str(manifest.get('dashboard') or 'dashboard.json')
-    path = root / rel
+    path = _package_path(root, rel)
     report['dashboard'] = {'status': 'SKIPPED', 'file': rel, 'components': 0, 'industries': {}}
-    if not path.exists():
+    if path is None or not path.exists():
         return None
     try:
         doc = json.loads(path.read_text(encoding='utf-8'))
@@ -326,7 +351,10 @@ def _load_plugins(root: Path, manifest: dict, report: dict, user, created=None) 
     with transaction.atomic():
         for entry in manifest.get('plugins') or []:
             file_rel = entry.get('file')
-            path = root / file_rel
+            path = _package_path(root, file_rel)
+            if path is None:
+                report['errors'].append(f'插件路径越界：{file_rel}')
+                continue
             if not path.exists():
                 continue  # manifest 校验已报错
 
@@ -595,7 +623,11 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
     """
     rel = str(manifest.get('regionFields') or 'region-fields.json')
     report['regionFields'] = {'status': 'SKIPPED', 'file': rel, 'count': 0}
-    path = root / rel
+    path = _package_path(root, rel)
+    if path is None:
+        report['regionFields'].update(status='INVALID')
+        report['errors'].append(f'区域字段路径越界：{rel}')
+        return
     if not path.exists():
         return
     try:

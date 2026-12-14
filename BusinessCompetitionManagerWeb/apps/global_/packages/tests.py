@@ -26,6 +26,17 @@ class AstGuardTests(SimpleTestCase):
         problems = ast_guard.scan('import subprocess\nsubprocess.run([])\n')
         self.assertTrue(problems)
 
+    def test_banned_io_and_tkinter(self):
+        self.assertTrue(ast_guard.scan('import io\n'))
+        self.assertTrue(ast_guard.scan('import tkinter\n'))
+
+    def test_banned_builtins_and_dunder(self):
+        self.assertTrue(ast_guard.scan(
+            'def f():\n    return __builtins__\n'))
+        problems = ast_guard.scan(
+            'def f():\n    return ().__class__\n')
+        self.assertTrue(problems)
+
 
 class PluginValidationTests(SimpleTestCase):
     def test_contract_plugin_missing_elements(self):

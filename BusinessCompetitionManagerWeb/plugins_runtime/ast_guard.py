@@ -11,6 +11,7 @@ DEFAULT_FORBIDDEN_MODULES = {
     # 文件/解释器/内省入口：插件只需要 math/random/datetime 这类纯计算模块
     'io', 'builtins', 'pty', 'platform', 'runpy', 'pkgutil', 'gc',
     'inspect', 'traceback', 'code', 'codeop',
+    'pickle', 'django', 'apps', 'plugins_runtime', 'tkinter', '_tkinter',
 }
 
 DEFAULT_FORBIDDEN_NAMES = {
@@ -26,7 +27,8 @@ DEFAULT_FORBIDDEN_ATTRS = {
     'f_globals', 'f_locals', 'gi_frame', 'tb_frame', 'cr_frame',
     '__subclasses__', '__bases__', '__mro__', '__globals__',
     '__builtins__', '__loader__', '__spec__', '__dict__',
-    'f_back', 'f_code',
+    'f_back', 'f_code', '__class__', '__code__', '__closure__',
+    '__getattribute__', '__reduce__', '__reduce_ex__',
 }
 
 
@@ -63,7 +65,7 @@ def scan(source: str, filename: str = '<plugin>') -> list:
             if isinstance(func, ast.Attribute) and func.attr in bad_attrs:
                 problems.append(f'第 {node.lineno} 行：禁止调用属性 {func.attr}()')
         elif isinstance(node, ast.Attribute):
-            if node.attr in bad_attrs:
+            if node.attr in bad_attrs or node.attr.startswith('__'):
                 problems.append(f'第 {node.lineno} 行：禁止访问属性 {node.attr}')
         elif isinstance(node, ast.Name):
             if node.id in bad_names and isinstance(node.ctx, ast.Load):

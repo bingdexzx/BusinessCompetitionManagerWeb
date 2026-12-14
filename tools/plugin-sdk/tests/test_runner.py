@@ -153,6 +153,25 @@ class LocalRunnerTests(unittest.TestCase):
         self.assertEqual(result['parties']['buyer'], '买方公司')
         self.assertEqual(result['finalFields']['seller'], {'raw_stock': {'铁': 5.0}})
 
+    def test_precheck_reports_missing_party_and_input(self):
+        case = {
+            'name': '缺少数据',
+            'parties': {'buyer': {'company': '买方公司', 'fields': {}}},
+            'inputs': {},
+        }
+        result = self._run(case)[0]
+        self.assertFalse(result['precheck']['passed'])
+        problems = result['precheck']['problems']
+        self.assertTrue(any('缺少必选参与方' in item for item in problems))
+        self.assertTrue(any('缺少输入项' in item for item in problems))
+        text = '\n'.join(runner.format_result(result))
+        self.assertIn('提交前校验：未通过', text)
+
+    def test_precheck_notes_unresolved_base_data(self):
+        result = self._run(_case(5, 10))[0]
+        self.assertTrue(result['precheck']['passed'])
+        self.assertTrue(any('REF/LIST' in note for note in result.get('notes') or []))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -77,6 +77,23 @@ class StudioTestHelpers(unittest.TestCase):
             test_ui._case_field_type({'raw_stock': 'DICT'}, 'seller', '', 'raw_stock', 0),
             'DICT')
 
+    def test_package_path_rejects_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'pkg'
+            root.mkdir()
+            with self.assertRaises(core.StudioError):
+                core.package_path(root, '../outside.py')
+            with self.assertRaises(core.StudioError):
+                core.package_path(root, '/absolute.py')
+            self.assertEqual(
+                core.package_path(root, 'plugins/contract_x.py'),
+                (root / 'plugins' / 'contract_x.py').resolve())
+
+    def test_repair_permissions_requires_package_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(core.StudioError):
+                core.repair_permissions(tmp)
+
 
 class StudioPackageTest(unittest.TestCase):
     def setUp(self):
@@ -141,6 +158,20 @@ class StudioPackageTest(unittest.TestCase):
             names = archive.namelist()
         self.assertFalse(any(name.startswith('tests/') for name in names))
         self.assertIn('manifest.yaml', names)
+
+    def test_precheck_failure_blocks_package_test(self):
+        bad = dict(self.case)
+        bad['inputs'] = {}
+        core.write_test_cases(self.root, [bad])
+        ok, output = core.test_package(self.root)
+        self.assertFalse(ok)
+        self.assertIn('提交前校验未通过', output)
+        self.assertIn('提交前校验未通过用例', output)
+
+        ok_single, single_output = core.test_contract_case(
+            self.root, 'inventory_studio_test', bad)
+        self.assertFalse(ok_single)
+        self.assertIn('提交前校验：未通过', single_output)
 
 
 if __name__ == '__main__':

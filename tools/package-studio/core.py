@@ -41,6 +41,21 @@ def _root(value: str | Path) -> Path:
     return path
 
 
+def package_path(root: str | Path, rel: str | Path, label: str = '文件') -> Path:
+    """把 manifest/用例里的相对路径解析到包内；拒绝绝对路径和 ``..`` 越界。"""
+    root = _root(root).resolve()
+    text = str(rel or '').strip()
+    if not text:
+        raise StudioError(f'{label}路径为空')
+    candidate = Path(text)
+    if candidate.is_absolute() or candidate.drive or candidate.anchor:
+        raise StudioError(f'{label}必须是比赛包内的相对路径：{text}')
+    target = (root / candidate).resolve()
+    if target == root or root not in target.parents:
+        raise StudioError(f'{label}路径越界：{text}')
+    return target
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -169,7 +184,7 @@ def create_package_folder(parent: str | Path, name: str) -> str:
     except OSError as exc:
         raise StudioError(
             f'无法创建文件夹：{target}（{exc}）\n{privilege_summary()}\n'
-            f'请用管理员/高完整性启动工坊（双击 start.bat），或换一个可写目录。') from exc
+            '请换一个可写目录，或使用工坊顶部「提权重启」后再试。') from exc
     return str(target)
 
 
@@ -188,6 +203,26 @@ def _read_manifest(root: Path) -> dict:
     return data
 
 
+def validate_manifest_paths(root: Path, manifest: dict) -> None:
+    """manifest 引用的文件必须都在比赛包目录内。"""
+    for entry in manifest.get('plugins') or []:
+        if not isinstance(entry, dict):
+            continue
+        rel = str(entry.get('file') or '').strip()
+        if rel:
+            package_path(root, rel, '插件')
+    for entry in manifest.get('sheets') or []:
+        if not isinstance(entry, dict):
+            continue
+        rel = str(entry.get('file') or '').strip()
+        if rel:
+            package_path(root, rel, '表格')
+    for key, label in (('dashboard', '仪表盘'), ('regionFields', '区域字段')):
+        rel = str(manifest.get(key) or '').strip()
+        if rel:
+            package_path(root, rel, label)
+
+
 def _write_manifest(root: Path, manifest: dict) -> None:
     import yaml
 
@@ -198,10 +233,11 @@ def _write_manifest(root: Path, manifest: dict) -> None:
 def summary(root: Path) -> dict:
     root = _root(root)
     manifest = _read_manifest(root)
+    validate_manifest_paths(root, manifest)
     plugins = []
     for entry in manifest.get('plugins') or []:
         rel = str(entry.get('file') or '')
-        path = root / rel if rel else None
+        path = package_path(root, rel, '插件') if rel else None
         plugins.append({
             **entry,
             'exists': bool(path and path.exists()),
@@ -251,7 +287,7 @@ def create_workspace(path: str | Path) -> dict:
     except OSError as exc:
         raise StudioError(
             f'目录不可写或无法创建：{root}（{exc}）\n{privilege_summary()}\n'
-            f'请在 UAC 窗口选「是」以管理员身份运行，或换一个目录。') from exc
+            '请换一个目录，或使用工坊顶部「提权重启」后再试。') from exc
 
 
 MAX_ZIP_FILES = 5000
@@ -297,6 +333,7 @@ def import_zip(zip_path: str | Path, target: str | Path) -> dict:
 
 def save_manifest(path: str | Path, manifest: dict) -> dict:
     root = _root(path)
+    validate_manifest_paths(root, manifest)
     _write_manifest(root, manifest)
     return summary(root)
 
@@ -336,7 +373,10 @@ def plugin_catalog(path: str | Path) -> dict:
         rel = str(entry.get('file') or '')
         if not rel:
             continue
-        target = root / rel
+        try:
+            target = package_path(root, rel, '插件')
+        except StudioError:
+            continue
         if not target.is_file():
             continue
         constants = _plugin_constants(target.read_text(encoding='utf-8'))
@@ -398,10 +438,16 @@ def list_plugins(path: str | Path) -> list[dict]:
     if folder.is_dir():
         for plugin in sorted(folder.glob('*.py')):
             rel = str(plugin.relative_to(root)).replace('\\', '/')
+            try:
+                target = package_path(root, rel, '插件')
+            except StudioError:
+                continue
+            if not target.is_file():
+                continue
             result.append({
                 'file': rel,
-                'content': plugin.read_text(encoding='utf-8'),
-                'sha256': _sha(plugin),
+                'content': target.read_text(encoding='utf-8'),
+                'sha256': _sha(target),
                 'manifest': entries.get(rel),
             })
     return result
@@ -455,7 +501,10 @@ def write_plugin_source(path: str | Path, kind: str, key: str, name: str,
     key = _validate_plugin_key(key)
     prefix = 'contract' if kind == 'CONTRACT' else 'industry'
     rel = rel_path or f'plugins/{prefix}_{key}.py'
-    target = root / rel
+    target = package_path(root, rel, '插件')
+    plugins_root = (root.resolve() / 'plugins')
+    if plugins_root not in target.parents:
+        raise StudioError('插件必须位于 plugins/ 目录下')
     if target.exists() and not overwrite:
         raise StudioError(f'插件已存在：{rel}')
     if overwrite and not target.exists():
@@ -502,9 +551,9 @@ def _validate_plugin_source(source: str, name: str) -> list[str]:
 
 
 def save_plugin(path: str | Path, file: str, content: str) -> None:
-    root = _root(path)
-    target = (root / file).resolve()
-    if root not in target.parents or target.suffix != '.py' or 'plugins' not in target.parts:
+    root = _root(path).resolve()
+    target = package_path(root, file, '插件')
+    if (root / 'plugins') not in target.parents or target.suffix != '.py':
         raise StudioError('插件必须位于 plugins/ 目录下的 .py 文件')
     target.write_text(content, encoding='utf-8')
     manifest = _read_manifest(root)
@@ -516,9 +565,9 @@ def save_plugin(path: str | Path, file: str, content: str) -> None:
 
 
 def delete_plugin(path: str | Path, file: str) -> None:
-    root = _root(path)
-    target = (root / file).resolve()
-    if root not in target.parents or target.suffix != '.py' or 'plugins' not in target.parts:
+    root = _root(path).resolve()
+    target = package_path(root, file, '插件')
+    if (root / 'plugins') not in target.parents or target.suffix != '.py':
         raise StudioError('只能删除 plugins/ 下的 .py')
     target.unlink(missing_ok=True)
     manifest = _read_manifest(root)
@@ -529,20 +578,16 @@ def delete_plugin(path: str | Path, file: str) -> None:
 
 
 def read_text(path: str | Path, file: str) -> tuple[str, bool]:
-    root = _root(path)
-    target = (root / file).resolve()
-    if root not in target.parents:
-        raise StudioError(f'文件路径越界：{file}')
+    root = _root(path).resolve()
+    target = package_path(root, file, '文件')
     if not target.exists():
         return '', False
     return target.read_text(encoding='utf-8'), True
 
 
 def write_text(path: str | Path, file: str, content: str) -> None:
-    root = _root(path)
-    target = (root / file).resolve()
-    if root not in target.parents:
-        raise StudioError(f'文件路径越界：{file}')
+    root = _root(path).resolve()
+    target = package_path(root, file, '文件')
     if target.suffix == '.json':
         try:
             json.loads(content or '{}')
@@ -646,19 +691,26 @@ def list_sheets(path: str | Path) -> list[dict]:
     folder = root / 'sheets'
     if folder.is_dir():
         for file in sorted(folder.glob('*.xlsx')):
+            rel = f'sheets/{file.name}'
             try:
+                target = package_path(root, rel, '表格')
+                if not target.is_file():
+                    continue
                 files.append({
-                    'file': f'sheets/{file.name}',
-                    'sheets': read_workbook(file),
+                    'file': rel,
+                    'sheets': read_workbook(target),
                 })
             except Exception as exc:
-                files.append({'file': f'sheets/{file.name}', 'error': str(exc), 'sheets': {}})
+                files.append({'file': rel, 'error': str(exc), 'sheets': {}})
     present = {entry['file'] for entry in files}
     for name in PACKAGE_SHEET_FILES:
         if f'sheets/{name}' in present or not (root / name).is_file():
             continue
         try:
-            files.append({'file': name, 'sheets': read_workbook(root / name)})
+            target = package_path(root, name, '表格')
+            if not target.is_file():
+                continue
+            files.append({'file': name, 'sheets': read_workbook(target)})
         except Exception as exc:
             files.append({'file': name, 'error': str(exc), 'sheets': {}})
     return files
@@ -719,14 +771,15 @@ def save_sheet(path: str | Path, file: str, sheet: str,
 
 
 def repair_permissions(path: str | Path) -> str:
-    """Windows：授予当前用户对比赛包目录的完全控制，并尝试放行受控文件夹访问。"""
+    """Windows：授予当前用户对当前比赛包目录的完全控制。
+
+    只接受包含 manifest.yaml 的比赛包目录，不修改系统级 Defender 配置。
+    """
     if os.name != 'nt':
         raise StudioError('只有 Windows 需要修复目录权限')
-    target = _root(path)
-    if not target.exists():
-        target = target.parent
-    if not target.exists():
-        raise StudioError(f'目录不存在，无法修复：{target}')
+    target = _root(path).resolve()
+    if not target.is_dir() or not (target / 'manifest.yaml').is_file():
+        raise StudioError(f'只能修复比赛包目录（需要 manifest.yaml）：{target}')
 
     who = subprocess.run(
         ['whoami'], capture_output=True, text=True, check=False).stdout.strip()
@@ -753,18 +806,6 @@ def repair_permissions(path: str | Path) -> str:
     except OSError:
         run(['takeown', '/F', str(target), '/R', '/D', 'Y'])
         run(['icacls', str(target), '/grant', grant, '/T', '/C'])
-
-    python = sys.executable.replace("'", "''")
-    cfa_script = (
-        "$ErrorActionPreference='Stop';"
-        "try { $p=Get-MpPreference;"
-        "if ($p.EnableControlledFolderAccess -eq 1) {"
-        f"Add-MpPreference -ControlledFolderAccessAllowedApplications '{python}';"
-        "Write-Output 'CFA_ALLOWED' } else { Write-Output 'CFA_OFF' } }"
-        "catch { Write-Output ('CFA_SKIP: ' + $_.Exception.Message) }"
-    )
-    run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-         '-Command', cfa_script])
 
     try:
         probe.write_text('ok', encoding='utf-8')
@@ -795,7 +836,10 @@ def test_contract_case(path: str | Path, contract_key: str,
     ), None)
     if entry is None:
         return False, f'找不到合同插件：{contract_key}'
-    plugin_path = root / str(entry.get('file') or '')
+    try:
+        plugin_path = package_path(root, str(entry.get('file') or ''), '合同插件')
+    except StudioError as exc:
+        return False, str(exc)
     if not plugin_path.is_file():
         return False, f'合同插件文件不存在：{entry.get("file")}'
     try:
@@ -808,11 +852,13 @@ def test_contract_case(path: str | Path, contract_key: str,
         f'插件文件：{entry.get("file")}',
         f'合同类型：{getattr(module, "CONTRACT_NAME", "")}，key={contract_key}',
         f'用例：{result.get("caseName", "")}',
-        '试跑方式：执行 check/apply 并模拟落账，不写入数据库',
+        '试跑方式：执行插件代码 check/apply 并模拟落账，不写入数据库',
         '',
         '\n'.join(runner.format_result(result)),
     ]
-    return not result.get('errors'), '\n'.join(lines)
+    failed = bool(result.get('errors') or
+                  (result.get('precheck') or {}).get('problems'))
+    return not failed, '\n'.join(lines)
 
 
 def test_package(path: str | Path, *, strict: bool = False) -> tuple[bool, str]:
@@ -864,8 +910,9 @@ def _scan_plugin_files(root: Path) -> list[dict]:
         return found
     for path in sorted(folder.glob('*.py')):
         try:
-            constants = _plugin_constants(path.read_text(encoding='utf-8'))
-        except OSError:
+            target = package_path(root, _rel(root, path), '插件')
+            constants = _plugin_constants(target.read_text(encoding='utf-8'))
+        except (OSError, StudioError):
             continue
         if not constants:
             continue
@@ -937,7 +984,11 @@ def sync_plugins(path: str | Path) -> list[str]:
             log.append(f'登记新插件 {rel}（{item["kind"]} {key}）')
         result.append(entry)
     for rel in existing:
-        full = root / rel
+        try:
+            full = package_path(root, rel, '插件')
+        except StudioError:
+            log.append(f'移除越界登记 {rel}')
+            continue
         if not full.exists():
             log.append(f'移除失效登记 {rel}（文件不存在）')
         elif rel not in {item['file'] for item in result}:
