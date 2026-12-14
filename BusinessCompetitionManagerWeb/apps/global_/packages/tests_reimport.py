@@ -81,6 +81,15 @@ def _build_package(root: Path) -> Path:
     contracts = sheets / 'contracts.xlsx'
     workbook.save(contracts)
 
+    region_fields = root / 'region-fields.json'
+    region_fields.write_text(json.dumps({
+        'fields': [
+            {'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER', 'default': 100},
+            {'key': 'secret_index', 'name': '隐藏指标', 'type': 'NUMBER',
+             'default': 5, 'visible': False},
+        ],
+    }, ensure_ascii=False), encoding='utf-8')
+
     manifest = root / 'manifest.yaml'
     manifest.write_text(
         'packageVersion: "1.0"\n'
@@ -99,7 +108,7 @@ def _build_package(root: Path) -> Path:
 
     zip_path = root / 'package.zip'
     with ZipFile(zip_path, 'w', ZIP_DEFLATED) as zf:
-        for file in (manifest, plugin, contracts):
+        for file in (manifest, plugin, contracts, region_fields):
             zf.write(file, file.relative_to(root).as_posix())
     return zip_path
 
@@ -170,9 +179,36 @@ class PackageReimportTests(TestCase):
         self.assertEqual(report['contractsSkipped'], 1)
         self.assertEqual(self._contracts().count(), 1)    # 合同没有翻倍
         self.assertTrue(any('已存在' in w for w in report['warnings']))
-
         # 两次导入都留有历史记录（导入历史不合并）
         self.assertEqual(Package.objects.filter(competition=self.competition).count(), 2)
+
+    def test_region_fields_imported_with_visibility(self):
+        package = self._import()
+        report = package.import_report
+        self.assertEqual(report['regionFields']['status'], 'OK', report)
+        self.assertEqual(report['regionFields']['count'], 2)
+
+        ctx.set_competition_context(self.cid, ALIAS)
+        from apps.competition.regions.models import RegionField
+
+        rows = {field.field_key: field for field in RegionField.objects.all()}
+        self.assertEqual(set(rows), {'market_capacity', 'secret_index'})
+        self.assertTrue(rows['market_capacity'].visible)
+        self.assertFalse(rows['secret_index'].visible)
+
+    def test_reimport_applies_package_visibility(self):
+        """展示开关以包为准：未写 visible 默认展示，显式 false 保持隐藏。"""
+        self._import()
+        ctx.set_competition_context(self.cid, ALIAS)
+        from apps.competition.regions.models import RegionField
+
+        RegionField.objects.filter(field_key='market_capacity').update(visible=False)
+        self._import()
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.assertTrue(
+            RegionField.objects.get(field_key='market_capacity').visible)
+        self.assertFalse(
+            RegionField.objects.get(field_key='secret_index').visible)
 
     def test_reimport_after_contract_deleted_still_skips(self):
         self._import()

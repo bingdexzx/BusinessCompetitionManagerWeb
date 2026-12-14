@@ -59,7 +59,18 @@ class RegionFieldApiTests(TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['key'], 'market_capacity')
         self.assertEqual(rows[0]['name'], '市场容量')
+        self.assertTrue(rows[0]['visible'])
         self.assertNotIn('condition', rows[0])
+
+    def test_hidden_field_excluded_from_region_overview_values(self):
+        """visible=False（比赛包定义）：定义列表仍返回，区域字段值接口不返回该字段。"""
+        RegionField.objects.filter(pk=self.field.pk).update(visible=False)
+        self.client.force_authenticate(self.player)
+
+        self.assertEqual(self.client.get(self._values_url()).json(), [])
+        rows = self.client.get(f'/api/competitions/{self.cid}/region-fields').json()
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]['visible'])
 
     def test_values_fall_back_to_default(self):
         self.client.force_authenticate(self.player)
@@ -96,4 +107,3 @@ class RegionFieldApiTests(TestCase):
         resp = self.client.patch(
             self._values_url() + '/no_such_field', {'value': 1}, format='json')
         self.assertEqual(resp.status_code, 404, resp.content)
-

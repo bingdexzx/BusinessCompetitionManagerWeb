@@ -83,6 +83,7 @@ class RegionField(models.Model):
         '数据类型', max_length=16, choices=FieldType.choices, default=FieldType.NUMBER)
     default_value = models.JSONField('初始值', null=True, blank=True)
     formula = models.CharField('计算公式', max_length=500, blank=True, default='')
+    visible = models.BooleanField('在区域总览展示', default=True)
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
 

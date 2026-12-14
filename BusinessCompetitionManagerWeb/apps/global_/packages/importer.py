@@ -636,6 +636,10 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
             problems.append(f'{where}.type 必须是 {"|".join(sorted(REGION_FIELD_TYPES))}')
             continue
         formula = str(spec.get('formula') or '').strip()
+        visible = spec.get('visible', True)
+        if not isinstance(visible, bool):
+            problems.append(f'{where}.visible 必须是布尔值')
+            continue
         if formula:
             if field_type != 'NUMBER':
                 problems.append(f'{where}：只有 NUMBER 字段可以写 formula')
@@ -652,6 +656,7 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
             'field_type': field_type,
             'default_value': spec.get('default', spec.get('defaultValue')),
             'formula': formula,
+            'visible': visible,
         })
 
     if cleaned:

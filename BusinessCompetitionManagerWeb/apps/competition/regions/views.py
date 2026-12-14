@@ -508,6 +508,7 @@ def _region_field_data(field, value=None) -> dict:
         'fieldType': field.field_type,
         'defaultValue': field.default_value,
         'formula': field.formula or '',
+        'visible': bool(field.visible),
         'value': value,
         'updatedAt': field.updated_at.isoformat(),
     }
@@ -527,7 +528,7 @@ class RegionFieldDefinitionListView(APIView):
 
 
 class RegionFieldValuesByNameView(APIView):
-    """GET /competitions/{cid}/regions/by-name/<name>/field-values：某区域的全部区域字段值。"""
+    """GET /competitions/{cid}/regions/by-name/<name>/field-values：某区域展示中的区域字段值。"""
 
     permission_classes = [IsAuthenticated]
 
@@ -543,7 +544,8 @@ class RegionFieldValuesByNameView(APIView):
                 row.field_key: row.value
                 for row in RegionFieldValue.objects.filter(region=region)
             }
-        rows = RegionField.objects.all().order_by('id')
+        # 区域总览只展示 visible=True 的字段；隐藏字段仍参与公式与合同效果
+        rows = RegionField.objects.filter(visible=True).order_by('id')
         return Response([
             _region_field_data(f, values.get(f.field_key, f.default_value))
             for f in rows
