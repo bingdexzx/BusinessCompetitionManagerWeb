@@ -882,7 +882,7 @@ def _load_sdk_runner():
         except ImportError as exc:
             print(f'加载插件 SDK 失败：{exc}')
             return None
-    print('未找到 plugin-sdk（tools/plugin-sdk/bcm_plugin_sdk/runner.py），'
+    print('未找到 plugin-sdk：缺少 tools/plugin-sdk/bcm_plugin_sdk/runner.py，'
           '请先安装 SDK 或保留仓库里的 tools/plugin-sdk')
     return None
 
@@ -931,7 +931,7 @@ def _group_cases(cases: list[dict]) -> tuple[dict[str, list[dict]], list[str]]:
         case = dict(item)
         key = str(case.pop('contract', '') or case.pop('plugin', '') or '').strip()
         if not key:
-            problems.append(f'第 {index} 个用例缺少 contract（合同插件 key）')
+            problems.append(f'第 {index} 个用例缺少 contract 字段，值应为合同插件 key')
             continue
         grouped.setdefault(key, []).append(case)
     return grouped, problems
@@ -950,11 +950,20 @@ def _test_directory(root: Path, args) -> int:
         str(entry.get('key')): entry for entry in entries
         if str(entry.get('kind', '')).upper() == 'CONTRACT'
     }
-    industry_count = sum(
-        1 for entry in entries if str(entry.get('kind', '')).upper() == 'INDUSTRY')
+    industries = [
+        entry for entry in entries if str(entry.get('kind', '')).upper() == 'INDUSTRY'
+    ]
     if not args.case:
-        print('\n未提供 --case：跳过合同插件 check/apply 试跑（仅完成格式与静态校验）')
-        print(f'插件：合同 {len(contracts)} 个，产业 {industry_count} 个')
+        print('\n未提供 --case：只完成包结构与静态校验，未执行合同插件 check/apply')
+        print(f'合同插件：{len(contracts)} 个')
+        for entry in contracts.values():
+            print(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
+                  f'文件 {entry.get("file") or ""}')
+        print(f'产业插件：{len(industries)} 个')
+        for entry in industries:
+            print(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
+                  f'文件 {entry.get("file") or ""}')
+        print(f'包校验警告：{package_warnings} 条')
         return 1 if args.strict and package_warnings else 0
 
     case_path = Path(args.case)
@@ -970,6 +979,8 @@ def _test_directory(root: Path, args) -> int:
     except ValueError as exc:
         print(str(exc))
         return 1
+    print(f'\n用例文件：{case_path}')
+    print(f'用例总数：{len(cases)} 个')
     grouped, case_problems = _group_cases(cases)
     if case_problems:
         for problem in case_problems:
@@ -987,41 +998,82 @@ def _test_directory(root: Path, args) -> int:
 
     errors_count = 0
     check_failed = 0
-    warning_count = package_warnings
+    runner_warning_count = 0
     executed_cases = 0
     missing_case_plugins: list[str] = []
-    print('\n合同插件试跑（本地，不写库）')
+    failed_check_cases: list[str] = []
+    print('\n合同插件试跑：本地执行 check/apply 并模拟落账，不写入数据库')
     for key, entry in contracts.items():
         plugin_cases = grouped.get(key) or []
+        print(f'\n合同插件 {key}')
+        print(f'  名称：{entry.get("name") or ""}')
+        print(f'  版本：{entry.get("version") or "未标版本"}')
+        print(f'  文件：{entry.get("file") or ""}')
+        print(f'  用例数：{len(plugin_cases)}')
         if not plugin_cases:
+            print('  状态：未提供用例，跳过 check/apply')
             missing_case_plugins.append(key)
             continue
-        version = entry.get('version') or ''
-        print(f'\n[{key}]' + (f'（v{version}）' if version else ''))
         try:
             module = runner.load_plugin_local(root / str(entry.get('file') or ''))
         except Exception as exc:  # noqa: BLE001
-            print(f'  加载失败：{exc}')
+            print(f'  执行结果：加载插件失败：{exc}')
             errors_count += 1
             continue
         results = [runner.run_contract_case(module, case) for case in plugin_cases]
         executed_cases += len(results)
+        print()
         print(runner.format_results(results))
+        plugin_check_failed = 0
+        plugin_warnings = 0
+        plugin_errors = 0
         for result in results:
-            errors_count += len(result.get('errors') or [])
+            result_errors = result.get('errors') or []
+            result_warnings = result.get('warnings') or []
+            plugin_errors += len(result_errors)
+            plugin_warnings += len(result_warnings)
             if not result['check']['passed']:
-                check_failed += 1
-            warning_count += len(result.get('warnings') or [])
+                plugin_check_failed += 1
+                failed_check_cases.append(f'{key} / {result["caseName"]}')
+        errors_count += plugin_errors
+        check_failed += plugin_check_failed
+        runner_warning_count += plugin_warnings
+        print(
+            f'插件汇总：用例 {len(results)} 个，check 通过 {len(results) - plugin_check_failed} 个，'
+            f'check 未通过 {plugin_check_failed} 个，警告 {plugin_warnings} 条，'
+            f'错误 {plugin_errors} 条'
+        )
 
-    for key in missing_case_plugins:
-        print(f'  ! 合同插件 {key} 没有对应用例（已跳过运行时试跑）')
-    warning_count += len(missing_case_plugins)
-    if industry_count:
-        print(f'产业插件 {industry_count} 个：仅做结构/静态校验（没有 check/apply 试跑）')
-    print(
-        f'\n整包试跑完成：合同插件 {len(contracts)} 个，执行用例 {executed_cases} 个，'
-        f'check 未通过 {check_failed} 个，警告 {warning_count} 个，错误 {errors_count} 个'
-    )
+    if industries:
+        print('\n产业插件静态校验：')
+        for entry in industries:
+            print(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
+                  f'文件 {entry.get("file") or ""}')
+    else:
+        print('\n产业插件静态校验：无')
+
+    warning_count = package_warnings + runner_warning_count + len(missing_case_plugins)
+    print('\n整包试跑汇总：')
+    print(f'  包目录：{root}')
+    print(f'  包版本：{manifest.get("packageVersion") or ""}')
+    print(f'  合同插件：{len(contracts)} 个')
+    print(f'  产业插件：{len(industries)} 个')
+    print(f'  用例文件：{case_path}')
+    print(f'  用例总数：{len(cases)} 个')
+    print(f'  已执行用例：{executed_cases} 个')
+    print(f'  check 通过：{executed_cases - check_failed} 个')
+    print(f'  check 未通过：{check_failed} 个')
+    print(f'  用例警告：{runner_warning_count} 条')
+    print(f'  包校验警告：{package_warnings} 条')
+    print(f'  错误：{errors_count} 条')
+    print(f'  未提供用例的合同插件：{len(missing_case_plugins)} 个')
+    if missing_case_plugins:
+        for key in missing_case_plugins:
+            print(f'    - {key}')
+    if failed_check_cases:
+        print('  check 未通过用例：')
+        for item in failed_check_cases:
+            print(f'    - {item}')
     if errors_count:
         return 1
     if args.strict and (check_failed or warning_count):
@@ -1093,13 +1145,13 @@ def main() -> int:
         argv = ['check', *argv]
 
     parser = argparse.ArgumentParser(
-        description='比赛包工程工具（init / check / test / build；直接传路径等价于 check）')
+        description='比赛包工程工具：init / check / test / build；直接传路径等价于 check')
     sub = parser.add_subparsers(dest='command', required=True)
     init_parser = sub.add_parser('init', help='创建包工程脚手架')
     init_parser.add_argument('directory')
     check_parser = sub.add_parser('check', help='校验目录或 zip')
     check_parser.add_argument('path')
-    test_parser = sub.add_parser('test', help='校验整包并按用例试跑全部合同插件（不写库）')
+    test_parser = sub.add_parser('test', help='校验整包并按用例试跑全部合同插件，不写库')
     test_parser.add_argument('path')
     test_parser.add_argument('--case', '-c', help='整包测试用例 JSON')
     test_parser.add_argument('--strict', action='store_true',

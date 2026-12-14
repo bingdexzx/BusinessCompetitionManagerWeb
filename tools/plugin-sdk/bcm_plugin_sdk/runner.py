@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib.util
 import json
 import sys
@@ -92,7 +93,7 @@ def load_plugin_local(path):
     module.ContractContext = ContractContext
     module.IndustryContext = IndustryContext
     if not getattr(module, 'CONTRACT_KEY', ''):
-        raise LocalRunError('不是合同插件：缺少 CONTRACT_KEY（产业插件请用 check 做静态校验）')
+        raise LocalRunError('不是合同插件：缺少 CONTRACT_KEY；产业插件请用 check 做静态校验')
     for name in ('check', 'apply'):
         if not callable(getattr(module, name, None)):
             raise LocalRunError(f'合同插件缺少 {name}(ctx)')
@@ -133,7 +134,7 @@ def _default_case(module) -> dict:
     roles = [str(r.get('role')) for r in (getattr(module, 'PARTY_ROLES', []) or [])
              if isinstance(r, dict) and r.get('role')]
     return {
-        'name': '自动生成输入（未提供 --case）',
+        'name': '自动生成输入，未提供 --case',
         'parties': {role: role for role in roles},
         'inputs': _synthesize_inputs(getattr(module, 'INPUT_SCHEMA', [])),
         'fields': {},
@@ -164,7 +165,7 @@ def _build_context(module, case):
              if isinstance(r, dict) and r.get('role')]
     raw_parties = case.get('parties') or {}
     if not isinstance(raw_parties, dict):
-        raise LocalRunError('parties 必须是对象（角色 → 公司名）')
+        raise LocalRunError('parties 必须是对象，格式为角色 → 公司名')
     parties = {role: str(raw_parties.get(role) or role) for role in roles}
     for role, company in raw_parties.items():
         parties.setdefault(str(role), str(company))
@@ -203,7 +204,7 @@ def _build_context(module, case):
 
     items = case.get('items') or case.get('tables') or {}
     if not isinstance(items, dict):
-        raise LocalRunError('items 必须是对象（表名 → {名称: 字段对象}）')
+        raise LocalRunError('items 必须是对象，格式为表名 → {名称: 字段对象}')
 
     basedata = {}
     raw_basedata = case.get('basedata') or {}
@@ -304,6 +305,8 @@ def run_contract_case(module, case: dict) -> dict:
     context, parties, raw_fields, name_to_role = _build_context(module, case)
     field_types = case.get('field_types') if isinstance(case.get('field_types'), dict) else {}
     company_state, region_state = _initial_state(case, parties, raw_fields, name_to_role)
+    initial_company_state = copy.deepcopy(company_state)
+    initial_region_state = copy.deepcopy(region_state)
 
     warnings: list[str] = []
     errors: list[str] = []
@@ -316,7 +319,7 @@ def run_contract_case(module, case: dict) -> dict:
         if raw_problems is None:
             raw_problems = []
         if isinstance(raw_problems, str):
-            warnings.append('check() 返回了字符串（约定应为问题列表）；按单条问题处理')
+            warnings.append('check() 返回了字符串，约定应为问题列表；按单条问题处理')
             raw_problems = [raw_problems]
         if not isinstance(raw_problems, (list, tuple)):
             errors.append(f'check() 返回值应为 list[str]，实际是 {type(raw_problems).__name__}')
@@ -378,7 +381,7 @@ def run_contract_case(module, case: dict) -> dict:
             if field not in before_map and (target, field) not in missing_noted:
                 missing_noted.add((target, field))
                 warnings.append(
-                    f'字段 {company}.{field} 未在 fields 中给初值，按 0 计算（与平台缺值口径一致）')
+                    f'字段 {company}.{field} 未在 fields 中给初值，按 0 计算；与平台缺值口径一致')
             label = f'{company}.{field}'
             ft = _field_type(field_types, target, field, company)
 
@@ -411,6 +414,13 @@ def run_contract_case(module, case: dict) -> dict:
         'caseName': str(case.get('name') or '未命名用例'),
         'parties': parties,
         'inputs': context._inputs,
+        'fieldTypes': field_types,
+        'initialFields': {
+            name: values for name, values in initial_company_state.items() if values
+        },
+        'initialRegionFields': {
+            region: values for region, values in initial_region_state.items() if values
+        },
         'check': {
             'passed': bool(not check_problems and not check_error),
             'problems': check_problems,
@@ -424,8 +434,8 @@ def run_contract_case(module, case: dict) -> dict:
     }
 
 
-def run_case_file(plugin_path, case_path=None) -> list[dict]:
-    """加载插件并按用例文件运行；无 --case 时用自动生成的占位用例。"""
+def run_plugin_cases(plugin_path, case_path=None):
+    """加载插件并运行用例，返回 (module, results)。"""
     module = load_plugin_local(plugin_path)
     if case_path:
         cases = _read_case_file(case_path)
@@ -434,47 +444,115 @@ def run_case_file(plugin_path, case_path=None) -> list[dict]:
     results = []
     for case in cases:
         results.append(run_contract_case(module, case))
-    return results
+    return module, results
+
+
+def run_case_file(plugin_path, case_path=None) -> list[dict]:
+    """加载插件并按用例文件运行；无 --case 时用自动生成的占位用例。"""
+    return run_plugin_cases(plugin_path, case_path)[1]
 
 
 def format_result(result: dict) -> list[str]:
-    lines = [f"=== {result['caseName']} ==="]
+    lines = [f"=== 用例：{result['caseName']} ==="]
     for note in result.get('notes') or []:
-        lines.append(f'提示：{note}')
+        lines.append(f'说明：{note}')
+
     parties = result.get('parties') or {}
     if parties:
-        lines.append('参与方：' + '，'.join(f'{role}={company}' for role, company in parties.items()))
+        lines.append('参与方：')
+        for role, company in parties.items():
+            lines.append(f'  {role} = {company}')
+    else:
+        lines.append('参与方：无')
+
+    inputs = result.get('inputs') or {}
+    if inputs:
+        lines.append('输入项：')
+        for key, value in inputs.items():
+            lines.append(f'  {key} = {_text(value)}')
+    else:
+        lines.append('输入项：无')
+
+    initial_fields = result.get('initialFields') or {}
+    if initial_fields:
+        lines.append('字段初值：')
+        for name, values in initial_fields.items():
+            for field, value in values.items():
+                lines.append(f'  {name}.{field} = {_text(value)}')
+    else:
+        lines.append('字段初值：无')
+
+    region_fields = result.get('initialRegionFields') or {}
+    if region_fields:
+        lines.append('区域字段初值：')
+        for region, values in region_fields.items():
+            for field, value in values.items():
+                lines.append(f'  区域 {region}.{field} = {_text(value)}')
+
+    field_types = result.get('fieldTypes') or {}
+    if field_types:
+        lines.append('字段类型：')
+        for key, value in field_types.items():
+            if isinstance(value, dict):
+                for field, field_type in value.items():
+                    lines.append(f'  {key}.{field} = {field_type}')
+            else:
+                lines.append(f'  {key} = {value}')
+
     check = result.get('check') or {}
     if check.get('error'):
         lines.append(f"check：执行失败：{check['error']}")
     elif check.get('problems'):
-        lines.append(f"check：未通过（{len(check['problems'])} 个问题）")
-        for problem in check['problems']:
-            lines.append(f'  - {problem}')
+        lines.append(f"check：未通过，共 {len(check['problems'])} 个问题：")
+        for index, problem in enumerate(check['problems'], 1):
+            lines.append(f'  {index}. {problem}')
     else:
-        lines.append('check：通过（无问题）')
+        lines.append('check：通过，共 0 个问题')
 
     effects = result.get('effects') or []
-    lines.append(f'apply：{len(effects)} 个效果')
+    lines.append(f'apply：共 {len(effects)} 个效果')
     for effect in effects:
-        region = f' @{effect["region"]}' if effect.get('region') else ''
-        lines.append(
-            f"  {effect.get('index')}. [{effect.get('company')}{region}] "
-            f"{effect.get('field')} {effect.get('op')} {_text(effect.get('value'))}")
+        parts = [f"公司/角色 {effect.get('company')}"]
+        if effect.get('region'):
+            parts.append(f"区域 {effect.get('region')}")
+        parts.extend([
+            f"字段 {effect.get('field')}",
+            f"操作 {effect.get('op')}",
+            f"值 {_text(effect.get('value'))}",
+        ])
+        lines.append(f"  {effect.get('index')}. " + '，'.join(parts))
 
     changes = result.get('changes') or []
     if changes:
-        lines.append('落账前后（本地模拟，未写库）：')
+        lines.append(f'落账预览：共 {len(changes)} 处字段变化')
         for change in changes:
-            region = f'区域[{change["region"]}]' if change.get('region') else ''
-            label = f"{region}{change.get('company')}.{change.get('field')}"
+            if change.get('region'):
+                label = (
+                    f"区域 {change.get('region')}，公司/角色 {change.get('company')}"
+                    f"，字段 {change.get('field')}"
+                )
+            else:
+                label = f"{change.get('company')}.{change.get('field')}"
             lines.append(
                 f"  {change.get('index')}. {label}：{_text(change.get('before'))}"
                 f" → {_text(change.get('after'))}")
-    for warning in result.get('warnings') or []:
-        lines.append(f'警告：{warning}')
-    for error in result.get('errors') or []:
-        lines.append(f'错误：{error}')
+    else:
+        lines.append('落账预览：无字段变化')
+
+    warnings = result.get('warnings') or []
+    if warnings:
+        lines.append(f'警告：共 {len(warnings)} 条')
+        for index, warning in enumerate(warnings, 1):
+            lines.append(f'  {index}. {warning}')
+    else:
+        lines.append('警告：共 0 条')
+    errors = result.get('errors') or []
+    if errors:
+        lines.append(f'错误：共 {len(errors)} 条')
+        for index, error in enumerate(errors, 1):
+            lines.append(f'  {index}. {error}')
+    else:
+        lines.append('错误：共 0 条')
     return lines
 
 
@@ -486,30 +564,43 @@ def format_results(results: list[dict]) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='python -m bcm_plugin_sdk run',
-        description='本地试跑合同插件 check/apply（不需要 Django/数据库）',
+        description='本地试跑合同插件 check/apply，不需要 Django 和数据库',
     )
     parser.add_argument('plugin', help='合同插件 .py 文件')
-    parser.add_argument('--case', '-c', help='测试用例 JSON（对象或 {"cases": [...]}）')
+    parser.add_argument('--case', '-c', help='测试用例 JSON，单个对象或 {"cases": [...]} 批量')
     parser.add_argument('--json', action='store_true', help='输出 JSON 结果')
     parser.add_argument('--strict', action='store_true',
-                        help='check 未通过或存在警告时返回非 0（errors 始终返回非 0）')
+                        help='check 未通过或存在警告时返回非 0；errors 始终返回非 0')
     return parser
 
 
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     try:
-        results = run_case_file(args.plugin, args.case)
+        module, results = run_plugin_cases(args.plugin, args.case)
     except LocalRunError as exc:
         print(f'错误：{exc}', file=sys.stderr)
         return 2
 
+    plugin_key = getattr(module, 'CONTRACT_KEY', '')
+    plugin_name = getattr(module, 'CONTRACT_NAME', '')
     if args.json:
         print(json.dumps(
-            {'plugin': str(args.plugin), 'cases': results},
+            {
+                'plugin': str(args.plugin),
+                'pluginKey': plugin_key,
+                'pluginName': plugin_name,
+                'cases': results,
+            },
             ensure_ascii=False, indent=2, default=_to_jsonable,
         ))
     else:
+        print(f'插件文件：{args.plugin}')
+        print(f'合同类型：{plugin_name}，key={plugin_key}')
+        print(f'用例文件：{args.case or "未提供，使用自动生成的占位输入"}')
+        print(f'用例数量：{len(results)}')
+        print('试跑方式：执行 check/apply 并模拟落账，不写入数据库')
+        print()
         print(format_results(results))
 
     if any(result['errors'] for result in results):
