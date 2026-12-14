@@ -516,6 +516,7 @@ function onOwnerTypeChange(): void {
   accountForm.userId = undefined
   accountForm.companyId = undefined
   accountForm.bindFieldId = undefined
+  accountForm.cashBalance = undefined
 }
 
 function openAccountCreate(): void {
@@ -541,7 +542,7 @@ function buildAccountPayload(): Partial<StockAccount> {
     ownerType: accountForm.ownerType,
     userId: accountForm.ownerType === 'USER' ? (accountForm.userId ?? null) : null,
     companyId: accountForm.ownerType === 'COMPANY' ? (accountForm.companyId ?? null) : null,
-    cashBalance: toNum(accountForm.cashBalance),
+    cashBalance: accountForm.ownerType === 'USER' ? toNum(accountForm.cashBalance) : undefined,
     bindFieldId: accountForm.ownerType === 'COMPANY' ? (accountForm.bindFieldId ?? null) : null,
   }
 }
@@ -925,7 +926,11 @@ watch(
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="现金余额" prop="cashBalance">
+        <el-form-item
+          v-if="accountForm.ownerType === 'USER'"
+          label="现金余额"
+          prop="cashBalance"
+        >
           <el-input-number
             v-model="accountForm.cashBalance"
             placeholder="请输入现金余额"

@@ -670,7 +670,8 @@ class AccountListCreateView(APIView):
             bind_field_id=(request.data.get('bindFieldId') or None)
             if owner_type == 'COMPANY' else None,
         )
-        if request.data.get('cashBalance') not in (None, ''):
+        # 公司账户的可用资金来自所绑定的产业字段，不走手工金额
+        if owner_type == 'USER' and request.data.get('cashBalance') not in (None, ''):
             account.cash_balance = _parse_decimal(request.data.get('cashBalance'),
                                                   'cashBalance')
         account.save()
@@ -704,7 +705,7 @@ class AccountItemView(APIView):
                            ('bindFieldId', 'bind_field_id')):
             if key in request.data:
                 setattr(account, field, request.data.get(key) or None)
-        if request.data.get('cashBalance') not in (None, ''):
+        if account.owner_type == 'USER' and request.data.get('cashBalance') not in (None, ''):
             account.cash_balance = _parse_decimal(request.data.get('cashBalance'),
                                                   'cashBalance')
         if account.owner_type == 'USER':

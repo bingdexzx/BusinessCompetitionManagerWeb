@@ -1,5 +1,7 @@
 """资金账户：个人（USER）归属不绑定产业字段。"""
 
+from decimal import Decimal
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -35,8 +37,8 @@ class StockAccountBindFieldTests(TestCase):
     def tearDown(self):
         ctx.clear_request_context()
 
-    def _create(self, **payload):
-        body = {'name': '账户A', **payload}
+    def _create(self, name='账户A', **payload):
+        body = {'name': name, **payload}
         return self.client.post(self.base, body, format='json')
 
     def test_user_account_ignores_bind_field(self):
@@ -70,3 +72,36 @@ class StockAccountBindFieldTests(TestCase):
             f'{self.base}/{account_id}', {'bindFieldId': 9}, format='json')
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertIsNone(resp.json()['bindFieldId'])
+
+    def _account(self, name='账户A'):
+        ctx.set_competition_context(self.competition.id, ALIAS)
+        return StockFundsAccount.objects.get(name=name)
+
+    def test_company_account_ignores_cash_balance(self):
+        """企业归属不手工填金额：只保留默认余额（运行时按绑定字段实时值）。"""
+        resp = self._create(
+            ownerType='COMPANY', companyId=self.company.id, cashBalance=123)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(self._account().cash_balance, Decimal('1000000'))
+
+    def test_user_account_uses_cash_balance(self):
+        resp = self._create(
+            ownerType='USER', userId=self.owner.id, cashBalance=500)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(self._account().cash_balance, Decimal('500'))
+
+    def test_patch_cash_balance_only_applies_to_user(self):
+        company_id = self._create(
+            ownerType='COMPANY', companyId=self.company.id).json()['id']
+        resp = self.client.patch(
+            f'{self.base}/{company_id}', {'cashBalance': 777}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self._account().cash_balance, Decimal('1000000'))
+
+        user_id = self._create(
+            '账户B', ownerType='USER', userId=self.owner.id, cashBalance=100,
+        ).json()['id']
+        resp = self.client.patch(
+            f'{self.base}/{user_id}', {'cashBalance': 777}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self._account('账户B').cash_balance, Decimal('777'))
