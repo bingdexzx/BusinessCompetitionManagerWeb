@@ -144,7 +144,7 @@ def _default_case(module) -> dict:
 
 def _read_case_file(path) -> list[dict]:
     try:
-        doc = json.loads(Path(path).read_text(encoding='utf-8'))
+        doc = json.loads(Path(path).read_text(encoding='utf-8-sig'))
     except Exception as exc:  # noqa: BLE001
         raise LocalRunError(f'读取测试用例失败：{exc}') from exc
     if isinstance(doc, list):
@@ -437,7 +437,7 @@ def run_case_file(plugin_path, case_path=None) -> list[dict]:
     return results
 
 
-def _format_result(result: dict) -> list[str]:
+def format_result(result: dict) -> list[str]:
     lines = [f"=== {result['caseName']} ==="]
     for note in result.get('notes') or []:
         lines.append(f'提示：{note}')
@@ -478,8 +478,8 @@ def _format_result(result: dict) -> list[str]:
     return lines
 
 
-def _format_results(results: list[dict]) -> str:
-    chunks = [_format_result(result) for result in results]
+def format_results(results: list[dict]) -> str:
+    chunks = [format_result(result) for result in results]
     return '\n\n'.join('\n'.join(chunk) for chunk in chunks)
 
 
@@ -510,7 +510,7 @@ def main(argv=None) -> int:
             ensure_ascii=False, indent=2, default=_to_jsonable,
         ))
     else:
-        print(_format_results(results))
+        print(format_results(results))
 
     if any(result['errors'] for result in results):
         return 1

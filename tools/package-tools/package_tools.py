@@ -4,6 +4,8 @@
 命令：
     python tools/package-tools/package_tools.py init  <目录>          # 创建包工程脚手架
     python tools/package-tools/package_tools.py check <目录|zip>      # 校验包工程/比赛包
+    python tools/package-tools/package_tools.py test  <目录|zip> [--case cases.json]
+                                                                     # 结构校验 + 按用例试跑全部合同插件
     python tools/package-tools/package_tools.py build <目录> [--out x.zip]  # 重算 hash 并打包
 
 校验内容：manifest 结构；插件文件存在 / sha256 / kind / key / version 合法；插件源码 AST 危险调用
@@ -673,7 +675,7 @@ def validate_dashboard(root: Path, manifest: dict) -> None:
     if not path.exists():
         return
     try:
-        doc = json.loads(path.read_text(encoding='utf-8'))
+        doc = json.loads(path.read_text(encoding='utf-8-sig'))
     except json.JSONDecodeError as exc:
         error(f'{rel}: JSON 解析失败：{exc}')
         return
@@ -863,6 +865,186 @@ def cmd_check(args) -> int:
     return 1
 
 
+# ---------------------------------------------------------------- 本地试跑（整包）
+def _load_sdk_runner():
+    """加载 tools/plugin-sdk 的 runner（优先已安装的 bcm_plugin_sdk）。"""
+    try:
+        from bcm_plugin_sdk import runner
+        return runner
+    except ImportError:
+        pass
+    sdk_dir = Path(__file__).resolve().parents[1] / 'plugin-sdk'
+    if (sdk_dir / 'bcm_plugin_sdk' / 'runner.py').exists():
+        sys.path.insert(0, str(sdk_dir))
+        try:
+            from bcm_plugin_sdk import runner
+            return runner
+        except ImportError as exc:
+            print(f'加载插件 SDK 失败：{exc}')
+            return None
+    print('未找到 plugin-sdk（tools/plugin-sdk/bcm_plugin_sdk/runner.py），'
+          '请先安装 SDK 或保留仓库里的 tools/plugin-sdk')
+    return None
+
+
+def _read_cases_file(path: Path) -> list[dict]:
+    """整包用例：cases 中每项带 contract，或直接 {contractKey: [用例...]}。"""
+    try:
+        doc = json.loads(path.read_text(encoding='utf-8-sig'))
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f'读取测试用例失败：{exc}') from exc
+
+    cases: list[dict] = []
+    if isinstance(doc, dict) and isinstance(doc.get('cases'), list):
+        raw_cases = doc['cases']
+    elif isinstance(doc, list):
+        raw_cases = doc
+    elif isinstance(doc, dict) and not any(
+            key in doc for key in ('parties', 'inputs', 'fields', 'name', 'contract')):
+        # 兼容 {"inventory_check_demo": [用例...], ...} 写法
+        for key, value in doc.items():
+            items = value if isinstance(value, list) else [value]
+            for item in items:
+                if not isinstance(item, dict):
+                    raise ValueError(f'用例 {key} 的每一项必须是对象')
+                case = dict(item)
+                case.setdefault('contract', key)
+                cases.append(case)
+        return cases
+    elif isinstance(doc, dict):
+        raw_cases = [doc]
+    else:
+        raise ValueError('测试用例必须是对象、对象数组、{"cases":[...]}，'
+                         '或 {contractKey: [用例...]}')
+
+    for index, item in enumerate(raw_cases):
+        if not isinstance(item, dict):
+            raise ValueError(f'cases[{index}] 必须是对象')
+        cases.append(dict(item))
+    return cases
+
+
+def _group_cases(cases: list[dict]) -> tuple[dict[str, list[dict]], list[str]]:
+    grouped: dict[str, list[dict]] = {}
+    problems: list[str] = []
+    for index, item in enumerate(cases, 1):
+        case = dict(item)
+        key = str(case.pop('contract', '') or case.pop('plugin', '') or '').strip()
+        if not key:
+            problems.append(f'第 {index} 个用例缺少 contract（合同插件 key）')
+            continue
+        grouped.setdefault(key, []).append(case)
+    return grouped, problems
+
+
+def _test_directory(root: Path, args) -> int:
+    status = check_directory(root)
+    if status != 0:
+        print('\n包结构校验未通过，未执行插件试跑')
+        return status
+    package_warnings = len(WARNINGS)
+
+    manifest = yaml.safe_load((root / 'manifest.yaml').read_text(encoding='utf-8')) or {}
+    entries = manifest.get('plugins') or []
+    contracts = {
+        str(entry.get('key')): entry for entry in entries
+        if str(entry.get('kind', '')).upper() == 'CONTRACT'
+    }
+    industry_count = sum(
+        1 for entry in entries if str(entry.get('kind', '')).upper() == 'INDUSTRY')
+    if not args.case:
+        print('\n未提供 --case：跳过合同插件 check/apply 试跑（仅完成格式与静态校验）')
+        print(f'插件：合同 {len(contracts)} 个，产业 {industry_count} 个')
+        return 1 if args.strict and package_warnings else 0
+
+    case_path = Path(args.case)
+    if not case_path.is_absolute() and not case_path.exists():
+        alt = root / case_path
+        if alt.exists():
+            case_path = alt
+    if not case_path.exists():
+        print(f'测试用例文件不存在：{args.case}')
+        return 1
+    try:
+        cases = _read_cases_file(case_path)
+    except ValueError as exc:
+        print(str(exc))
+        return 1
+    grouped, case_problems = _group_cases(cases)
+    if case_problems:
+        for problem in case_problems:
+            print(f'  ✗ {problem}')
+        return 1
+    unknown = sorted(set(grouped) - set(contracts))
+    if unknown:
+        for key in unknown:
+            print(f'  ✗ 用例指向未列入 manifest 的合同插件：{key}')
+        return 1
+
+    runner = _load_sdk_runner()
+    if runner is None:
+        return 1
+
+    errors_count = 0
+    check_failed = 0
+    warning_count = package_warnings
+    executed_cases = 0
+    missing_case_plugins: list[str] = []
+    print('\n合同插件试跑（本地，不写库）')
+    for key, entry in contracts.items():
+        plugin_cases = grouped.get(key) or []
+        if not plugin_cases:
+            missing_case_plugins.append(key)
+            continue
+        version = entry.get('version') or ''
+        print(f'\n[{key}]' + (f'（v{version}）' if version else ''))
+        try:
+            module = runner.load_plugin_local(root / str(entry.get('file') or ''))
+        except Exception as exc:  # noqa: BLE001
+            print(f'  加载失败：{exc}')
+            errors_count += 1
+            continue
+        results = [runner.run_contract_case(module, case) for case in plugin_cases]
+        executed_cases += len(results)
+        print(runner.format_results(results))
+        for result in results:
+            errors_count += len(result.get('errors') or [])
+            if not result['check']['passed']:
+                check_failed += 1
+            warning_count += len(result.get('warnings') or [])
+
+    for key in missing_case_plugins:
+        print(f'  ! 合同插件 {key} 没有对应用例（已跳过运行时试跑）')
+    warning_count += len(missing_case_plugins)
+    if industry_count:
+        print(f'产业插件 {industry_count} 个：仅做结构/静态校验（没有 check/apply 试跑）')
+    print(
+        f'\n整包试跑完成：合同插件 {len(contracts)} 个，执行用例 {executed_cases} 个，'
+        f'check 未通过 {check_failed} 个，警告 {warning_count} 个，错误 {errors_count} 个'
+    )
+    if errors_count:
+        return 1
+    if args.strict and (check_failed or warning_count):
+        return 1
+    return 0
+
+
+def cmd_test(args) -> int:
+    source = Path(args.path).resolve()
+    if source.is_dir():
+        return _test_directory(source, args)
+    if source.is_file() and zipfile.is_zipfile(source):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            if not extract_zip(source, target):
+                for message in ERRORS:
+                    print(f'  ✗ {message}')
+                return 1
+            return _test_directory(target, args)
+    print(f'路径不是目录或 zip：{source}')
+    return 1
+
+
 # ---------------------------------------------------------------- 打包
 def cmd_build(args) -> int:
     root = Path(args.directory).resolve()
@@ -906,17 +1088,22 @@ def main() -> int:
     if not argv:
         # 无参数：默认检查当前目录，比只打印 usage 更实用
         argv = ['check', '.']
-    elif argv[0] not in ('init', 'check', 'build') and not argv[0].startswith('-'):
+    elif argv[0] not in ('init', 'check', 'test', 'build') and not argv[0].startswith('-'):
         # 直接传目录/zip：等价于 check <路径>
         argv = ['check', *argv]
 
     parser = argparse.ArgumentParser(
-        description='比赛包工程工具（init / check / build；直接传路径等价于 check）')
+        description='比赛包工程工具（init / check / test / build；直接传路径等价于 check）')
     sub = parser.add_subparsers(dest='command', required=True)
     init_parser = sub.add_parser('init', help='创建包工程脚手架')
     init_parser.add_argument('directory')
     check_parser = sub.add_parser('check', help='校验目录或 zip')
     check_parser.add_argument('path')
+    test_parser = sub.add_parser('test', help='校验整包并按用例试跑全部合同插件（不写库）')
+    test_parser.add_argument('path')
+    test_parser.add_argument('--case', '-c', help='整包测试用例 JSON')
+    test_parser.add_argument('--strict', action='store_true',
+                             help='check 未通过、存在警告或有合同插件未提供用例时返回非 0')
     build_parser = sub.add_parser('build', help='重算 sha256 并打包')
     build_parser.add_argument('directory')
     build_parser.add_argument('--out', help='输出 zip 路径')
@@ -925,6 +1112,8 @@ def main() -> int:
         return cmd_init(args)
     if args.command == 'check':
         return cmd_check(args)
+    if args.command == 'test':
+        return cmd_test(args)
     if args.command == 'build':
         return cmd_build(args)
     return 1

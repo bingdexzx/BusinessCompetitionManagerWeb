@@ -1,7 +1,8 @@
 # 比赛包工程工具
 
 用于**创建、校验、打包**比赛包工程。不需要启动 Django，装好 `pyyaml` / `openpyxl` 即可
-（项目 `.venv` 里已有）。
+（项目 `.venv` 里已有）；`test` 整包试跑还会自动使用仓库里的 `tools/plugin-sdk`
+（或已安装的 `bcm-plugin-sdk`）。
 
 ```bash
 # 1) 创建工程脚手架（manifest + 示例合同/产业插件 + 两张 xlsx）
@@ -17,6 +18,9 @@ python ../package-tools/package_tools.py build . --out ../my_package.zip
 
 # 4) 校验最终 zip（含 zip-slip 检查）
 python ../package-tools/package_tools.py check ../my_package.zip
+
+# 5) 整包试跑：结构校验 + 按用例执行全部合同插件 check/apply（不写库）
+python ../package-tools/package_tools.py test . --case cases.json
 ```
 
 ## init 生成的结构
@@ -90,6 +94,40 @@ python -m bcm_plugin_sdk check --all plugins/
 - 解压前检查路径穿越（`../`、绝对路径）后再校验。
 
 退出码：`0` 通过；`1` 有错误；`2` 缺少依赖。
+
+## test：整包本地试跑
+
+`test` 先跑一遍完整 `check`（manifest/插件/表格/dashboard/region-fields/zip-slip），
+通过后对 manifest 里的**全部合同插件**用本地 SDK 执行 `check(ctx)` / `apply(ctx)`，
+并用落账算子模拟每个字段的 `before → after`（不写数据库、不跑公式）；产业插件只做静态校验。
+
+```bash
+python tools/package-tools/package_tools.py test my_package --case cases.json
+python tools/package-tools/package_tools.py test my_package.zip --case cases.json --strict
+```
+
+用例文件格式（`--case`）：
+
+```json
+{
+  "cases": [
+    {
+      "contract": "inventory_check_demo",
+      "name": "库存充足",
+      "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+      "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
+      "fields": {"seller": {"原料库存": {"铁": 10}}},
+      "field_types": {"原料库存": "DICT"}
+    }
+  ]
+}
+```
+
+- `contract` = manifest 里合同插件的 `key`；也可以写成 `{"inventory_check_demo": [用例...]}` 的分组对象；
+- 字段含义与 `python -m bcm_plugin_sdk run <plugin.py> --case ...` 相同（parties/inputs/fields/field_types/items/...）；
+- 没有对应用例的合同插件会提示并跳过，`--strict` 下视为警告；
+- 不传 `--case` 时只做结构/静态校验，不执行 check/apply；
+- 退出码：结构错误、插件执行错误、用例指向未知插件 → `1`；`--strict` 且存在 check 未通过/警告 → `1`。
 
 ## build
 

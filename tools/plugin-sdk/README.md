@@ -169,6 +169,15 @@ python -m bcm_plugin_sdk run plugins/contract_x.py --strict
 - `--strict`：check 未通过或出现警告时返回非 0（插件执行错误始终返回非 0）；不传 `--case` 时按 `INPUT_SCHEMA` 自动造占位输入，只适合冒烟；
 - 产业插件仍是静态校验（`check`）；本地跑只支持合同插件的 `check/apply`。
 
+要**作用于整个比赛包**（结构校验 + 全部合同插件按用例试跑），用 package-tools 的 `test`：
+
+```powershell
+python tools/package-tools/package_tools.py test my_package --case cases.json
+```
+
+用例项多一个 `"contract": "<合同插件 key>"` 字段；详见
+[tools/package-tools/README.md](../package-tools/README.md) 的「test：整包本地试跑」。
+
 ## 3. 示例
 
 | 文件 | 内容 |
