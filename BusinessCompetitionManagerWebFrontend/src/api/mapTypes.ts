@@ -121,6 +121,8 @@ export interface MapLayerSetting {
   pathTypeId?: number
   /** 面要素数量（元信息；几何按需 GET map-layer?name=） */
   featureCount?: number
+  /** 兼容旧版接口：旧后端直接在 map-settings 里内联面几何 */
+  features?: MapLayerFeature[]
 }
 
 // ---------- 写入载荷（POST / PATCH body） ----------

@@ -447,10 +447,10 @@
               </div>
               <div v-if="!pathTypes.length" class="legend-empty">暂无路径类型</div>
             </div>
-            <div v-if="mapLayers.some((layer) => layer.kind === 'POLYGON' && layer.featureCount)" class="legend-section">
+            <div v-if="mapLayers.some((layer) => layer.kind === 'POLYGON' && layerFeatureCount(layer))" class="legend-section">
               <div class="legend-section-title">面图层</div>
               <div
-                v-for="layer in mapLayers.filter((item) => item.kind === 'POLYGON' && item.featureCount)"
+                v-for="layer in mapLayers.filter((item) => item.kind === 'POLYGON' && layerFeatureCount(item))"
                 :key="layer.name"
                 class="legend-item"
               >
@@ -1089,6 +1089,11 @@ function isDefaultHiddenPolygon(layer: MapLayerSetting): boolean {
         layer.name.includes(keyword),
       ))
   );
+}
+
+/** 面图层要素数量：新接口给 featureCount，旧接口内联 features（兼容未重启的后端） */
+function layerFeatureCount(layer: MapLayerSetting): number {
+  return layer.featureCount ?? layer.features?.length ?? 0;
 }
 const pickedRegion = ref("");
 const navMode = ref(props.navigationOnly === true);
@@ -2612,7 +2617,7 @@ async function ensureLayerFeatures(name: string): Promise<void> {
     return;
   }
   const layer = mapLayers.value.find((item) => item.name === name);
-  if (!layer || layer.kind !== "POLYGON" || !layer.featureCount) {
+  if (!layer || layer.kind !== "POLYGON" || !layerFeatureCount(layer)) {
     layerFeatures.value = { ...layerFeatures.value, [name]: [] };
     return;
   }
@@ -2768,14 +2773,22 @@ async function loadData() {
     hiddenLayers.value = mapLayers.value
       .filter(isDefaultHiddenPolygon)
       .map((layer) => layer.name);
-    // 面几何懒加载：默认可见的图层先拉，默认隐藏的大图层等用户在图例里勾开
-    layerFeatures.value = {};
+    // 面几何懒加载：默认可见的图层先拉，默认隐藏的大图层等用户在图例里勾开。
+    // 旧版后端会在 map-settings 里内联 features，这里直接采用，避免接口未重启时图例/面消失。
+    const inlineFeatures: Record<string, MapLayerFeature[]> = {};
+    for (const layer of mapLayers.value) {
+      if (layer.kind === "POLYGON" && Array.isArray(layer.features) && layer.features.length) {
+        inlineFeatures[layer.name] = layer.features;
+      }
+    }
+    layerFeatures.value = inlineFeatures;
     await Promise.all(
       mapLayers.value
         .filter(
           (layer) =>
             layer.kind === "POLYGON" &&
-            (layer.featureCount ?? 0) > 0 &&
+            layerFeatureCount(layer) > 0 &&
+            !layerFeatures.value[layer.name] &&
             !hiddenLayers.value.includes(layer.name),
         )
         .map((layer) => ensureLayerFeatures(layer.name)),
