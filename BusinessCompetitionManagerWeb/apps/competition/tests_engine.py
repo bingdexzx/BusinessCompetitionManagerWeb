@@ -28,7 +28,7 @@ class FormulaTests(SimpleTestCase):
             evaluate_formula('open("x")', {})
 
     def test_legacy_functions(self):
-        # 旧系统 calcGraph 公式用到的函数都要能算
+        # 兼容既有 calcGraph 公式：这些函数都要能算
         self.assertEqual(evaluate_formula('round(1.234, 2)', {}), 1.23)
         self.assertEqual(evaluate_formula('roundTo(1.235, 2)', {}), 1.24)
         self.assertEqual(evaluate_formula('min(3, 1, 2)', {}), 1)

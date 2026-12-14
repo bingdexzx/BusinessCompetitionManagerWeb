@@ -1,4 +1,4 @@
-# API 契约（重构版）
+# API 契约
 
 > 所有接口挂 `/api` 前缀；REST + JWT（`Authorization: Bearer <access>`）。
 > 比赛域接口统一为 `/api/competitions/{cid}/...`，由多库路由解析到对应比赛库。
@@ -146,7 +146,7 @@
 | GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
 | POST | `.../contracts/{id}/request-modify` | T6 申请修改 `{reason}`（仅超管/管理员且须为参与方可操作者） |
 | POST | `.../contracts/{id}/modify/review` | T7/T7' 超管审核 `{action: approve\|reject, note?}` |
-| POST | `.../contracts/{id}/modify/submit` | T9/T10 修改定稿 `{inputs?, parties?}` → 回滚旧落账 → 重检查 → 自动执行 → 重落账（仅超管/管理员且须为参与方） |
+| POST | `.../contracts/{id}/modify/submit` | T9/T10 修改定稿 `{inputs?, parties?}` → 回滚上一轮落账 → 重检查 → 自动执行 → 重落账（仅超管/管理员且须为参与方） |
 | POST | `.../contracts/{id}/backfill/review` | 补录合同超管审核 `{action: approve\|reject, note?}` |
 | POST | `/competitions/{cid}/contracts/plugins/{key}/dry-run` | 合同插件试跑 `{pluginVersion?, inputs?, companyIds?}` → check/apply 结果（不写库；仅系统超管） |
 
@@ -159,11 +159,11 @@
 
 ### 6.1 基础数据管理（数据管理页；基础数据不再随比赛包导入）
 
-统一通用契约（字段照旧项目口径，camelCase=旧字段名）：
+统一通用契约（字段为 camelCase，与数据模型字段一一对应）：
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/competitions/{cid}/basedata/map-settings` | 地图设置 `{mode, bounds, source, importedAt, layers}`（QGIS 导入后 `mode=GEO`）；`layers` 只给元信息 `{name, kind, role, color, visible, nodeTypeId?, pathTypeId?, featureCount, features:[]}`，**不含面几何**（省份平面图等可能几 MB，见下一条）；`features` 恒为空数组，仅为兼容旧版前端，`regions` 已不再下发 |
+| GET | `/competitions/{cid}/basedata/map-settings` | 地图设置 `{mode, bounds, source, importedAt, layers}`（QGIS 导入后 `mode=GEO`）；`layers` 只给元信息 `{name, kind, role, color, visible, nodeTypeId?, pathTypeId?, featureCount, features:[]}`，**不含面几何**（省份平面图等可能几 MB，见下一条）；`features` 恒为空数组，用于兼容尚未更新的前端版本，`regions` 不再下发 |
 | GET | `/competitions/{cid}/basedata/map-layer?name=<图层名>` | 单个面图层几何 `{name, kind, role, color, features:[{name, region?, rings, color?}]}`；前端在图例勾开图层时才拉，服务端按图层缓存到重新导入地图为止 |
 | POST | `/competitions/{cid}/basedata/map-import` | 导入 QGIS 工程（multipart `file`：`.zip` / `.qgz`；`replace=true` 先清空地图节点/边）→ 导入报告（仅系统超管）。工程内可见的 PNG/JPEG/WebP/GIF 背景图层会自动转存为比赛地图背景；GeoTIFF/在线底图需用「导入背景」单独上传 |
 | GET | `/competitions/{cid}/basedata/{table}?page&pageSize&q` | 列表 `{items, total, page, pageSize}`，`q` 过滤名称（map_edges 按起终点名/ID） |
@@ -176,7 +176,7 @@
 `table` ∈ `fuels / warehouses / vehicles / materials / products / parts / infrastructures /
 tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_edges`。
 
-- 行字段 camelCase 照旧模型字段名（`pricePerLiter`、`fuelConsumptionPerKm`、
+- 行字段 camelCase 与模型字段一一对应（`pricePerLiter`、`fuelConsumptionPerKm`、
   `maxMaterialCargo`/`maxPartCargo`/`maxProductCargo`、`carbonEmissionCoefficient`、
   `nodePrices`（JSON 字符串）、`activationPrice`、`laborCount`、`maxPerYear`、
   `employmentRateBonus`…），通用列 `id/name/createdAt/updatedAt`；金额 Decimal(60,4)。
@@ -186,7 +186,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
   prerequisiteId,prerequisiteName}]}`；`vehicles → {pathTypes:[{id,pathTypeId,pathTypeName}]}`；
   `map_nodes → {edgesCount}`）。POST/PATCH body 接受同名 `relations` 嵌套数组（平铺同名数组
   为兼容别名）**整体替换**：带 `id` 更新、无 `id` 新增、缺失删除（upsert by id）。
-- **impact**：删除影响检查（旧语义）。`refs` 统计引用/级联行数；`removable=false` 表示存在
+- **impact**：删除影响检查。`refs` 统计引用/级联行数；`removable=false` 表示存在
   **外部引用**（删除会破坏其他主数据，如 fuel 被 vehicles 引用、part 被 products 引用、
   map_node 被 map_edges 引用）→ 前端提示并拒绝删除；自身级联子配置计入 `refs`（展示
   「将级联删除」）但不阻塞。
@@ -299,9 +299,9 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 > 管理员可配置查看类与操作类能力。`act.companies` 表示「操作公司（合同参与方 / 股票账户）」，
 > **手工修改公司字段值不在矩阵内，固定仅系统超管**。
 
-## 11. 2026-10 缺口补齐新增接口（旧功能对齐）
+## 11. 补充接口（账号安全 / 区域与需求 / 合同删除 / 平台能力）
 
-> 依据《缺口补齐任务计划》（决策：区域/需求补齐、账号安全补齐、合同删除保留、平台四件套）。
+> 覆盖账号安全、区域与消费者需求、合同删除保留与平台基础能力。
 
 **账号与安全**
 | 方法 | 路径 | 说明 | 权限 |
@@ -315,11 +315,11 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 
 **区域 / 消费者需求（比赛域，comp_<id> 库）**
 
-> **区域总览 = 旧系统口径（2026-10 需求：与旧版一致）**：区域主要**在地图管理里创建**
+> **区域总览口径**：区域主要**在地图管理里创建**
 > （地图节点的 `region` 字段）；后端同时保留区域实体 CRUD（下表，写操作仅系统超管）。
 > - 区域列表 = `MapNode.region`（去重，按节点创建顺序）∪ 已有 Region 实体；
 > - 区域内公司 = 公司「**所在地**」（`field_key=location`）字段值 == 该区域下某个地图节点名；
->   该字段由产业插件字段迁移时自动补建（照旧系统的 `_ensure_location_field`），值需人工填写；
+>   该字段由产业插件字段迁移时自动补建（`_ensure_location_field`），值需人工填写；
 > - 区域名保存卡片时若无 Region 行会自动补建（以便挂卡片配置）。
 
 | 方法 | 路径 | 说明 | 权限 |
