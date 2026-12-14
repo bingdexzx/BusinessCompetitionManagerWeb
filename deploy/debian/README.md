@@ -36,6 +36,7 @@ python3 deploy/debian/deploy.py status
 | uv 的 Python 在 /root 下 | 固定装到 `/opt/uv-python`，并检测到旧 venv 指向 `/root` 时自动重建 |
 | 前端站点目录受限（1Panel） | `--site-dir` 自动 `rsync` dist 进去并 `chown www:www` |
 | 机器没有 Node.js | 询问后装 Node 20；`--no-frontend-build` 可跳过 |
+| 小内存机器类型检查太慢 | 内存低于 3GB 默认跳过服务器端 `vue-tsc`；类型检查超时也继续 vite 构建并提示；`--type-check` 可强制 |
 | 数据库不存在 | 自动建库；无权限时提示去 1Panel 建库或 `ALTER ROLE ... CREATEDB` |
 | PgBouncer | **默认自动安装并启动**（127.0.0.1:6432，transaction pooling），应用自动改连 6432 |
 | 数据库连不上 | 迁移前单独校验，报错直接给出当前 `用户@主机:端口/库` 与修复命令 |
@@ -63,6 +64,7 @@ python3 deploy/debian/deploy.py status
 | `--admin-user/--admin-email/--admin-password` | 管理员账号 |
 | `--reset-admin-password` | 已存在时重置密码为本次密码 |
 | `--no-frontend-build` | 使用现有 dist，不构建 |
+| `--type-check` / `--no-type-check` | 强制 / 跳过构建前的 `vue-tsc` 类型检查（默认 ≥3GB 内存才检查） |
 | `--pgbouncer` / `--no-pgbouncer` | 是否安装并启动 PgBouncer（默认开启） |
 | `--firewall` / `--no-firewall` | 是否启用 ufw |
 | `--yes` | 全部默认值/自动生成，不逐项询问 |
@@ -115,9 +117,10 @@ python3 deploy/debian/deploy.py status
 7. `uv` 安装 Python 3.12 与依赖（固定 `/opt/uv-python`）；
 8. 建库/校验连接 → 迁移 → 确保管理员存在；
 9. 构建前端（可选同步到 `--site-dir`）：
-   - `npm ci` → `vue-tsc` → `vite build` **串行**执行，避免小内存机器并行 OOM；
+   - `npm ci` →（可选）`vue-tsc` → `vite build` **串行**执行，避免小内存机器并行 OOM；
    - 自动设置 `NODE_OPTIONS=--max-old-space-size=<内存×60%>`；
-   - 每步有 600–900s 超时，卡住会失败退出而不是无限等待；
+   - 内存低于 3GB 默认跳过服务器端类型检查；`vue-tsc` 有 600s 超时，超时则提示并继续 vite 构建；
+     `npm ci` / `vite build` 均有 900s 超时，卡住会失败退出而不是无限等待；
 10. 写 systemd 服务并启动（waitress :8000 + daphne :8001，仅监听 127.0.0.1）；
 11. 写 nginx 站点（SPA 回退、`/api`、`/ws`、上传上限、安全头）；
 12. **自动申请 HTTPS 证书**（域名模式默认开启：certbot + 自动续期 timer，失败回退 HTTP）
@@ -152,6 +155,7 @@ nginx 站点配置。退出码 `1` 表示有问题。
 | 数据库不存在 | 脚本会自动建；失败时去 1Panel 建库，或给用户 `CREATEDB` |
 | 登录/接口 502 | `systemctl status bcm` + `journalctl -u bcm -n 100` |
 | 前端 404 | 确认 `dist/index.html` 存在；重新 `upgrade` |
+| 前端类型检查 600s 超时 | 内存低于 3GB 会自动跳过；仍超时可用 `--no-type-check`，本地/CI 再执行 `npm run type-check`；`--type-check` 可强制 |
 | 证书失败 | 确认域名解析与 80 端口；稍后 `certbot --nginx -d 域名` |
 | PgBouncer 起不来 | `journalctl -u pgbouncer -n 50`；确认 `/etc/pgbouncer/userlist.txt` 权限 600；不需要可加 `--no-pgbouncer` |
 

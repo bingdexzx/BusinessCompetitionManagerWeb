@@ -34,6 +34,8 @@ SERVICE_USER = 'bcm'
 HTTP_PORT = 8000
 WS_PORT = 8001
 UV_DIR = '/opt/uv-python'
+# vue-tsc 类型检查峰值约需 0.7GB 内存；内存不足时容易换页并拖到超时。
+TYPE_CHECK_MIN_MEMORY_GB = 3.0
 
 
 
@@ -279,6 +281,7 @@ class Config:
     stop_openresty: bool = False
     tls: bool | None = None
     build_frontend: bool = True
+    type_check: bool | None = None
     firewall: bool | None = None
     secret_key: str = ''
     dry_run: bool = False
@@ -510,6 +513,7 @@ def collect(args, facts: Facts, env_path: Path) -> Config:
 
     cfg.build_frontend = args.build_frontend if args.build_frontend is not None else (
         True if cfg.yes else confirm('在本机构建前端？', True))
+    cfg.type_check = args.type_check
     if cfg.firewall is None:
         cfg.firewall = bool(args.firewall) if args.firewall is not None else (
             False if facts.onepanel else (True if cfg.yes else confirm(
@@ -1095,14 +1099,39 @@ def build_frontend(runner: Runner, cfg: Config) -> None:
         # 这里串行执行，并限制 Node 堆大小与总耗时。
         node_mb = max(512, min(4096, int(cfg.facts.memory_gb * 1024 * 0.6)))
         env = {'NODE_OPTIONS': f'--max-old-space-size={node_mb}'}
-        UI.info(f'Node 内存上限 {node_mb}MB；类型检查与 vite 构建串行执行')
+        type_check = cfg.type_check
+        if type_check is None:
+            type_check = not (0 < cfg.facts.memory_gb < TYPE_CHECK_MIN_MEMORY_GB)
+            if not type_check:
+                UI.warn(
+                    f'内存仅 {cfg.facts.memory_gb:.1f}GB（低于 {TYPE_CHECK_MIN_MEMORY_GB:g}GB），'
+                    '跳过服务器端类型检查以免换页卡死；本地/CI 仍请执行 npm run type-check，'
+                    '确需在服务器校验可加 --type-check')
+        elif not type_check:
+            UI.info('已按 --no-type-check 跳过前端类型检查')
+        UI.info(f'Node 内存上限 {node_mb}MB；'
+                + ('类型检查 + vite 构建串行执行' if type_check else '仅 vite 构建'))
         runner.run(['timeout', '--kill-after=30', '900', 'npm', 'ci'],
                    cwd=front, env=env)
-        runner.run(['timeout', '--kill-after=30', '600', 'npm', 'run', 'type-check'],
-                   cwd=front, env=env)
+        type_checked = type_check
+        if type_check:
+            result = runner.run(
+                ['timeout', '--kill-after=30', '600', 'npm', 'run', 'type-check'],
+                cwd=front, env=env, check=False)
+            if result.returncode == 0:
+                if not runner.dry_run:
+                    UI.ok('类型检查通过')
+            elif result.returncode in (124, 137):
+                type_checked = False
+                UI.warn('类型检查超时或被系统终止（小内存机器常见），继续 vite 构建；'
+                        '可用 --no-type-check 直接跳过，并在本地或 CI 执行 npm run type-check')
+            else:
+                die(f'前端类型检查失败（退出码 {result.returncode}）；'
+                    '如确认是内存不足而非类型错误，可加 --no-type-check 重跑')
         runner.run(['timeout', '--kill-after=30', '900', 'npm', 'run', 'build-only'],
                    cwd=front, env=env)
-        UI.ok('前端已构建（类型检查 + vite 串行）')
+        UI.ok('前端已构建（类型检查 + vite 串行）' if type_checked
+              else '前端已构建（仅 vite 构建）')
     else:
         UI.info('跳过构建（使用现有 dist）')
 
@@ -1699,6 +1728,11 @@ def build_parser() -> argparse.ArgumentParser:
     tls_group.add_argument('--no-tls', dest='tls', action='store_false')
     parser.add_argument('--no-frontend-build', dest='build_frontend', action='store_false',
                         default=None, help='不构建前端（使用现有 dist）')
+    tc_group = parser.add_mutually_exclusive_group()
+    tc_group.add_argument('--type-check', dest='type_check', action='store_true', default=None,
+                          help='构建前强制运行前端类型检查（即使内存较小）')
+    tc_group.add_argument('--no-type-check', dest='type_check', action='store_false',
+                          help='跳过前端类型检查（仅 vite 构建）')
     pgb_group = parser.add_mutually_exclusive_group()
     pgb_group.add_argument('--pgbouncer', dest='pgbouncer', action='store_true', default=True,
                            help='部署时启动 PgBouncer（默认开启）')
