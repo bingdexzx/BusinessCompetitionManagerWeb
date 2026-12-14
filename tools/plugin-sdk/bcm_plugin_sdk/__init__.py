@@ -3,8 +3,11 @@
 提供：
 - ContractContext / IndustryContext / Effect：ctx 方法、参数说明与补全；
 - INPUT_SCHEMA / PARTY_ROLES / FIELDS 的类型与构造函数（自动补全、少写错）；
-- validate_source / validate_file：静态校验插件源码，终端可直接跑；
 - TableName / FieldType：表名、输入类型的字面量约束。
+
+本地校验器、runner 和 CLI 在开发工具模块中，不属于插件运行时 API：
+``bcm_plugin_sdk.validate``、``bcm_plugin_sdk.runner``、``python -m bcm_plugin_sdk``。
+插件运行时只允许使用本模块导出的 ctx 类型与构造函数。
 
 插件里推荐用 TYPE_CHECKING 导入（运行时不需要本包）：
 
@@ -51,7 +54,6 @@ from .schema import (
     text_field,
 )
 from .validate import validate_file, validate_source
-from .runner import load_plugin_local, run_case_file, run_contract_case
 
 __all__ = [
     'ContractContext',
@@ -86,9 +88,13 @@ __all__ = [
     'region_fields_document',
     'validate_source',
     'validate_file',
-    'load_plugin_local',
-    'run_case_file',
-    'run_contract_case',
 ]
 
 __version__ = '1.2.0'
+
+# 导入 ._runtime.api / .regions / .schema 时 Python 会自动把子模块挂到包属性上。
+# 插件只需使用包公开的构造函数和类型；移除这些子模块属性，避免把内部模块暴露给
+# 运行时插件（开发工具模块 validate/runner 不在此处导入）。
+for _submodule in ('_runtime', 'regions', 'schema', 'validate'):
+    globals().pop(_submodule, None)
+del _submodule

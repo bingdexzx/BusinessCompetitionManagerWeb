@@ -126,7 +126,8 @@ python -m bcm_plugin_sdk check --all plugins/
 
 会检查：
 
-- 语法、禁止的 import/调用（`os/sys/subprocess/django/apps`、`eval/exec/open/getattr/__dunder__` 等）；
+- 语法、运行时 import 白名单（仅允许 `__future__`、`typing`（只能用 from 导入白名单类型）、`json`、`math`、`random`、`datetime`、`decimal`、`itertools`、`functools`、`collections`、`re`、`hashlib`、`bisect`、`heapq`、`array`、`numbers`、`abc`、`bcm_plugin_sdk`（禁止导入 `runner`/`validate` 等开发接口））；禁止 `eval/exec/open/getattr/__dunder__`
+  等调用/属性访问；
 - 合同插件必须有的常量/函数：`CONTRACT_KEY/NAME/PARTY_ROLES/INPUT_SCHEMA` + `check(ctx)/apply(ctx)`；
 - 产业插件必须有的 `INDUSTRY_KEY/NAME/FIELDS`；
 - 角色重复、输入项 key 重复、`type` 是否合法、清单表名/子字段是否合法；
@@ -135,9 +136,11 @@ python -m bcm_plugin_sdk check --all plugins/
 也可以在代码里调用：
 
 ```python
-from bcm_plugin_sdk import validate_source, validate_file
+from bcm_plugin_sdk.validate import validate_source, validate_file
 problems = validate_file(Path("plugins/contract_x.py"))
 ```
+
+`validate`、`runner`、`__main__` 是开发工具模块，不属于插件运行时 API；不要写进比赛包插件。
 
 ### 本地试跑合同插件（`run`，不需要后端/数据库）
 
@@ -191,11 +194,11 @@ python tools/package-tools/package_tools.py test my_package --case cases.json
 | [examples/case_contract_purchase.json](examples/case_contract_purchase.json) | 上面采购合同对应的本地试跑用例 |
 | [examples/contract_inventory_check.py](examples/contract_inventory_check.py) | 字典库存校验 + 扣减示例（check 报告不足，apply 扣减 `raw_stock` 字典） |
 | [examples/case_inventory_check.json](examples/case_inventory_check.json) | 库存充足 / 不足两个本地试跑用例 |
-| [examples/industry_manufacture.py](examples/industry_manufacture.py) | 产业字段、公式、财年定时器 |
+| [examples/industry_manufacture.py](examples/industry_manufacture.py) | 产业字段、公式、财年重置字段配置 |
 
 ## 4. 类型/补全能力
 
-- `ContractContext` / `IndustryContext`：运行时 API 的全部方法与参数说明（内置运行时副本，保证与真实签名一致）；
+- `ContractContext`：完整上下文 API；`IndustryContext`：当前产业字段读取（`field()`），均内置运行时副本与真实签名一致；
 - `Effect`：构造参数 + `add / sub / set` 简写；
 - `TableName` / `FieldType`：表名、输入项类型字面量；
 - `InputField` / `PartyRole` / `IndustryFieldSpec`：required 键必填、可选键 `NotRequired`，写错键会报。
@@ -203,9 +206,11 @@ python tools/package-tools/package_tools.py test my_package --case cases.json
 ## 5. 运行时说明
 
 - 构造函数（`number_field` 等）只返回 dict/list，**可以在插件运行时 import**；部署脚本会把
-  `tools/plugin-sdk` 装进服务器 venv，因此插件可以安全使用；
+  `tools/plugin-sdk` 装进服务器 venv，因此插件可以使用这些构造函数和 ctx 类型；
+  `validate` / `runner` 开发工具不会被运行时插件允许导入；
 - `Effect` 仍由引擎注入，**不要**在运行时 import `Effect`（放在 `TYPE_CHECKING` 里即可）；
 - `ctx` 参数注解写成 `ContractContext` / `IndustryContext` 才有补全。
+- 模块白名单和 AST 扫描不是完整沙箱；插件仍以 BCM 进程权限执行，请只运行可信来源的插件。
 
 ## 6. 常见问题
 
@@ -225,3 +230,5 @@ python tools/package-tools/package_tools.py test my_package --case cases.json
 python tools/plugin-sdk/sync_runtime.py
 python tools/plugin-sdk/check_sync.py
 ```
+
+`check_sync.py` 还会校验 SDK、package-tools、服务端三处的模块白名单/禁用名称/禁用属性是否一致。

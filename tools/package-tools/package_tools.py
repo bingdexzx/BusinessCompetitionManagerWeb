@@ -37,16 +37,28 @@ except ImportError:  # pragma: no cover
     Workbook = None
     load_workbook = None
 
-# 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py 的默认黑名单保持并集，
-# 确保 check 通过 ⇒ 导入期 AST 扫描也通过（否则会出现「check 过、导入被拒」）。
-FORBIDDEN_MODULES = {
-    'os', 'sys', 'subprocess', 'socket', 'shutil', 'pathlib', 'importlib',
-    'ctypes', 'pickle', 'builtins', 'requests', 'urllib', 'http',
-    'django', 'apps', 'plugins_runtime',
-    'tempfile', 'signal', 'threading', 'multiprocessing',
-    'webbrowser', 'ftplib', 'telnetlib',
-    'io', 'pty', 'platform', 'runpy', 'pkgutil', 'gc', 'inspect',
-    'traceback', 'code', 'codeop', 'tkinter', '_tkinter',
+# 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py、SDK validate.py
+# 保持一致的导入白名单；允许列表之外的模块一律拒绝。
+ALLOWED_MODULES = {
+    '__future__', 'typing', 'json', 'math', 'random', 'datetime', 'decimal',
+    'itertools', 'functools', 'collections', 're', 'hashlib', 'bisect',
+    'heapq', 'array', 'numbers', 'abc',
+    'bcm_plugin_sdk',
+}
+FROM_ONLY_MODULES = {'__future__', 'typing'}
+ALLOWED_TYPING_IMPORTS = {
+    'TYPE_CHECKING', 'Any', 'Optional', 'Union', 'Literal', 'NotRequired',
+    'TypedDict', 'Callable', 'Iterable', 'Iterator', 'Sequence', 'Mapping',
+    'MutableMapping', 'List', 'Dict', 'Tuple', 'Set', 'FrozenSet', 'Final',
+    'ClassVar', 'Annotated', 'Self', 'Never', 'cast', 'Protocol', 'TypeVar',
+    'Generic', 'overload', 'TypeAlias', 'NoReturn', 'Generator',
+    'AsyncIterable', 'AsyncIterator', 'Awaitable', 'Coroutine', 'Pattern',
+    'Match', 'SupportsInt', 'SupportsFloat', 'SupportsBytes', 'SupportsIndex',
+}
+FORBIDDEN_SDK_IMPORTS = {
+    'runner', 'validate', 'schema', 'regions', '_runtime', '_schema',
+    'validate_source', 'validate_file', 'load_plugin_local',
+    'run_case_file', 'run_contract_case', 'main',
 }
 FORBIDDEN_CALLS = {
     'eval', 'exec', 'compile', 'open', '__import__', 'getattr', 'setattr',
@@ -62,8 +74,18 @@ FORBIDDEN_ATTRS = {
     '__builtins__', '__loader__', '__spec__', '__dict__', '__code__',
     '__closure__', '__class__', '__getattribute__', 'f_back', 'f_code',
     '__reduce__', '__reduce_ex__',
+    'sys', 'os', 'io', 'types', 'builtins', 'importlib', 'subprocess',
+    'pathlib', 'codecs', 'decoder', 'encoder', 'scanner', '_os', '_random',
+    '_collections_abc', '_sys', 'abc', '_casefix', '_compiler', '_constants',
+    '_parser', '_sre', 'copyreg', 'enum', 'stdlib_re', 'warnings',
+    'contextlib', 'operator', '_hashlib', 'functools', 're',
+    'runner', 'validate', 'schema', 'regions', '_runtime',
+    'validate_source', 'validate_file', 'load_plugin_local',
+    'run_case_file', 'run_contract_case',
 }
-INDUSTRY_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'DATE', 'DICT', 'LIST'}
+INDUSTRY_FIELD_TYPES = {
+    'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'REF', 'DATE', 'DICT', 'LIST',
+}
 
 INPUT_TYPES = re.compile(
     r'^(NUMBER|TEXT|BOOLEAN|BOOL|REF:[a-z_]+|LIST:[a-z_]+)$', re.IGNORECASE)
@@ -329,13 +351,31 @@ def scan_plugin(path: Path) -> ast.Module | None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                root = alias.name.split('.')[0]
-                if root in FORBIDDEN_MODULES:
-                    error(f'{path.name}: 禁止 import {alias.name}')
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            root = node.module.split('.')[0]
-            if root in FORBIDDEN_MODULES:
-                error(f'{path.name}: 禁止 from {node.module} import ...')
+                name = alias.name
+                if name in FROM_ONLY_MODULES:
+                    error(f'{path.name}: 禁止直接 import {name}（请使用 from {name} import ...）')
+                elif name not in ALLOWED_MODULES:
+                    error(f'{path.name}: 禁止 import {name}（不在允许模块列表）')
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                error(f'{path.name}: 禁止使用相对导入')
+                continue
+            module = node.module or ''
+            if module not in ALLOWED_MODULES:
+                error(f'{path.name}: 禁止 from {module} import ...（不在允许模块列表）')
+                continue
+            for alias in node.names:
+                imported = alias.name
+                if imported == '*':
+                    error(f'{path.name}: 禁止使用 from {module} import *')
+                    continue
+                if imported.startswith('_') or imported in FORBIDDEN_ATTRS:
+                    error(f'{path.name}: 禁止从 {module} 导入 {imported}')
+                    continue
+                if module == 'typing' and imported not in ALLOWED_TYPING_IMPORTS:
+                    error(f'{path.name}: 禁止从 typing 导入 {imported}')
+                elif module == 'bcm_plugin_sdk' and imported in FORBIDDEN_SDK_IMPORTS:
+                    error(f'{path.name}: 禁止从 bcm_plugin_sdk 导入开发接口 {imported}')
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             if node.func.id in FORBIDDEN_CALLS:
                 error(f'{path.name}: 禁止调用 {node.func.id}()')
@@ -413,8 +453,8 @@ def module_constants(tree: ast.Module) -> dict:
     return values
 
 
-def module_functions(tree: ast.Module) -> set[str]:
-    return {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+def module_functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
+    return {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
 
 
 def validate_plugin(path: Path, entry: dict) -> None:
@@ -430,12 +470,28 @@ def validate_plugin(path: Path, entry: dict) -> None:
         for name in ('CONTRACT_KEY', 'CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA'):
             if name not in constants or constants[name] in (None, ''):
                 error(f'{path.name}: 缺少常量 {name}')
+        contract_key = constants.get('CONTRACT_KEY')
+        if contract_key is not None and (
+                not isinstance(contract_key, str) or not contract_key.isidentifier()):
+            error(f'{path.name}: CONTRACT_KEY 非法：{contract_key!r}（必须是合法标识符）')
+        contract_name = constants.get('CONTRACT_NAME')
+        if contract_name is not None and not isinstance(contract_name, str):
+            error(f'{path.name}: CONTRACT_NAME 必须是字符串')
+        elif isinstance(contract_name, str) and contract_name and not contract_name.strip():
+            error(f'{path.name}: CONTRACT_NAME 不能为空（合同类型中文显示名）')
         if constants.get('CONTRACT_KEY') not in (None, expected_key):
             error(f'{path.name}: CONTRACT_KEY={constants.get("CONTRACT_KEY")!r} '
                   f'与 manifest key={expected_key!r} 不一致')
         for name in ('check', 'apply'):
             if name not in functions:
                 error(f'{path.name}: 缺少函数 {name}(ctx)')
+            else:
+                function = functions[name]
+                positional = list(function.args.posonlyargs) + list(function.args.args)
+                if len(positional) + len(function.args.kwonlyargs) != 1:
+                    error(f'{path.name}: 函数 {name}(ctx) 需要且只需要一个参数')
+                if function.args.vararg or function.args.kwarg:
+                    error(f'{path.name}: 函数 {name}(ctx) 不支持 *args/**kwargs')
         roles = constants.get('PARTY_ROLES') or []
         if not isinstance(roles, list) or not roles:
             error(f'{path.name}: PARTY_ROLES 必须是非空列表')
@@ -448,6 +504,8 @@ def validate_plugin(path: Path, entry: dict) -> None:
                 if role['role'] in seen:
                     error(f'{path.name}: 参与方角色重复：{role["role"]}')
                 seen.add(role['role'])
+                if not str(role.get('label') or '').strip():
+                    error(f'{path.name}: PARTY_ROLES 角色 {role["role"]} 缺少 label')
         schema = constants.get('INPUT_SCHEMA') or []
         if not isinstance(schema, list):
             error(f'{path.name}: INPUT_SCHEMA 必须是列表')
@@ -457,6 +515,8 @@ def validate_plugin(path: Path, entry: dict) -> None:
             if not isinstance(field, dict) or not field.get('key'):
                 error(f'{path.name}: INPUT_SCHEMA 每项必须含 key/label/type')
                 continue
+            if not str(field.get('label') or '').strip():
+                error(f'{path.name}: INPUT_SCHEMA 输入项 {field["key"]} 缺少 label')
             key = field['key']
             if key in seen_keys:
                 error(f'{path.name}: 输入项 key 重复：{key}')
@@ -484,6 +544,15 @@ def validate_plugin(path: Path, entry: dict) -> None:
         for name in ('INDUSTRY_KEY', 'INDUSTRY_NAME', 'FIELDS'):
             if name not in constants or constants[name] in (None, ''):
                 error(f'{path.name}: 缺少常量 {name}')
+        industry_key = constants.get('INDUSTRY_KEY')
+        if industry_key is not None and (
+                not isinstance(industry_key, str) or not industry_key.isidentifier()):
+            error(f'{path.name}: INDUSTRY_KEY 非法：{industry_key!r}（必须是合法标识符）')
+        industry_name = constants.get('INDUSTRY_NAME')
+        if industry_name is not None and not isinstance(industry_name, str):
+            error(f'{path.name}: INDUSTRY_NAME 必须是字符串')
+        elif isinstance(industry_name, str) and industry_name and not industry_name.strip():
+            error(f'{path.name}: INDUSTRY_NAME 不能为空（产业类型中文显示名）')
         if constants.get('INDUSTRY_KEY') not in (None, expected_key):
             error(f'{path.name}: INDUSTRY_KEY 与 manifest key 不一致')
         fields = constants.get('FIELDS') or []
@@ -498,12 +567,14 @@ def validate_plugin(path: Path, entry: dict) -> None:
                 if field['key'] in seen:
                     error(f'{path.name}: 字段 key 重复：{field["key"]}')
                 seen.add(field['key'])
+                if not str(field.get('name') or '').strip():
+                    error(f'{path.name}: 字段 {field["key"]} 缺少 name')
                 if field.get('table') not in ('entity', 'finance'):
                     error(f'{path.name}: 字段 {field["key"]} 的 table 必须是 entity/finance')
                 field_type = str(field.get('type') or 'NUMBER').upper()
                 if field_type not in INDUSTRY_FIELD_TYPES:
                     error(f'{path.name}: 字段 {field["key"]} 的 type 非法：'
-                          f'{field.get("type")}（NUMBER/TEXT/BOOL/DATE/DICT/LIST）')
+                          f'{field.get("type")}（NUMBER/TEXT/BOOL/REF/DATE/DICT/LIST）')
                 elif field.get('formula') and field_type != 'NUMBER':
                     error(f'{path.name}: 字段 {field["key"]} 只有 NUMBER 字段可以写 formula')
     else:

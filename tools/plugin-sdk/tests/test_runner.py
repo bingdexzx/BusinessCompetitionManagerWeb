@@ -172,6 +172,34 @@ class LocalRunnerTests(unittest.TestCase):
         self.assertTrue(result['precheck']['passed'])
         self.assertTrue(any('REF/LIST' in note for note in result.get('notes') or []))
 
+    def test_optional_party_is_not_auto_filled(self):
+        from types import SimpleNamespace
+        module = SimpleNamespace(PARTY_ROLES=[
+            {'role': 'buyer', 'label': '买方'},
+            {'role': 'bank', 'label': '银行', 'optional': True},
+        ])
+        parties, _, _, _ = runner._parse_party_specs(
+            module, {'parties': {'buyer': '买方公司'}})
+        self.assertEqual(parties, {'buyer': '买方公司'})
+        self.assertNotIn('bank', parties)
+
+    def test_precheck_min_items_and_item_type(self):
+        from types import SimpleNamespace
+        module = SimpleNamespace(
+            PARTY_ROLES=[{'role': 'buyer', 'label': '买方'}],
+            INPUT_SCHEMA=[{
+                'key': 'materials', 'label': '材料清单', 'type': 'LIST',
+                'itemType': 'materials', 'minItems': 2,
+                'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER'}],
+            }],
+        )
+        problems, notes = runner._precheck_case(module, {
+            'parties': {'buyer': '买方公司'},
+            'inputs': {'materials': [{'item': '铁', 'quantity': 1}]},
+        })
+        self.assertTrue(any('至少需要 2 行' in item for item in problems))
+        self.assertTrue(any('REF/LIST' in item for item in notes))
+
 
 if __name__ == '__main__':
     unittest.main()

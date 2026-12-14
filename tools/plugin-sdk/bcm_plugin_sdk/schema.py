@@ -5,7 +5,7 @@
     INPUT_SCHEMA: InputSchema = [
         number_field("quantity", "数量", min=1),
         list_field("materials", "原料清单", table="materials",
-                   item_label="原料", fields=[number_field("quantity", "数量", min=1)]),
+                   item_label="原料", fields=[list_sub_field("quantity", "数量", min=1)]),
     ]
     PARTY_ROLES: PartyRoles = [party_role("buyer", "买方"), party_role("seller", "卖方")]
 
@@ -55,6 +55,8 @@ class InputField(TypedDict):
     optional: NotRequired[bool]
     itemLabel: NotRequired[str]
     fields: NotRequired[list[ListSubField]]
+    itemType: NotRequired[str]
+    minItems: NotRequired[int]
     min: NotRequired[float]
     max: NotRequired[float]
     options: NotRequired[list[str]]
@@ -74,7 +76,7 @@ class PartyRole(TypedDict):
 PartyRoles = list[PartyRole]
 
 
-IndustryFieldType = Literal['NUMBER', 'TEXT', 'BOOL', 'DATE', 'DICT', 'LIST']
+IndustryFieldType = Literal['NUMBER', 'TEXT', 'BOOL', 'REF', 'DATE', 'DICT', 'LIST']
 
 
 class IndustryFieldSpec(TypedDict):

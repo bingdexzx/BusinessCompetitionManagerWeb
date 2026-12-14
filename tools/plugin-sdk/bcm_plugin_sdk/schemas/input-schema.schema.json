@@ -44,6 +44,15 @@
           "additionalProperties": false
         }
       },
+      "itemType": {
+        "type": "string",
+        "description": "可选：清单引用的基础数据表名（如 materials），优先于 type 中的 LIST:<表>"
+      },
+      "minItems": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "可选：清单至少需要的行数"
+      },
       "min": {"type": "number", "description": "数值输入的最小值"},
       "max": {"type": "number", "description": "数值输入的最大值"}
     },

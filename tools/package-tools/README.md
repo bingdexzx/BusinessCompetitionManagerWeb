@@ -62,7 +62,8 @@ python -m bcm_plugin_sdk check --all plugins/
 
 **插件源码**
 
-- AST 扫描：禁止 import `os/sys/subprocess/shutil/pathlib/django/apps/plugins_runtime…`；
+- AST 扫描：运行时 import 只允许安全模块白名单（`__future__/typing/json/math/random/datetime/decimal/itertools/functools/collections/re/hashlib/bisect/heapq/array/numbers/abc/bcm_plugin_sdk`）；
+  `typing` 仅允许 from 导入白名单类型，`bcm_plugin_sdk` 禁止导入 runner/validate 等开发接口；
   禁止调用 `eval/exec/open/getattr/__import__…`；禁止 `__dunder__` 属性访问；
 - 合同插件必须有 `CONTRACT_KEY / CONTRACT_NAME / PARTY_ROLES / INPUT_SCHEMA /
   check(ctx) / apply(ctx)`；

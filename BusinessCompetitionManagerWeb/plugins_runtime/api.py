@@ -75,10 +75,10 @@ class ContractContext:
         self._item_detail_provider = item_detail_provider
         self._item_detail_cache = {}
 
-    def party(self, role: str) -> str:
-        """参与方角色 → 公司名；未分配返回空串。
+    def party(self, role: str) -> str | None:
+        """参与方角色 → 公司名；未分配返回 ``None``。
 
-        ``role`` 是插件 ``PARTY_ROLES`` 里的 ``role``（也可直接传公司名）。
+        ``role`` 必须是插件 ``PARTY_ROLES`` 里的 ``role``（不支持传公司名）。
         常用于 ``Effect(company=ctx.party("buyer"), ...)``。
         """
         return self._parties.get(role)
@@ -86,7 +86,8 @@ class ContractContext:
     def company_field(self, role: str, field: str, default=0):
         """按参与方角色读取该公司的字段值（字段键来自产业插件 FIELDS）。
 
-        ``role`` 也可直接写公司名；字段不存在/未赋值返回 ``default``。
+        ``role`` 必须是插件 ``PARTY_ROLES`` 里的 ``role``（不支持传公司名）；
+        字段不存在/未赋值返回 ``default``。
         """
         return self._fields.get((role, field), default)
 

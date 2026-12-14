@@ -2,7 +2,7 @@
 
     python -m bcm_plugin_sdk check plugins/contract_x.py
 
-返回问题列表；也可以在自己的脚本里调用 ``validate_source``。
+返回问题列表；也可以在自己的脚本里用 ``from bcm_plugin_sdk.validate import validate_source``。
 """
 
 from __future__ import annotations
@@ -15,14 +15,29 @@ from . import schema as _schema
 
 # 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py（导入期扫描）保持一致，
 # 确保这里通过 ⇒ 导入也通过（避免「编辑器校验过、导入被拒」）。
-FORBIDDEN_MODULES = {
-    'os', 'sys', 'subprocess', 'socket', 'shutil', 'pathlib', 'importlib',
-    'ctypes', 'pickle', 'builtins', 'requests', 'urllib', 'http',
-    'django', 'apps', 'plugins_runtime',
-    'tempfile', 'signal', 'threading', 'multiprocessing',
-    'webbrowser', 'ftplib', 'telnetlib',
-    'io', 'pty', 'platform', 'runpy', 'pkgutil', 'gc', 'inspect',
-    'traceback', 'code', 'codeop', 'tkinter', '_tkinter',
+#
+# 插件运行在 BCM 进程内；导入采用白名单而不是黑名单。白名单仍不是完整的沙箱，
+# 但至少不会再因为漏掉某个危险标准库模块而放行任意代码。
+ALLOWED_MODULES = {
+    '__future__', 'typing', 'json', 'math', 'random', 'datetime', 'decimal',
+    'itertools', 'functools', 'collections', 're', 'hashlib', 'bisect',
+    'heapq', 'array', 'numbers', 'abc',
+    'bcm_plugin_sdk',
+}
+FROM_ONLY_MODULES = {'__future__', 'typing'}
+ALLOWED_TYPING_IMPORTS = {
+    'TYPE_CHECKING', 'Any', 'Optional', 'Union', 'Literal', 'NotRequired',
+    'TypedDict', 'Callable', 'Iterable', 'Iterator', 'Sequence', 'Mapping',
+    'MutableMapping', 'List', 'Dict', 'Tuple', 'Set', 'FrozenSet', 'Final',
+    'ClassVar', 'Annotated', 'Self', 'Never', 'cast', 'Protocol', 'TypeVar',
+    'Generic', 'overload', 'TypeAlias', 'NoReturn', 'Generator',
+    'AsyncIterable', 'AsyncIterator', 'Awaitable', 'Coroutine', 'Pattern',
+    'Match', 'SupportsInt', 'SupportsFloat', 'SupportsBytes', 'SupportsIndex',
+}
+FORBIDDEN_SDK_IMPORTS = {
+    'runner', 'validate', 'schema', 'regions', '_runtime', '_schema',
+    'validate_source', 'validate_file', 'load_plugin_local',
+    'run_case_file', 'run_contract_case', 'main',
 }
 FORBIDDEN_CALLS = {
     'eval', 'exec', 'compile', 'open', '__import__', 'getattr', 'setattr',
@@ -38,12 +53,21 @@ FORBIDDEN_ATTRS = {
     '__builtins__', '__loader__', '__spec__', '__dict__', '__code__',
     '__closure__', '__class__', '__getattribute__', 'f_back', 'f_code',
     '__reduce__', '__reduce_ex__',
+    # 允许模块的内部子模块/解释器入口：不让插件通过属性遍历拿到 sys/builtins。
+    'sys', 'os', 'io', 'types', 'builtins', 'importlib', 'subprocess',
+    'pathlib', 'codecs', 'decoder', 'encoder', 'scanner', '_os', '_random',
+    '_collections_abc', '_sys', 'abc', '_casefix', '_compiler', '_constants',
+    '_parser', '_sre', 'copyreg', 'enum', 'stdlib_re', 'warnings',
+    'contextlib', 'operator', '_hashlib', 'functools', 're',
+    'runner', 'validate', 'schema', 'regions', '_runtime',
+    'validate_source', 'validate_file', 'load_plugin_local',
+    'run_case_file', 'run_contract_case',
 }
 VALID_FIELD_TYPES = {
     'NUMBER', 'TEXT', 'BOOLEAN', 'BOOL',
 }
 VALID_INDUSTRY_FIELD_TYPES = {
-    'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'DATE', 'DICT', 'LIST',
+    'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'REF', 'DATE', 'DICT', 'LIST',
 }
 VALID_TABLES = {
     'materials', 'parts', 'products', 'map_nodes', 'cities', 'vehicles',
@@ -113,10 +137,14 @@ def _functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
 
 
 def _check_signature(problems: list[str], name: str, function: ast.FunctionDef) -> None:
-    if len(function.args.args) != 1:
+    positional = list(function.args.posonlyargs) + list(function.args.args)
+    total = len(positional) + len(function.args.kwonlyargs)
+    if total != 1:
         problems.append(f'{name}(ctx) 需要且只需要一个参数 ctx')
     if function.args.vararg or function.args.kwarg:
         problems.append(f'{name}(ctx) 不支持 *args/**kwargs')
+    if function.args.kwonlyargs:
+        problems.append(f'{name}(ctx) 参数必须是位置参数')
 
 
 def _check_field(problems: list[str], where: str, field) -> None:
@@ -155,11 +183,32 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name.split('.')[0] in FORBIDDEN_MODULES:
-                    problems.append(f'禁止 import {alias.name}')
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            if node.module.split('.')[0] in FORBIDDEN_MODULES:
-                problems.append(f'禁止 from {node.module} import ...')
+                name = alias.name
+                if name in FROM_ONLY_MODULES:
+                    problems.append(
+                        f'禁止直接 import {name}（请使用 from {name} import ...）')
+                elif name not in ALLOWED_MODULES:
+                    problems.append(f'禁止 import {name}（不在允许模块列表）')
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                problems.append('禁止使用相对导入')
+                continue
+            module = node.module or ''
+            if module not in ALLOWED_MODULES:
+                problems.append(f'禁止 from {module} import ...（不在允许模块列表）')
+                continue
+            for alias in node.names:
+                imported = alias.name
+                if imported == '*':
+                    problems.append(f'禁止使用 from {module} import *')
+                    continue
+                if imported.startswith('_') or imported in FORBIDDEN_ATTRS:
+                    problems.append(f'禁止从 {module} 导入 {imported}')
+                    continue
+                if module == 'typing' and imported not in ALLOWED_TYPING_IMPORTS:
+                    problems.append(f'禁止从 typing 导入 {imported}')
+                elif module == 'bcm_plugin_sdk' and imported in FORBIDDEN_SDK_IMPORTS:
+                    problems.append(f'禁止从 bcm_plugin_sdk 导入开发接口 {imported}')
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             if node.func.id in FORBIDDEN_CALLS:
                 problems.append(f'禁止调用 {node.func.id}()')
@@ -175,6 +224,16 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
     functions = _functions(tree)
 
     if 'CONTRACT_KEY' in constants:
+        key = constants.get('CONTRACT_KEY')
+        if key is None:
+            problems.append('合同插件缺少常量 CONTRACT_KEY')
+        elif not isinstance(key, str) or not key.isidentifier():
+            problems.append(f'CONTRACT_KEY 非法：{key!r}（必须是合法标识符）')
+        display_name = constants.get('CONTRACT_NAME')
+        if isinstance(display_name, str) and display_name and not display_name.strip():
+            problems.append('CONTRACT_NAME 不能为空（合同类型中文显示名）')
+        elif display_name is not None and not isinstance(display_name, str):
+            problems.append('CONTRACT_NAME 必须是字符串')
         for name in ('CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA'):
             value = constants.get(name)
             # INPUT_SCHEMA 允许空列表（有些合同没有用户输入，值写死在插件里），
@@ -198,6 +257,8 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
                 if role['role'] in seen:
                     problems.append(f'参与方角色重复：{role["role"]}')
                 seen.add(role['role'])
+                if not str(role.get('label') or '').strip():
+                    problems.append(f'PARTY_ROLES[{index}]（{role["role"]}）缺少 label')
         schema = constants.get('INPUT_SCHEMA') or []
         if not isinstance(schema, list):
             problems.append('INPUT_SCHEMA 必须是列表')
@@ -210,6 +271,16 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
                 if isinstance(field, dict):
                     keys.add(field.get('key'))
     elif 'INDUSTRY_KEY' in constants:
+        key = constants.get('INDUSTRY_KEY')
+        if key is None:
+            problems.append('产业插件缺少常量 INDUSTRY_KEY')
+        elif not isinstance(key, str) or not key.isidentifier():
+            problems.append(f'INDUSTRY_KEY 非法：{key!r}（必须是合法标识符）')
+        display_name = constants.get('INDUSTRY_NAME')
+        if isinstance(display_name, str) and display_name and not display_name.strip():
+            problems.append('INDUSTRY_NAME 不能为空（产业类型中文显示名）')
+        elif display_name is not None and not isinstance(display_name, str):
+            problems.append('INDUSTRY_NAME 必须是字符串')
         for name in ('INDUSTRY_NAME', 'FIELDS'):
             if not constants.get(name):
                 problems.append(f'产业插件缺少常量 {name}')
@@ -225,13 +296,15 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
                 if field['key'] in keys:
                     problems.append(f'字段 key 重复：{field["key"]}')
                 keys.add(field['key'])
+                if not str(field.get('name') or '').strip():
+                    problems.append(f'FIELDS[{index}]（{field["key"]}）缺少 name')
                 if field.get('table') not in ('entity', 'finance'):
                     problems.append(f'FIELDS[{index}].table 必须是 entity|finance')
                 field_type = str(field.get('type') or 'NUMBER').upper()
                 if field_type not in VALID_INDUSTRY_FIELD_TYPES:
                     problems.append(
                         f'FIELDS[{index}].type 非法：{field.get("type")}'
-                        '（NUMBER/TEXT/BOOL/DATE/DICT/LIST）')
+                        '（NUMBER/TEXT/BOOL/REF/DATE/DICT/LIST）')
                 elif field.get('formula') and field_type != 'NUMBER':
                     problems.append(f'FIELDS[{index}] 只有 NUMBER 字段可以写 formula')
     else:

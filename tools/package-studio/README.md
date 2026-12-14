@@ -178,7 +178,7 @@ python tools/package-tools/package_tools.py test my_package --case tests/cases.j
 
 保存时：写入 `plugins/contract_<key>.py` 或 `plugins/industry_<key>.py`，
 自动登记 `manifest.yaml`（file/kind/key/name/version/sha256），并先用 plugin-sdk 做静态校验
-（禁止的 import/调用、字段类型、角色/输入项重复等），不通过就不落盘；
+（import 白名单/禁止调用、字段类型、角色/输入项重复等），不通过就不落盘；
 key 与已有插件（含另一类）重复会直接拒绝。
 
 **省事的功能**
@@ -217,8 +217,7 @@ key 与已有插件（含另一类）重复会直接拒绝。
 
 ## 安全性 / 已知限制
 
-- **工坊不执行插件代码**：插件/目录/表格都用 AST 解析（`ast.parse` + 字面量求值），不会 import 或运行
-  `plugins/*.py`；插件真正执行只发生在比赛导入之后（那是插件机制本身）。
+- **工坊默认只做静态解析**：插件/目录/表格都用 AST 解析（`ast.parse` + 字面量求值）；只有在「测试」页签明确确认试跑时才执行 `plugins/*.py` 的 `check/apply`。
 - **打开不可信包**：zip 解压前校验路径穿越（`../`、绝对路径一律拒绝），并限制 5000 个文件 / 解压后 500MB；
   xlsx 用 openpyxl 只读模式读取。
 - **表格写入安全**：以 `=` 开头的文本按字符串写（不会被当成公式），Excel 非法控制字符会被剔除。

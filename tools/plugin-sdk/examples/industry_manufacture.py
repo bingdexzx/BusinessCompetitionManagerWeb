@@ -1,11 +1,6 @@
-"""示例：产业插件（字段 + 公式 + 财年定时器）。"""
+"""示例：产业插件（字段 + 公式 + 财年重置字段配置）。"""
 
 from __future__ import annotations
-
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from bcm_plugin_sdk import IndustryContext
 
 from bcm_plugin_sdk import IndustryFieldSpec, industry_field
 
@@ -20,10 +15,3 @@ FIELDS: list[IndustryFieldSpec] = [
     industry_field('labor_used', '本财年已配置劳动力', table='entity', default=0,
                    timer_enabled=True, timer_trigger='FY_START'),
 ]
-
-
-def timer_check(ctx: IndustryContext) -> list[str]:
-    """财年定时器检查（可选）：返回问题列表。"""
-    if ctx.company_field('', 'capacity', 0) < 0:
-        return ['产能不能为负']
-    return []

@@ -1,8 +1,30 @@
-"""AST 静态扫描：插件导入前拦截危险调用，黑名单可经 settings 配置。"""
+"""AST 静态扫描：插件导入前拦截危险调用；import 默认采用模块白名单。"""
 
 import ast
 
 from django.conf import settings
+
+DEFAULT_ALLOWED_MODULES = {
+    '__future__', 'typing', 'json', 'math', 'random', 'datetime', 'decimal',
+    'itertools', 'functools', 'collections', 're', 'hashlib', 'bisect',
+    'heapq', 'array', 'numbers', 'abc',
+    'bcm_plugin_sdk',
+}
+FROM_ONLY_MODULES = {'__future__', 'typing'}
+ALLOWED_TYPING_IMPORTS = {
+    'TYPE_CHECKING', 'Any', 'Optional', 'Union', 'Literal', 'NotRequired',
+    'TypedDict', 'Callable', 'Iterable', 'Iterator', 'Sequence', 'Mapping',
+    'MutableMapping', 'List', 'Dict', 'Tuple', 'Set', 'FrozenSet', 'Final',
+    'ClassVar', 'Annotated', 'Self', 'Never', 'cast', 'Protocol', 'TypeVar',
+    'Generic', 'overload', 'TypeAlias', 'NoReturn', 'Generator',
+    'AsyncIterable', 'AsyncIterator', 'Awaitable', 'Coroutine', 'Pattern',
+    'Match', 'SupportsInt', 'SupportsFloat', 'SupportsBytes', 'SupportsIndex',
+}
+FORBIDDEN_SDK_IMPORTS = {
+    'runner', 'validate', 'schema', 'regions', '_runtime', '_schema',
+    'validate_source', 'validate_file', 'load_plugin_local',
+    'run_case_file', 'run_contract_case', 'main',
+}
 
 DEFAULT_FORBIDDEN_MODULES = {
     'os', 'sys', 'subprocess', 'socket', 'ctypes', 'importlib', 'shutil',
@@ -29,6 +51,14 @@ DEFAULT_FORBIDDEN_ATTRS = {
     '__builtins__', '__loader__', '__spec__', '__dict__',
     'f_back', 'f_code', '__class__', '__code__', '__closure__',
     '__getattribute__', '__reduce__', '__reduce_ex__',
+    'sys', 'os', 'io', 'types', 'builtins', 'importlib', 'subprocess',
+    'pathlib', 'codecs', 'decoder', 'encoder', 'scanner', '_os', '_random',
+    '_collections_abc', '_sys', 'abc', '_casefix', '_compiler', '_constants',
+    '_parser', '_sre', 'copyreg', 'enum', 'stdlib_re', 'warnings',
+    'contextlib', 'operator', '_hashlib', 'functools', 're',
+    'runner', 'validate', 'schema', 'regions', '_runtime',
+    'validate_source', 'validate_file', 'load_plugin_local',
+    'run_case_file', 'run_contract_case',
 }
 
 
@@ -39,6 +69,7 @@ def _config(name, default):
 def scan(source: str, filename: str = '<plugin>') -> list:
     """扫描插件源码，返回问题列表（空 = 通过）。"""
     problems = []
+    allowed_modules = _config('PLUGINS_ALLOWED_MODULES', DEFAULT_ALLOWED_MODULES)
     bad_modules = _config('PLUGINS_FORBIDDEN_MODULES', DEFAULT_FORBIDDEN_MODULES)
     bad_names = _config('PLUGINS_FORBIDDEN_NAMES', DEFAULT_FORBIDDEN_NAMES)
     bad_attrs = _config('PLUGINS_FORBIDDEN_ATTRS', DEFAULT_FORBIDDEN_ATTRS)
@@ -51,13 +82,39 @@ def scan(source: str, filename: str = '<plugin>') -> list:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                root = alias.name.split('.')[0]
-                if root in bad_modules:
+                name = alias.name
+                root = name.split('.')[0]
+                if name in FROM_ONLY_MODULES:
+                    problems.append(
+                        f'第 {node.lineno} 行：禁止直接 import {name}'
+                        f'（请使用 from {name} import ...）')
+                elif name not in allowed_modules or root in bad_modules:
                     problems.append(f'第 {node.lineno} 行：禁止导入模块 {alias.name}')
         elif isinstance(node, ast.ImportFrom):
-            root = (node.module or '').split('.')[0]
-            if root in bad_modules:
+            if node.level:
+                problems.append(f'第 {node.lineno} 行：禁止使用相对导入')
+                continue
+            module = node.module or ''
+            root = module.split('.')[0]
+            if module not in allowed_modules or root in bad_modules:
                 problems.append(f'第 {node.lineno} 行：禁止导入模块 {node.module}')
+                continue
+            for alias in node.names:
+                imported = alias.name
+                if imported == '*':
+                    problems.append(
+                        f'第 {node.lineno} 行：禁止 from {module} import *')
+                    continue
+                if imported.startswith('_') or imported in bad_attrs:
+                    problems.append(
+                        f'第 {node.lineno} 行：禁止从 {module} 导入 {imported}')
+                    continue
+                if module == 'typing' and imported not in ALLOWED_TYPING_IMPORTS:
+                    problems.append(
+                        f'第 {node.lineno} 行：禁止从 typing 导入 {imported}')
+                elif module == 'bcm_plugin_sdk' and imported in FORBIDDEN_SDK_IMPORTS:
+                    problems.append(
+                        f'第 {node.lineno} 行：禁止从 bcm_plugin_sdk 导入开发接口 {imported}')
         elif isinstance(node, ast.Call):
             func = node.func
             if isinstance(func, ast.Name) and func.id in bad_names:

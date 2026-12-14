@@ -30,6 +30,17 @@ class AstGuardTests(SimpleTestCase):
         self.assertTrue(ast_guard.scan('import io\n'))
         self.assertTrue(ast_guard.scan('import tkinter\n'))
 
+    def test_import_allowlist(self):
+        self.assertTrue(ast_guard.scan('import asyncio\n'))
+        self.assertTrue(ast_guard.scan('import typing\n'))
+        self.assertTrue(ast_guard.scan('from typing import sys\n'))
+        self.assertTrue(ast_guard.scan('from json import codecs\n'))
+        self.assertTrue(ast_guard.scan('from bcm_plugin_sdk import runner\n'))
+        self.assertTrue(ast_guard.scan('import bcm_plugin_sdk.runner\n'))
+        self.assertEqual(ast_guard.scan('import json\n'), [])
+        self.assertEqual(
+            ast_guard.scan('from typing import TYPE_CHECKING\n'), [])
+
     def test_banned_builtins_and_dunder(self):
         self.assertTrue(ast_guard.scan(
             'def f():\n    return __builtins__\n'))

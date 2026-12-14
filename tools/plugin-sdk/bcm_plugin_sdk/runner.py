@@ -166,10 +166,10 @@ def _read_case_file(path) -> list[dict]:
 
 def _parse_party_specs(module, case):
     """解析 parties：支持角色 → 公司名、角色 → 模拟对象，或参与方数组。"""
-    roles = [str(r.get('role')) for r in (getattr(module, 'PARTY_ROLES', []) or [])
-             if isinstance(r, dict) and r.get('role')]
     raw_parties = case.get('parties') or {}
-    parties = {role: role for role in roles}
+    # 仅保留用例显式提供的参与方；缺失角色交给提交前校验报告，不要在这里
+    # 用角色名伪造公司（尤其是 optional 角色，否则本地行为会和正式合同不同）。
+    parties = {}
     party_fields = {}
     party_industries = {}
 
@@ -279,13 +279,20 @@ def _precheck_case(module, case: dict) -> tuple[list[str], list[str]]:
         raw_type = str(schema.get('type') or '').upper()
         value = inputs.get(key)
         if raw_type.startswith('LIST'):
-            if ':' in raw_type:
+            item_type = str(schema.get('itemType') or '').strip().upper()
+            if not item_type and ':' in raw_type:
+                item_type = raw_type.split(':', 1)[1].strip().upper()
+            table = item_type.split(':', 1)[-1].strip().lower() if item_type else ''
+            if table:
                 unresolved_refs.append(label)
             rows = value if isinstance(value, list) else None
             if not rows:
                 if not schema.get('optional'):
                     problems.append(f'缺少输入项 {label}')
                 continue
+            min_items = schema.get('minItems')
+            if min_items is not None and len(rows) < int(min_items):
+                problems.append(f'{label} 至少需要 {min_items} 行')
             item_label = str(schema.get('itemLabel') or '条目')
             for index, row in enumerate(rows, 1):
                 if not isinstance(row, dict):
@@ -318,7 +325,7 @@ def _precheck_case(module, case: dict) -> tuple[list[str], list[str]]:
             continue
         if raw_type.startswith('REF') or raw_type.startswith('LIST'):
             unresolved_refs.append(label)
-        if raw_type.startswith('BOOL'):
+        if raw_type == 'BOOLEAN':
             if value is None:
                 problems.append(f'缺少输入项 {label}')
         else:
