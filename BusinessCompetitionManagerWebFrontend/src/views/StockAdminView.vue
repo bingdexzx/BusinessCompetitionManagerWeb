@@ -5,7 +5,15 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import * as api from '@/api'
-import type { Company, CompetitionMember, StockAccount, StockAdmin } from '@/api/types'
+import type { RegionMapOverview } from '@/api'
+import type {
+  Company,
+  CompetitionMember,
+  StockAccount,
+  StockAdmin,
+  StockPeFieldOption,
+  StockPeFieldRef,
+} from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
@@ -73,13 +81,13 @@ async function loadRefs(): Promise<void> {
 }
 
 // ---------- 数值归一（Decimal 出站可能是字符串） ----------
-function toNum(value: string | number | undefined): number | undefined {
+function toNum(value: unknown): number | undefined {
   if (value === undefined || value === '') return undefined
   const n = Number(value)
   return Number.isFinite(n) ? n : undefined
 }
 
-function toStr(value: string | number | undefined): string {
+function toStr(value: unknown): string {
   return value === undefined ? '' : String(value)
 }
 
@@ -147,6 +155,7 @@ function load(): void {
   void loadStocks()
   void loadAccounts()
   void loadRefs()
+  void loadMetricOptions()
 }
 
 // 资源变更实时刷新：股票数据被其他端写入后自动重拉列表/账户/关联项
@@ -160,21 +169,21 @@ interface StockForm {
   initNetProfit?: number
   initPrice?: number
   currentPrice?: number
-  industryPe?: number
-  currentCarbon?: number
-  industryAvgCarbon?: number
-  happiness?: number
   companyId?: number
-  pbCompanyId?: number
-  pbFieldId?: number
-  pbRandom?: number
-  [key: string]: string | number | undefined
+  /** 行业 PE：多选「公司 × 产业字段」的 key（companyId:fieldId） */
+  peRefs: string[]
+  /** 当前碳排 / 幸福度：区域数据框 key（单选） */
+  carbonRef: string
+  happinessRef: string
+  /** 区域碳排均值：区域数据框 key 数组（多选） */
+  avgCarbonRefs: string[]
+  [key: string]: string | number | string[] | undefined
 }
 
 interface StockFieldConfig {
   key: string
   label: string
-  kind: 'text' | 'number' | 'company' | 'industryField'
+  kind: 'text' | 'number' | 'company'
   required?: boolean
   placeholder?: string
 }
@@ -186,18 +195,11 @@ const STOCK_FIELDS: StockFieldConfig[] = [
   { key: 'initNetProfit', label: '净利润', kind: 'number', required: true },
   { key: 'initPrice', label: '发行价', kind: 'number', required: true },
   { key: 'currentPrice', label: '现价', kind: 'number', placeholder: '留空 = 发行价' },
-  { key: 'industryPe', label: '行业PE', kind: 'number', placeholder: '随机模式基准 PE' },
-  { key: 'currentCarbon', label: '当前碳排', kind: 'number' },
-  { key: 'industryAvgCarbon', label: '行业碳排均值', kind: 'number' },
-  { key: 'happiness', label: '幸福度', kind: 'number' },
   { key: 'companyId', label: '关联公司', kind: 'company' },
-  { key: 'pbCompanyId', label: 'PE 关联公司', kind: 'number', placeholder: '留空为随机 PE' },
-  { key: 'pbFieldId', label: 'PE 绑定字段', kind: 'industryField', placeholder: '与 PE 关联公司同填' },
-  { key: 'pbRandom', label: '随机PE', kind: 'number', placeholder: '0-20' },
 ]
 
 function emptyStockForm(): StockForm {
-  return { code: '', name: '' }
+  return { code: '', name: '', peRefs: [], carbonRef: '', happinessRef: '', avgCarbonRefs: [] }
 }
 
 const showStockForm = ref(false)
@@ -205,6 +207,164 @@ const stockSaving = ref(false)
 const editingCode = ref<string | null>(null)
 const stockFormRef = ref<FormInstance>()
 const stockForm = reactive<StockForm>(emptyStockForm())
+
+// ---------- 指标绑定：行业 PE（公司×产业字段多选）/ 区域数据框（单选、多选） ----------
+interface RegionCardOption {
+  key: string
+  label: string
+  valid: boolean
+}
+
+interface PeSelectOption {
+  key: string
+  label: string
+  value?: number
+}
+
+const peOptions = ref<StockPeFieldOption[]>([])
+const regionCards = ref<RegionCardOption[]>([])
+const metricOptionsLoading = ref(false)
+/** 编辑时未选 PE 字段：沿用原 industryPe（后端只在有绑定字段时重算） */
+const fallbackPe = ref<number | undefined>()
+
+function peKey(companyId: number, fieldId: number): string {
+  return `${companyId}:${fieldId}`
+}
+
+function parsePeKey(key: string): StockPeFieldRef | null {
+  const [companyRaw, fieldRaw] = key.split(':')
+  const companyId = Number(companyRaw)
+  const fieldId = Number(fieldRaw)
+  return Number.isInteger(companyId) && Number.isInteger(fieldId)
+    ? { companyId, fieldId }
+    : null
+}
+
+function cardKey(region: string, cardId: string | number): string {
+  return JSON.stringify([region, String(cardId)])
+}
+
+function parseCardKey(key: string): { region: string; cardId: string } | null {
+  try {
+    const value = JSON.parse(key) as unknown
+    if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string') {
+      return { region: value[0], cardId: String(value[1]) }
+    }
+  } catch {
+    /* 非法 key 视为未绑定 */
+  }
+  return null
+}
+
+function parseCardRef(raw: string | null | undefined): string {
+  if (!raw) return ''
+  try {
+    const value = JSON.parse(raw) as { region?: unknown; cardId?: unknown }
+    if (typeof value.region === 'string' && value.cardId != null) {
+      return cardKey(value.region, String(value.cardId))
+    }
+  } catch {
+    /* 旧数据非法 JSON 视为未绑定 */
+  }
+  return ''
+}
+
+function parseCardRefs(raw: string | null | undefined): string[] {
+  if (!raw) return []
+  try {
+    const value = JSON.parse(raw) as unknown
+    if (!Array.isArray(value)) return []
+    return value
+      .map((item) => {
+        const obj = item as { region?: unknown; cardId?: unknown }
+        return typeof obj?.region === 'string' && obj.cardId != null
+          ? cardKey(obj.region, String(obj.cardId))
+          : ''
+      })
+      .filter((key) => key !== '')
+  } catch {
+    /* 旧数据非法 JSON 视为未绑定 */
+    return []
+  }
+}
+
+function toCardRef(key: string): string | null {
+  const parsed = parseCardKey(key)
+  return parsed ? JSON.stringify({ region: parsed.region, cardId: parsed.cardId }) : null
+}
+
+function toCardRefs(keys: string[]): string | null {
+  const refs = keys
+    .map((key) => parseCardKey(key))
+    .filter((value): value is { region: string; cardId: string } => value != null)
+  return refs.length ? JSON.stringify(refs) : null
+}
+
+function formatMetricValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return ''
+  const n = Number(value)
+  return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : String(value)
+}
+
+const peSelectOptions = computed<PeSelectOption[]>(() => {
+  const list: PeSelectOption[] = peOptions.value.map((opt) => ({
+    key: peKey(opt.companyId, opt.fieldId),
+    label: `${opt.companyName} · ${opt.fieldName}（${formatMetricValue(opt.value)}）`,
+    value: opt.value,
+  }))
+  const known = new Set(list.map((opt) => opt.key))
+  for (const key of stockForm.peRefs) {
+    if (!known.has(key)) list.push({ key, label: `已失效绑定 #${key}` })
+  }
+  return list
+})
+
+/** 选中字段值的平均（预览；保存后后端按同一口径重算） */
+const peAverage = computed<number | null>(() => {
+  const values = stockForm.peRefs
+    .map((key) => peSelectOptions.value.find((opt) => opt.key === key)?.value)
+    .filter((value): value is number => typeof value === 'number')
+  if (!values.length) return null
+  return Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 100) / 100
+})
+
+const cardOptions = computed<RegionCardOption[]>(() => {
+  const list = [...regionCards.value]
+  const known = new Set(list.map((opt) => opt.key))
+  for (const key of [stockForm.carbonRef, stockForm.happinessRef, ...stockForm.avgCarbonRefs]) {
+    if (!key || known.has(key)) continue
+    const parsed = parseCardKey(key)
+    if (!parsed) continue
+    known.add(key)
+    list.push({ key, label: `${parsed.region} · #${parsed.cardId}（已失效）`, valid: false })
+  }
+  return list
+})
+
+async function loadMetricOptions(): Promise<void> {
+  metricOptionsLoading.value = true
+  try {
+    const [peRes, overview] = await Promise.all([
+      api.getStockPeFieldOptions(props.cid).catch(() => ({ items: [] as StockPeFieldOption[] })),
+      api.getRegionMapOverview(props.cid).catch(() => [] as RegionMapOverview[]),
+    ])
+    peOptions.value = peRes.items
+    const cards: RegionCardOption[] = []
+    for (const region of overview) {
+      for (const card of region.cards) {
+        const valueText = card.valid === false ? '已失效' : formatMetricValue(card.value)
+        cards.push({
+          key: cardKey(region.region, card.id),
+          label: `${region.region} · ${card.displayName}${valueText ? `（${valueText}）` : ''}`,
+          valid: card.valid !== false,
+        })
+      }
+    }
+    regionCards.value = cards
+  } finally {
+    metricOptionsLoading.value = false
+  }
+}
 
 const stockRules: FormRules = {
   code: [{ required: true, message: '请输入代码', trigger: 'blur' }],
@@ -225,6 +385,8 @@ function setNum(key: string, value: number | undefined): void {
 function openStockCreate(): void {
   editingCode.value = null
   Object.assign(stockForm, emptyStockForm())
+  fallbackPe.value = undefined
+  void loadMetricOptions()
   showStockForm.value = true
 }
 
@@ -238,14 +400,13 @@ async function openStockEdit(row: StockRow): Promise<void> {
     stockForm.initNetProfit = num(detail.initNetProfit)
     stockForm.initPrice = num(detail.initPrice)
     stockForm.currentPrice = num(detail.currentPrice)
-    stockForm.industryPe = num(detail.industryPe ?? detail.industryPE)
-    stockForm.currentCarbon = num(detail.currentCarbon)
-    stockForm.industryAvgCarbon = num(detail.industryAvgCarbon)
-    stockForm.happiness = num(detail.happiness)
     stockForm.companyId = detail.companyId ?? undefined
-    stockForm.pbCompanyId = detail.pbCompanyId ?? undefined
-    stockForm.pbFieldId = detail.pbFieldId ?? undefined
-    stockForm.pbRandom = num(detail.pbRandom)
+    stockForm.peRefs = (detail.peFieldRefs ?? []).map((ref) => peKey(ref.companyId, ref.fieldId))
+    stockForm.carbonRef = parseCardRef(detail.carbonFieldRef)
+    stockForm.happinessRef = parseCardRef(detail.happinessFieldRef)
+    stockForm.avgCarbonRefs = parseCardRefs(detail.industryAvgCarbonRefs)
+    fallbackPe.value = num(detail.industryPe ?? detail.industryPE)
+    void loadMetricOptions()
     showStockForm.value = true
   } catch (err) {
     ElMessage.error(errorMessage(err, '保存失败'))
@@ -253,22 +414,25 @@ async function openStockEdit(row: StockRow): Promise<void> {
 }
 
 function buildStockPayload(): Partial<StockAdmin> {
-  return {
+  const refs = stockForm.peRefs
+    .map((key) => parsePeKey(key))
+    .filter((ref): ref is StockPeFieldRef => ref != null)
+  const payload: Partial<StockAdmin> = {
     code: stockForm.code.trim(),
     name: stockForm.name.trim(),
     totalShares: toNum(stockForm.totalShares),
     initNetProfit: toNum(stockForm.initNetProfit),
     initPrice: toNum(stockForm.initPrice),
     currentPrice: toNum(stockForm.currentPrice),
-    industryPe: toNum(stockForm.industryPe),
-    currentCarbon: toNum(stockForm.currentCarbon),
-    industryAvgCarbon: toNum(stockForm.industryAvgCarbon),
-    happiness: toNum(stockForm.happiness),
     companyId: stockForm.companyId ?? null,
-    pbCompanyId: toNum(stockForm.pbCompanyId) ?? null,
-    pbFieldId: toNum(stockForm.pbFieldId) ?? null,
-    pbRandom: toNum(stockForm.pbRandom) ?? null,
+    peFieldRefs: refs,
+    carbonFieldRef: toCardRef(stockForm.carbonRef),
+    happinessFieldRef: toCardRef(stockForm.happinessRef),
+    industryAvgCarbonRefs: toCardRefs(stockForm.avgCarbonRefs),
   }
+  // 未选 PE 字段时沿用原 PE 兜底（新建股票不传 = 后端按 0 处理）
+  if (!refs.length && fallbackPe.value != null) payload.industryPe = fallbackPe.value
+  return payload
 }
 
 async function submitStock(): Promise<void> {
@@ -583,7 +747,7 @@ watch(
     <el-dialog
       v-model="showStockForm"
       :title="editingCode == null ? '新增股票' : '编辑股票'"
-      width="560px"
+      width="620px"
       destroy-on-close
     >
       <el-form
@@ -609,17 +773,6 @@ watch(
               :value="c.id"
             />
           </el-select>
-          <el-select
-            v-else-if="f.kind === 'industryField'"
-            :model-value="toNum(stockForm[f.key]) ?? undefined"
-            placeholder="选择产业字段"
-            clearable
-            filterable
-            style="width: 100%"
-            @update:model-value="setNum(f.key, $event)"
-          >
-            <el-option v-for="opt in fieldOptions" :key="opt.id" :label="opt.label" :value="opt.id" />
-          </el-select>
           <el-input-number
             v-else-if="f.kind === 'number'"
             :model-value="toNum(stockForm[f.key])"
@@ -635,6 +788,100 @@ watch(
             maxlength="100"
             @update:model-value="setText(f.key, $event)"
           />
+        </el-form-item>
+        <div class="stock-form-section">股票指标</div>
+        <div
+          v-if="!metricOptionsLoading && peOptions.length === 0"
+          class="stock-form-hint stock-form-hint--warn"
+        >
+          当前比赛没有可用的数值型产业字段值，行业 PE 暂时无法绑定。
+        </div>
+        <div
+          v-if="!metricOptionsLoading && regionCards.length === 0"
+          class="stock-form-hint stock-form-hint--warn"
+        >
+          当前比赛还没有配置区域数据框：请先到「区域总览」为区域添加数据框，再回来配置碳排 / 幸福度。
+        </div>
+        <el-form-item label="行业PE">
+          <el-select
+            v-model="stockForm.peRefs"
+            multiple
+            filterable
+            collapse-tags
+            clearable
+            :loading="metricOptionsLoading"
+            placeholder="多选公司产业字段，PE = 所选值的平均"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="opt in peSelectOptions"
+              :key="opt.key"
+              :label="opt.label"
+              :value="opt.key"
+            />
+          </el-select>
+          <div class="stock-form-hint">
+            {{
+              peAverage != null
+                ? `选中字段平均值：${peAverage}`
+                : fallbackPe != null
+                  ? `未选字段时沿用原 PE：${fallbackPe}`
+                  : '未选择字段时 PE 记为 0'
+            }}
+          </div>
+        </el-form-item>
+        <el-form-item label="当前碳排">
+          <el-select
+            v-model="stockForm.carbonRef"
+            clearable
+            filterable
+            placeholder="选择区域字段（区域总览数据框，单选）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="opt in cardOptions"
+              :key="opt.key"
+              :label="opt.label"
+              :value="opt.key"
+              :disabled="!opt.valid"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="区域碳排均值">
+          <el-select
+            v-model="stockForm.avgCarbonRefs"
+            multiple
+            filterable
+            collapse-tags
+            clearable
+            placeholder="多选区域字段，求平均"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="opt in cardOptions"
+              :key="opt.key"
+              :label="opt.label"
+              :value="opt.key"
+              :disabled="!opt.valid"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="幸福度">
+          <el-select
+            v-model="stockForm.happinessRef"
+            clearable
+            filterable
+            placeholder="选择区域字段（区域总览数据框，单选）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="opt in cardOptions"
+              :key="opt.key"
+              :label="opt.label"
+              :value="opt.key"
+              :disabled="!opt.valid"
+            />
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -785,5 +1032,25 @@ watch(
 }
 .table-skeleton .skeleton-line:last-child {
   width: 100%;
+}
+
+/* 股票表单：基础字段与指标分区；指标下拉下方给口径提示 */
+.stock-form-section {
+  margin: 6px 0 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--color-border);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.stock-form-hint {
+  margin-top: 4px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  line-height: 1.5;
+}
+.stock-form-hint--warn {
+  margin-top: 0;
+  margin-bottom: 12px;
+  color: var(--color-warning-soft-fg);
 }
 </style>

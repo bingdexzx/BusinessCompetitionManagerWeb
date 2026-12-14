@@ -1071,13 +1071,27 @@ export interface StockAdmin {
   currentPrice?: number | string | null
   round?: number
   companyId?: number | null
-  /** 与 pbFieldId 同填为联动模式，均空为随机模式 */
-  pbCompanyId?: number | null
-  pbFieldId?: number | null
-  pbRandom?: number | null
+  /** 行业 PE：多选「公司 × 产业字段」，PE = 选中值的平均 */
+  peFieldRefs?: StockPeFieldRef[] | null
   carbonFieldRef?: string | null
   happinessFieldRef?: string | null
   industryAvgCarbonRefs?: string | null
+  /** 后端按 peFieldRefs 计算出的有效 PE（详情才有） */
+  effectivePb?: number
+}
+
+/** 行业 PE 绑定：某个公司的一个产业字段 */
+export interface StockPeFieldRef {
+  companyId: number
+  fieldId: number
+}
+
+/** 行业 PE 多选候选：公司 × 数值型产业字段的当前值 */
+export interface StockPeFieldOption extends StockPeFieldRef {
+  companyName: string
+  fieldKey: string
+  fieldName: string
+  value: number
 }
 
 export type StockAccountOwnerType = 'USER' | 'COMPANY'

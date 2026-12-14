@@ -7,6 +7,7 @@ keyset 分页与可见性裁剪统一由 build_sync_payload 负责。
 from __future__ import annotations
 
 import logging
+import math
 from datetime import timedelta
 from decimal import Decimal
 
@@ -52,6 +53,59 @@ def broadcast_stock_updated(competition_id, round_no: int) -> None:
 
 def _iso(dt) -> "str | None":
     return dt.isoformat() if dt else None
+
+
+def _finite_number(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def build_pe_field_options() -> list[dict]:
+    """行业 PE 多选候选：所有「公司 × 数值型产业字段」的当前值（缺值回退字段默认值）。
+
+    只返回正值：PE 平均只接受 > 0 的字段值（0/负数无法定价）。
+    """
+    from apps.competition.companies.models import Company
+    from apps.competition.industries.models import CompanyFieldValue, IndustryField
+
+    fields = [
+        field for field in IndustryField.objects.all()
+        if field.field_type == IndustryField.FieldType.NUMBER
+    ]
+    field_keys = [field.field_key for field in fields]
+    values = {
+        (row.company_id, row.field_key): row.value
+        for row in CompanyFieldValue.objects.filter(
+            fiscal_year__isnull=True, field_key__in=field_keys,
+        )
+    }
+    companies = list(
+        Company.objects.only('id', 'name', 'industry_key').order_by('id')
+    )
+    items: list[dict] = []
+    for company in companies:
+        scoped = [
+            field for field in fields
+            if company.industry_key and field.plugin_key == company.industry_key
+        ]
+        for field in scoped or fields:
+            value = _finite_number(
+                values.get((company.id, field.field_key), field.default_value)
+            )
+            if value is None or value <= 0:
+                continue
+            items.append({
+                'companyId': company.id,
+                'companyName': company.name,
+                'fieldId': field.id,
+                'fieldKey': field.field_key,
+                'fieldName': field.name,
+                'value': value,
+            })
+    return items
 
 
 def serialize_stock_thin(stock, change_pct=0.0) -> dict:
@@ -100,9 +154,7 @@ def serialize_stock_detail(stock, *, field_map=None, pb_map=None, candle=None) -
         'carbonFieldRef': stock.carbon_field_ref,
         'happinessFieldRef': stock.happiness_field_ref,
         'industryAvgCarbonRefs': stock.industry_avg_carbon_refs,
-        'pbCompanyId': stock.pb_company_id,
-        'pbFieldId': stock.pb_field_id,
-        'pbRandom': stock.pb_random,
+        'peFieldRefs': stock.pe_field_refs or [],
         'companyId': stock.company_id,
         'initPrice': stock.init_price,
         'currentPrice': stock.current_price,
@@ -113,7 +165,6 @@ def serialize_stock_detail(stock, *, field_map=None, pb_map=None, candle=None) -
         'effectiveHappiness': effective_happiness(stock, fm),
         'effectiveIndustryAvgCarbon': effective_industry_avg_carbon(stock, fm),
         'effectivePb': pb,
-        'pbMode': 'linked' if (stock.pb_company_id and stock.pb_field_id) else 'random',
         'changePct': change_pct,
         'changePrice': change_price,
         'volume': volume,

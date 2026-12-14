@@ -21,7 +21,7 @@ def _stub_stock(**kw):
         industry_pe=20.0, current_carbon=100.0, industry_avg_carbon=100.0,
         happiness=50.0,
         carbon_field_ref=None, happiness_field_ref=None, industry_avg_carbon_refs=None,
-        pb_company_id=None, pb_field_id=None, pb_random=None,
+        pe_field_refs=[],
         company_id=None,
         init_price=Decimal('100.00'), current_price=Decimal('102.30'),
         round=3,
@@ -269,10 +269,10 @@ class SyncSerializationTests(SimpleTestCase):
             'totalShares', 'initNetProfit', 'industryPE', 'currentCarbon',
             'industryAvgCarbon', 'happiness', 'initPrice', 'currentPrice', 'round',
             'effectiveCurrentCarbon', 'effectiveHappiness', 'effectiveIndustryAvgCarbon',
-            'effectivePb', 'pbMode', 'changePct', 'updatedAt',
+            'effectivePb', 'peFieldRefs', 'changePct', 'updatedAt',
         ):
             self.assertIn(key, data)
-        self.assertEqual(data['pbMode'], 'random')
+        self.assertEqual(data['peFieldRefs'], [])
 
     def test_candle_fields(self):
         c = SimpleNamespace(
@@ -426,3 +426,37 @@ class SyncCursorTests(SimpleTestCase):
         cursor = services.resolve_sync_server_time(
             now=now, truncated_boundaries=[high, low], has_more=True)
         self.assertLess(cursor, low.isoformat())
+
+
+class PeRefsTests(SimpleTestCase):
+    """行业 PE：多选「公司 × 产业字段」解析与均值（纯函数）。"""
+
+    def test_parse_pe_refs_normalizes_and_dedupes(self):
+        refs = engine._parse_pe_refs([
+            {'companyId': 1, 'fieldId': 2},
+            {'companyId': '1', 'fieldId': '2'},  # 重复项
+            {'companyId': 'x', 'fieldId': 3},    # 非法 companyId
+            {'companyId': 4, 'fieldId': None},   # 非法 fieldId
+            'bad',
+        ])
+        self.assertEqual(refs, [{'companyId': 1, 'fieldId': 2}])
+
+    def test_parse_pe_refs_accepts_legacy_json_string(self):
+        refs = engine._parse_pe_refs('[{"companyId": 7, "fieldId": 8}]')
+        self.assertEqual(refs, [{'companyId': 7, 'fieldId': 8}])
+        self.assertEqual(engine._parse_pe_refs('not-json'), [])
+        self.assertEqual(engine._parse_pe_refs(None), [])
+
+    def test_average_pe_ignores_missing_values(self):
+        refs = [
+            {'companyId': 1, 'fieldId': 2},
+            {'companyId': 1, 'fieldId': 3},
+            {'companyId': 2, 'fieldId': 3},
+        ]
+        value_map = {(1, 2): 10.0, (1, 3): 20.0, (2, 3): None}
+        self.assertEqual(engine._average_pe(refs, value_map), 15.0)
+
+    def test_average_pe_without_values_is_none(self):
+        self.assertIsNone(engine._average_pe([], {}))
+        refs = [{'companyId': 1, 'fieldId': 2}]
+        self.assertIsNone(engine._average_pe(refs, {(1, 2): None}))

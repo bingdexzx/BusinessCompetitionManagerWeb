@@ -1,7 +1,7 @@
 """股票领域模型（Stock / StockFundsAccount / StockHolding / StockOrder / StockCandle）。
 
-多库适配：不建跨库外键（user_id/company_id/pb_company_id/pb_field_id/bind_field_id 存
-BigIntegerField 整数引用）；同库 FK 保留；不设 competition 外键（一个比赛一个库）。
+多库适配：不建跨库外键（user_id/company_id/bind_field_id 存 BigIntegerField 整数引用）；
+同库 FK 保留；不设 competition 外键（一个比赛一个库）。
 
 金额一律 DecimalField(max_digits=60, decimal_places=4)：浮点累计误差会让账户与账面余额对不上。
 所有表 updated_at 建索引，供 delta 的 ORDER BY updated_at, id keyset 拉取。
@@ -21,18 +21,16 @@ class Stock(models.Model):
     # PE / 碳排 / 幸福度：衍生指标（来自产业计算图），Float 足够
     industry_pe = models.FloatField('行业 PE')
     current_carbon = models.FloatField('当前碳排')
-    industry_avg_carbon = models.FloatField('行业平均碳排')
+    industry_avg_carbon = models.FloatField('区域平均碳排')
     happiness = models.FloatField('幸福度')
     # 绑定区域总览卡片（实时引用）：单体 JSON {region, cardId}，均值用数组 [{region,cardId},...]
     carbon_field_ref = models.CharField('碳排绑定引用', max_length=255, null=True, blank=True)
     happiness_field_ref = models.CharField('幸福度绑定引用', max_length=255, null=True, blank=True)
     industry_avg_carbon_refs = models.CharField(
-        '行业碳排均值绑定引用', max_length=1024, null=True, blank=True,
+        '区域碳排均值绑定引用', max_length=1024, null=True, blank=True,
     )
-    # 行业 PE 联动：pbCompanyId + pbFieldId 同时非空为联动模式，否则随机模式
-    pb_company_id = models.BigIntegerField('PE 联动公司 ID', null=True, blank=True)
-    pb_field_id = models.BigIntegerField('PE 联动产业字段 ID', null=True, blank=True)
-    pb_random = models.FloatField('随机 PE', null=True, blank=True)
+    # 行业 PE：多选「公司 × 产业字段」的当前值，PE = 选中值平均；无有效绑定回退 industry_pe
+    pe_field_refs = models.JSONField('PE 绑定产业字段值', default=list, blank=True)
     init_price = models.DecimalField('初始价', max_digits=60, decimal_places=4)
     current_price = models.DecimalField('当前价', max_digits=60, decimal_places=4)
     round = models.IntegerField('轮次', default=0)

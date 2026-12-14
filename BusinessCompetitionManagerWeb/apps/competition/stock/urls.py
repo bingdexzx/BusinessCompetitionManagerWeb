@@ -17,6 +17,8 @@ urlpatterns = [
     # 资金账户管理（超级管理员；新增/编辑/删除）
     path('competitions/<int:cid>/stock/accounts', views.AccountListCreateView.as_view()),
     path('competitions/<int:cid>/stock/accounts/<int:pk>', views.AccountItemView.as_view()),
+    # 行业 PE 多选候选（管理端）
+    path('competitions/<int:cid>/stock/pe-field-options', views.PeFieldOptionsView.as_view()),
     path('competitions/<int:cid>/stock/orders', views.OrderListCreateView.as_view()),
     path('competitions/<int:cid>/stock/orders/<int:pk>', views.OrderItemView.as_view()),
     path('competitions/<int:cid>/stock/round/advance', views.AdvanceRoundView.as_view()),

@@ -72,6 +72,7 @@ import type {
   StockOrder,
   StockOrderStatus,
   StockPage,
+  StockPeFieldOption,
   StockRoundAdvanceResult,
   StockSyncPage,
   Team,
@@ -893,6 +894,15 @@ export function updateStock(
   return http.patch<StockAdmin>(
     `/competitions/${cid}/stock/stocks/${encodeURIComponent(code)}`,
     payload,
+  )
+}
+
+/** 行业 PE 多选候选：所有「公司 × 数值型产业字段」的当前值（仅超级管理员） */
+export function getStockPeFieldOptions(
+  cid: number | string,
+): Promise<{ items: StockPeFieldOption[] }> {
+  return http.get<{ items: StockPeFieldOption[] }>(
+    `/competitions/${cid}/stock/pe-field-options`,
   )
 }
 

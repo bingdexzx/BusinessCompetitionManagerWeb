@@ -25,6 +25,7 @@ from apps.competition.audit import services as audit_services
 from .engine import (
     StockError,
     advance_round,
+    effective_pe,
     resolve_effective_pbs,
     resolve_field_value_map,
     resolve_field_value_or_default,
@@ -36,6 +37,7 @@ from .models import (
 from .services import (
     account_owned_by_user,
     build_last_candle_map,
+    build_pe_field_options,
     build_sync_payload,
     owner_account_q,
     serialize_account,
@@ -174,6 +176,17 @@ class StockDetailView(APIView):
             return _error('该股票存在持仓，不能删除')
         stock.delete()
         return Response({'ok': True})
+
+
+class PeFieldOptionsView(APIView):
+    """GET /stock/pe-field-options —— 行业 PE 多选候选（公司 × 数值型产业字段的当前值）。"""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, cid):
+        if not can_manage_competition(request.user, cid):
+            return _error('没有权限执行此操作', 403)
+        return Response({'items': build_pe_field_options()})
 
 
 class StockCandlesView(APIView):
@@ -528,13 +541,36 @@ _STOCK_DECIMAL_FIELDS = {
 _STOCK_FLOAT_FIELDS = {
     'industryPe': 'industry_pe', 'currentCarbon': 'current_carbon',
     'industryAvgCarbon': 'industry_avg_carbon', 'happiness': 'happiness',
-    'pbRandom': 'pb_random',
 }
 _STOCK_TEXT_FIELDS = {
     'carbonFieldRef': 'carbon_field_ref', 'happinessFieldRef': 'happiness_field_ref',
     'industryAvgCarbonRefs': 'industry_avg_carbon_refs',
 }
-_STOCK_INT_FIELDS = {'pbCompanyId': 'pb_company_id', 'pbFieldId': 'pb_field_id'}
+
+
+def _parse_pe_field_refs(raw) -> list[dict]:
+    """校验并规范化 peFieldRefs：[{companyId, fieldId}]（去重、限 100 项）。"""
+    if raw in (None, ''):
+        return []
+    if not isinstance(raw, list):
+        raise StockError('peFieldRefs 必须是数组')
+    result: list[dict] = []
+    seen: set[tuple[int, int]] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise StockError('peFieldRefs 的每一项必须是 {companyId, fieldId}')
+        try:
+            company_id = int(item.get('companyId'))
+            field_id = int(item.get('fieldId'))
+        except (TypeError, ValueError):
+            raise StockError('peFieldRefs 的 companyId/fieldId 必须是整数') from None
+        if (company_id, field_id) in seen:
+            continue
+        seen.add((company_id, field_id))
+        result.append({'companyId': company_id, 'fieldId': field_id})
+    if len(result) > 100:
+        raise StockError('peFieldRefs 最多 100 项')
+    return result
 
 
 def _apply_stock_fields(stock, data: dict, *, creating: bool):
@@ -563,17 +599,13 @@ def _apply_stock_fields(stock, data: dict, *, creating: bool):
     for api_key, model_field in _STOCK_TEXT_FIELDS.items():
         if api_key in data:
             setattr(stock, model_field, str(data.get(api_key) or ''))
-    for api_key, model_field in _STOCK_INT_FIELDS.items():
-        if api_key not in data:
-            continue
-        raw = data.get(api_key)
-        if raw in (None, ''):
-            setattr(stock, model_field, None)  # 显式置空 = 清除关联
-            continue
-        try:
-            setattr(stock, model_field, int(raw))
-        except (TypeError, ValueError):
-            raise StockError(f'{api_key} 不是合法整数') from None
+    if 'peFieldRefs' in data:
+        refs = _parse_pe_field_refs(data.get('peFieldRefs'))
+        stock.pe_field_refs = refs
+        if refs:
+            pe = effective_pe(stock)
+            if pe > 0:
+                stock.industry_pe = pe
     if 'companyId' in data:
         stock.company_id = data.get('companyId') or None
     if creating:
@@ -591,8 +623,7 @@ def _serialize_stock_admin(stock) -> dict:
         'industryAvgCarbon': stock.industry_avg_carbon, 'happiness': stock.happiness,
         'initPrice': stock.init_price, 'currentPrice': stock.current_price,
         'round': stock.round, 'companyId': stock.company_id,
-        'pbCompanyId': stock.pb_company_id, 'pbFieldId': stock.pb_field_id,
-        'pbRandom': stock.pb_random,
+        'peFieldRefs': stock.pe_field_refs or [],
         'carbonFieldRef': stock.carbon_field_ref,
         'happinessFieldRef': stock.happiness_field_ref,
         'industryAvgCarbonRefs': stock.industry_avg_carbon_refs,

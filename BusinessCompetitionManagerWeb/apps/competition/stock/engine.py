@@ -378,7 +378,7 @@ _field_key_cache: dict[int, "str | None"] = {}
 
 
 def _field_key_of(industry_field_id) -> "str | None":
-    """产业字段 ID（IndustryField pk，pb_field_id/bind_field_id 口径）→ field_key。
+    """产业字段 ID（IndustryField pk，PE 绑定 / 账户绑定口径）→ field_key。
 
     CompanyFieldValue 按 (company, field_key, fiscal_year) 存取，不是 (company_id, industry_field_id)。
     """
@@ -541,158 +541,121 @@ def effective_industry_avg_carbon(stock, field_map: dict) -> float:
     return stock.industry_avg_carbon
 
 
-def random_pb() -> float:
-    """生成一个 0~20 的随机 PE（保留两位小数）。"""
-    return round(random.random() * 20 * 100) / 100
-
-
-def clamp_pb(v: float) -> float:
-    """将 PE 值钳制到 [0, 20] 并保留两位小数。"""
-    if not math.isfinite(v):
-        # 非有限值（配置/上游异常）不再静默随机，改为告警后回退随机 PE 便于排查
-        logger.warning("clamp_pb 收到非有限值 %s，回退随机 PE", v)
-        return random_pb()
-    c = min(20, max(0, v))
-    return round2(c)
-
-
-def resolve_effective_pbs(stocks: list) -> dict[int, float]:
-    """批量计算股票的有效 PE：字段值 → 字段默认值 → industry_pe 逐级回退。
-
-    非法值静默 fallback（避免拖崩列表渲染），但逐条 logger.warning 留据，便于排查「PE 与公司字段值对不上」。
-    """
-    result: dict[int, float] = {}
-    linked = [s for s in stocks if getattr(s, "pb_company_id", None) and getattr(s, "pb_field_id", None)]
-    if linked:
-        from apps.competition.industries.models import CompanyFieldValue, IndustryField
-
-        company_ids = list({s.pb_company_id for s in linked})
-        field_ids = list({s.pb_field_id for s in linked})
-        key_of = {fid: _field_key_of(fid) for fid in field_ids}
-        field_keys = [k for k in key_of.values() if k]
-        val_map: dict[tuple[int, str], float] = {}
-        for fv in CompanyFieldValue.objects.filter(
-            company_id__in=company_ids, field_key__in=field_keys, fiscal_year__isnull=True
-        ):
-            if fv.value is None:
-                continue
-            try:
-                n = float(fv.value)
-                if math.isfinite(n):
-                    val_map[(fv.company_id, fv.field_key)] = n
-                else:
-                    logger.warning(
-                        "resolve_effective_pbs: 非有限值 company_id=%s field_key=%s value=%r，回退到 industry_pe",
-                        fv.company_id, fv.field_key, fv.value,
-                    )
-            except (ValueError, TypeError):
-                logger.warning(
-                    "resolve_effective_pbs: value 无法解析为浮点 company_id=%s field_key=%s value=%r",
-                    fv.company_id, fv.field_key, fv.value,
-                )
-        default_map: dict[str, float] = {}
-        for f in IndustryField.objects.filter(pk__in=field_ids):
-            if f.default_value is None:
-                continue
-            try:
-                n = float(f.default_value)
-                if math.isfinite(n):
-                    default_map[f.field_key] = n
-                else:
-                    logger.warning(
-                        "resolve_effective_pbs: IndustryField 非有限默认值 field_id=%s default_value=%r",
-                        f.id, f.default_value,
-                    )
-            except (ValueError, TypeError):
-                logger.warning(
-                    "resolve_effective_pbs: IndustryField default 无法解析 field_id=%s default_value=%r",
-                    f.id, f.default_value,
-                )
-        for s in linked:
-            key = key_of.get(s.pb_field_id)
-            v = val_map.get((s.pb_company_id, key)) if key else None
-            if v is None and key:
-                v = default_map.get(key)
-            result[s.id] = v if v is not None else s.industry_pe
-    for s in stocks:
-        if s.id not in result:
-            result[s.id] = s.industry_pe
+def _parse_pe_refs(raw) -> list[dict]:
+    """解析「公司 × 产业字段」绑定（JSONField 数组；兼容旧版 JSON 字符串）。"""
+    if not raw:
+        return []
+    value = raw
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(value, list):
+        return []
+    result: list[dict] = []
+    seen: set[tuple[int, int]] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        try:
+            company_id = int(item.get("companyId"))
+            field_id = int(item.get("fieldId"))
+        except (TypeError, ValueError):
+            continue
+        if (company_id, field_id) in seen:
+            continue
+        seen.add((company_id, field_id))
+        result.append({"companyId": company_id, "fieldId": field_id})
     return result
 
 
-def apply_pb_round(stock, pb_value_map: dict | None = None) -> None:
-    """推进一轮时更新 PE，并据最新有效 PE 实时重算初始价。
-
-    pb_value_map 由 _build_pb_value_map 批量构建；不传则逐股查库。
-    """
-    pb_company_id = getattr(stock, "pb_company_id", None)
-    pb_field_id = getattr(stock, "pb_field_id", None)
-    pb_random = getattr(stock, "pb_random", None)
-    if pb_company_id and pb_field_id:
-        if pb_value_map is not None:
-            v = pb_value_map.get((pb_company_id, pb_field_id))
-        else:
-            v = resolve_field_value_or_default(pb_company_id, pb_field_id)
-        industry_pe = v if (v is not None and v > 0) else stock.industry_pe
-        new_pb_random = None
-    else:
-        prev = pb_random if pb_random is not None else random_pb()
-        step = random.random() * 4 - 2  # [-2, 2]
-        nxt = clamp_pb(prev + step)
-        industry_pe = nxt
-        new_pb_random = nxt
-    init_price = compute_init_price(stock.init_net_profit, stock.total_shares, industry_pe)
-    stock.industry_pe = industry_pe
-    stock.init_price = init_price
-    if new_pb_random != pb_random:
-        stock.pb_random = new_pb_random
-    stock.save(update_fields=["industry_pe", "init_price", "pb_random"])
+def _finite_positive(value) -> float | None:
+    """可参与 PE 平均的数值：有限且 > 0（PE 必须为正，否则初始价无意义）。"""
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if math.isfinite(n) and n > 0 else None
 
 
-def _build_pb_value_map(stocks: list) -> dict[tuple[int, int], float | None]:
-    """批量构建 {(company_id, field_id): 有效PE值}（联动模式用），消除 N+1 查库。
-
-    口径同 resolve_field_value_or_default；内部按 field_key 查，键仍为 (company_id, pb_field_id)。
-    """
-    linked = [s for s in stocks if getattr(s, "pb_company_id", None) and getattr(s, "pb_field_id", None)]
-    result: dict[tuple[int, int], float | None] = {}
-    if not linked:
-        return result
+def _build_pe_value_map(refs: list[dict]) -> dict[tuple[int, int], float | None]:
+    """批量构建 {(companyId, fieldId): 字段当前值}；缺值回退字段默认值，消除 N+1。"""
+    pairs = {(r["companyId"], r["fieldId"]) for r in refs}
+    if not pairs:
+        return {}
     from apps.competition.industries.models import CompanyFieldValue, IndustryField
 
-    company_ids = list({s.pb_company_id for s in linked})
-    field_ids = list({s.pb_field_id for s in linked})
+    field_ids = {field_id for _company_id, field_id in pairs}
+    company_ids = {company_id for company_id, _field_id in pairs}
     key_of = {fid: _field_key_of(fid) for fid in field_ids}
-    field_keys = [k for k in key_of.values() if k]
+    default_map: dict[str, float] = {}
+    for field in IndustryField.objects.filter(pk__in=field_ids):
+        if field.default_value is None:
+            continue
+        n = _finite_positive(field.default_value)
+        if n is not None:
+            default_map[field.field_key] = n
+    field_keys = [key for key in key_of.values() if key]
     val_map: dict[tuple[int, str], float] = {}
     for fv in CompanyFieldValue.objects.filter(
         company_id__in=company_ids, field_key__in=field_keys, fiscal_year__isnull=True
     ):
-        try:
-            n = float(fv.value) if fv.value is not None else float("nan")
-            if math.isfinite(n):
-                val_map[(fv.company_id, fv.field_key)] = n
-        except (ValueError, TypeError):
-            pass
-    default_map: dict[str, float] = {}
-    for f in IndustryField.objects.filter(pk__in=field_ids):
-        if f.default_value is not None:
-            try:
-                n = float(f.default_value)
-                if math.isfinite(n):
-                    default_map[f.field_key] = n
-            except (ValueError, TypeError):
-                pass
-    for s in linked:
-        key = (s.pb_company_id, s.pb_field_id)
-        field_key = key_of.get(s.pb_field_id)
-        if field_key and (s.pb_company_id, field_key) in val_map:
-            result[key] = val_map[(s.pb_company_id, field_key)]
+        n = _finite_positive(fv.value)
+        if n is not None:
+            val_map[(fv.company_id, fv.field_key)] = n
+    result: dict[tuple[int, int], float | None] = {}
+    for company_id, field_id in pairs:
+        field_key = key_of.get(field_id)
+        if field_key and (company_id, field_key) in val_map:
+            result[(company_id, field_id)] = val_map[(company_id, field_key)]
         elif field_key and field_key in default_map:
-            result[key] = default_map[field_key]
+            result[(company_id, field_id)] = default_map[field_key]
         else:
-            result[key] = None
+            result[(company_id, field_id)] = None
     return result
+
+
+def _average_pe(refs: list[dict], value_map: dict) -> float | None:
+    vals = [
+        float(value)
+        for ref in refs
+        for value in [value_map.get((ref["companyId"], ref["fieldId"]))]
+        if value is not None
+    ]
+    if not vals:
+        return None
+    return round(sum(vals) / len(vals), 2)
+
+
+def effective_pe(stock) -> float:
+    """单只股票的有效 PE：绑定字段均值 → industry_pe 回退。"""
+    refs = _parse_pe_refs(getattr(stock, "pe_field_refs", None))
+    pe = _average_pe(refs, _build_pe_value_map(refs)) if refs else None
+    return pe if pe is not None else float(getattr(stock, "industry_pe", 0) or 0)
+
+
+def resolve_effective_pbs(stocks: list) -> dict[int, float]:
+    """批量计算每只股票的有效 PE：绑定字段均值 → industry_pe 逐级回退（一次查库）。"""
+    refs_by_stock = {
+        stock.id: _parse_pe_refs(getattr(stock, "pe_field_refs", None)) for stock in stocks
+    }
+    value_map = _build_pe_value_map(
+        [ref for refs in refs_by_stock.values() for ref in refs]
+    )
+    result: dict[int, float] = {}
+    for stock in stocks:
+        pe = _average_pe(refs_by_stock[stock.id], value_map)
+        result[stock.id] = pe if pe is not None else float(stock.industry_pe or 0)
+    return result
+def apply_pb_round(stock, pe_map: dict[int, float] | None = None) -> None:
+    """推进一轮时用绑定字段均值刷新 PE，并据最新有效 PE 实时重算初始价。"""
+    pe = pe_map.get(stock.id) if pe_map else None
+    if pe is None:
+        pe = effective_pe(stock)
+    stock.industry_pe = pe
+    stock.init_price = compute_init_price(stock.init_net_profit, stock.total_shares, pe)
+    stock.save(update_fields=["industry_pe", "init_price"])
 
 
 def write_field_value_in_tx(
@@ -1822,8 +1785,8 @@ def advance_round(
                         code=409, status_code=409,
                     )
             field_map = resolve_field_value_map(competition_id)
-            # 一次性批量构建 PE 联动值映射，避免推进轮次时对每只股票逐一查库
-            pb_value_map = _build_pb_value_map(stocks)
+            # 一次性批量计算每只股票的有效 PE（多选字段平均），避免推进轮次时逐股查库
+            pe_map = resolve_effective_pbs(stocks)
 
             # 批量获取每只股票的最近K线（避免 N+1 查询）
             stock_ids_list = [s.id for s in stocks]
@@ -1839,7 +1802,7 @@ def advance_round(
                         recent_candles_map[candle.stock_id].append(candle)
 
             for stock in stocks:
-                apply_pb_round(stock, pb_value_map)
+                apply_pb_round(stock, pe_map)
                 recent = recent_candles_map.get(stock.id, [])
                 up = 0
                 down = 0
