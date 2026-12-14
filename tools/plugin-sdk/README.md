@@ -97,11 +97,15 @@ from bcm_plugin_sdk import (
 doc = region_fields_document([
     region_field("market_capacity", "市场容量", "NUMBER", default=100),
     region_field("level", "等级", "TEXT", default="二线"),
+    region_field("double_capacity", "双倍容量", "NUMBER", formula="market_capacity * 2"),
+    region_field("secret_index", "内部指标", "NUMBER", default=5, visible=False),
 ])
 # json.dump(doc, open("region-fields.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 ```
 
 - `type` 只能是 `NUMBER | TEXT | BOOL | DATE`；
+- `formula`（可选，仅 `NUMBER`）：由引擎按同区域其它区域字段重算，引用写字段 key；
+- `visible=False` 写 `"visible": false`（不在区域总览「区域数据」展示），默认不写 = 展示；
 - 合同修改该区域字段时，只校验公司「所在区域」是否包含该区域名。
 
 `table` 的合法值（`TableName` 字面量，编辑器会提示/拦截）：

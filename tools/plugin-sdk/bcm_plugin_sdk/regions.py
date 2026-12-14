@@ -21,6 +21,8 @@ class RegionFieldSpec(TypedDict):
     name: str
     type: RegionFieldType
     default: NotRequired[Any]
+    formula: NotRequired[str]
+    visible: NotRequired[bool]
 
 
 class RegionFieldsDocument(TypedDict):
@@ -30,11 +32,19 @@ class RegionFieldsDocument(TypedDict):
 
 
 def region_field(key: str, name: str, type: RegionFieldType = 'NUMBER', *,
-                 default: Any = None) -> RegionFieldSpec:
-    """构造一个区域字段定义（type 只能是 NUMBER/TEXT/BOOL/DATE）。"""
+                 default: Any = None, formula: str = '',
+                 visible: bool = True) -> RegionFieldSpec:
+    """构造一个区域字段定义（type 只能是 NUMBER/TEXT/BOOL/DATE）。
+
+    ``visible=False`` 时写入 ``"visible": false``（不在区域总览展示）；默认不写（展示）。
+    """
     field: RegionFieldSpec = {'key': key, 'name': name, 'type': type}
     if default is not None:
         field['default'] = default
+    if formula:
+        field['formula'] = formula
+    if not visible:
+        field['visible'] = False
     return field
 
 

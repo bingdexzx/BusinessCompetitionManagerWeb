@@ -736,6 +736,8 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
         field_type = str(spec.get('type') or spec.get('fieldType') or 'NUMBER').upper()
         if field_type not in REGION_FIELD_TYPES:
             error(f'{where}.type 必须是 {"|".join(sorted(REGION_FIELD_TYPES))}')
+        if 'visible' in spec and not isinstance(spec.get('visible'), bool):
+            error(f'{where}.visible 必须是布尔值')
         formula = str(spec.get('formula') or '').strip()
         if formula:
             if field_type != 'NUMBER':

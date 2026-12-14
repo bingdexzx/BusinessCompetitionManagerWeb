@@ -83,6 +83,7 @@ python -m bcm_plugin_sdk check --all plugins/
 **region-fields.json（可选）**
 
 - `fields[]` 的 `key` 只能是字母/数字/下划线，`name` 非空，`type ∈ NUMBER/TEXT/BOOL/DATE`；
+  可选 `visible`（布尔）控制是否在区域总览展示，`formula` 仅 `NUMBER` 可写；
 
 **zip**
 
