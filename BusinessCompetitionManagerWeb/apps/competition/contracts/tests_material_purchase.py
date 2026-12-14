@@ -1,11 +1,13 @@
 """原料采购合同：清单输入 → 库存/资金划转 → 校验。
 
-用真实插件文件（media/plugins/yuancailiaocaigouhetong/1.0.0）跑通创建到落账。
+用仓库内测试夹具插件（testdata/plugins/yuancailiaocaigouhetong/1.0.0）跑通创建到落账。
 """
+
+from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.common import context as ctx
 from apps.competition.basedata.models import Material
@@ -22,8 +24,10 @@ ALIAS = 'comp_unittest'
 register_competition_db(ALIAS)
 PLUGIN_REL = 'plugins/yuancailiaocaigouhetong/1.0.0/contract_yuancailiaocaigouhetong.py'
 PLUGIN_KEY = 'yuancailiaocaigouhetong'
+TEST_MEDIA_ROOT = Path(__file__).resolve().parent / 'testdata'
 
 
+@override_settings(MEDIA_ROOT=str(TEST_MEDIA_ROOT))
 class MaterialPurchaseContractTests(TestCase):
     databases = {'default', ALIAS}
 

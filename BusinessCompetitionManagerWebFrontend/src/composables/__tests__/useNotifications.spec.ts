@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/api/client', () => ({
-  ensureFreshAccessToken: vi.fn(() => Promise.resolve('token-1')),
-  getAccessToken: vi.fn(() => 'token-1'),
+  ensureFreshAccessToken: vi.fn<(...args: unknown[]) => Promise<string>>(() =>
+    Promise.resolve('token-1'),
+  ),
+  getAccessToken: vi.fn<() => string>(() => 'token-1'),
 }))
 
 class FakeSocket {

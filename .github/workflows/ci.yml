@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (Django + PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: business_competition_manager
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d business_competition_manager"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SECRET_KEY: ci-only-secret-key-must-be-at-least-32-characters-long
+      DEBUG: "false"
+      DATABASES_NAME: business_competition_manager
+      DATABASES_USER: postgres
+      DATABASES_PASSWORD: postgres
+      DATABASES_HOST: 127.0.0.1
+      DATABASES_PORT: "5432"
+      CHANNEL_LAYER_BACKEND: postgres
+      PYTHONUNBUFFERED: "1"
+      UV_HTTP_TIMEOUT: "120"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Django checks
+        working-directory: BusinessCompetitionManagerWeb
+        run: |
+          ../.venv/bin/python manage.py check
+          ../.venv/bin/python manage.py makemigrations --check --dry-run
+
+      - name: Backend tests
+        working-directory: BusinessCompetitionManagerWeb
+        run: ../.venv/bin/python manage.py test --noinput
+
+  frontend:
+    name: Frontend (Vue + Vite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: BusinessCompetitionManagerWebFrontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: BusinessCompetitionManagerWebFrontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Type check
+        run: npm run type-check
+
+      - name: Lint (oxlint)
+        run: npx oxlint .
+
+      - name: Lint (ESLint)
+        run: npx eslint .
+
+      - name: Unit tests
+        run: npm run test:unit -- --run
+
+      - name: Build
+        run: npm run build-only

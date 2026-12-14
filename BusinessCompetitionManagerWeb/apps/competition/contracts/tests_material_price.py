@@ -1,10 +1,9 @@
 """原料参考价查询：原料按地点价格 → 区域参考价 → 合同插件 query_price。"""
 
 import json
-
+from pathlib import Path
 from unittest import mock
 
-from django.core.files.storage import default_storage
 from django.test import SimpleTestCase, TestCase
 
 from apps.common import context as ctx
@@ -21,7 +20,10 @@ from BusinessCompetitionManagerWeb.settings.databases import register_competitio
 
 ALIAS = 'comp_unittest'
 register_competition_db(ALIAS)
-PLUGIN_REL = 'plugins/yuancailiaocaigouhetong/1.0.0/contract_yuancailiaocaigouhetong.py'
+PLUGIN_FILE = (
+    Path(__file__).resolve().parent
+    / 'testdata/plugins/yuancailiaocaigouhetong/1.0.0/contract_yuancailiaocaigouhetong.py'
+)
 
 
 class _FakeModule:
@@ -38,7 +40,7 @@ class _FakeModule:
 
 
 def _plugin_module():
-    module, problems = loader.load_plugin(default_storage.path(PLUGIN_REL))
+    module, problems = loader.load_plugin(PLUGIN_FILE)
     assert problems == [], problems
     return module
 

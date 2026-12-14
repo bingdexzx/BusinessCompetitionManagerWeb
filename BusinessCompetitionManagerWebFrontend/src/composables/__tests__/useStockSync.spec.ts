@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/api', () => ({ syncStockMarket: vi.fn() }))
+vi.mock('@/api', () => ({
+  syncStockMarket: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+}))
 
 describe('useStockSync', () => {
   beforeEach(() => {

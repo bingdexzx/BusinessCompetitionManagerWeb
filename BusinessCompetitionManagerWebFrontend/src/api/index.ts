@@ -847,9 +847,10 @@ export function advanceStockRound(
   cid: number | string,
   expectedRound?: number,
 ): Promise<StockRoundAdvanceResult> {
-  return http.post<StockRoundAdvanceResult>(`/competitions/${cid}/stock/round/advance`, {
-    ...(expectedRound ? { expectedRound } : {}),
-  })
+  return http.post<StockRoundAdvanceResult>(
+    `/competitions/${cid}/stock/round/advance`,
+    expectedRound ? { expectedRound } : {},
+  )
 }
 
 export function getStockMarket(cid: number | string): Promise<StockMarketOverview> {

@@ -1,8 +1,10 @@
 """物资采购合同（记录型）：清单只填数量，单价由基础数据价折算；落账不动库存资金。"""
 
+from pathlib import Path
+
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.common import context as ctx
 from apps.competition.basedata.models import (
@@ -23,8 +25,10 @@ ALIAS = 'comp_unittest'
 register_competition_db(ALIAS)
 PLUGIN_REL = 'plugins/wuzicaigouhetong/1.0.0/contract_wuzicaigouhetong.py'
 PLUGIN_KEY = 'wuzicaigouhetong'
+TEST_MEDIA_ROOT = Path(__file__).resolve().parent / 'testdata'
 
 
+@override_settings(MEDIA_ROOT=str(TEST_MEDIA_ROOT))
 class SupplyPurchaseContractTests(TestCase):
     databases = {'default', ALIAS}
 

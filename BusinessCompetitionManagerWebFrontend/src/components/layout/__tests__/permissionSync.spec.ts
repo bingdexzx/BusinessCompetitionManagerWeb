@@ -4,15 +4,17 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 
 type Loader = () => unknown
 const subscriptions: Array<{ resources: string[] | 'all'; loader: Loader }> = []
-const fetchMe = vi.fn(() => Promise.resolve())
-const getCompetitionPermissions = vi.fn(() =>
+const fetchMe = vi.fn<() => Promise<void>>(() => Promise.resolve())
+const getCompetitionPermissions = vi.fn<
+  (cid: number | string) => Promise<{ matrix: Record<string, string[]> }>
+>(() =>
   Promise.resolve({ matrix: { ADMIN: ['view.companies'] } }),
 )
 
 vi.mock('@/composables/useNotifications', () => ({
-  subscribeCompetition: vi.fn(),
-  subscribeGlobal: vi.fn(),
-  unsubscribeCompetition: vi.fn(),
+  subscribeCompetition: vi.fn<(cid: number | string) => void>(),
+  subscribeGlobal: vi.fn<() => void>(),
+  unsubscribeCompetition: vi.fn<(cid: number | string) => void>(),
   useResourceRefresh: (resources: string[] | 'all', loader: Loader) => {
     subscriptions.push({ resources, loader })
     return { connected: { value: true } }
@@ -27,14 +29,16 @@ vi.mock('@/stores/auth', () => ({
     selectedCompetitionId: 1,
     currentMembership: { id: 1, identity: 'ADMIN', competitionName: '测试比赛' },
     user: { id: 1, memberships: [] },
-    selectCompetition: vi.fn(),
+    selectCompetition: vi.fn<(id: number | string | null) => void>(),
     fetchMe,
   }),
 }))
 
 vi.mock('@/api', () => ({
   getCompetitionPermissions,
-  getCompetition: vi.fn(() => Promise.resolve({ name: '测试比赛' })),
+  getCompetition: vi.fn<() => Promise<{ name: string }>>(() =>
+    Promise.resolve({ name: '测试比赛' }),
+  ),
 }))
 
 vi.mock('vue-router', () => ({
@@ -63,10 +67,12 @@ describe('权限实时同步', () => {
     getCompetitionPermissions.mockClear()
     vi.stubGlobal(
       'matchMedia',
-      vi.fn(() => ({
+      vi.fn<
+        () => { matches: boolean; addEventListener: () => void; removeEventListener: () => void }
+      >(() => ({
         matches: false,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
+        addEventListener: vi.fn<() => void>(),
+        removeEventListener: vi.fn<() => void>(),
       })),
     )
   })

@@ -1,5 +1,7 @@
 # Gipfel 商业竞争管理系统
 
+[![CI](https://github.com/bingdexzx/BusinessCompetitionManagerWeb/actions/workflows/ci.yml/badge.svg)](https://github.com/bingdexzx/BusinessCompetitionManagerWeb/actions/workflows/ci.yml)
+
 面向商赛（商业模拟比赛）的办赛平台，覆盖比赛筹备、报名组队、公司经营、合同往来、财年推进到
 结算颁奖的完整流程，并提供区域与地图、股票市场、数据管理、消息中心与工具箱等配套能力。
 
