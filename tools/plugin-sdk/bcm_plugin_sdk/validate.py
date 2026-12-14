@@ -243,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0] in ('-h', '--help'):
         print('用法：python -m bcm_plugin_sdk check <插件.py> [更多文件...]')
         print('      python -m bcm_plugin_sdk check --all <目录>')
+        print('      python -m bcm_plugin_sdk run <合同插件.py> [--case 用例.json] [--json] [--strict]')
         return 0
     if argv[0] == 'check':
         argv = argv[1:]

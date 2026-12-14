@@ -51,6 +51,7 @@ from .schema import (
     text_field,
 )
 from .validate import validate_file, validate_source
+from .runner import load_plugin_local, run_case_file, run_contract_case
 
 __all__ = [
     'ContractContext',
@@ -85,6 +86,9 @@ __all__ = [
     'region_fields_document',
     'validate_source',
     'validate_file',
+    'load_plugin_local',
+    'run_case_file',
+    'run_contract_case',
 ]
 
-__version__ = '1.1.0'
+__version__ = '1.2.0'

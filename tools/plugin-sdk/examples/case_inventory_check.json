@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "name": "库存充足：扣减后剩余 5",
+      "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+      "inputs": {"materials": [{"item": "铁", "quantity": 5}]},
+      "fields": {"seller": {"raw_stock": {"铁": 10, "煤": 20}}},
+      "field_types": {"raw_stock": "DICT"}
+    },
+    {
+      "name": "库存不足：check 拦截",
+      "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+      "inputs": {"materials": [{"item": "铁", "quantity": 5}]},
+      "fields": {"seller": {"raw_stock": {"铁": 2}}},
+      "field_types": {"raw_stock": "DICT"}
+    }
+  ]
+}

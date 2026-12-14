@@ -1,0 +1,521 @@
+"""本地试跑合同插件：不启动 Django / 数据库，直接用测试用例跑 check/apply。
+
+用法::
+
+    python -m bcm_plugin_sdk run plugins/contract_x.py
+    python -m bcm_plugin_sdk run plugins/contract_x.py --case case.json --json
+
+用例 JSON（单个对象，或 ``{"cases": [...]}`` 批量）::
+
+    {
+      "name": "库存充足",
+      "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+      "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
+      "fields": {"seller": {"原料库存": {"铁": 10}}},
+      "field_types": {"原料库存": "DICT", "cash": "NUMBER"},
+      "industries": {"seller": "manufacturer"},
+      "items": {"materials": {"铁": {"price": 10}}},
+      "region_fields": {"长平省": {"capacity": 100}}
+    }
+
+- ``fields`` 按角色（参与方 role）给初值；也可以按公司名写（自动映射到对应角色，ctx 内按角色存）；
+- ``items`` 对应 ``ctx.item/items``；``basedata`` 对应 ``ctx.basedata``；
+- 不写 ``parties`` 时，角色默认映射为角色名本身；
+- 不写 ``--case`` 时按 INPUT_SCHEMA 自动生成一份占位输入（仅用于冒烟）。
+
+输出 check 的问题、apply 产出的效果，以及**用 plugins_runtime 算子模拟落账后的字段值**
+（不写任何真实数据）；数值字段会按服务端口径校验写入类型。
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import sys
+import uuid
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from ._runtime import ops
+from ._runtime.api import ContractContext, Effect, IndustryContext
+from .validate import validate_file
+
+OPS = set(ops.OPS)
+
+
+class LocalRunError(Exception):
+    """本地试跑无法开始（插件/用例读取或签名问题）。"""
+
+
+def _to_jsonable(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): _to_jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_to_jsonable(v) for v in value]
+    return str(value)
+
+
+def _text(value) -> str:
+    if isinstance(value, (dict, list)):
+        return json.dumps(_to_jsonable(value), ensure_ascii=False, sort_keys=True)
+    return str(value)
+
+
+def load_plugin_local(path):
+    """静态校验后加载插件，注入 Effect/ContractContext/IndustryContext（与平台 loader 一致）。"""
+    path = Path(path)
+    if not path.exists():
+        raise LocalRunError(f'插件文件不存在：{path}')
+    problems = validate_file(path)
+    if problems:
+        raise LocalRunError('插件静态校验未通过：\n' + '\n'.join(f'  - {p}' for p in problems))
+
+    module_name = f'bcm_local_plugin_{path.stem}_{uuid.uuid4().hex[:8]}'
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise LocalRunError(f'无法加载插件：{path}')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # noqa: BLE001
+        raise LocalRunError(f'插件加载失败：{type(exc).__name__}: {exc}') from exc
+    finally:
+        sys.modules.pop(module_name, None)
+
+    module.Effect = Effect
+    module.ContractContext = ContractContext
+    module.IndustryContext = IndustryContext
+    if not getattr(module, 'CONTRACT_KEY', ''):
+        raise LocalRunError('不是合同插件：缺少 CONTRACT_KEY（产业插件请用 check 做静态校验）')
+    for name in ('check', 'apply'):
+        if not callable(getattr(module, name, None)):
+            raise LocalRunError(f'合同插件缺少 {name}(ctx)')
+    return module
+
+
+def _synthesize_inputs(schema) -> dict:
+    values = {}
+    for item in schema or []:
+        if not isinstance(item, dict) or not item.get('key'):
+            continue
+        key = item['key']
+        field_type = str(item.get('type') or 'TEXT').upper()
+        if field_type.startswith('LIST'):
+            row = {'item': '示例'}
+            for sub in item.get('fields') or []:
+                if not isinstance(sub, dict) or not sub.get('key'):
+                    continue
+                if str(sub.get('type') or 'NUMBER').upper().startswith('NUMBER'):
+                    minimum = sub.get('min')
+                    row[sub['key']] = minimum if isinstance(minimum, (int, float)) else 1
+                else:
+                    row[sub['key']] = '示例'
+            values[key] = [row]
+        elif field_type.startswith('NUMBER'):
+            minimum = item.get('min')
+            values[key] = minimum if isinstance(minimum, (int, float)) else 1
+        elif field_type.startswith('BOOL'):
+            values[key] = True
+        elif field_type.startswith('REF'):
+            values[key] = ''
+        else:
+            values[key] = '示例'
+    return values
+
+
+def _default_case(module) -> dict:
+    roles = [str(r.get('role')) for r in (getattr(module, 'PARTY_ROLES', []) or [])
+             if isinstance(r, dict) and r.get('role')]
+    return {
+        'name': '自动生成输入（未提供 --case）',
+        'parties': {role: role for role in roles},
+        'inputs': _synthesize_inputs(getattr(module, 'INPUT_SCHEMA', [])),
+        'fields': {},
+        'notes': ['未提供 --case：使用自动生成的占位输入与空字段初值，结果仅供冒烟；'
+                  '验证具体业务请写用例文件。'],
+    }
+
+
+def _read_case_file(path) -> list[dict]:
+    try:
+        doc = json.loads(Path(path).read_text(encoding='utf-8'))
+    except Exception as exc:  # noqa: BLE001
+        raise LocalRunError(f'读取测试用例失败：{exc}') from exc
+    if isinstance(doc, list):
+        cases = doc
+    elif isinstance(doc, dict) and isinstance(doc.get('cases'), list):
+        cases = doc['cases']
+    else:
+        cases = [doc]
+    if not cases or not all(isinstance(case, dict) for case in cases):
+        raise LocalRunError('测试用例必须是对象、对象数组，或 {"cases": [...]}')
+    return cases
+
+
+def _build_context(module, case):
+    """按用例构造 ContractContext，并返回 parties / 原始字段。"""
+    roles = [str(r.get('role')) for r in (getattr(module, 'PARTY_ROLES', []) or [])
+             if isinstance(r, dict) and r.get('role')]
+    raw_parties = case.get('parties') or {}
+    if not isinstance(raw_parties, dict):
+        raise LocalRunError('parties 必须是对象（角色 → 公司名）')
+    parties = {role: str(raw_parties.get(role) or role) for role in roles}
+    for role, company in raw_parties.items():
+        parties.setdefault(str(role), str(company))
+
+    inputs = case.get('inputs') or {}
+    if not isinstance(inputs, dict):
+        raise LocalRunError('inputs 必须是对象')
+    raw_fields = case.get('fields') or {}
+    if not isinstance(raw_fields, dict):
+        raise LocalRunError('fields 必须是对象')
+
+    name_to_role = {company: role for role, company in parties.items()}
+    fields = {}
+    for key, values in raw_fields.items():
+        if not isinstance(values, dict):
+            raise LocalRunError(f'fields.{key} 必须是对象')
+        if key in parties:
+            role = key
+        elif key in name_to_role:
+            role = name_to_role[key]
+        else:
+            role = key
+        for field, value in values.items():
+            fields[(role, field)] = value
+
+    industries = {}
+    raw_industries = case.get('industries') or {}
+    if isinstance(raw_industries, dict):
+        for key, value in raw_industries.items():
+            if key in parties:
+                industries[key] = value
+            elif key in name_to_role:
+                industries[name_to_role[key]] = value
+            else:
+                industries[key] = value
+
+    items = case.get('items') or case.get('tables') or {}
+    if not isinstance(items, dict):
+        raise LocalRunError('items 必须是对象（表名 → {名称: 字段对象}）')
+
+    basedata = {}
+    raw_basedata = case.get('basedata') or {}
+    if isinstance(raw_basedata, dict):
+        for table, entries in raw_basedata.items():
+            if isinstance(entries, dict):
+                for code, value in entries.items():
+                    basedata[(table, code)] = value
+
+    def item_provider(table):
+        data = items.get(table)
+        return data if isinstance(data, dict) else {}
+
+    context = ContractContext(
+        parties=parties,
+        inputs=inputs,
+        fields=fields,
+        industries=industries,
+        basedata=basedata,
+        node_regions=case.get('node_regions') or {},
+        node_cities=case.get('node_cities') or {},
+        material_prices=case.get('material_prices') or {},
+        item_detail_provider=item_provider,
+    )
+    return context, parties, raw_fields, name_to_role
+
+
+def _initial_state(case, parties, raw_fields, name_to_role):
+    """公司/区域字段初值；角色优先，其次公司名；未知名字也保留（便于按公司名写效果）。"""
+    company_state = {}
+    for role, company in parties.items():
+        merged = {}
+        if company != role and isinstance(raw_fields.get(company), dict):
+            merged.update(raw_fields[company])
+        if isinstance(raw_fields.get(role), dict):
+            merged.update(raw_fields[role])
+        company_state[role] = merged
+    known = set(parties) | set(name_to_role)
+    for key, values in raw_fields.items():
+        if key in known:
+            continue
+        if isinstance(values, dict):
+            company_state[key] = dict(values)
+
+    region_state = {}
+    raw_regions = case.get('region_fields') or case.get('regions') or {}
+    if isinstance(raw_regions, dict):
+        for region, values in raw_regions.items():
+            if isinstance(values, dict):
+                region_state[str(region)] = dict(values)
+    return company_state, region_state
+
+
+def _field_type(field_types, target, field, company='') -> str:
+    if not isinstance(field_types, dict):
+        return ''
+    direct = field_types.get(field)
+    if isinstance(direct, str):
+        return direct.upper()
+    for key in (target, company):
+        if not key:
+            continue
+        per_target = field_types.get(key)
+        if isinstance(per_target, dict) and isinstance(per_target.get(field), str):
+            return per_target[field].upper()
+    return ''
+
+
+def _numeric_problem(field_type: str, op: str, value, label: str):
+    """服务端 ensure_numeric_effect 的本地镜像：NUMBER 字段拒绝非数字/容器（SET None 除外）。"""
+    if field_type != 'NUMBER':
+        return None
+    if op == ops.SET and value is None:
+        return None
+    if isinstance(value, bool) or isinstance(value, (dict, list, tuple, set)):
+        return f'{label} 是数值字段，不能写入 {type(value).__name__}'
+    try:
+        Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return f'{label} 是数值字段，写入值不是数字：{value!r}'
+    return None
+
+
+def _resolve_target(company, parties, name_to_role, company_state):
+    """把 effect.company（角色或公司名）解析成初值状态键。"""
+    if company in company_state:
+        return company, ''
+    if company in parties:
+        return company, ''
+    if company in name_to_role:
+        return name_to_role[company], ''
+    return None, f'效果指向未知公司/角色：{company}'
+
+
+def run_contract_case(module, case: dict) -> dict:
+    """跑一个合同测试用例，返回可序列化结果（不写库）。"""
+    case = dict(case or {})
+    context, parties, raw_fields, name_to_role = _build_context(module, case)
+    field_types = case.get('field_types') if isinstance(case.get('field_types'), dict) else {}
+    company_state, region_state = _initial_state(case, parties, raw_fields, name_to_role)
+
+    warnings: list[str] = []
+    errors: list[str] = []
+    notes = [str(n) for n in (case.get('notes') or [])]
+
+    check_problems: list[str] = []
+    check_error = ''
+    try:
+        raw_problems = module.check(context)
+        if raw_problems is None:
+            raw_problems = []
+        if isinstance(raw_problems, str):
+            warnings.append('check() 返回了字符串（约定应为问题列表）；按单条问题处理')
+            raw_problems = [raw_problems]
+        if not isinstance(raw_problems, (list, tuple)):
+            errors.append(f'check() 返回值应为 list[str]，实际是 {type(raw_problems).__name__}')
+        else:
+            check_problems = [str(p) for p in raw_problems]
+    except Exception as exc:  # noqa: BLE001
+        check_error = f'{type(exc).__name__}: {exc}'
+        errors.append(f'check() 执行失败：{check_error}')
+
+    raw_effects = []
+    try:
+        result = module.apply(context)
+        if result is None:
+            result = []
+        if isinstance(result, (list, tuple)):
+            raw_effects = list(result)
+        else:
+            errors.append(f'apply() 应返回 list[Effect]，实际是 {type(result).__name__}')
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f'apply() 执行失败：{type(exc).__name__}: {exc}')
+
+    effects = []
+    changes = []
+    missing_noted = set()
+    for index, effect in enumerate(raw_effects, 1):
+        company = getattr(effect, 'company', None)
+        field = getattr(effect, 'field', None)
+        op = getattr(effect, 'op', None)
+        value = getattr(effect, 'value', None)
+        region = getattr(effect, 'region', '') or ''
+        effects.append({
+            'index': index,
+            'company': company,
+            'field': field,
+            'op': op,
+            'value': value,
+            'region': region,
+        })
+        if not isinstance(company, str) or not company or not isinstance(field, str) or not field:
+            errors.append(f'效果 #{index} 缺少 company/field')
+            continue
+        if not isinstance(op, str) or op not in OPS:
+            errors.append(f'效果 #{index} 非法算子：{op!r}')
+            continue
+
+        if region:
+            target = f'@{region}'
+            before_map = region_state.setdefault(str(region), {})
+            before = before_map.get(field, 0)
+            label = f'区域[{region}].{field}'
+            ft = _field_type(field_types, None, field, company)
+        else:
+            target, target_error = _resolve_target(company, parties, name_to_role, company_state)
+            if target_error:
+                errors.append(f'效果 #{index}：{target_error}')
+                target = company
+            before_map = company_state.setdefault(target, {})
+            before = before_map.get(field, 0)
+            if field not in before_map and (target, field) not in missing_noted:
+                missing_noted.add((target, field))
+                warnings.append(
+                    f'字段 {company}.{field} 未在 fields 中给初值，按 0 计算（与平台缺值口径一致）')
+            label = f'{company}.{field}'
+            ft = _field_type(field_types, target, field, company)
+
+        problem = _numeric_problem(ft, op, value, label)
+        if problem:
+            errors.append(f'效果 #{index}：{problem}')
+            continue
+        if ft == 'DICT' and op in (ops.ADD, ops.SUB) and not isinstance(value, dict):
+            warnings.append(
+                f'效果 #{index}：{label} 是 DICT 字段，但 {op} 的值不是对象，落账不会产生预期变更')
+
+        try:
+            after = ops.apply(before, op, value)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f'效果 #{index} 模拟落账失败：{type(exc).__name__}: {exc}')
+            continue
+        before_map[field] = after
+        changes.append({
+            'index': index,
+            'company': company,
+            'region': region,
+            'field': field,
+            'op': op,
+            'value': value,
+            'before': before,
+            'after': after,
+        })
+
+    return {
+        'caseName': str(case.get('name') or '未命名用例'),
+        'parties': parties,
+        'inputs': context._inputs,
+        'check': {
+            'passed': bool(not check_problems and not check_error),
+            'problems': check_problems,
+            'error': check_error,
+        },
+        'effects': effects,
+        'changes': changes,
+        'warnings': warnings,
+        'errors': errors,
+        'notes': notes,
+    }
+
+
+def run_case_file(plugin_path, case_path=None) -> list[dict]:
+    """加载插件并按用例文件运行；无 --case 时用自动生成的占位用例。"""
+    module = load_plugin_local(plugin_path)
+    if case_path:
+        cases = _read_case_file(case_path)
+    else:
+        cases = [_default_case(module)]
+    results = []
+    for case in cases:
+        results.append(run_contract_case(module, case))
+    return results
+
+
+def _format_result(result: dict) -> list[str]:
+    lines = [f"=== {result['caseName']} ==="]
+    for note in result.get('notes') or []:
+        lines.append(f'提示：{note}')
+    parties = result.get('parties') or {}
+    if parties:
+        lines.append('参与方：' + '，'.join(f'{role}={company}' for role, company in parties.items()))
+    check = result.get('check') or {}
+    if check.get('error'):
+        lines.append(f"check：执行失败：{check['error']}")
+    elif check.get('problems'):
+        lines.append(f"check：未通过（{len(check['problems'])} 个问题）")
+        for problem in check['problems']:
+            lines.append(f'  - {problem}')
+    else:
+        lines.append('check：通过（无问题）')
+
+    effects = result.get('effects') or []
+    lines.append(f'apply：{len(effects)} 个效果')
+    for effect in effects:
+        region = f' @{effect["region"]}' if effect.get('region') else ''
+        lines.append(
+            f"  {effect.get('index')}. [{effect.get('company')}{region}] "
+            f"{effect.get('field')} {effect.get('op')} {_text(effect.get('value'))}")
+
+    changes = result.get('changes') or []
+    if changes:
+        lines.append('落账前后（本地模拟，未写库）：')
+        for change in changes:
+            region = f'区域[{change["region"]}]' if change.get('region') else ''
+            label = f"{region}{change.get('company')}.{change.get('field')}"
+            lines.append(
+                f"  {change.get('index')}. {label}：{_text(change.get('before'))}"
+                f" → {_text(change.get('after'))}")
+    for warning in result.get('warnings') or []:
+        lines.append(f'警告：{warning}')
+    for error in result.get('errors') or []:
+        lines.append(f'错误：{error}')
+    return lines
+
+
+def _format_results(results: list[dict]) -> str:
+    chunks = [_format_result(result) for result in results]
+    return '\n\n'.join('\n'.join(chunk) for chunk in chunks)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='python -m bcm_plugin_sdk run',
+        description='本地试跑合同插件 check/apply（不需要 Django/数据库）',
+    )
+    parser.add_argument('plugin', help='合同插件 .py 文件')
+    parser.add_argument('--case', '-c', help='测试用例 JSON（对象或 {"cases": [...]}）')
+    parser.add_argument('--json', action='store_true', help='输出 JSON 结果')
+    parser.add_argument('--strict', action='store_true',
+                        help='check 未通过或存在警告时返回非 0（errors 始终返回非 0）')
+    return parser
+
+
+def main(argv=None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        results = run_case_file(args.plugin, args.case)
+    except LocalRunError as exc:
+        print(f'错误：{exc}', file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(
+            {'plugin': str(args.plugin), 'cases': results},
+            ensure_ascii=False, indent=2, default=_to_jsonable,
+        ))
+    else:
+        print(_format_results(results))
+
+    if any(result['errors'] for result in results):
+        return 1
+    if args.strict and any(
+        not result['check']['passed'] or result['warnings'] for result in results
+    ):
+        return 1
+    return 0

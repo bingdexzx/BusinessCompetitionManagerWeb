@@ -1,0 +1,119 @@
+"""插件 SDK 本地试跑工具（bcm_plugin_sdk.runner）测试。"""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SDK_DIR = Path(__file__).resolve().parents[1]
+if str(SDK_DIR) not in sys.path:
+    sys.path.insert(0, str(SDK_DIR))
+
+from bcm_plugin_sdk import runner  # noqa: E402
+
+PLUGIN_SOURCE = '''\
+CONTRACT_KEY = 'inventory_test'
+CONTRACT_NAME = '库存测试合同'
+PARTY_ROLES = [
+    {'role': 'buyer', 'label': '买方'},
+    {'role': 'seller', 'label': '卖方'},
+]
+INPUT_SCHEMA = [{
+    'key': 'materials',
+    'label': '材料清单',
+    'type': 'LIST:materials',
+    'itemLabel': '原料',
+    'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER'}],
+}]
+
+
+def _need(ctx):
+    need = {}
+    for row in ctx.input_list('materials'):
+        name = str(row.get('item') or '').strip()
+        if name:
+            need[name] = need.get(name, 0.0) + ctx.number(row.get('quantity'))
+    return need
+
+
+def check(ctx):
+    stock = ctx.company_field('seller', 'raw_stock', {})
+    if not isinstance(stock, dict):
+        stock = {}
+    problems = []
+    for name, qty in _need(ctx).items():
+        have = ctx.number(stock.get(name, 0))
+        if have < qty:
+            problems.append(f'原料「{name}」库存不足')
+    return problems
+
+
+def apply(ctx):
+    return [Effect.sub('seller', 'raw_stock', _need(ctx))]
+'''
+
+
+def _case(quantity: int, stock: int) -> dict:
+    return {
+        'name': f'需要 {quantity}，库存 {stock}',
+        'parties': {'buyer': '买方公司', 'seller': '卖方公司'},
+        'inputs': {'materials': [{'item': '铁', 'quantity': quantity}]},
+        'fields': {'seller': {'raw_stock': {'铁': stock}}},
+        'field_types': {'raw_stock': 'DICT'},
+    }
+
+
+class LocalRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.plugin = self.root / 'contract_inventory.py'
+        self.plugin.write_text(PLUGIN_SOURCE, encoding='utf-8')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run(self, *cases: dict) -> list[dict]:
+        case_path = self.root / 'case.json'
+        case_path.write_text(
+            __import__('json').dumps({'cases': list(cases)}, ensure_ascii=False),
+            encoding='utf-8',
+        )
+        return runner.run_case_file(self.plugin, case_path)
+
+    def test_check_passes_and_dict_sub_preview(self):
+        results = self._run(_case(5, 10))
+        result = results[0]
+        self.assertEqual(result['errors'], [])
+        self.assertTrue(result['check']['passed'])
+        self.assertEqual(result['check']['problems'], [])
+        self.assertEqual(len(result['effects']), 1)
+        change = result['changes'][0]
+        self.assertEqual(change['before'], {'铁': 10})
+        self.assertEqual(change['after'], {'铁': 5.0})
+
+    def test_check_reports_insufficient_stock(self):
+        result = self._run(_case(5, 2))[0]
+        self.assertFalse(result['check']['passed'])
+        self.assertEqual(len(result['check']['problems']), 1)
+        self.assertIn('库存不足', result['check']['problems'][0])
+        self.assertEqual(result['changes'][0]['after'], {'铁': -3.0})
+
+    def test_numeric_field_rejects_container_effect(self):
+        case = _case(5, 10)
+        case['field_types'] = {'raw_stock': 'NUMBER'}
+        result = self._run(case)[0]
+        self.assertTrue(any('数值字段' in error for error in result['errors']))
+
+    def test_unknown_company_reported(self):
+        source = PLUGIN_SOURCE.replace(
+            "Effect.sub('seller', 'raw_stock', _need(ctx))",
+            "Effect.sub('nobody', 'raw_stock', _need(ctx))",
+        )
+        self.plugin.write_text(source, encoding='utf-8')
+        result = self._run(_case(5, 10))[0]
+        self.assertTrue(any('未知公司' in error for error in result['errors']))
+
+
+if __name__ == '__main__':
+    unittest.main()

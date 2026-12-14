@@ -139,11 +139,44 @@ from bcm_plugin_sdk import validate_source, validate_file
 problems = validate_file(Path("plugins/contract_x.py"))
 ```
 
+### 本地试跑合同插件（`run`，不需要后端/数据库）
+
+静态校验只能查写法；要验证 `check(ctx)` 的拦截结果、`apply(ctx)` 产出的效果以及**落账后字段会变成什么**，用本地试跑：
+
+```powershell
+python -m bcm_plugin_sdk run plugins/contract_x.py --case case.json
+python -m bcm_plugin_sdk run plugins/contract_x.py --case case.json --json
+python -m bcm_plugin_sdk run plugins/contract_x.py --strict
+```
+
+用例 JSON（单个对象，或 `{"cases": [...]}` 批量）：
+
+```json
+{
+  "name": "库存充足",
+  "parties": {"buyer": "买方公司", "seller": "卖方公司"},
+  "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
+  "fields": {"seller": {"原料库存": {"铁": 10}, "cash": 1000}},
+  "field_types": {"原料库存": "DICT", "cash": "NUMBER"},
+  "industries": {"seller": "manufacturer"},
+  "items": {"materials": {"铁": {"price": 10}}}
+}
+```
+
+- `fields` 按参与方 `role` 写初值（也接受公司名）；`field_types` 可选，对 `NUMBER` 字段按服务端口径校验写入类型；
+- `items` / `basedata` / `material_prices` / `node_regions` / `node_cities` / `region_fields` 分别对应 `ctx.item(s)`、`ctx.basedata`、`ctx.price`、`ctx.node_region`、`ctx.node_city` 和区域字段效果；
+- 输出包含 `check` 的问题列表、`apply` 的效果列表，以及用 `plugins_runtime.ops` 在内存里模拟的 `before → after`（不写库、不跑公式）；
+- `--strict`：check 未通过或出现警告时返回非 0（插件执行错误始终返回非 0）；不传 `--case` 时按 `INPUT_SCHEMA` 自动造占位输入，只适合冒烟；
+- 产业插件仍是静态校验（`check`）；本地跑只支持合同插件的 `check/apply`。
+
 ## 3. 示例
 
 | 文件 | 内容 |
 | --- | --- |
 | [examples/contract_purchase.py](examples/contract_purchase.py) | 清单 + 价格 + Effect 完整合同 |
+| [examples/case_contract_purchase.json](examples/case_contract_purchase.json) | 上面采购合同对应的本地试跑用例 |
+| [examples/contract_inventory_check.py](examples/contract_inventory_check.py) | 字典库存校验 + 扣减示例（check 报告不足，apply 扣减 `raw_stock` 字典） |
+| [examples/case_inventory_check.json](examples/case_inventory_check.json) | 库存充足 / 不足两个本地试跑用例 |
 | [examples/industry_manufacture.py](examples/industry_manufacture.py) | 产业字段、公式、财年定时器 |
 
 ## 4. 类型/补全能力
