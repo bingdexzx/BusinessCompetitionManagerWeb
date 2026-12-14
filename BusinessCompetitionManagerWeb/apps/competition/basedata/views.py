@@ -795,24 +795,37 @@ class BasedataImpactView(APIView):
 
 
 class MapSettingsView(APIView):
-    """GET .../basedata/map-settings —— 地图坐标模式与地理范围（QGIS 导入后为 GEO）。"""
+    """GET .../basedata/map-settings —— 坐标模式/地理范围/图层元信息。
+
+    面几何（省份平面图等）不在本接口返回：QGIS 工程可能有几 MB，按图层走
+    ``map-layer?name=`` 懒加载，避免地图页首屏传输数 MB。
+    """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request, cid):
         if not _require_member(request.user, cid):
             return _error('仅比赛成员可操作', 403)
-        from apps.competition.basedata.models import MapSettings
+        from . import map_payload
+        return Response(map_payload.map_meta(cid))
 
-        settings = MapSettings.load()
-        return Response({
-            'mode': settings.mode,
-            'bounds': settings.bounds or [],
-            'regions': settings.regions or [],
-            'layers': settings.layers or [],
-            'source': settings.source,
-            'importedAt': settings.imported_at.isoformat() if settings.imported_at else None,
-        })
+
+class MapLayerGeometryView(APIView):
+    """GET .../basedata/map-layer?name=<图层名> —— 单个面图层的几何（按需加载）。"""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, cid):
+        if not _require_member(request.user, cid):
+            return _error('仅比赛成员可操作', 403)
+        name = (request.query_params.get('name') or '').strip()
+        if not name:
+            return _error('缺少图层名', 400)
+        from . import map_payload
+        payload = map_payload.layer_geometry(cid, name)
+        if payload is None:
+            return _error('图层不存在', 404, name)
+        return Response(payload)
 
 
 class MapImportView(APIView):

@@ -447,10 +447,10 @@
               </div>
               <div v-if="!pathTypes.length" class="legend-empty">暂无路径类型</div>
             </div>
-            <div v-if="mapLayers.some((layer) => layer.kind === 'POLYGON' && layer.features.length)" class="legend-section">
+            <div v-if="mapLayers.some((layer) => layer.kind === 'POLYGON' && layer.featureCount)" class="legend-section">
               <div class="legend-section-title">面图层</div>
               <div
-                v-for="layer in mapLayers.filter((item) => item.kind === 'POLYGON' && item.features.length)"
+                v-for="layer in mapLayers.filter((item) => item.kind === 'POLYGON' && item.featureCount)"
                 :key="layer.name"
                 class="legend-item"
               >
@@ -1003,6 +1003,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage, ElMessageBox } from "element-plus";
 import { createRegion, deleteRegion, getRegionMapOverview } from "@/api";
 import {
+  getMapLayer,
   getMapSettings,
   importQGISMap,
   mapEdgeApi,
@@ -1011,7 +1012,7 @@ import {
   pathTypeApi,
 } from "@/api/mapApi";
 import type { MapImportReport, MapMode } from "@/api/mapApi";
-import type { MapLayerSetting } from "@/api/mapTypes";
+import type { MapLayerFeature, MapLayerSetting } from "@/api/mapTypes";
 import {
   deleteMapBackground,
   getMapBackground,
@@ -1068,6 +1069,9 @@ const edges = ref<MapEdge[]>([]);
 const nodeTypes = ref<NodeType[]>([]);
 const pathTypes = ref<PathType[]>([]);
 const mapLayers = ref<MapLayerSetting[]>([]);
+/** 面图层几何（按图层名懒加载，map-settings 只给元信息） */
+const layerFeatures = ref<Record<string, MapLayerFeature[]>>({});
+const layerFeaturesLoading = new Set<string>();
 const hiddenNodeTypes = ref<number[]>([]);
 /** 没接上「主路网」的节点：孤立体系，图例与节点描边都会标出来 */
 const isolatedNodes = ref<Set<number>>(new Set());
@@ -1936,13 +1940,18 @@ const isolatedVisibleCount = computed(() => {
 const visibleEdges = computed(() =>
   edges.value.filter((edge) => !hiddenPathTypes.value.includes(edge.pathTypeId ?? -1)),
 );
+// 面几何懒加载：几何没到位（或还没拉）的图层不参与绘制，拉到后自动重绘
 const polygonLayers = computed(() =>
-  mapLayers.value.filter(
-    (layer) =>
-      layer.kind === "POLYGON" &&
-      layer.features.length > 0 &&
-      !hiddenLayers.value.includes(layer.name),
-  ),
+  mapLayers.value
+    .filter(
+      (layer) =>
+        layer.kind === "POLYGON" && !hiddenLayers.value.includes(layer.name),
+    )
+    .map((layer) => ({
+      ...layer,
+      features: layerFeatures.value[layer.name] ?? [],
+    }))
+    .filter((layer) => layer.features.length > 0),
 );
 
 const layeredMode = computed(() => mapLayers.value.length > 3);
@@ -2597,14 +2606,42 @@ function togglePathType(id: number) {
     : [...hiddenPathTypes.value, id];
 }
 
+/** 面图层几何按需加载（map-settings 只下发元信息）：同一图层只拉一次 */
+async function ensureLayerFeatures(name: string): Promise<void> {
+  if (layerFeatures.value[name] !== undefined || layerFeaturesLoading.has(name)) {
+    return;
+  }
+  const layer = mapLayers.value.find((item) => item.name === name);
+  if (!layer || layer.kind !== "POLYGON" || !layer.featureCount) {
+    layerFeatures.value = { ...layerFeatures.value, [name]: [] };
+    return;
+  }
+  if (!props.cid) return;
+  layerFeaturesLoading.add(name);
+  try {
+    const geometry = await getMapLayer(props.cid, name);
+    layerFeatures.value = {
+      ...layerFeatures.value,
+      [name]: geometry.features || [],
+    };
+  } catch (err) {
+    ElMessage.error(errorMessage(err, `面图层「${name}」加载失败`));
+  } finally {
+    layerFeaturesLoading.delete(name);
+  }
+}
+
 function toggleLayer(name: string) {
-  hiddenLayers.value = hiddenLayers.value.includes(name)
+  const willShow = hiddenLayers.value.includes(name);
+  hiddenLayers.value = willShow
     ? hiddenLayers.value.filter((value) => value !== name)
     : [...hiddenLayers.value, name];
+  // 勾开时才拉该图层几何（省份平面图等大图层不再进首屏）
+  if (willShow) void ensureLayerFeatures(name);
 }
 
 function getPolygonConfig(
-  feature: MapLayerSetting["features"][number],
+  feature: MapLayerFeature,
   layer: MapLayerSetting,
 ) {
   const isRegion = layer.role === "REGION";
@@ -2627,7 +2664,7 @@ function getPolygonConfig(
 }
 
 function getPolygonLabelConfig(
-  feature: MapLayerSetting["features"][number],
+  feature: MapLayerFeature,
   layer: MapLayerSetting,
 ) {
   // 省份只保留整块背景，不显示细分城市小区域名称
@@ -2652,7 +2689,7 @@ function getPolygonLabelConfig(
   };
 }
 
-function pickRegion(feature: MapLayerSetting["features"][number]) {
+function pickRegion(feature: MapLayerFeature) {
   if (panMoved) return;
   pickedRegion.value = feature.region || feature.name || "";
 }
@@ -2666,15 +2703,15 @@ async function loadAllMapRows<T>(
   pageSize = 500,
 ): Promise<T[]> {
   const first = await loader({ page: 1, pageSize });
-  const items = [...first.items];
-  let page = 1;
-  while (items.length < first.total && first.items.length > 0) {
-    page += 1;
-    const next = await loader({ page, pageSize });
-    if (!next.items.length) break;
-    items.push(...next.items);
-  }
-  return items;
+  const totalPages = Math.ceil(first.total / pageSize);
+  if (totalPages <= 1) return [...first.items];
+  // 剩余页并发拉取：地图页首屏少等 1~2 个 RTT（生产 RTT 高时收益明显）
+  const rest = await Promise.all(
+    Array.from({ length: totalPages - 1 }, (_value, index) =>
+      loader({ page: index + 2, pageSize }),
+    ),
+  );
+  return [...first.items, ...rest.flatMap((page) => page.items)];
 }
 
 async function loadData() {
@@ -2689,6 +2726,8 @@ async function loadData() {
       regionIdMap.value = new Map();
       mapMode.value = "PIXEL";
       mapBounds.value = [];
+      mapLayers.value = [];
+      layerFeatures.value = {};
       return;
     }
     // 地图数据量大时接口单页上限 500，必须分页取全，否则缺失节点会让连线/导航断开
@@ -2729,6 +2768,18 @@ async function loadData() {
     hiddenLayers.value = mapLayers.value
       .filter(isDefaultHiddenPolygon)
       .map((layer) => layer.name);
+    // 面几何懒加载：默认可见的图层先拉，默认隐藏的大图层等用户在图例里勾开
+    layerFeatures.value = {};
+    await Promise.all(
+      mapLayers.value
+        .filter(
+          (layer) =>
+            layer.kind === "POLYGON" &&
+            (layer.featureCount ?? 0) > 0 &&
+            !hiddenLayers.value.includes(layer.name),
+        )
+        .map((layer) => ensureLayerFeatures(layer.name)),
+    );
     // 矿点、行政区域划分只是背景信息（不参与运输、导航不可选），城市点位默认也不显示；
     // 车站/机场/码头等按需在图例里勾开，刷新后回到默认隐藏。
     for (const name of ["矿点", "行政区域划分", "城市点位"]) {
@@ -3840,8 +3891,8 @@ useResourceRefresh(["basedata", "files"], () => {
 });
 
 onMounted(async () => {
-  await loadData();
-  await loadBackground();
+  // 节点/边/面几何与背景图互不依赖：并行拉，少一个 RTT
+  await Promise.all([loadData(), loadBackground()]);
 
   updateStageSize();
   if (isPhone.value) legendCollapsed.value = true;

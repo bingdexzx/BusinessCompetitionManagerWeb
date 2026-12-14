@@ -163,7 +163,8 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/competitions/{cid}/basedata/map-settings` | 地图设置 `{mode, bounds, regions, layers, source, importedAt}`（QGIS 导入后 `mode=GEO`） |
+| GET | `/competitions/{cid}/basedata/map-settings` | 地图设置 `{mode, bounds, source, importedAt, layers}`（QGIS 导入后 `mode=GEO`）；`layers` 只给元信息 `{name, kind, role, color, visible, nodeTypeId?, pathTypeId?, featureCount, features:[]}`，**不含面几何**（省份平面图等可能几 MB，见下一条）；`features` 恒为空数组，仅为兼容旧版前端，`regions` 已不再下发 |
+| GET | `/competitions/{cid}/basedata/map-layer?name=<图层名>` | 单个面图层几何 `{name, kind, role, color, features:[{name, region?, rings, color?}]}`；前端在图例勾开图层时才拉，服务端按图层缓存到重新导入地图为止 |
 | POST | `/competitions/{cid}/basedata/map-import` | 导入 QGIS 工程（multipart `file`：`.zip` / `.qgz`；`replace=true` 先清空地图节点/边）→ 导入报告（仅系统超管）。工程内可见的 PNG/JPEG/WebP/GIF 背景图层会自动转存为比赛地图背景；GeoTIFF/在线底图需用「导入背景」单独上传 |
 | GET | `/competitions/{cid}/basedata/{table}?page&pageSize&q` | 列表 `{items, total, page, pageSize}`，`q` 过滤名称（map_edges 按起终点名/ID） |
 | POST | `/api/competitions/{cid}/basedata/{table}` | 新增（超管）→ 行；body 可带 `relations` 嵌套数组 |

@@ -115,6 +115,8 @@ AUTH_USER_MODEL = 'accounts.User'
 MIDDLEWARE = [
     # 数据库背压：每请求最多占 2 条连接，并发过高先排队，防止打爆 PG max_connections（docs/数据库优化.md）
     'apps.common.middleware.DatabaseBackpressureMiddleware',
+    # JSON 响应压缩（地图边/面几何动辄几百 KB；nginx 未开 gzip 时也能省带宽）
+    'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'corsheaders.middleware.CorsMiddleware',

@@ -128,6 +128,17 @@ export function getMapSettings(cid: number | string): Promise<MapSettings> {
   return http.get<MapSettings>(`/competitions/${cid}/basedata/map-settings`)
 }
 
+/** 单个面图层几何（map-settings 只下发元信息，几何按需拉，避免首屏几 MB） */
+export function getMapLayer(
+  cid: number | string,
+  name: string,
+): Promise<import('./mapTypes').MapLayerGeometry> {
+  return http.get<import('./mapTypes').MapLayerGeometry>(
+    `/competitions/${cid}/basedata/map-layer`,
+    { query: { name } },
+  )
+}
+
 /** 导入 QGIS 工程压缩包 .zip / .qgz（点→节点、线→边、面→区域） */
 export function importQGISMap(
   cid: number | string,

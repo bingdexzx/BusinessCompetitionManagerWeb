@@ -98,6 +98,19 @@ export interface MapLayerFeature {
   color?: string
 }
 
+/**
+ * 面图层几何（GET basedata/map-layer?name=）：QGIS 工程的面几何可能有几 MB，
+ * 只在图例里勾开/默认可见时才拉，不随 map-settings 全量下发。
+ */
+export interface MapLayerGeometry {
+  name: string
+  kind: 'POLYGON' | 'POINT' | 'LINE'
+  role: 'NODE' | 'EDGE' | 'REGION' | 'DECORATION'
+  color?: string
+  features: MapLayerFeature[]
+}
+
+/** 图层元信息（map-settings 返回，不含面几何） */
 export interface MapLayerSetting {
   name: string
   kind: 'POINT' | 'LINE' | 'POLYGON'
@@ -106,7 +119,8 @@ export interface MapLayerSetting {
   visible: boolean
   nodeTypeId?: number
   pathTypeId?: number
-  features: MapLayerFeature[]
+  /** 面要素数量（元信息；几何按需 GET map-layer?name=） */
+  featureCount?: number
 }
 
 // ---------- 写入载荷（POST / PATCH body） ----------
