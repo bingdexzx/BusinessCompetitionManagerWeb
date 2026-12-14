@@ -224,8 +224,8 @@ interface PeSelectOption {
 const peOptions = ref<StockPeFieldOption[]>([])
 const regionCards = ref<RegionCardOption[]>([])
 const metricOptionsLoading = ref(false)
-/** 编辑时未选 PE 字段：沿用原 industryPe（后端只在有绑定字段时重算） */
-const fallbackPe = ref<number | undefined>()
+/** 编辑时的当前 PE（未选字段时每轮随机 0-20，这里仅用于提示） */
+const currentPe = ref<number | undefined>()
 
 function peKey(companyId: number, fieldId: number): string {
   return `${companyId}:${fieldId}`
@@ -385,7 +385,7 @@ function setNum(key: string, value: number | undefined): void {
 function openStockCreate(): void {
   editingCode.value = null
   Object.assign(stockForm, emptyStockForm())
-  fallbackPe.value = undefined
+  currentPe.value = undefined
   void loadMetricOptions()
   showStockForm.value = true
 }
@@ -405,7 +405,7 @@ async function openStockEdit(row: StockRow): Promise<void> {
     stockForm.carbonRef = parseCardRef(detail.carbonFieldRef)
     stockForm.happinessRef = parseCardRef(detail.happinessFieldRef)
     stockForm.avgCarbonRefs = parseCardRefs(detail.industryAvgCarbonRefs)
-    fallbackPe.value = num(detail.industryPe ?? detail.industryPE)
+    currentPe.value = num(detail.industryPe ?? detail.industryPE)
     void loadMetricOptions()
     showStockForm.value = true
   } catch (err) {
@@ -430,8 +430,6 @@ function buildStockPayload(): Partial<StockAdmin> {
     happinessFieldRef: toCardRef(stockForm.happinessRef),
     industryAvgCarbonRefs: toCardRefs(stockForm.avgCarbonRefs),
   }
-  // 未选 PE 字段时沿用原 PE 兜底（新建股票不传 = 后端按 0 处理）
-  if (!refs.length && fallbackPe.value != null) payload.industryPe = fallbackPe.value
   return payload
 }
 
@@ -824,9 +822,9 @@ watch(
             {{
               peAverage != null
                 ? `选中字段平均值：${peAverage}`
-                : fallbackPe != null
-                  ? `未选字段时沿用原 PE：${fallbackPe}`
-                  : '未选择字段时 PE 记为 0'
+                : currentPe != null
+                  ? `未选字段时每轮随机 0-20（当前 PE：${currentPe}）`
+                  : '未选字段时每轮随机生成 0-20 的 PE'
             }}
           </div>
         </el-form-item>

@@ -131,7 +131,10 @@ def serialize_stock_detail(stock, *, field_map=None, pb_map=None, candle=None) -
     )
 
     fm = field_map or {}
-    pb = pb_map.get(stock.id, stock.industry_pe) if pb_map else stock.industry_pe
+    pb = pb_map.get(stock.id) if pb_map else None
+    if pb is None:
+        # 没有有效绑定字段：展示库中最近一次 PE（每轮推进时随机 0-20）
+        pb = stock.industry_pe
 
     change_pct = 0
     change_price = 0

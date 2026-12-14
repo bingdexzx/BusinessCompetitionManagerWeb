@@ -26,6 +26,7 @@ from .engine import (
     StockError,
     advance_round,
     effective_pe,
+    random_pe,
     resolve_effective_pbs,
     resolve_field_value_map,
     resolve_field_value_or_default,
@@ -602,14 +603,12 @@ def _apply_stock_fields(stock, data: dict, *, creating: bool):
     if 'peFieldRefs' in data:
         refs = _parse_pe_field_refs(data.get('peFieldRefs'))
         stock.pe_field_refs = refs
-        if refs:
-            pe = effective_pe(stock)
-            if pe > 0:
-                stock.industry_pe = pe
+        pe = effective_pe(stock)
+        stock.industry_pe = pe if pe is not None else random_pe()
     if 'companyId' in data:
         stock.company_id = data.get('companyId') or None
     if creating:
-        stock.industry_pe = stock.industry_pe or 0.0
+        stock.industry_pe = stock.industry_pe or random_pe()
         stock.current_carbon = stock.current_carbon or 0.0
         stock.industry_avg_carbon = stock.industry_avg_carbon or 0.0
         stock.happiness = stock.happiness or 0.0

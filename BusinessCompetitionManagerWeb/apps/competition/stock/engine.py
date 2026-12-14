@@ -579,6 +579,11 @@ def _finite_positive(value) -> float | None:
     return n if math.isfinite(n) and n > 0 else None
 
 
+def random_pe() -> float:
+    """未绑定任何产业字段时的随机 PE：0-20（保留两位小数）。"""
+    return round(random.random() * 20, 2)
+
+
 def _build_pe_value_map(refs: list[dict]) -> dict[tuple[int, int], float | None]:
     """批量构建 {(companyId, fieldId): 字段当前值}；缺值回退字段默认值，消除 N+1。"""
     pairs = {(r["companyId"], r["fieldId"]) for r in refs}
@@ -628,31 +633,35 @@ def _average_pe(refs: list[dict], value_map: dict) -> float | None:
     return round(sum(vals) / len(vals), 2)
 
 
-def effective_pe(stock) -> float:
-    """单只股票的有效 PE：绑定字段均值 → industry_pe 回退。"""
+def effective_pe(stock) -> float | None:
+    """单只股票的有效 PE：有绑定字段时取均值；没有任何有效值返回 None（由调用方随机）。"""
     refs = _parse_pe_refs(getattr(stock, "pe_field_refs", None))
     pe = _average_pe(refs, _build_pe_value_map(refs)) if refs else None
-    return pe if pe is not None else float(getattr(stock, "industry_pe", 0) or 0)
+    return pe
 
 
-def resolve_effective_pbs(stocks: list) -> dict[int, float]:
-    """批量计算每只股票的有效 PE：绑定字段均值 → industry_pe 逐级回退（一次查库）。"""
+def resolve_effective_pbs(stocks: list) -> dict[int, float | None]:
+    """批量计算每只股票的有效 PE（一次查库）；没有有效绑定字段的股票返回 None。"""
     refs_by_stock = {
         stock.id: _parse_pe_refs(getattr(stock, "pe_field_refs", None)) for stock in stocks
     }
     value_map = _build_pe_value_map(
         [ref for refs in refs_by_stock.values() for ref in refs]
     )
-    result: dict[int, float] = {}
+    result: dict[int, float | None] = {}
     for stock in stocks:
         pe = _average_pe(refs_by_stock[stock.id], value_map)
-        result[stock.id] = pe if pe is not None else float(stock.industry_pe or 0)
+        result[stock.id] = pe
     return result
-def apply_pb_round(stock, pe_map: dict[int, float] | None = None) -> None:
-    """推进一轮时用绑定字段均值刷新 PE，并据最新有效 PE 实时重算初始价。"""
+
+
+def apply_pb_round(stock, pe_map: dict[int, float | None] | None = None) -> None:
+    """推进一轮时刷新 PE：有绑定字段取均值，没有则随机 0-20；随后重算初始价。"""
     pe = pe_map.get(stock.id) if pe_map else None
+    if pe is None and pe_map is None:
+        pe = effective_pe(stock)  # 未批量传映射时逐股查绑定字段
     if pe is None:
-        pe = effective_pe(stock)
+        pe = random_pe()
     stock.industry_pe = pe
     stock.init_price = compute_init_price(stock.init_net_profit, stock.total_shares, pe)
     stock.save(update_fields=["industry_pe", "init_price"])

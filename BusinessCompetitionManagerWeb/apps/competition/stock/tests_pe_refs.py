@@ -1,6 +1,7 @@
 """行业 PE：多选「公司 × 产业字段」求平均（引擎 + 管理端接口）。"""
 
 from decimal import Decimal
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -61,13 +62,13 @@ class StockPeRefsTests(TestCase):
         ])
         self.assertEqual(engine.resolve_effective_pbs([stock])[stock.id], 15.0)
 
-    def test_resolve_effective_pbs_falls_back_to_industry_pe(self):
+    def test_resolve_effective_pbs_returns_none_without_values(self):
         stock = self._stock([], industry_pe=7)
-        self.assertEqual(engine.resolve_effective_pbs([stock])[stock.id], 7.0)
-        # 字段不存在 / 无有效值时也回退
+        self.assertIsNone(engine.resolve_effective_pbs([stock])[stock.id])
+        # 字段不存在 / 无有效值同样返回 None（推进轮次时随机 0-20）
         missing = self._stock(
             [{'companyId': 9999, 'fieldId': 9999}], industry_pe=6, code='PE2')
-        self.assertEqual(engine.resolve_effective_pbs([missing])[missing.id], 6.0)
+        self.assertIsNone(engine.resolve_effective_pbs([missing])[missing.id])
 
     def test_apply_pb_round_updates_pe_and_init_price(self):
         stock = self._stock([
@@ -79,6 +80,16 @@ class StockPeRefsTests(TestCase):
         self.assertEqual(stock.industry_pe, 15.0)
         expected = engine.compute_init_price(
             stock.init_net_profit, stock.total_shares, 15.0)
+        self.assertEqual(stock.init_price, Decimal(str(expected)))
+
+    def test_apply_pb_round_randomizes_pe_without_fields(self):
+        stock = self._stock([], industry_pe=7)
+        with mock.patch.object(engine, 'random_pe', return_value=3.5):
+            engine.apply_pb_round(stock)
+        stock.refresh_from_db()
+        self.assertEqual(stock.industry_pe, 3.5)
+        expected = engine.compute_init_price(
+            stock.init_net_profit, stock.total_shares, 3.5)
         self.assertEqual(stock.init_price, Decimal(str(expected)))
 
     def test_build_pe_field_options_lists_company_field_values(self):
@@ -145,6 +156,32 @@ class StockPeAdminApiTests(TestCase):
         bad = self.client.patch(url, {'peFieldRefs': 'oops'}, format='json')
         self.assertEqual(bad.status_code, 400)
         self.assertIn('peFieldRefs', bad.json()['message'])
+
+    def test_create_without_refs_uses_random_pe(self):
+        resp = self.client.post(f'{self.base}/stocks', {
+            'code': 'PEA3', 'name': '随机PE股', 'totalShares': 1000,
+            'initNetProfit': 1000, 'initPrice': 10, 'currentPrice': 10,
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        pe = float(resp.json()['industryPe'])
+        self.assertGreaterEqual(pe, 0)
+        self.assertLessEqual(pe, 20)
+
+    def test_clear_pe_refs_falls_back_to_random(self):
+        stock = Stock.objects.create(
+            code='PEA4', name='清空PE股', total_shares=Decimal('1000'),
+            init_net_profit=Decimal('1000'), industry_pe=12, current_carbon=0,
+            industry_avg_carbon=0, happiness=0, init_price=Decimal('10'),
+            current_price=Decimal('10'), round=0,
+            pe_field_refs=[{'companyId': self.company.id, 'fieldId': self.field.id}],
+        )
+        url = f'{self.base}/stocks/{stock.code}'
+        resp = self.client.patch(url, {'peFieldRefs': []}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()['peFieldRefs'], [])
+        pe = float(resp.json()['industryPe'])
+        self.assertGreaterEqual(pe, 0)
+        self.assertLessEqual(pe, 20)
 
     def test_pe_options_endpoint(self):
         resp = self.client.get(f'{self.base}/pe-field-options')
