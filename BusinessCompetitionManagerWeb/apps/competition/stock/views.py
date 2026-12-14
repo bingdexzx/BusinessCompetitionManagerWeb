@@ -1,9 +1,10 @@
 """股票 API：行情与交易 + 快照/增量同步协议。路由见 urls.py；
 错误响应统一 ``{'code', 'message', 'details'}``。
 
-权限（参赛代表只读）：
+权限：
 - 读行情/持仓/委托/资金 = 任何比赛成员（本公司数据队长与队员都能看）；
-- 下单/撤单 = 所辖公司的管理员（其 COMPANY 账户，需 ``act.companies``），或本人 USER 账户；
+- 下单/撤单 = 所辖公司的管理员（其 COMPANY 账户，需 ``act.companies``）、
+  本队队长（本公司 COMPANY 账户，按业务规则不依赖 ``act.companies``），或本人 USER 账户；
 - advance = 超级管理员（apps.common.authority.can_manage_competition）。
 """
 
@@ -78,6 +79,28 @@ def _pagination(request, default_size=50, max_size=500):
 
 def _page_envelope(items, total, page, page_size):
     return {'items': items, 'total': total, 'page': page, 'pageSize': page_size}
+
+
+def _stock_operable_company_ids(user, cid) -> set:
+    """股票写操作可用的公司范围。
+
+    管理员按能力矩阵 ``act.companies`` 取所辖/本队公司；参赛代表没有该能力，
+    但队长可以操作本队公司的股票账户（业务规则，不依赖能力矩阵）。
+    """
+    ids = user_operable_company_ids(user, cid)
+    if not ids:
+        return set()
+    if has_capability(user, 'act.companies', cid):
+        return ids
+    from apps.global_.teams.models import Team
+
+    return {
+        int(company_id)
+        for company_id in Team.objects.filter(
+            competition_id=cid, captain=user,
+        ).values_list('company_id', flat=True)
+        if company_id
+    }
 
 
 def _parse_decimal(raw, field, *, min_value=None):
@@ -281,15 +304,16 @@ class BookView(APIView):
 
 def _resolve_order_account(user, cid, stock, explicit_id):
     """解析下单资金账户（下单体只有 {code, side, price, quantity}）：显式 fundsAccountId
-    （仍校验归属）→ 本人可操作公司的 COMPANY 账户（需 ``act.companies``）→ 本人 USER。
+    （仍校验归属）→ 本人可操作公司的 COMPANY 账户（管理员需 ``act.companies``；
+    队长按业务规则可用本队公司账户）→ 本人 USER。
     """
     if explicit_id is not None:
         account = StockFundsAccount.objects.filter(pk=explicit_id).first()
         if account is None:
             raise StockError('资金账户不存在', code=404, status_code=404)
         return account
-    company_ids = user_operable_company_ids(user, cid)
-    if company_ids and has_capability(user, 'act.companies', cid):
+    company_ids = _stock_operable_company_ids(user, cid)
+    if company_ids:
         company_accounts = StockFundsAccount.objects.filter(owner_type='COMPANY')
         if '*' not in company_ids:
             company_accounts = company_accounts.filter(company_id__in=company_ids)
@@ -354,7 +378,7 @@ class OrderListCreateView(APIView):
 
         # 下单 = 操作：COMPANY 账户要求「可操作」本公司（仅所辖管理员/超管；参赛代表只读）
         if not account_owned_by_user(
-            account, request.user, user_operable_company_ids(request.user, cid),
+            account, request.user, _stock_operable_company_ids(request.user, cid),
         ):
             return _error('无权操作该资金账户', 403)
 
@@ -460,7 +484,7 @@ class OrderItemView(APIView):
             if account is None:
                 return _error('资金账户不存在', 404)
             if not account_owned_by_user(
-                account, request.user, user_operable_company_ids(request.user, cid),
+                account, request.user, _stock_operable_company_ids(request.user, cid),
             ):
                 return _error('无权操作该资金账户', 403)
             if order.status != 'PENDING':

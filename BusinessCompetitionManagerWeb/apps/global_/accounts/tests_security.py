@@ -3,6 +3,7 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import RefreshToken
 
 User = get_user_model()
 
@@ -30,6 +31,10 @@ class ChangePasswordTests(TestCase):
         resp = self._post('oldpass12345', 'oldpass12345')
         self.assertEqual(resp.status_code, 400)
 
+    def test_new_password_must_pass_strength_validation(self):
+        resp = self._post('oldpass12345', '12345678')
+        self.assertEqual(resp.status_code, 400)
+
     def test_change_password_bumps_token_version(self):
         before = self.user.token_version
         resp = self._post('oldpass12345', 'brandnewpass1')
@@ -37,6 +42,15 @@ class ChangePasswordTests(TestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password('brandnewpass1'))
         self.assertGreater(self.user.token_version, before)  # 顶号：旧 JWT 全部失效
+
+    def test_refresh_rejects_old_token_version(self):
+        refresh = RefreshToken.for_user(self.user)
+        refresh['tv'] = self.user.token_version
+        old_refresh = str(refresh)
+        self.user.bump_token_version()
+        resp = self.client.post(
+            '/api/auth/refresh', {'refresh': old_refresh}, format='json')
+        self.assertEqual(resp.status_code, 401)
 
 
 @override_settings(LOGIN_FAIL_LIMIT=3, LOGIN_FAIL_WINDOW_SECONDS=300, LOGIN_LOCK_SECONDS=900)
@@ -119,3 +133,8 @@ class RegisterRealNameTests(TestCase):
         resp = self._post(displayName='名' * 101)
         self.assertEqual(resp.status_code, 400)
         self.assertIn('100', str(resp.json()))
+
+    def test_weak_password_rejected(self):
+        resp = self._post(password='12345678')
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(User.objects.filter(username='reguser').exists())

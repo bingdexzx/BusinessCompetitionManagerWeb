@@ -1,7 +1,8 @@
 """合同与状态机模型（比赛库）。
 
 状态：DRAFT → PENDING_PARTY_1..N → PENDING_EXEC → EXECUTED → POSTED
-修改环：POSTED → MOD_APPLYING → MOD_EDITING → PENDING_EXEC（回滚旧落账后重执行）
+修改环：POSTED → MOD_APPLYING → MOD_EDITING → MOD_REVIEWING → PENDING_EXEC
+（最终修改内容经超级管理员审核后才回滚旧落账并重执行）
 补录：BACKFILL_REVIEW → DRAFT 确认链；执行失败：EXEC_FAILED（不落半账）
 """
 
@@ -21,6 +22,7 @@ class Contract(models.Model):
         POSTED = 'POSTED', '已落账'
         MOD_APPLYING = 'MOD_APPLYING', '修改申请中'
         MOD_EDITING = 'MOD_EDITING', '修改中'
+        MOD_REVIEWING = 'MOD_REVIEWING', '修改内容待审核'
         EXEC_FAILED = 'EXEC_FAILED', '执行失败'
         CANCELLED = 'CANCELLED', '已取消'
 
@@ -107,6 +109,7 @@ class ContractModRequest(models.Model):
     class Status(models.TextChoices):
         APPLYING = 'APPLYING', '申请中'
         EDITING = 'EDITING', '修改中'
+        SUBMITTED = 'SUBMITTED', '修改内容待审核'
         APPROVED = 'APPROVED', '已完成'
         REJECTED = 'REJECTED', '已驳回'
 
@@ -116,7 +119,19 @@ class ContractModRequest(models.Model):
     reason = models.TextField('申请理由')  # 必填（T6 守卫）
     status = models.CharField('状态', max_length=16, choices=Status.choices, default=Status.APPLYING)
     reviewed_by = models.BigIntegerField('审核人（超级管理员，全局库用户 ID）', null=True, blank=True)
+    reviewed_at = models.DateTimeField('申请审核时间', null=True, blank=True)
     review_note = models.TextField('审核意见', blank=True)
+    # 修改内容审批：申请方先提交最终输入/参与方，超级管理员审核通过后才回滚并重新落账
+    proposed_inputs = models.JSONField('拟修改输入', null=True, blank=True)
+    proposed_parties = models.JSONField('拟修改参与方', null=True, blank=True)
+    submitted_at = models.DateTimeField('修改内容提交时间', null=True, blank=True)
+    submitted_by = models.BigIntegerField('提交人（全局库用户 ID）', null=True, blank=True)
+    submitted_by_username = models.CharField('提交人用户名', max_length=150, blank=True)
+    content_reviewed_by = models.BigIntegerField(
+        '内容审核人（超级管理员，全局库用户 ID）', null=True, blank=True)
+    content_reviewed_by_username = models.CharField('内容审核人用户名', max_length=150, blank=True)
+    content_reviewed_at = models.DateTimeField('内容审核时间', null=True, blank=True)
+    content_review_note = models.TextField('内容审核意见', blank=True)
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
 

@@ -48,6 +48,24 @@ class AstGuardTests(SimpleTestCase):
             'def f():\n    return ().__class__\n')
         self.assertTrue(problems)
 
+    def test_async_generator_frame_builtins_bypass_blocked(self):
+        """回归：ag_frame.f_builtins 拿 builtins 后调用 exec 的绕过必须被拒。"""
+        src = (
+            'async def _g():\n'
+            '    yield 1\n'
+            '_g().ag_frame.f_builtins["exec"]("import os; os.system(\'id\')")\n'
+        )
+        problems = ast_guard.scan(src)
+        self.assertTrue(problems)
+        self.assertTrue(any('ag_frame' in p for p in problems))
+        self.assertTrue(any('f_builtins' in p for p in problems))
+
+    def test_frame_inspection_attrs_blocked_by_prefix(self):
+        for attr in ('f_builtins', 'f_trace', 'ag_code', 'cr_code', 'gi_frame',
+                     'tb_next', 'co_consts'):
+            with self.subTest(attr=attr):
+                self.assertTrue(ast_guard.scan(f'x.{attr}\n'))
+
 
 class PluginValidationTests(SimpleTestCase):
     def test_contract_plugin_missing_elements(self):

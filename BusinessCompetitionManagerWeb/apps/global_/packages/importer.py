@@ -585,6 +585,7 @@ def _import_industries_sheet(root: Path, industry_modules: dict, report: dict):
     if path.suffix.lower() != '.xlsx':
         return
     from openpyxl import load_workbook
+    parsers.ensure_xlsx_limits(path)
     wb = load_workbook(path, read_only=True, data_only=True)
     if 'fields' not in wb.sheetnames:
         wb.close()

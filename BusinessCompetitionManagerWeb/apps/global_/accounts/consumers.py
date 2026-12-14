@@ -75,6 +75,10 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                      'competitionId': None, 'events': events[:REPLAY_LIMIT],
                      'hasMore': has_more})
                 return
+            # 重放与订阅必须同一套鉴权：不能凭任意 competitionId 读取别的比赛事件
+            if not await self._can_access_competition(cid):
+                await self.send_json({'type': 'resource:denied', 'competitionId': cid})
+                return
             events = await database_sync_to_async(events_since)(
                 cid, last_seq, REPLAY_LIMIT + 1)
             has_more = len(events) > REPLAY_LIMIT
@@ -90,6 +94,17 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         if not competition_id:
             return
 
+        if not await self._can_access_competition(competition_id):
+            await self.send_json({'type': 'resource:denied', 'competitionId': competition_id})
+            return
+        await self.channel_layer.group_add(f'comp_{competition_id}', self.channel_name)
+        await self.send_json({'type': 'resource:subscribed', 'competitionId': competition_id})
+
+    async def _can_access_competition(self, competition_id: int) -> bool:
+        """比赛读权限（订阅与断线重放共用）：成员 / 可见公司 / 系统超级管理员。"""
+        if not competition_id:
+            return False
+
         def _allowed():
             from apps.common.authority import user_company_ids
             from apps.common.permissions import get_membership
@@ -98,11 +113,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 return True
             return bool(user_company_ids(self.user, competition_id))
 
-        if not await database_sync_to_async(_allowed)():
-            await self.send_json({'type': 'resource:denied', 'competitionId': competition_id})
-            return
-        await self.channel_layer.group_add(f'comp_{competition_id}', self.channel_name)
-        await self.send_json({'type': 'resource:subscribed', 'competitionId': competition_id})
+        return await database_sync_to_async(_allowed)()
 
     async def resource_changed(self, event):
         """group_send 资源变更信号入口（apps.common.broadcast.emit_resource_changed）。"""

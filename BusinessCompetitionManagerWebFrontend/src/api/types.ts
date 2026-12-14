@@ -417,6 +417,7 @@ export type ContractStatus =
   | 'POSTED'
   | 'MOD_APPLYING'
   | 'MOD_EDITING'
+  | 'MOD_REVIEWING'
   | 'EXEC_FAILED'
   | 'CANCELLED'
 
@@ -471,6 +472,28 @@ export interface Contract {
   timeline?: TimelineNode[]
   /** 四检查点落库；修改后按轮次回放当时的检查内容 */
   checks?: ContractCheck[]
+  /** 当前进行中的修改流程（含待审核的最终修改内容） */
+  pendingModification?: PendingModification
+}
+
+export interface PendingModification {
+  id: number
+  status: 'APPLYING' | 'EDITING' | 'SUBMITTED'
+  statusLabel: string
+  reason: string
+  requestedByUsername: string
+  createdAt: string
+  reviewedBy?: number | null
+  reviewedAt?: string | null
+  reviewNote?: string
+  proposedInputs?: Record<string, unknown> | null
+  proposedParties?: Array<{ role: string; companyId: number | null }> | null
+  submittedAt?: string | null
+  submittedByUsername?: string
+  contentReviewedBy?: number | null
+  contentReviewedByUsername?: string
+  contentReviewedAt?: string | null
+  contentReviewNote?: string
 }
 
 export interface ContractCheck {

@@ -120,6 +120,31 @@ class NotificationConsumerTests(TransactionTestCase):
 
         async_to_sync(run)()
 
+    def test_non_member_cannot_replay_competition_events(self):
+        """回归：未加入比赛的用户 replay 也要被拒，不能借重放读取别人的事件。"""
+        from asgiref.sync import sync_to_async
+
+        from apps.common.broadcast import emit_resource_changed
+
+        user = User.objects.create_user(username='ws_outsider', password='x' * 12)
+        token = self._token_for(user)
+
+        async def run():
+            await sync_to_async(emit_resource_changed)(
+                42, 'basedata', 'created', {'path': '/api/competitions/42/basedata/x'})
+            communicator = WebsocketCommunicator(
+                application, f'/ws/notifications?token={token}')
+            connected, _code = await communicator.connect()
+            self.assertTrue(connected)
+
+            await communicator.send_json_to({'type': 'replay', 'competitionId': 42, 'lastSeq': 0})
+            denied = await communicator.receive_json_from(timeout=5)
+            self.assertEqual(denied.get('type'), 'resource:denied')
+            self.assertEqual(denied.get('competitionId'), 42)
+            await communicator.disconnect()
+
+        async_to_sync(run)()
+
     def test_global_scope_subscribe_and_replay(self):
         """系统级资源：连接即入 global 组；scope=global 订阅回执 + 断线 seq 重放。"""
         from asgiref.sync import sync_to_async

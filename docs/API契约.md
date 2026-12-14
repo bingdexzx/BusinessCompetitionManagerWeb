@@ -32,7 +32,7 @@
 | **移除** `POST /competitions/{cid}/contracts/{id}/modify/other-party` | 无对应路由/视图，`other_party_approvals` 字段已删除（迁移 `0013_remove_other_party_approvals`） |
 | **修正** 合同删除 | 前端仍传 `?rollback=1\|0`，但后端 `ContractDetailView.delete` **不读取该参数**：固定按当前轮次回滚（含补录同步值）后软删除；仅系统超管可删（`contracts/views.py` L245-293、前端 `api/index.ts` L1028） |
 | **修正** 合同可见性 | 仅系统超管全量；其他角色按可见公司（管理员=所辖∪本队，参赛代表=本队，另含本人创建的合同）过滤（`contracts/views.py` L38-57） |
-| **文档补充（非新增）** 健康检查 | `GET /api/health` 早已存在，本文此前漏记：公开，豁免限流与数据库背压（仍记网络日志）（`urls.py` L8-14、`sysconfig/middleware.py` L89、`common/middleware.py` L43） |
+| **文档补充（非新增）** 健康检查 | `GET /api/health` 早已存在，本文此前漏记：公开，豁免数据库背压但仍受 API 限流并记网络日志（`urls.py` L8-14、`common/middleware.py` L43） |
 | **补录** 更新日志 | `GET/POST /update-logs`、`GET /update-logs/latest`、`POST /update-logs/{id}/read`（`accounts/urls.py` L13-15） |
 | **补录** 角色权限矩阵 | `GET/PUT /competitions/{cid}/permissions`（`competitions/urls.py` L12-13） |
 | **补录** 合同操作 | `PATCH /contracts/{id}`、`POST .../reject`、`.../terminate`、`.../retry-execute`、`POST /contracts/plugins/{key}/dry-run`（`contracts/urls.py` L7-16） |
@@ -50,9 +50,9 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/auth/register` | 注册 `{username, password, email, displayName, schoolId?}`——`displayName` 为**真实姓名，必填**（≤100，全站展示用） |
+| POST | `/auth/register` | 注册 `{username, password, email, displayName, schoolId?}`——`displayName` 为**真实姓名，必填**（≤100，全站展示用）；密码 8–128 位并通过 Django 密码强度校验（常见密码/纯数字/与账号相似会被拒） |
 | POST | `/auth/login` | 登录 `{username, password}` → `{access, refresh, user}` |
-| POST | `/auth/refresh` | 刷新 `{refresh}` → `{access}` |
+| POST | `/auth/refresh` | 刷新 `{refresh}` → `{access}`（校验 tokenVersion；改密/停用后旧 refresh 失效） |
 | GET | `/me` | 个人信息（含 memberships：各比赛身份） |
 | PATCH | `/me` | 更新 `{displayName?, avatar?, email?, schoolId?}` → 用户信息（含 memberships） |
 | GET | `/me/devices` | 本人登录设备列表 |
@@ -96,7 +96,8 @@
 
 > **公司权限口径（2026-12 调整）**：`user_company_ids`（可查看：队长 + 队员）与
 > `user_operable_company_ids`（可操作范围：队长、所辖管理员/超管）分离，且叠加能力开关——
-> 参赛代表没有 `act.companies`，**队长与队员都只读**；
+> 参赛代表没有 `act.companies`，公司字段与合同只读；但**队长可以操作本队公司的股票账户**
+> （§12，不依赖该能力）；
 > **公司字段值手工修改仅系统超管**；合同写操作只允许管理员（所辖公司）或系统超管；
 > 参赛代表可查看本公司合同/行情/公司表格，但不能修改字段、不能创建/提交/确认/拒绝/终止合同，
 > 也不能申请或提交修改。
@@ -123,7 +124,9 @@
 ## 5. 合同（M3/M4，状态机见 `apps/competition/contracts/models.py`）
 
 状态：`BACKFILL_REVIEW → DRAFT → PENDING_PARTY → PENDING_EXEC → EXECUTED → POSTED`；
-修改环 `POSTED → MOD_APPLYING → MOD_EDITING → PENDING_EXEC(回滚重执行) → POSTED`；`EXEC_FAILED / CANCELLED`。
+修改环 `POSTED → MOD_APPLYING → MOD_EDITING → MOD_REVIEWING(最终修改内容待审核)
+→ PENDING_EXEC(回滚重执行) → POSTED`；`EXEC_FAILED / CANCELLED`。
+即申请方提交的最终输入/参与方必须先由系统超管审核通过，才会回滚旧落账并重新落账。
 
 > **账本口径**：`ledger` 模块只存合同冻结（`ContractFreeze`）；真正的“账”是
 > `ContractFieldEffect` 不可变效果链——按 `round_no` 重放当前轮次效果得到 `replayValue`，
@@ -134,7 +137,7 @@
 |------|------|------|
 | GET | `/competitions/{cid}/contracts` | 合同列表（**服务端分页 + 薄字段**）：`?page&pageSize&status&q`（`q` 匹配名称/统一编号）→ `{items, total, page, pageSize}`；**增量同步**：`?updatedAfter=<ISO>&limit=` → `{items, serverTime, hasMore, mode:'delta'}`（游标用上次 `serverTime`）。可见性：系统超管全量；其余按 `user_company_ids` 过滤（管理员=所辖∪本队∪本人创建的合同、参赛代表=本队），JSONB containment + GIN 索引 |
 | POST | `/competitions/{cid}/contracts` | 创建草稿 `{contractTypeKey, pluginVersion?, name?, parties[{role, companyId}], inputs{}, isBackfill?, fiscalYearId?}`（仅系统超管/管理员） |
-| GET | `/competitions/{cid}/contracts/{id}` | 详情 **含 timeline**（确认时间线：谁/何时/设备/IP）与 **checks**（四检查点落库：`roundStatus: ACTIVE/HISTORY`，修改后按轮次回放当时的检查内容）。两者按 `audit_company_ids` 下发：**参赛代表不下发**；管理员只下发所辖公司相关的字段节点/依据；系统超管全量 |
+| GET | `/competitions/{cid}/contracts/{id}` | 详情 **含 timeline**（确认时间线：谁/何时/设备/IP）、**checks**（四检查点落库：`roundStatus: ACTIVE/HISTORY`，修改后按轮次回放当时的检查内容）与 `pendingModification`（进行中的修改申请/待审核的最终 `proposedInputs`/`proposedParties`）。timeline/checks 按 `audit_company_ids` 下发：**参赛代表不下发**；管理员只下发所辖公司相关的字段节点/依据；系统超管全量 |
 | PATCH | `.../contracts/{id}` | 草稿编辑 `{name?, parties?, inputs?}`（拒绝确认退回草稿后重新提交；仅超管/管理员，非系统超管须为发起方或参与方可操作者） |
 | DELETE | `.../contracts/{id}?rollback=1\|0` | 软删除：后端**忽略 `rollback` 参数**，固定按当前轮次回滚落账（补录合同同步值一并撤回）+ 解冻后置 `deleted_at`；允许 DRAFT/PENDING_PARTY/PENDING_EXEC/EXEC_FAILED/EXECUTED/POSTED；写 `CONTRACT_DELETE` 审计（仅系统超管） |
 | POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者） |
@@ -145,14 +148,14 @@
 | GET | `.../contracts/{id}/effects` | 不可变落账审计（before/after/roundNo + `roundStatus: ACTIVE/ROLLED_BACK`）+ **重演值** `replayBefore/replayAfter`（按当前内容重算，上游修改后自动同步；与当时值不一致=上游被改过）。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
 | GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
 | POST | `.../contracts/{id}/request-modify` | T6 申请修改 `{reason}`（仅超管/管理员且须为参与方可操作者） |
-| POST | `.../contracts/{id}/modify/review` | T7/T7' 超管审核 `{action: approve\|reject, note?}` |
-| POST | `.../contracts/{id}/modify/submit` | T9/T10 修改定稿 `{inputs?, parties?}` → 回滚上一轮落账 → 重检查 → 自动执行 → 重落账（仅超管/管理员且须为参与方） |
+| POST | `.../contracts/{id}/modify/review` | 超级管理员审核 `{action: approve\|reject, note?}`：`MOD_APPLYING` 审修改申请；`MOD_REVIEWING` 审最终修改内容，通过后才回滚旧落账并重新落账 |
+| POST | `.../contracts/{id}/modify/submit` | 申请方提交最终修改内容 `{inputs?, parties?}`：先校验并暂存，进入 `MOD_REVIEWING` 等待超管审核（不立即回滚/落账；仅超管/管理员且须为参与方） |
 | POST | `.../contracts/{id}/backfill/review` | 补录合同超管审核 `{action: approve\|reject, note?}` |
 | POST | `/competitions/{cid}/contracts/plugins/{key}/dry-run` | 合同插件试跑 `{pluginVersion?, inputs?, companyIds?}` → check/apply 结果（不写库；仅系统超管） |
 
 > **合同写权限（代码口径，2026-12 核对）**：创建 = 系统超管/管理员；提交/重试/申请修改/提交修改 =
 > 系统超管/管理员且须为参与方可操作者；确认/拒绝/终止 = 所辖参与方的管理员（系统超管天然可操作）；
-> 参赛代表一律只读。审核修改申请/补录 = 系统超管；删除 = 系统超管。
+> 参赛代表一律只读。审核修改申请、最终修改内容/补录 = 系统超管；删除 = 系统超管。
 > 参赛代表只能查看合同正文（timeline/checks/效果/账本不下发）。
 
 ## 6. 公司 / 产业字段（实体信息表 / 财务报表）
@@ -286,7 +289,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | 创建合同 | ✅ | ✅ | ❌ |
 | 提交合同 | ✅ | ✅（须为参与方可操作者） | ❌ |
 | 确认 / 拒绝 / 终止本方合同 | ✅ | ✅（所辖公司） | ❌ |
-| 审核修改申请 / 审核补录 | ✅ | ❌ | ❌ |
+| 审核修改申请、最终修改内容 / 审核补录 | ✅ | ❌ | ❌ |
 | 结算配置 / 运行 / 试算 / 导出 / 获奖 | ✅ | ❌ | ❌ |
 | 个人档案获奖 / 电子奖牌 / 纪念票 | ✅ | ✅ | ✅（本人） |
 | 查看字段日志（默认） | ✅ | ❌ | ❌ |
@@ -299,8 +302,9 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 > 维护能力矩阵（`view.companies`、`view.contracts`、`view.fieldlogs`、`act.companies`、`act.contracts`、
 > `act.contracts_modify`），默认值见 `common/capabilities.py`。参赛代表默认且**只能**拥有查看能力
 > （`view.companies`、`view.contracts`；`view.fieldlogs` 可按比赛开启），`act.*` 写入会被拒绝；
-> 管理员可配置查看类与操作类能力。`act.companies` 表示「操作公司（合同参与方 / 股票账户）」，
-> **手工修改公司字段值不在矩阵内，固定仅系统超管**。
+> 管理员可配置查看类与操作类能力。`act.companies` 表示「操作公司（合同参与方 / 所辖公司股票账户）」；
+> 队长操作本队公司股票账户是单独的业务规则，不要求该能力。**手工修改公司字段值不在矩阵内，
+> 固定仅系统超管**。
 
 ## 11. 补充接口（账号安全 / 区域与需求 / 合同删除 / 平台能力）
 
@@ -309,7 +313,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 **账号与安全**
 | 方法 | 路径 | 说明 | 权限 |
 |------|------|------|------|
-| POST | `/api/auth/change-password` | 改密（`{oldPassword,newPassword}`），成功后顶号（tokenVersion+1） | 登录用户 |
+| POST | `/api/auth/change-password` | 改密（`{oldPassword,newPassword}`，新密码通过强度校验），成功后顶号（tokenVersion+1） | 登录用户 |
 | GET/POST | `/api/users` | 账号列表（?page&pageSize&q）/ 新建 | 系统超管 |
 | GET/PATCH/DELETE | `/api/users/{id}` | 详情 / 修改 / 删除（禁删自己与最后一个超管） | 系统超管 |
 | POST | `/api/users/{id}/password` | 重置密码（顶号） | 系统超管 |
@@ -351,7 +355,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | POST | `/api/system/rate-limit/reset` | 恢复默认配置 | 系统超管 |
 | DELETE | `/api/system/rate-limit/records` | 清空限流记录（RequestThrottle + LoginThrottle） | 系统超管 |
 | GET/PUT | `/api/system/network-log` | 网络日志记录开关 `{networkLogEnabled}`；关闭后中间件不再写 `NetworkLog`（历史日志保留可查），保存后最多 5 秒在各 worker 生效 | 系统超管 |
-| GET | `/api/health` | 健康检查 `{status, service, checks:{database, jobs:{pending}}}`（公开；数据库不可用时 503；豁免限流与数据库背压，仍记网络日志） | 公开 |
+| GET | `/api/health` | 健康检查 `{status, service, checks:{database, jobs:{pending}}}`（公开；数据库不可用时 503；豁免数据库背压，但仍受 API 限流并记网络日志） | 公开 |
 | POST | `/api/files/upload` | 通用文件上传（≤100MB，扩展名白名单） | 登录用户 |
 | GET | `/api/files/view/<path>` | 读取已上传文件（拒绝路径穿越） | 登录用户 |
 | GET/POST/PATCH/DELETE | `/api/competitions/{cid}/files/map-background` | 地图背景服务端持久化（multipart 文件或 url + transform；QGIS 栅格导入时额外记录 `bounds`，用于精确铺放） | 读=登录用户；写=系统超管 |
@@ -366,7 +370,8 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 ## 12. 股票 / 模拟交易（比赛域）
 
 > 路径前缀 `/api/competitions/{cid}/stock`。读 = 本比赛成员（行情/持仓/委托/账户按可见范围过滤）；
-> 下单/撤单 = 所辖该公司的管理员（公司资金账户），或本人 `USER` 账户（参赛代表用个人账户）；行情与账户维护 = 系统超管。
+> 下单/撤单 = 所辖该公司的管理员（公司资金账户）、本队队长（本队公司资金账户，不要求
+> `act.companies`），或本人 `USER` 账户（其他参赛代表用个人账户）；行情与账户维护 = 系统超管。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -378,7 +383,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | GET/POST | `/stock/accounts` | 资金账户列表 / 新增（系统超管）：`{name, ownerType:'USER'\|'COMPANY', userId?, companyId?, cashBalance?, bindFieldId?}`；`cashBalance` 仅 USER 账户有效（COMPANY 不手工填金额，忽略该字段），`bindFieldId` 仅 COMPANY 账户有效（USER 忽略并清空），且必须是该归属公司所属产业的**普通数值字段**（按 `plugin_key` 匹配；未分配产业、非 NUMBER、公式/计算字段均拒绝） |
 | PATCH/DELETE | `/stock/accounts/{id}` | 账户维护 / 删除（系统超管；有委托或持仓拒绝） |
 | GET/POST | `/stock/orders` | 我的委托（`?status&page&pageSize`）/ 下单 `{code, side:'BUY'\|'SELL', price, quantity, fundsAccountId?}`（价格限当前价 ±10%，校验现金/持仓） |
-| DELETE | `/stock/orders/{id}` | 撤单（仅 `PENDING`，本人/所辖公司） |
+| DELETE | `/stock/orders/{id}` | 撤单（仅 `PENDING`，本人/所辖公司/本队队长） |
 | POST | `/stock/round/advance` | 推进轮次（系统超管）：`{stockIds?, marketMaker?, stockConfig?, expectedRound?}` → 撮合 + 定价 + K 线 + 做市商；跨进程咨询锁互斥，`expectedRound` 不匹配返回 409 |
 | GET | `/stock/market` | 市场概览 `{round, stockCount, updatedAt}` |
 | GET | `/stock/sync` | 同步协议：`?since&limit`（`since` 空=snapshot，否则 delta；limit 默认 500/上限 2000）→ `{mode, serverTime, round, hasMore, stocks, candles, orders, holdings, accounts}`；游标用上次 `serverTime`，orders/holdings/accounts 只含我的 |

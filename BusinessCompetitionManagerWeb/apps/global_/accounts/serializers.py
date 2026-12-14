@@ -2,9 +2,12 @@
 
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.exceptions import InvalidToken
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings
 
 from apps.global_.memberships.models import CompetitionMembership
+from apps.common.passwords import new_password_error
 
 User = get_user_model()
 
@@ -65,6 +68,18 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('该邮箱已被注册')
         return value
 
+    def validate_password(self, value):
+        raw = self.initial_data if isinstance(self.initial_data, dict) else {}
+        user = User(
+            username=raw.get('username') or '',
+            email=raw.get('email') or '',
+            display_name=raw.get('displayName') or '',
+        )
+        error = new_password_error(value, user=user)
+        if error:
+            raise serializers.ValidationError(error)
+        return value
+
     def validate_schoolId(self, value):
         from apps.global_.schools.models import School
         if value is not None and not School.objects.filter(pk=value).exists():
@@ -91,3 +106,22 @@ class GipfelTokenObtainPairSerializer(TokenObtainPairSerializer):
         token['username'] = user.username
         token['is_superuser'] = user.is_superuser
         return token
+
+
+class GipfelTokenRefreshSerializer(TokenRefreshSerializer):
+    """刷新令牌时同时校验 tokenVersion：改密/停用后旧 refresh 不能再换新 access。"""
+
+    def validate(self, attrs):
+        refresh = self.token_class(attrs['refresh'])
+        user_id = refresh.payload.get(api_settings.USER_ID_CLAIM)
+        token_version = refresh.payload.get('tv')
+        if user_id and token_version is not None:
+            user = (
+                get_user_model().objects
+                .filter(**{api_settings.USER_ID_FIELD: user_id})
+                .only('token_version')
+                .first()
+            )
+            if user is not None and int(token_version) != user.token_version:
+                raise InvalidToken('令牌已失效（tokenVersion 不匹配）')
+        return super().validate(attrs)

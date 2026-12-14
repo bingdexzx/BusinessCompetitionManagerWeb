@@ -171,6 +171,15 @@ class MapBackgroundTests(MediaRootTestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertEqual(resp.json(), {'url': '', 'transform': None, 'bounds': None})
 
+    def test_map_background_read_requires_membership(self):
+        outsider = get_user_model().objects.create_user(
+            username='fileoutsider', password='x' * 12,
+            email='fileoutsider@test.local')
+        client = APIClient()
+        client.force_authenticate(outsider)
+        resp = client.get(self._url())
+        self.assertEqual(resp.status_code, 403, resp.content)
+
     def test_map_background_upload_lifecycle(self):
         # POST：上传背景图（form 字段 transform 随附）
         resp = self.client.post(

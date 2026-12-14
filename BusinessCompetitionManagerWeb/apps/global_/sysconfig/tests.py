@@ -17,7 +17,10 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import include, path
 from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.common import context as ctx
+from apps.global_.accounts.middleware import JWTAuthenticationMiddleware
 from apps.global_.accounts.models import LoginThrottle
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
@@ -301,6 +304,45 @@ class RateLimitMiddlewareTests(ConfigIsolationMixin, TestCase):
         self.assertNotIn('api:9:player', keys)
         self.assertIn('api:8:player', keys)
         self.assertIn('api:7:player', keys)
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class JWTRateLimitTests(ConfigIsolationMixin, TestCase):
+    """Bearer JWT 请求在限流前识别为用户，使用 player 配额而不是匿名配额。"""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.user = User.objects.create_user(
+            'jwtplayer', 'jwtplayer@example.com', 'JwtPlayerPass123')
+        self.competition = Competition.objects.create(name='JWT 限流比赛')
+        CompetitionMembership.objects.create(
+            user=self.user, competition=self.competition,
+            identity=CompetitionMembership.Identity.PLAYER,
+        )
+        refresh = RefreshToken.for_user(self.user)
+        refresh['tv'] = self.user.token_version
+        self.access = str(refresh.access_token)
+
+    def _request(self):
+        request = self.factory.get(
+            '/api/anything', HTTP_AUTHORIZATION=f'Bearer {self.access}')
+        request.META['HTTP_X_COMPETITION_ID'] = str(self.competition.pk)
+        return request
+
+    def tearDown(self):
+        ctx.clear_request_context()
+        super().tearDown()
+
+    def test_bearer_jwt_uses_role_quota(self):
+        save_config(build_config(per_minute={'player': 1, 'anonymous': 100}))
+        rate_limit = RateLimitMiddleware(lambda req: JsonResponse({'ok': True}))
+        stack = JWTAuthenticationMiddleware(rate_limit)
+
+        self.assertEqual(stack(self._request()).status_code, 200)
+        self.assertEqual(stack(self._request()).status_code, 429)
+
+        self.assertTrue(RequestThrottle.objects.filter(key=f'api:{self.user.pk}:player').exists())
+        self.assertFalse(RequestThrottle.objects.filter(key__endswith=':anonymous').exists())
 
 
 class ResolveRoleTests(TestCase):

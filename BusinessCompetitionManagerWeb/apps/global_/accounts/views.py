@@ -15,10 +15,13 @@ from rest_framework_simplejwt.views import TokenRefreshView
 
 from apps.common import context as ctx
 from apps.common.devices import device_snapshot
+from apps.common.passwords import new_password_error
 from apps.common.permissions import IsSystemSuperAdmin
 from apps.global_.accounts import throttle
 from apps.global_.accounts.models import UpdateLog
-from apps.global_.accounts.serializers import RegisterSerializer, UserSerializer
+from apps.global_.accounts.serializers import (
+    GipfelTokenRefreshSerializer, RegisterSerializer, UserSerializer,
+)
 from apps.global_.logs.models import Device
 
 User = get_user_model()
@@ -128,6 +131,12 @@ class ChangePasswordView(APIView):
                 {'code': 400, 'message': '新密码不能与原密码相同', 'details': ''},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        password_error = new_password_error(new_password, user=user)
+        if password_error:
+            return Response(
+                {'code': 400, 'message': password_error, 'details': ''},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         user.set_password(new_password)
         user.save(update_fields=['password'])
         user.bump_token_version()  # 顶号：所有已发 JWT（含本会话）立即失效
@@ -149,6 +158,7 @@ class GipfelTokenRefreshView(TokenRefreshView):
     """刷新访问令牌（携带 tokenVersion 校验）。"""
 
     permission_classes = [AllowAny]
+    serializer_class = GipfelTokenRefreshSerializer
 
 
 class MeView(APIView):
@@ -286,4 +296,3 @@ class UpdateLogReadView(APIView):
             request.user.update_log_seen_id = log.id
             request.user.save(update_fields=['update_log_seen_id'])
         return Response({'seen': request.user.update_log_seen_id})
-

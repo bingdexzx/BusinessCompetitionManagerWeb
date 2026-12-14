@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.permissions import IsSystemSuperAdmin
+from apps.common.passwords import new_password_error
 from apps.global_.schools.models import School
 from apps.global_.useradmin.serializers import UserSerializer, memberships_by_user
 
@@ -192,6 +193,9 @@ class UserListCreateView(APIView):
             is_superuser=is_superuser,
             is_staff=is_superuser,
         )
+        password_error = new_password_error(password, user=user)
+        if password_error:
+            return _error(password_error)
         user.set_password(password)
         user.save()
         return Response(UserSerializer(user).data, status=201)
@@ -294,6 +298,10 @@ class UserPasswordResetView(APIView):
         if user is None:
             return _error('用户不存在', 404)
         password_error = _validate_password((request.data or {}).get('password'))
+        if password_error:
+            return _error(password_error)
+        password_error = new_password_error(
+            (request.data or {}).get('password'), user=user)
         if password_error:
             return _error(password_error)
         user.set_password((request.data or {}).get('password'))

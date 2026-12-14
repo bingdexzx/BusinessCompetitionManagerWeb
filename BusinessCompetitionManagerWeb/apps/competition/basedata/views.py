@@ -854,6 +854,9 @@ class MapImportView(APIView):
         name = (upload.name or '').lower()
         if not name.endswith(('.qgz', '.zip')):
             return _error('只支持 .zip / .qgz 文件', 400)
+        if upload.size > settings.PACKAGE_MAX_BYTES:
+            return _error(
+                f'地图文件过大，上限 {settings.PACKAGE_MAX_BYTES // 1024 // 1024}MB', 400)
 
         try:
             if name.endswith('.qgz'):
@@ -871,6 +874,16 @@ class MapImportView(APIView):
                         for chunk in upload.chunks():
                             handle.write(chunk)
                     with zipfile.ZipFile(target) as archive:
+                        members = archive.infolist()
+                        if len(members) > settings.PACKAGE_MAX_FILES:
+                            return _error(
+                                f'压缩包文件过多（> {settings.PACKAGE_MAX_FILES}）', 400)
+                        total = sum(max(0, member.file_size) for member in members)
+                        if total > settings.PACKAGE_MAX_UNCOMPRESSED_BYTES:
+                            return _error(
+                                '压缩包解压后体积过大，上限 '
+                                f'{settings.PACKAGE_MAX_UNCOMPRESSED_BYTES // 1024 // 1024}MB',
+                                400)
                         archive.extractall(tmp)
                     projects = list(Path(tmp).rglob('*.qgz'))
                     if projects:
@@ -880,6 +893,6 @@ class MapImportView(APIView):
                         if not qgs_files:
                             return _error('压缩包中没有 .qgz / .qgs 工程文件', 400)
                         report = import_qgis_project(qgs_files[0], replace=replace)
-        except GeoJSONError as exc:
+        except (GeoJSONError, zipfile.BadZipFile) as exc:
             return _error(str(exc), 400)
         return Response(report, status=201)

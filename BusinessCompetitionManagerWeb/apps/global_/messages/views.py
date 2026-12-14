@@ -53,8 +53,15 @@ class InboxView(APIView):
         kind = request.query_params.get('kind')
         if kind:
             qs = qs.filter(message__kind=kind.upper())
-        limit = min(int(request.query_params.get('limit', 50) or 50), 200)
-        offset = int(request.query_params.get('offset', 0) or 0)
+        try:
+            raw_limit = request.query_params.get('limit')
+            raw_offset = request.query_params.get('offset')
+            limit = int(raw_limit) if raw_limit not in (None, '') else 50
+            offset = int(raw_offset) if raw_offset not in (None, '') else 0
+        except (TypeError, ValueError):
+            return Response({'code': 400, 'message': '分页参数无效', 'details': ''}, status=400)
+        limit = min(max(limit, 1), 200)
+        offset = max(offset, 0)
         total = qs.count()
         rows = qs.order_by('-message__created_at')[offset:offset + limit]
         return Response({

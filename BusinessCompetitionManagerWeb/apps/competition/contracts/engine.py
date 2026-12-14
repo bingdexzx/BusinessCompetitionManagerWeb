@@ -601,7 +601,7 @@ ALL_FIELDS = '*'  # ContractFreeze.field_key 哨兵：整公司全部资源
 
 # 审批超时：修改申请/补录审核超过该小时数仍未处理即催办
 OVERDUE_HOURS = settings.CONTRACT_OVERDUE_HOURS
-OVERDUE_STATUSES = ('MOD_APPLYING', 'BACKFILL_REVIEW')
+OVERDUE_STATUSES = ('MOD_APPLYING', 'MOD_REVIEWING', 'BACKFILL_REVIEW')
 
 
 def is_overdue(contract: Contract, *, now=None) -> bool:
@@ -624,7 +624,12 @@ def notify_overdue(contract: Contract, *, now=None) -> int:
         return 0
 
     label = contract.unified_number or contract.name or f'合同 #{contract.id}'
-    kind_label = '修改申请' if contract.status == 'MOD_APPLYING' else '补录审核'
+    if contract.status == 'MOD_APPLYING':
+        kind_label = '修改申请'
+    elif contract.status == 'MOD_REVIEWING':
+        kind_label = '修改内容审核'
+    else:
+        kind_label = '补录审核'
     hours = OVERDUE_HOURS
 
     # 催办超管
@@ -642,10 +647,15 @@ def notify_overdue(contract: Contract, *, now=None) -> int:
 
     # 提示申请方：还在排队
     applicant_id = None
-    mod = contract.mod_requests.filter(
-        status=ContractModRequest.Status.APPLYING).first()
+    waiting_status = (
+        ContractModRequest.Status.SUBMITTED
+        if contract.status == 'MOD_REVIEWING'
+        else ContractModRequest.Status.APPLYING
+    )
+    mod = contract.mod_requests.filter(status=waiting_status).first()
     if mod is not None:
-        applicant_id = mod.requested_by
+        applicant_id = mod.submitted_by if contract.status == 'MOD_REVIEWING' else mod.requested_by
+        applicant_id = applicant_id or mod.requested_by
     applicant_id = applicant_id or contract.created_by
     if applicant_id:
         send_message(
@@ -1457,6 +1467,13 @@ def review_modify(contract: Contract, *, user, approve: bool, note: str = ''):
 
 
 def _review_modify(contract: Contract, *, user, approve: bool, note: str = ''):
+    """超级管理员审核：先审“修改申请”，再审“最终修改内容”。"""
+    if contract.status == Contract.Status.MOD_REVIEWING:
+        return _review_modify_content(contract, user=user, approve=approve, note=note)
+    return _review_modify_request(contract, user=user, approve=approve, note=note)
+
+
+def _review_modify_request(contract: Contract, *, user, approve: bool, note: str = ''):
     """T7 / T7'：超级管理员审核修改申请。"""
     if contract.status != Contract.Status.MOD_APPLYING:
         raise ContractError(f'当前状态 {contract.status} 不在修改申请中')
@@ -1464,6 +1481,7 @@ def _review_modify(contract: Contract, *, user, approve: bool, note: str = ''):
     if mod is None:
         raise ContractError('没有待审核的修改申请')
     mod.reviewed_by = user.id
+    mod.reviewed_at = timezone.now()
     mod.review_note = note or ''
     if approve:
         mod.status = ContractModRequest.Status.EDITING
@@ -1482,24 +1500,84 @@ def _review_modify(contract: Contract, *, user, approve: bool, note: str = ''):
     return mod
 
 
+def _review_modify_content(contract: Contract, *, user, approve: bool, note: str = ''):
+    """T8'：超级管理员审核申请方提交的最终修改内容。
+
+    驳回：回到 MOD_EDITING 让申请方修改后重新提交；通过：才回滚旧落账、重新执行并落账。
+    """
+    if contract.status != Contract.Status.MOD_REVIEWING:
+        raise ContractError(f'当前状态 {contract.status} 不在修改内容审核中')
+    mod = contract.mod_requests.filter(status=ContractModRequest.Status.SUBMITTED).first()
+    if mod is None:
+        raise ContractError('没有待审核的修改内容')
+    now = timezone.now()
+    if not approve:
+        mod.status = ContractModRequest.Status.EDITING
+        mod.content_reviewed_by = user.id
+        mod.content_reviewed_by_username = user.username
+        mod.content_reviewed_at = now
+        mod.content_review_note = note or ''
+        mod.save(update_fields=[
+            'status', 'content_reviewed_by', 'content_reviewed_by_username',
+            'content_reviewed_at', 'content_review_note', 'updated_at',
+        ])
+        contract.status = Contract.Status.MOD_EDITING
+        contract.save(update_fields=['status', 'updated_at'])
+        _notify_mod_parties(
+            contract, '修改内容被驳回',
+            f'审核人 {user.username}：{note or "请修改后重新提交"}')
+        return mod
+
+    new_inputs = mod.proposed_inputs if mod.proposed_inputs is not None else contract.inputs
+    new_parties = mod.proposed_parties if mod.proposed_parties is not None else contract.parties
+    module = load_contract_module(contract)
+    problems = _validate_inputs(module, new_parties, new_inputs)
+    if problems:
+        raise ContractError('修改内容校验失败：' + '；'.join(problems))
+
+    operator = user
+    try:
+        with comp_atomic():
+            old_round = contract.round_no
+            contract.inputs = new_inputs
+            contract.parties = new_parties
+            contract.status = Contract.Status.PENDING_EXEC
+            contract.round_no += 1
+            contract.save(update_fields=['inputs', 'parties', 'status', 'round_no', 'updated_at'])
+            rollback_round(contract, operator=operator, round_no=old_round)  # 回滚旧落账
+            mod.status = ContractModRequest.Status.APPROVED
+            mod.content_reviewed_by = user.id
+            mod.content_reviewed_by_username = user.username
+            mod.content_reviewed_at = now
+            mod.content_review_note = note or ''
+            mod.save(update_fields=[
+                'status', 'content_reviewed_by', 'content_reviewed_by_username',
+                'content_reviewed_at', 'content_review_note', 'updated_at',
+            ])
+            _execute_after_modify(contract)
+    except CheckFailedError as exc:
+        # 重落账检查失败 → 整个修改事务回滚（合同维持待审核状态，未回滚旧落账）
+        record_check(contract, 'RECHECK', [str(exc)], user=user,
+                     round_no=contract.round_no)
+        raise
+    return mod
+
+
 def submit_changes(contract: Contract, *, user, inputs=None, parties=None):
-    """T9/T10：修改定稿（事务内锁合同行，防重复提交）。"""
+    """T8：申请方提交最终修改内容（暂存并进入待审核，不落账）。"""
     return run_locked(
         contract,
-        lambda c: _submit_changes(c, user=user, inputs=inputs, parties=parties))
+        lambda c: _stage_changes(c, user=user, inputs=inputs, parties=parties))
 
 
-def _submit_changes(contract: Contract, *, user, inputs=None, parties=None):
-    """T9/T10：修改定稿 → 回滚旧落账 → 新检查 → 自动执行 → 重新落账。"""
+def _stage_changes(contract: Contract, *, user, inputs=None, parties=None):
+    """T8：校验并暂存最终修改内容，等待超级管理员审核。"""
     if contract.status != Contract.Status.MOD_EDITING:
         raise ContractError(f'当前状态 {contract.status} 不允许提交修改')
     mod = contract.mod_requests.filter(status=ContractModRequest.Status.EDITING).first()
     if mod is None:
         raise ContractError('没有进行中的修改流程')
 
-    # 修改无需其他方逐一同意：超级管理员审核通过后即可修改并提交
-
-    # 运行新的检查（T9 守卫）
     new_inputs = inputs if inputs is not None else contract.inputs
     new_parties = parties if parties is not None else contract.parties
     module = load_contract_module(contract)
@@ -1518,24 +1596,32 @@ def _submit_changes(contract: Contract, *, user, inputs=None, parties=None):
     if check_problems:
         raise CheckFailedError('新的检查未通过：' + '；'.join(check_problems))
 
-    operator = user
-    try:
-        with comp_atomic():
-            old_round = contract.round_no
-            contract.inputs = new_inputs
-            contract.parties = new_parties
-            contract.status = Contract.Status.PENDING_EXEC
-            contract.round_no += 1
-            contract.save(update_fields=['inputs', 'parties', 'status', 'round_no', 'updated_at'])
-            rollback_round(contract, operator=operator, round_no=old_round)  # 回滚旧落账
-            mod.status = ContractModRequest.Status.APPROVED
-            mod.save(update_fields=['status', 'updated_at'])
-            _execute_after_modify(contract)
-    except CheckFailedError as exc:
-        # 重落账检查失败 → 整个修改事务回滚（合同维持原落账）；补记失败留痕（新轮次号）
-        record_check(contract, 'RECHECK', [str(exc)], user=user,
-                     round_no=contract.round_no + 1)
-        raise
+    mod.proposed_inputs = new_inputs
+    mod.proposed_parties = new_parties
+    mod.submitted_at = timezone.now()
+    mod.submitted_by = user.id
+    mod.submitted_by_username = user.username
+    mod.status = ContractModRequest.Status.SUBMITTED
+    # 新一轮提交后，之前的内容审核结论不再适用
+    mod.content_reviewed_by = None
+    mod.content_reviewed_by_username = ''
+    mod.content_reviewed_at = None
+    mod.content_review_note = ''
+    mod.save(update_fields=[
+        'status', 'proposed_inputs', 'proposed_parties', 'submitted_at',
+        'submitted_by', 'submitted_by_username', 'content_reviewed_by',
+        'content_reviewed_by_username', 'content_reviewed_at', 'content_review_note',
+        'updated_at',
+    ])
+    contract.status = Contract.Status.MOD_REVIEWING
+    contract.save(update_fields=['status', 'updated_at'])
+    from apps.competition.messages.services import notify_competition_super_admins
+    notify_competition_super_admins(
+        kind='CONTRACT_MOD_REVIEWING',
+        title=f'合同 {contract.unified_number or contract.id} 修改内容待审核',
+        body=f'{user.username} 已提交最终修改内容，审核通过后才会重新落账。',
+        payload={'contractId': contract.id, 'modRequestId': mod.id},
+    )
     return contract
 
 

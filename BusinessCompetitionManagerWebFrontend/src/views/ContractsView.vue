@@ -40,6 +40,7 @@ const STATUS_META: Record<string, { label: string; type: TagType }> = {
   POSTED: { label: '已落账', type: 'success' },
   MOD_APPLYING: { label: '修改申请中', type: 'warning' },
   MOD_EDITING: { label: '修改中', type: 'warning' },
+  MOD_REVIEWING: { label: '修改内容待审核', type: 'warning' },
   EXEC_FAILED: { label: '执行失败', type: 'danger' },
   CANCELLED: { label: '已取消', type: 'info' },
 }

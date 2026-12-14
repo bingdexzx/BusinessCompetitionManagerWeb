@@ -29,7 +29,7 @@
           type="password"
           show-password
           autocomplete="new-password"
-          placeholder="8-128 位"
+          placeholder="8-128 位（避免常见密码/纯数字）"
         />
       </el-form-item>
       <el-form-item label="确认新密码" prop="confirmPassword">

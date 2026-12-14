@@ -1,4 +1,7 @@
-"""AST 静态扫描：插件导入前拦截危险调用；import 默认采用模块白名单。"""
+"""AST 静态扫描：插件导入前拦截危险调用；import 默认采用模块白名单。
+
+注意：这是纵深防御，不是安全沙箱。插件仍以服务账号权限在进程内执行，只应导入受信比赛包。
+"""
 
 import ast
 
@@ -61,6 +64,18 @@ DEFAULT_FORBIDDEN_ATTRS = {
     'run_case_file', 'run_contract_case',
 }
 
+# 帧 / 生成器 / 代码对象的内省属性统一按前缀拒绝：不止拦已知的 gi_frame，
+# 还覆盖 async generator 的 ag_frame、f_builtins、ag_code 等后续变体。
+_FORBIDDEN_ATTR_PREFIXES = ('f_', 'gi_', 'cr_', 'ag_', 'co_', 'tb_')
+
+
+def _is_forbidden_attr(name: str, bad_attrs: set) -> bool:
+    return (
+        name in bad_attrs
+        or name.startswith('__')
+        or name.startswith(_FORBIDDEN_ATTR_PREFIXES)
+    )
+
 
 def _config(name, default):
     return set(getattr(settings, name, default))
@@ -119,10 +134,10 @@ def scan(source: str, filename: str = '<plugin>') -> list:
             func = node.func
             if isinstance(func, ast.Name) and func.id in bad_names:
                 problems.append(f'第 {node.lineno} 行：禁止调用 {func.id}()')
-            if isinstance(func, ast.Attribute) and func.attr in bad_attrs:
+            if isinstance(func, ast.Attribute) and _is_forbidden_attr(func.attr, bad_attrs):
                 problems.append(f'第 {node.lineno} 行：禁止调用属性 {func.attr}()')
         elif isinstance(node, ast.Attribute):
-            if node.attr in bad_attrs or node.attr.startswith('__'):
+            if _is_forbidden_attr(node.attr, bad_attrs):
                 problems.append(f'第 {node.lineno} 行：禁止访问属性 {node.attr}')
         elif isinstance(node, ast.Name):
             if node.id in bad_names and isinstance(node.ctx, ast.Load):

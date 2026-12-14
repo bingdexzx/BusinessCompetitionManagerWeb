@@ -40,6 +40,12 @@ def xlsx_response(*, filename: str, sheet: str, headers: list, rows: list,
     for row in rows:
         worksheet.append([_cell(v) for v in row])
 
+    # 导出内容全部按文本处理：以 '=' 开头的用户可控字符串不能被 openpyxl 当成公式。
+    for row_cells in worksheet.iter_rows():
+        for cell in row_cells:
+            if cell.data_type == 'f':
+                cell.data_type = 's'
+
     for col, header in enumerate(headers, start=1):
         width = (widths or {}).get(header)
         if width is None:

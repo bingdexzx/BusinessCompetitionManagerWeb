@@ -514,13 +514,16 @@ class ContractModifyReviewView(ContractWriteView):
             return _error('仅超级管理员可操作', 403)
         contract = get_object_or_404(Contract, pk=pk)
         approve = str(request.data.get('action') or '').lower() != 'reject'
+        stage = (
+            'content' if contract.status == Contract.Status.MOD_REVIEWING else 'request')
         try:
             engine.review_modify(contract, user=request.user, approve=approve,
                                  note=request.data.get('note') or '')
         except ContractError as exc:
             return _error(str(exc))
         audit_services.log_action('CONTRACT_MOD_REVIEW', actor=request.user,
-                                  target=str(contract.id), payload={'approve': approve})
+                                  target=str(contract.id),
+                                  payload={'approve': approve, 'stage': stage})
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
                                        company_map=_company_map_for([contract])))
 
@@ -542,7 +545,7 @@ class ContractModifySubmitView(ContractWriteView):
             return _error(str(exc))
         audit_services.log_action('CONTRACT_MOD_SUBMIT', actor=request.user,
                                   target=str(contract.id),
-                                  payload={'roundNo': contract.round_no})
+                                  payload={'roundNo': contract.round_no, 'stage': 'content'})
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
                                        company_map=_company_map_for([contract])))
 

@@ -283,6 +283,21 @@ class TeamMembershipProvisionTests(TestCase):
         self.assertIn('停用', resp.json()['message'])
         self.assertFalse(Team.objects.filter(competition=self.competition).exists())
 
+    def test_inactive_membership_cannot_create_join_code(self):
+        captain = self._user('disabledcap')
+        membership = CompetitionMembership.objects.create(
+            user=captain, competition=self.competition,
+            identity=CompetitionMembership.Identity.PLAYER)
+        team = Team.objects.create(
+            competition=self.competition, name='停用队长队', captain=captain)
+        membership.is_active = False
+        membership.save(update_fields=['is_active'])
+        self.client.force_authenticate(captain)
+        resp = self.client.post(self._url(f'/teams/{team.id}/join-codes'), {}, format='json')
+        self.assertEqual(resp.status_code, 403, resp.content)
+        self.assertIn('停用', resp.json()['message'])
+        self.assertFalse(TeamJoinCode.objects.filter(team=team).exists())
+
     def test_joined_player_can_create_team(self):
         player = self._user('player')
         CompetitionMembership.objects.create(
@@ -306,4 +321,3 @@ class TeamMembershipProvisionTests(TestCase):
         self.assertEqual(resp.status_code, 201, resp.content)
         self.assertEqual(
             self._membership(admin).identity, CompetitionMembership.Identity.ADMIN)
-

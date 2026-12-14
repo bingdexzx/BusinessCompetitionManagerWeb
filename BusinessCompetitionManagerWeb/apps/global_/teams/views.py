@@ -9,6 +9,7 @@
 import secrets
 import string
 
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -82,14 +83,16 @@ def _require_player(request, competition):
     """组队前提：**已进入本比赛**（有效成员身份）。
 
     没进比赛就不能建队/进队；未加入与被停用分别给明确提示。返回 ``(membership, error)``。
+    须在 ``transaction.atomic()`` 内调用：会锁住成员行，串行化同一用户的并发建队/进队请求。
     """
-    membership = get_membership(request.user, competition.id)
+    membership = (
+        CompetitionMembership.objects.select_for_update()
+        .filter(user=request.user, competition=competition).first()
+    )
     if membership is None:
-        inactive = CompetitionMembership.objects.filter(
-            user=request.user, competition=competition).exists()
-        if inactive:
-            return None, '你的参赛身份已被停用，请联系管理员'
         return None, '请先加入本比赛（激活码 / 管理员添加）后再组队'
+    if not membership.is_active:
+        return None, '你的参赛身份已被停用，请联系管理员'
     return membership, None
 
 
@@ -107,23 +110,35 @@ class TeamListCreateView(APIView):
     def post(self, request, cid):
         """队长建队：录入想要的产业与接受调剂的产业。"""
         competition = get_object_or_404(Competition, pk=cid)
-        membership, error = _require_player(request, competition)
-        if error is not None:
-            return Response({'code': 403, 'message': error, 'details': ''}, status=403)
-        if Team.objects.filter(competition=competition, members__user=request.user).exists():
-            return Response({'code': 400, 'message': '你已加入其他队伍', 'details': ''}, status=400)
         name = (request.data.get('name') or '').strip()
         if not name:
             return Response({'code': 400, 'message': '队伍名称必填', 'details': ''}, status=400)
 
-        team = Team.objects.create(
-            competition=competition,
-            name=name,
-            captain=request.user,
-            industry_choice=request.data.get('industryChoice') or [],
-            industry_adjust_accepted=request.data.get('industryAdjustAccepted') or [],
-        )
-        TeamMember.objects.create(team=team, user=request.user, role=TeamMember.Role.CAPTAIN)
+        try:
+            with transaction.atomic():
+                _membership, error = _require_player(request, competition)
+                if error is not None:
+                    return Response({'code': 403, 'message': error, 'details': ''}, status=403)
+                if Team.objects.filter(
+                        competition=competition, members__user=request.user).exists():
+                    return Response(
+                        {'code': 400, 'message': '你已加入其他队伍', 'details': ''}, status=400)
+                if Team.objects.filter(competition=competition, name=name).exists():
+                    return Response(
+                        {'code': 400, 'message': '队伍名称已存在', 'details': ''}, status=400)
+                team = Team.objects.create(
+                    competition=competition,
+                    name=name,
+                    captain=request.user,
+                    industry_choice=request.data.get('industryChoice') or [],
+                    industry_adjust_accepted=request.data.get('industryAdjustAccepted') or [],
+                )
+                TeamMember.objects.create(
+                    team=team, user=request.user, role=TeamMember.Role.CAPTAIN)
+        except IntegrityError:
+            return Response(
+                {'code': 400, 'message': '队伍名称已存在或你已加入其他队伍', 'details': ''},
+                status=400)
         return Response(_team_data(team), status=status.HTTP_201_CREATED)
 
 
@@ -146,6 +161,17 @@ class TeamJoinCodeView(APIView):
         team = get_object_or_404(Team, pk=tid, competition_id=cid)
         if team.captain_id != request.user.id and not request.user.is_superuser:
             return Response({'code': 403, 'message': '只有队长可以生成组队码', 'details': ''}, status=403)
+        if not request.user.is_superuser:
+            membership = get_membership(request.user, cid)
+            if membership is None:
+                inactive = CompetitionMembership.objects.filter(
+                    user=request.user, competition_id=cid).exists()
+                message = (
+                    '你的参赛身份已被停用，请联系管理员'
+                    if inactive
+                    else '请先加入本比赛（激活码 / 管理员添加）后再组队'
+                )
+                return Response({'code': 403, 'message': message, 'details': ''}, status=403)
         alphabet = string.ascii_uppercase + string.digits
         code = ''.join(secrets.choice(alphabet) for _ in range(8))
         join_code = TeamJoinCode.objects.create(
@@ -169,20 +195,37 @@ class TeamJoinView(APIView):
 
     def post(self, request, cid):
         competition = get_object_or_404(Competition, pk=cid)
-        membership, error = _require_player(request, competition)
-        if error is not None:
-            return Response({'code': 403, 'message': error, 'details': ''}, status=403)
         code = (request.data.get('code') or '').strip()
-        join_code = TeamJoinCode.objects.select_related('team').filter(code=code).first()
-        if join_code is None or join_code.team.competition_id != cid or not join_code.is_valid:
-            return Response({'code': 400, 'message': '组队码无效或已过期', 'details': ''}, status=400)
-        if Team.objects.filter(competition=competition, members__user=request.user).exists():
-            return Response({'code': 400, 'message': '你已加入其他队伍', 'details': ''}, status=400)
+        try:
+            with transaction.atomic():
+                _membership, error = _require_player(request, competition)
+                if error is not None:
+                    return Response(
+                        {'code': 403, 'message': error, 'details': ''}, status=403)
+                join_code = (
+                    TeamJoinCode.objects.select_for_update()
+                    .select_related('team')
+                    .filter(code=code)
+                    .first()
+                )
+                if (join_code is None or join_code.team.competition_id != cid
+                        or not join_code.is_valid):
+                    return Response(
+                        {'code': 400, 'message': '组队码无效或已过期', 'details': ''},
+                        status=400)
+                if Team.objects.filter(
+                        competition=competition, members__user=request.user).exists():
+                    return Response(
+                        {'code': 400, 'message': '你已加入其他队伍', 'details': ''}, status=400)
 
-        team = join_code.team
-        TeamMember.objects.create(team=team, user=request.user, role=TeamMember.Role.MEMBER)
-        join_code.used_count += 1
-        join_code.save(update_fields=['used_count'])
+                team = join_code.team
+                TeamMember.objects.create(
+                    team=team, user=request.user, role=TeamMember.Role.MEMBER)
+                join_code.used_count += 1
+                join_code.save(update_fields=['used_count'])
+        except IntegrityError:
+            return Response(
+                {'code': 400, 'message': '你已加入该队伍', 'details': ''}, status=400)
         return Response(_team_data(team), status=status.HTTP_201_CREATED)
 
 

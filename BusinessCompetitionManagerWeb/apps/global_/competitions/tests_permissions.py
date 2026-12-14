@@ -65,6 +65,15 @@ class PermissionMatrixTests(TestCase):
         self.assertIn('PLAYER', body['matrix'])
         self.assertIn('view.contracts', body['matrix']['PLAYER'])
 
+    def test_non_member_cannot_view_matrix(self):
+        outsider = User.objects.create_user(
+            username='perm_outsider', password='x' * 12,
+            email='perm_outsider@test.local')
+        client = APIClient()
+        client.force_authenticate(outsider)
+        response = client.get(self._matrix_url(), HTTP_HOST='127.0.0.1')
+        self.assertEqual(response.status_code, 403, response.content)
+
     def test_put_saves_matrix_and_applies(self):
         matrix = {
             'PLAYER': ['view.companies'],

@@ -4,7 +4,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.common.authority import can_manage_competition, can_read_competition
+from apps.common.authority import can_manage_competition, can_read_competition, user_company_ids
+from apps.common.capabilities import has_capability
 from apps.competition.fiscal import services as fiscal_services
 from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
 
@@ -71,7 +72,15 @@ class FiscalYearBackupListView(APIView):
     def get(self, request, cid, fy_id):
         if not _require_member(request.user, cid):
             return Response({'code': 403, 'message': '仅比赛成员可操作', 'details': ''}, status=403)
+        if not request.user.is_superuser and not has_capability(
+                request.user, 'view.companies', cid):
+            return Response(
+                {'code': 403, 'message': '当前角色没有查看公司数据的权限', 'details': ''},
+                status=403)
         backups = FiscalYearBackup.objects.filter(fiscal_year_id=fy_id).select_related('company')
+        company_ids = user_company_ids(request.user, cid)
+        if '*' not in company_ids:
+            backups = backups.filter(company_id__in=company_ids)
         return Response([
             {
                 'id': b.id, 'companyId': b.company_id, 'companyName': b.company.name,

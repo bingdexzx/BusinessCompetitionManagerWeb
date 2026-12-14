@@ -15,7 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.common.authority import can_manage_competition
+from apps.common.authority import can_manage_competition, can_read_competition
 from apps.global_.competitions.models import Competition
 from apps.global_.files.models import MapBackground
 
@@ -171,6 +171,8 @@ class MapBackgroundView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, cid):
+        if not can_read_competition(request.user, cid):
+            return _error(403, '无权查看该比赛')
         bg = MapBackground.objects.filter(competition_id=cid).first()
         return Response(_map_background_data(bg))
 

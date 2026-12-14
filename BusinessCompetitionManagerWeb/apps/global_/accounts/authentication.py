@@ -9,6 +9,17 @@ from apps.common import context as ctx
 class GipfelJWTAuthentication(JWTAuthentication):
     """在标准 JWT 认证上追加 tokenVersion 校验，并把用户回填到日志上下文。"""
 
+    def authenticate(self, request):
+        # JWTAuthenticationMiddleware 已校验过的请求直接复用，避免同一请求查两次用户表。
+        underlying = getattr(request, '_request', request)
+        cached = getattr(underlying, '_gipfel_jwt_auth', None)
+        if cached is not None:
+            user, validated_token, header = cached
+            if self.get_header(request) == header:
+                ctx.set_log_user(user)
+                return user, validated_token
+        return super().authenticate(request)
+
     def get_validated_token(self, raw_token):
         validated = super().get_validated_token(raw_token)
         return validated

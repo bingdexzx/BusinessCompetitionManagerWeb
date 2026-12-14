@@ -4,7 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.common.authority import can_manage_competition
+from apps.common.authority import can_manage_competition, can_read_competition
 from apps.common.capabilities import (
     CAPABILITIES, CAPABILITY_KEYS, DEFAULT_MATRIX, PLAYER_FORBIDDEN, ROLES, _sanitize,
     get_matrix,
@@ -21,6 +21,8 @@ class CompetitionPermissionView(APIView):
         competition = Competition.objects.using('default').filter(pk=cid).first()
         if competition is None:
             return Response({'code': 404, 'message': '比赛不存在', 'details': ''}, status=404)
+        if not can_read_competition(request.user, cid):
+            return Response({'code': 403, 'message': '无权查看该比赛', 'details': ''}, status=403)
         return Response({
             'roles': ROLES,
             'capabilities': CAPABILITIES,

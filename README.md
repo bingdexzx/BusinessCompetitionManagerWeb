@@ -172,6 +172,7 @@ docs/                                     # 规范与设计文档（见文末索
 | [docs/数据迁移.md](docs/数据迁移.md) | 整站数据导出 / 导入：全局库、比赛库与 media 的全量备份与恢复 |
 | [docs/UI设计规范.md](docs/UI设计规范.md) | 版式、动效、按钮排布、提示分级、确认框、文案细则 |
 | [docs/多核并发与吞吐优化.md](docs/多核并发与吞吐优化.md) | prefork 多进程模型、通道层、吞吐与容量 |
+| [docs/安全修复部署.md](docs/安全修复部署.md) | 安全修复的上线步骤：迁移、真实 IP、端口收敛、HTTPS 与验证清单 |
 | [tools/plugin-sdk/README.md](tools/plugin-sdk/README.md) | 插件开发 SDK：ctx 补全、常量构造函数、插件源码静态校验 |
 | [tools/package-tools/README.md](tools/package-tools/README.md) | 比赛包工程：创建脚手架 / 校验 / 打包 |
 | [tools/package-studio/README.md](tools/package-studio/README.md) | 图形化比赛包工坊（Python/Tkinter）：manifest/插件/表格/仪表盘/区域字段编辑 + 校验打包 |

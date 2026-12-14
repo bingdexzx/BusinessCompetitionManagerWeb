@@ -376,7 +376,7 @@ onMounted(() => void loadUsers())
             type="password"
             show-password
             maxlength="128"
-            placeholder="8-128 位"
+            placeholder="8-128 位（避免常见密码/纯数字）"
           />
         </el-form-item>
         <el-form-item label="显示名" prop="displayName">
@@ -451,7 +451,7 @@ onMounted(() => void loadUsers())
             type="password"
             show-password
             maxlength="128"
-            placeholder="8-128 位"
+            placeholder="8-128 位（避免常见密码/纯数字）"
           />
         </el-form-item>
       </el-form>
@@ -526,4 +526,4 @@ onMounted(() => void loadUsers())
   justify-content: flex-end;
   margin-top: 12px;
 }
-</style>
+</style>

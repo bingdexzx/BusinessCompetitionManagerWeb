@@ -43,6 +43,7 @@ const STATUS_META: Record<string, { label: string; type: TagType }> = {
   POSTED: { label: '已落账', type: 'success' },
   MOD_APPLYING: { label: '修改申请中', type: 'warning' },
   MOD_EDITING: { label: '修改中', type: 'warning' },
+  MOD_REVIEWING: { label: '修改内容待审核', type: 'warning' },
   EXEC_FAILED: { label: '执行失败', type: 'danger' },
   CANCELLED: { label: '已取消', type: 'info' },
 }
@@ -57,6 +58,8 @@ const TIMELINE_META: Record<string, { label: string; type: TagType }> = {
   POSTED: { label: '落账', type: 'success' },
   MOD_APPLY: { label: '申请修改', type: 'warning' },
   MOD_REVIEW: { label: '修改审核', type: 'warning' },
+  MOD_SUBMIT: { label: '提交修改内容', type: 'warning' },
+  MOD_CONTENT_REVIEW: { label: '修改内容审核', type: 'warning' },
   MOD_OTHER_PARTY: { label: '其他方表态', type: 'warning' },
   FIELD: { label: '字段变更', type: 'info' },
   WAITING: { label: '等待确认', type: 'primary' },
@@ -128,6 +131,21 @@ const checks = computed<ContractCheck[]>(() => ledger.value?.checks ?? contract.
 const inputEntries = computed<Array<[string, unknown]>>(() =>
   Object.entries(contract.value?.inputs ?? {}),
 )
+const pendingInputEntries = computed<Array<[string, unknown]>>(() =>
+  Object.entries(contract.value?.pendingModification?.proposedInputs ?? {}),
+)
+const pendingParties = computed(
+  () => contract.value?.pendingModification?.proposedParties ?? [],
+)
+const pendingPartiesChanged = computed(() => {
+  if (!pendingParties.value.length) return false
+  const keyOf = (rows: Array<{ role: string; companyId?: number | null }>) =>
+    rows
+      .map((row) => `${row.role}:${row.companyId ?? ''}`)
+      .sort()
+      .join('|')
+  return keyOf(pendingParties.value) !== keyOf(contract.value?.parties ?? [])
+})
 /** 效果对象：始终显示发起/归属的公司名（区域字段效果的公司为发起该效果的公司） */
 function effectTargetName(row: ContractEffect): string {
   const party = (contract.value?.parties ?? []).find((p) => p.companyId === row.companyId)
@@ -250,6 +268,7 @@ const TRACK_INDEX: Record<string, number> = {
   POSTED: 4,
   MOD_APPLYING: 4,
   MOD_EDITING: 4,
+  MOD_REVIEWING: 4,
   EXEC_FAILED: 3,
   CANCELLED: 4,
 }
@@ -270,7 +289,8 @@ const trackNote = computed(() => {
   const c = contract.value
   if (!c) return ''
   if (c.status === 'MOD_APPLYING') return '修改申请中：等待超级管理员审核'
-  if (c.status === 'MOD_EDITING') return '修改中：超级管理员已批准，申请方修改内容后直接提交'
+  if (c.status === 'MOD_EDITING') return '修改中：申请方填写最终修改内容，提交后等待超级管理员审核'
+  if (c.status === 'MOD_REVIEWING') return '修改内容待审核：超级管理员审核通过后才会回滚旧效果并重新落账'
   if (c.status === 'BACKFILL_REVIEW') return '补录合同：等待超级管理员审核后进入确认链'
   if (c.status === 'EXEC_FAILED') return '执行失败：合同未落半账，请核对原因后再处理'
   if (c.status === 'CANCELLED') return '合同已取消'
@@ -438,13 +458,14 @@ function submitModifyRequest(): void {
     '修改申请已提交，等待超级管理员审核',
   )
 }
-type ReviewMode = 'modify' | 'backfill'
+type ReviewMode = 'modify' | 'modifyContent' | 'backfill'
 const showReviewDialog = ref(false)
 const reviewMode = ref<ReviewMode>('modify')
 const reviewAction = ref<'approve' | 'reject'>('approve')
 const reviewNote = ref('')
 const REVIEW_TITLES: Record<ReviewMode, string> = {
   modify: '修改申请审核',
+  modifyContent: '修改内容审核',
   backfill: '补录审核',
 }
 function openReview(mode: ReviewMode, action: 'approve' | 'reject'): void {
@@ -459,11 +480,18 @@ function submitReview(): void {
   const action = reviewAction.value
   const note = reviewNote.value.trim() || undefined
   showReviewDialog.value = false
-  const label = action === 'approve' ? '已通过' : '已驳回'
+  const label =
+    reviewMode.value === 'modifyContent'
+      ? action === 'approve'
+        ? '修改内容已通过'
+        : '修改内容已驳回'
+      : action === 'approve'
+        ? '已通过'
+        : '已驳回'
   const apiCall =
-    reviewMode.value === 'modify'
-      ? () => reviewContractModify(cid, id, action, note)
-      : () => reviewBackfill(cid, id, action, note)
+    reviewMode.value === 'backfill'
+      ? () => reviewBackfill(cid, id, action, note)
+      : () => reviewContractModify(cid, id, action, note)
   void runAction(apiCall, label)
 }
 interface EditField {
@@ -527,7 +555,11 @@ function kindOfInputType(type: string): EditField['kind'] {
 }
 function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
   changesMode.value = mode
-  const inputs = contract.value?.inputs ?? {}
+  const pending = contract.value?.pendingModification
+  const inputs =
+    mode === 'changes' && pending?.status === 'EDITING' && pending.proposedInputs
+      ? pending.proposedInputs
+      : (contract.value?.inputs ?? {})
   const schema =
     contractTypes.value.find((t) => t.key === contract.value?.contractTypeKey)?.inputSchema ?? []
   const fields: EditField[] = []
@@ -680,7 +712,7 @@ function submitChanges(): void {
   }
   void runAction(
     () => submitContractChanges(props.cid, Number(props.id), { inputs }),
-    '修改已提交：旧效果已回滚并重新执行落账',
+    '修改内容已提交，等待超级管理员审核',
   )
 }
 onMounted(() => {
@@ -813,7 +845,26 @@ async function terminate(): Promise<void> {
             <el-button type="primary" :loading="actionLoading" @click="openChangesDialog">
               提交修改
             </el-button>
-            <span class="action-hint">超级管理员已批准修改，提交后回滚旧效果并重新落账</span>
+            <span class="action-hint">提交后由超级管理员审核最终修改内容，审核通过后才会重新落账</span>
+          </template>
+          <template v-else-if="contract?.status === 'MOD_REVIEWING'">
+            <template v-if="canReview">
+              <el-button
+                type="primary"
+                :loading="actionLoading"
+                @click="openReview('modifyContent', 'approve')"
+              >
+                通过修改
+              </el-button>
+              <el-button
+                type="danger"
+                :loading="actionLoading"
+                @click="openReview('modifyContent', 'reject')"
+              >
+                驳回修改
+              </el-button>
+            </template>
+            <span v-else class="action-hint">修改内容已提交，等待超级管理员审核</span>
           </template>
           <template v-else-if="contract?.status === 'BACKFILL_REVIEW'">
             <template v-if="canReview">
@@ -924,6 +975,43 @@ async function terminate(): Promise<void> {
                 </div>
               </div>
               <el-empty v-else :image-size="72" description="暂无参与方" />
+              <div
+                v-if="contract?.status === 'MOD_REVIEWING' && pendingInputEntries.length"
+                class="pending-mod-block"
+              >
+                <div class="block-head">
+                  <h3 class="block-title">待审核的修改内容</h3>
+                  <span class="block-note">通过后才会回滚旧效果并重新落账</span>
+                </div>
+                <div class="input-grid">
+                  <div
+                    v-for="[key, value] in pendingInputEntries"
+                    :key="`pending-${key}`"
+                    class="input-item"
+                    :class="{ 'input-item--list': isListKey(key) }"
+                  >
+                    <span class="input-key">{{ inputLabel(contract?.contractTypeKey, key) }}</span>
+                    <span class="input-value value-num">{{ inputDisplay(key, value) }}</span>
+                    <span
+                      v-if="inputDisplay(key, contract?.inputs?.[key]) !== inputDisplay(key, value)"
+                      class="pending-old"
+                    >
+                      当前：{{ inputDisplay(key, contract?.inputs?.[key]) }}
+                    </span>
+                  </div>
+                </div>
+                <div v-if="pendingPartiesChanged" class="pending-parties">
+                  <span class="input-key">拟修改参与方：</span>
+                  <span
+                    v-for="party in pendingParties"
+                    :key="party.role"
+                    class="pending-party"
+                  >
+                    {{ partyRoleLabel(contract?.contractTypeKey, party.role) }}：
+                    {{ companyNameById.get(party.companyId ?? -1) || `公司 #${party.companyId}` }}
+                  </span>
+                </div>
+              </div>
               <h3 class="block-title block-title--spaced">输入项</h3>
               <div v-if="inputEntries.length" class="input-grid">
                 <div
@@ -1276,6 +1364,9 @@ async function terminate(): Promise<void> {
       width="560px"
       append-to-body
     >
+      <p v-if="reviewMode === 'modifyContent'" class="review-tip">
+        通过后将按申请方提交的最终内容回滚旧效果并重新落账；驳回后申请方可修改后重新提交。
+      </p>
       <el-form>
         <el-form-item label="审核意见">
           <el-input
@@ -1724,6 +1815,39 @@ async function terminate(): Promise<void> {
   text-align: right;
   word-break: break-word;
 }
+.pending-mod-block {
+  margin: 12px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-soft);
+}
+.pending-mod-block .input-item {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.pending-old {
+  flex-basis: 100%;
+  font-size: var(--font-xs);
+  color: var(--color-text-secondary);
+  text-align: right;
+}
+.pending-parties {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 10px;
+  font-size: var(--font-sm);
+}
+.pending-party {
+  color: var(--color-text-primary);
+}
+.review-tip {
+  margin: 0 0 12px;
+  font-size: var(--font-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
 // ---------------- 侧栏事实列表 ----------------
 .fact-list {
   display: flex;
@@ -1939,4 +2063,4 @@ async function terminate(): Promise<void> {
     display: none;
   }
 }
-</style>
+</style>

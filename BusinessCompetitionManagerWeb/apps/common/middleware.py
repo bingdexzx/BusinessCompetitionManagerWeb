@@ -18,6 +18,18 @@ from apps.common.redaction import digest
 logger = logging.getLogger(__name__)
 
 _COMPETITION_URL_RE = re.compile(r'^/api/competitions/(\d+)(?:/|$)')
+_TRACE_ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,64}$')
+_MAX_COMPETITION_ID_DIGITS = 19
+
+
+def _parse_competition_id(raw) -> int | None:
+    """只接受 ASCII 数字且位数不超过 BigAutoField 范围，避免 int() 触发 500。"""
+    text = str(raw or '')
+    if not text or len(text) > _MAX_COMPETITION_ID_DIGITS:
+        return None
+    if not text.isascii() or not text.isdigit():
+        return None
+    return int(text)
 
 
 class DatabaseBackpressureMiddleware(MiddlewareMixin):
@@ -92,12 +104,15 @@ class CompetitionContextMiddleware(MiddlewareMixin):
         from_path = False
         m = _COMPETITION_URL_RE.match(request.path)
         if m:
-            competition_id = int(m.group(1))
+            competition_id = _parse_competition_id(m.group(1))
+            if competition_id is None:
+                return JsonResponse(
+                    {'code': 404, 'message': '比赛不存在或已删除', 'details': ''},
+                    status=404)
             from_path = True
         else:
             header = request.META.get('HTTP_X_COMPETITION_ID', '')
-            if str(header).isdigit():
-                competition_id = int(header)
+            competition_id = _parse_competition_id(header)
         request.competition_id = competition_id
         if competition_id:
             from apps.global_.competitions.models import Competition
@@ -156,7 +171,9 @@ class NetworkLogMiddleware(MiddlewareMixin):
     """记录每次 API 交互：方法/路径/状态码/耗时/IP/设备/用户 + 脱敏摘要。"""
 
     def process_request(self, request):
-        trace_id = request.META.get('HTTP_X_TRACE_ID') or uuid.uuid4().hex
+        trace_id = (request.META.get('HTTP_X_TRACE_ID') or '').strip()
+        if not _TRACE_ID_RE.fullmatch(trace_id):
+            trace_id = uuid.uuid4().hex
         snapshot = device_snapshot(request)
         ctx.set_trace_id(trace_id)
         ctx.set_device_snapshot(snapshot)

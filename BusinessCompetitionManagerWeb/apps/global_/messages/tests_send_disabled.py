@@ -38,3 +38,14 @@ class SendDisabledTests(TestCase):
     def test_anonymous_cannot_send(self):
         resp = self._send()
         self.assertIn(resp.status_code, (401, 403))
+
+    def test_inbox_invalid_pagination_is_rejected(self):
+        self.client.force_authenticate(self.member)
+        for url in ('/api/messages?limit=abc', '/api/messages?offset=xyz'):
+            with self.subTest(url=url):
+                resp = self.client.get(url)
+                self.assertEqual(resp.status_code, 400, resp.content)
+        for url in ('/api/messages?limit=-1', '/api/messages?offset=-1'):
+            with self.subTest(url=url):
+                resp = self.client.get(url)
+                self.assertEqual(resp.status_code, 200, resp.content)

@@ -129,7 +129,7 @@ async function onSubmit(): Promise<void> {
             <el-input
               v-model="form.password"
               type="password"
-              placeholder="密码（至少 8 位）"
+              placeholder="密码（至少 8 位，避免常见密码/纯数字）"
              
               show-password
               autocomplete="new-password"

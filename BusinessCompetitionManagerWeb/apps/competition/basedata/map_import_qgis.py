@@ -173,20 +173,31 @@ def _resolve_source(source: str, project_dir: Path, original_dir: Path | None = 
         project_dir / raw,
         (original_dir / raw) if original_dir else None,
     ]
+    bases = [project_dir] + ([original_dir] if original_dir else [])
+    resolved_bases = [base.resolve() for base in bases]
+
+    def _within_bases(path: Path) -> bool:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            return False
+        return any(resolved.is_relative_to(base) for base in resolved_bases)
+
     for item in candidates:
-        if item is not None and item.exists():
-            return item
+        if item is not None and item.exists() and _within_bases(item):
+            return item.resolve()
     # 工程内数据源可能是相对路径（如 ../../Documents/xxx.shp），优先按文件名在工程目录/上传目录查找。
     file_name = Path(raw).name
     for base in (project_dir, original_dir):
         if base is None:
             continue
         direct = base / file_name
-        if direct.exists():
-            return direct
+        if direct.exists() and _within_bases(direct):
+            return direct.resolve()
         matches = list(base.rglob(file_name))
+        matches = [match for match in matches if _within_bases(match)]
         if matches:
-            return matches[0]
+            return matches[0].resolve()
     raise GeoJSONError(f'找不到图层数据源：{source}')
 
 
@@ -440,6 +451,7 @@ def import_qgis_project(project_path: Path, *, replace: bool = False) -> dict:
         if project_path.suffix.lower() == '.qgz':
             try:
                 with zipfile.ZipFile(project_path) as archive:
+                    _check_archive_limits(archive)
                     archive.extractall(temp_dir)
             except zipfile.BadZipFile as exc:
                 raise GeoJSONError('不是有效的 .qgz 工程文件') from exc
@@ -475,6 +487,17 @@ def import_qgis_project(project_path: Path, *, replace: bool = False) -> dict:
         return report
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def _check_archive_limits(archive: zipfile.ZipFile) -> None:
+    """压缩包解压上限（与比赛包同一套上限）：防 zip bomb。"""
+    members = archive.infolist()
+    if len(members) > settings.PACKAGE_MAX_FILES:
+        raise GeoJSONError(f'压缩包文件过多（> {settings.PACKAGE_MAX_FILES}）')
+    total = sum(max(0, member.file_size) for member in members)
+    if total > settings.PACKAGE_MAX_UNCOMPRESSED_BYTES:
+        raise GeoJSONError(
+            f'压缩包解压后体积过大，上限 {settings.PACKAGE_MAX_UNCOMPRESSED_BYTES // 1024 // 1024}MB')
 
 
 def _import_layers(layers: list[dict], *, replace: bool) -> dict:

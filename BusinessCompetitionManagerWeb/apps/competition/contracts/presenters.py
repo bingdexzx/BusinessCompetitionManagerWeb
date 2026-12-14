@@ -7,7 +7,7 @@ from django.utils import timezone
 from apps.common import context as ctx
 from apps.common.authority import audit_company_ids
 from apps.common.labels import op_label
-from apps.competition.contracts.models import Contract
+from apps.competition.contracts.models import Contract, ContractModRequest
 from apps.competition.fieldlogs.models import FieldLog
 
 
@@ -79,7 +79,7 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
         'executedAt': contract.executed_at.isoformat() if contract.executed_at else None,
         'postedAt': contract.posted_at.isoformat() if contract.posted_at else None,
         'roundNo': contract.round_no,
-        'overdue': contract.status in ('MOD_APPLYING', 'BACKFILL_REVIEW')
+        'overdue': contract.status in ('MOD_APPLYING', 'MOD_REVIEWING', 'BACKFILL_REVIEW')
         and contract.updated_at is not None
         and (timezone.now() - contract.updated_at).total_seconds()
         > settings.CONTRACT_OVERDUE_HOURS * 3600,
@@ -94,6 +94,10 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
     }
     if not thin or with_timeline:
         data['inputs'] = contract.inputs
+    if not thin:
+        pending = _pending_modification(contract)
+        if pending is not None:
+            data['pendingModification'] = pending
     if with_timeline:
         scope = audit_company_ids(viewer, ctx.get_competition_id())
         if scope:
@@ -111,6 +115,39 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
                 data['checks'] = checks
                 data['checksTruncated'] = checks_truncated
     return data
+
+
+def _pending_modification(contract: Contract) -> dict | None:
+    """当前进行中的修改流程（供详情页展示申请理由与待审核的最终修改内容）。"""
+    mod = contract.mod_requests.filter(
+        status__in=[
+            ContractModRequest.Status.APPLYING,
+            ContractModRequest.Status.EDITING,
+            ContractModRequest.Status.SUBMITTED,
+        ],
+    ).order_by('-created_at').first()
+    if mod is None:
+        return None
+    return {
+        'id': mod.id,
+        'status': mod.status,
+        'statusLabel': mod.get_status_display(),
+        'reason': mod.reason,
+        'requestedByUsername': mod.requested_by_username,
+        'createdAt': mod.created_at.isoformat(),
+        'reviewedBy': mod.reviewed_by,
+        'reviewedAt': mod.reviewed_at.isoformat() if mod.reviewed_at else None,
+        'reviewNote': mod.review_note,
+        'proposedInputs': mod.proposed_inputs,
+        'proposedParties': mod.proposed_parties,
+        'submittedAt': mod.submitted_at.isoformat() if mod.submitted_at else None,
+        'submittedByUsername': mod.submitted_by_username,
+        'contentReviewedBy': mod.content_reviewed_by,
+        'contentReviewedByUsername': mod.content_reviewed_by_username,
+        'contentReviewedAt': (
+            mod.content_reviewed_at.isoformat() if mod.content_reviewed_at else None),
+        'contentReviewNote': mod.content_review_note,
+    }
 
 
 def _checks_data(contract: Contract, company_ids=None) -> list:
@@ -167,7 +204,10 @@ def _timeline(contract: Contract, company_ids=None) -> list:
     }
 
     mod_requests = list(contract.mod_requests.all())
-    user_ids = {contract.created_by} | {m.reviewed_by for m in mod_requests if m.reviewed_by}
+    user_ids = {contract.created_by}
+    for m in mod_requests:
+        user_ids.update(
+            uid for uid in (m.reviewed_by, m.submitted_by, m.content_reviewed_by) if uid)
     user_ids.discard(None)
     usernames = dict(
         get_user_model().objects.filter(pk__in=user_ids).values_list('id', 'username'))
@@ -214,9 +254,26 @@ def _timeline(contract: Contract, company_ids=None) -> list:
         })
         if mod.reviewed_by:
             nodes.append({
-                'type': 'MOD_REVIEW', 'at': mod.updated_at.isoformat(),
-                'title': f'超级管理员审核：{mod.get_status_display()}',
+                'type': 'MOD_REVIEW',
+                'at': (mod.reviewed_at or mod.updated_at).isoformat(),
+                'title': '超级管理员审核修改申请：'
+                + ('驳回' if mod.status == ContractModRequest.Status.REJECTED else '通过'),
                 'actor': user_label(mod.reviewed_by), 'detail': mod.review_note,
+            })
+        if mod.submitted_at:
+            nodes.append({
+                'type': 'MOD_SUBMIT', 'at': mod.submitted_at.isoformat(),
+                'title': '提交最终修改内容',
+                'actor': mod.submitted_by_username or user_label(mod.submitted_by),
+                'detail': '等待超级管理员审核',
+            })
+        if mod.content_reviewed_at:
+            nodes.append({
+                'type': 'MOD_CONTENT_REVIEW', 'at': mod.content_reviewed_at.isoformat(),
+                'title': '超级管理员审核修改内容：'
+                + ('通过' if mod.status == ContractModRequest.Status.APPROVED else '驳回'),
+                'actor': user_label(mod.content_reviewed_by),
+                'detail': mod.content_review_note,
             })
     for log in value_logs:
         nodes.append({
