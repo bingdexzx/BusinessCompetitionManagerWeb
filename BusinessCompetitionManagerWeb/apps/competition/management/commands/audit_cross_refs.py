@@ -55,7 +55,7 @@ class Command(BaseCommand):
     def _check(self, competition, remaining):
         from apps.competition.companies.models import Company
         from apps.competition.contracts.models import Contract
-        from apps.competition.stock.models import Stock, StockFundsAccount
+        from apps.competition.stock.models import StockFundsAccount
         from apps.global_.memberships.models import CompetitionMembership
         from apps.global_.teams.models import Team
 
@@ -102,8 +102,6 @@ class Command(BaseCommand):
                     add('contract.parties',
                         f'合同 {contract.id} 的参与方公司 {company_id} 不存在')
 
-        for stock in Stock.objects.filter(company_id__isnull=False).exclude(company_id__in=company_ids):
-            add('stock.company_id', f'股票 {stock.code} 指向不存在的公司 {stock.company_id}')
         for account in (StockFundsAccount.objects.filter(company_id__isnull=False)
                         .exclude(company_id__in=company_ids)):
             add('stock.account.company_id',

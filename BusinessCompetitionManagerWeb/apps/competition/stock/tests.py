@@ -22,7 +22,6 @@ def _stub_stock(**kw):
         happiness=50.0,
         carbon_field_ref=None, happiness_field_ref=None, industry_avg_carbon_refs=None,
         pe_field_refs=[],
-        company_id=None,
         init_price=Decimal('100.00'), current_price=Decimal('102.30'),
         round=3,
         created_at=datetime(2025, 1, 1, 8, 0, tzinfo=dt_timezone.utc),

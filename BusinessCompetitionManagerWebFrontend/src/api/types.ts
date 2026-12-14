@@ -1070,7 +1070,6 @@ export interface StockAdmin {
   initPrice?: number | string | null
   currentPrice?: number | string | null
   round?: number
-  companyId?: number | null
   /** 行业 PE：多选「公司 × 产业字段」，PE = 选中值的平均 */
   peFieldRefs?: StockPeFieldRef[] | null
   carbonFieldRef?: string | null

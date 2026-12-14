@@ -158,7 +158,6 @@ def serialize_stock_detail(stock, *, field_map=None, pb_map=None, candle=None) -
         'happinessFieldRef': stock.happiness_field_ref,
         'industryAvgCarbonRefs': stock.industry_avg_carbon_refs,
         'peFieldRefs': stock.pe_field_refs or [],
-        'companyId': stock.company_id,
         'initPrice': stock.init_price,
         'currentPrice': stock.current_price,
         'round': stock.round,

@@ -3,7 +3,7 @@
 
 权限（参赛代表只读）：
 - 读行情/持仓/委托/资金 = 任何比赛成员（本公司数据队长与队员都能看）；
-- 下单/撤单 = 所辖该公司的管理员（COMPANY 账户 can_act_for_company），或本人 USER 账户（参赛代表用个人账户）；
+- 下单/撤单 = 所辖公司的管理员（其 COMPANY 账户，需 ``act.companies``），或本人 USER 账户；
 - advance = 超级管理员（apps.common.authority.can_manage_competition）。
 """
 
@@ -15,11 +15,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.authority import (
-    can_act_for_company,
     can_manage_competition,
     can_read_competition,
     user_operable_company_ids,
 )
+from apps.common.capabilities import has_capability
 from apps.competition.audit import services as audit_services
 
 from .engine import (
@@ -281,19 +281,19 @@ class BookView(APIView):
 
 def _resolve_order_account(user, cid, stock, explicit_id):
     """解析下单资金账户（下单体只有 {code, side, price, quantity}）：显式 fundsAccountId
-    （仍校验归属）→ 公司的 COMPANY 账户（仅 can_act_for_company，队员落到自己的 USER 账户）→ 本人 USER。
+    （仍校验归属）→ 本人可操作公司的 COMPANY 账户（需 ``act.companies``）→ 本人 USER。
     """
     if explicit_id is not None:
         account = StockFundsAccount.objects.filter(pk=explicit_id).first()
         if account is None:
             raise StockError('资金账户不存在', code=404, status_code=404)
         return account
-    if stock.company_id and can_act_for_company(user, stock.company_id, cid):
-        account = (
-            StockFundsAccount.objects
-            .filter(owner_type='COMPANY', company_id=stock.company_id)
-            .order_by('id').first()
-        )
+    company_ids = user_operable_company_ids(user, cid)
+    if company_ids and has_capability(user, 'act.companies', cid):
+        company_accounts = StockFundsAccount.objects.filter(owner_type='COMPANY')
+        if '*' not in company_ids:
+            company_accounts = company_accounts.filter(company_id__in=company_ids)
+        account = company_accounts.order_by('id').first()
         if account is not None:
             return account
     account = (
@@ -605,8 +605,6 @@ def _apply_stock_fields(stock, data: dict, *, creating: bool):
         stock.pe_field_refs = refs
         pe = effective_pe(stock)
         stock.industry_pe = pe if pe is not None else random_pe()
-    if 'companyId' in data:
-        stock.company_id = data.get('companyId') or None
     if creating:
         stock.industry_pe = stock.industry_pe or random_pe()
         stock.current_carbon = stock.current_carbon or 0.0
@@ -621,7 +619,7 @@ def _serialize_stock_admin(stock) -> dict:
         'industryPe': stock.industry_pe, 'currentCarbon': stock.current_carbon,
         'industryAvgCarbon': stock.industry_avg_carbon, 'happiness': stock.happiness,
         'initPrice': stock.init_price, 'currentPrice': stock.current_price,
-        'round': stock.round, 'companyId': stock.company_id,
+        'round': stock.round,
         'peFieldRefs': stock.pe_field_refs or [],
         'carbonFieldRef': stock.carbon_field_ref,
         'happinessFieldRef': stock.happiness_field_ref,

@@ -34,14 +34,6 @@ class Stock(models.Model):
     init_price = models.DecimalField('初始价', max_digits=60, decimal_places=4)
     current_price = models.DecimalField('当前价', max_digits=60, decimal_places=4)
     round = models.IntegerField('轮次', default=0)
-    company = models.ForeignKey(
-        'companies.Company',
-        verbose_name='关联公司',
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='stocks',
-    )
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
 

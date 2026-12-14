@@ -169,7 +169,6 @@ interface StockForm {
   initNetProfit?: number
   initPrice?: number
   currentPrice?: number
-  companyId?: number
   /** 行业 PE：多选「公司 × 产业字段」的 key（companyId:fieldId） */
   peRefs: string[]
   /** 当前碳排 / 幸福度：区域数据框 key（单选） */
@@ -183,7 +182,7 @@ interface StockForm {
 interface StockFieldConfig {
   key: string
   label: string
-  kind: 'text' | 'number' | 'company'
+  kind: 'text' | 'number'
   required?: boolean
   placeholder?: string
 }
@@ -195,7 +194,6 @@ const STOCK_FIELDS: StockFieldConfig[] = [
   { key: 'initNetProfit', label: '净利润', kind: 'number', required: true },
   { key: 'initPrice', label: '发行价', kind: 'number', required: true },
   { key: 'currentPrice', label: '现价', kind: 'number', placeholder: '留空 = 发行价' },
-  { key: 'companyId', label: '关联公司', kind: 'company' },
 ]
 
 function emptyStockForm(): StockForm {
@@ -400,7 +398,6 @@ async function openStockEdit(row: StockRow): Promise<void> {
     stockForm.initNetProfit = num(detail.initNetProfit)
     stockForm.initPrice = num(detail.initPrice)
     stockForm.currentPrice = num(detail.currentPrice)
-    stockForm.companyId = detail.companyId ?? undefined
     stockForm.peRefs = (detail.peFieldRefs ?? []).map((ref) => peKey(ref.companyId, ref.fieldId))
     stockForm.carbonRef = parseCardRef(detail.carbonFieldRef)
     stockForm.happinessRef = parseCardRef(detail.happinessFieldRef)
@@ -424,7 +421,6 @@ function buildStockPayload(): Partial<StockAdmin> {
     initNetProfit: toNum(stockForm.initNetProfit),
     initPrice: toNum(stockForm.initPrice),
     currentPrice: toNum(stockForm.currentPrice),
-    companyId: stockForm.companyId ?? null,
     peFieldRefs: refs,
     carbonFieldRef: toCardRef(stockForm.carbonRef),
     happinessFieldRef: toCardRef(stockForm.happinessRef),
@@ -756,23 +752,8 @@ watch(
         @submit.prevent
       >
         <el-form-item v-for="f in STOCK_FIELDS" :key="f.key" :label="f.label" :prop="f.key">
-          <el-select
-            v-if="f.kind === 'company'"
-            v-model="stockForm.companyId"
-            placeholder="请选择公司"
-            clearable
-            filterable
-            style="width: 100%"
-          >
-            <el-option
-              v-for="c in companyOptions(stockForm.companyId)"
-              :key="c.id"
-              :label="c.name"
-              :value="c.id"
-            />
-          </el-select>
           <el-input-number
-            v-else-if="f.kind === 'number'"
+            v-if="f.kind === 'number'"
             :model-value="toNum(stockForm[f.key])"
             :placeholder="f.placeholder || '请输入' + f.label"
             :controls="false"

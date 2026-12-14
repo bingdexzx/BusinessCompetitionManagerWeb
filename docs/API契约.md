@@ -370,7 +370,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET/POST | `/stock/stocks` | 股票列表（`?page&pageSize` → `{items,total,page,pageSize}`，薄字段含 `changePct`）/ 新增（系统超管）`{code, name, totalShares?, initNetProfit?, initPrice?, currentPrice?, companyId?, peFieldRefs?:[{companyId,fieldId}], carbonFieldRef?, happinessFieldRef?, industryAvgCarbonRefs?}`；行业 PE = `peFieldRefs` 所列「公司 × 产业字段」当前值的平均，未选字段（或均无有效值）时每轮随机 0-20，碳排/幸福度绑定区域总览数据框 |
+| GET/POST | `/stock/stocks` | 股票列表（`?page&pageSize` → `{items,total,page,pageSize}`，薄字段含 `changePct`）/ 新增（系统超管）`{code, name, totalShares?, initNetProfit?, initPrice?, currentPrice?, peFieldRefs?:[{companyId,fieldId}], carbonFieldRef?, happinessFieldRef?, industryAvgCarbonRefs?}`；行业 PE = `peFieldRefs` 所列「公司 × 产业字段」当前值的平均，未选字段（或均无有效值）时每轮随机 0-20，碳排/幸福度绑定区域总览数据框 |
 | GET/PATCH/DELETE | `/stock/stocks/{code}` | 详情（指标全字段）/ 维护（系统超管）/ 删除（有委托或持仓时拒绝） |
 | GET | `/stock/pe-field-options` | 行业 PE 多选候选：所有「公司 × 数值型产业字段」当前值 `{items:[{companyId,companyName,fieldId,fieldKey,fieldName,value}]}`（系统超管） |
 | GET | `/stock/stocks/{code}/candles` | K 线：`?fromRound&limit`（默认 200/上限 2000）→ `{items, hasMore, nextFromRound}`，keyset 升序 |

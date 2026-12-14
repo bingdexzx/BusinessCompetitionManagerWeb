@@ -9,7 +9,7 @@ from .models import (
 
 @admin.register(Stock)
 class StockAdmin(admin.ModelAdmin):
-    list_display = ('id', 'code', 'name', 'current_price', 'init_price', 'round', 'company', 'updated_at')
+    list_display = ('id', 'code', 'name', 'current_price', 'init_price', 'round', 'updated_at')
     search_fields = ('code', 'name')
 
 
