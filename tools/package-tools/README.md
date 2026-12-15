@@ -130,6 +130,8 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
 - `contract` = manifest 里合同插件的 `key`；也可以写成 `{"inventory_check_demo": [用例...]}` 的分组对象；
 - 每个参与方在 `parties.<role>.fields` 里给模拟数据初值；也支持 `parties` 数组和顶层 `fields`；字段含义与 `python -m bcm_plugin_sdk run <plugin.py> --case ...` 相同；
 - 输出按参与方列出字段初值与终值，并给出 `check`、`apply`、落账预览和各插件汇总；
+- 试跑按 `field_types` 校验效果值与目标字段类型：`NUMBER` 字段禁止非数值写入，`DICT`/`LIST` 字段的
+  `ADD`/`SUB` 值必须分别是对象/数组，其他标量字段不允许 `ADD`/`SUB`；未声明 `field_types` 的增减效果会给出警告；
 - 每个用例先做「提交前校验」：参与方角色/公司、必填输入项、数值上下限、清单行；缺必选参与方或必填输入会直接失败；
   `REF`/`LIST` 的基础数据存在性本地无法校验，结果中会注明；
 - 没有对应用例的合同插件会提示并跳过，`--strict` 下视为警告；

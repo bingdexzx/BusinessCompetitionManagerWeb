@@ -29,7 +29,9 @@
 - 不写 ``--case`` 时按 INPUT_SCHEMA 自动生成一份占位输入，用于冒烟。
 
 输出 check 的问题、apply 产出的效果，以及**用 plugins_runtime 算子模拟落账后的字段值**
-（不写任何真实数据）；数值字段会按服务端口径校验写入类型。
+（不写任何真实数据）；会按 ``field_types`` 校验写值与目标字段类型是否匹配：
+NUMBER 字段按服务端口径校验，DICT/LIST 字段的 ADD/SUB 增减值必须分别是对象/数组，
+其他标量字段不允许 ADD/SUB。
 """
 
 from __future__ import annotations
@@ -482,6 +484,30 @@ def _numeric_problem(field_type: str, op: str, value, label: str):
     return None
 
 
+def _effect_type_problem(field_type: str, op: str, value, label: str):
+    """校验效果值/增减量与目标字段类型是否匹配；不匹配返回中文错误。"""
+    ft = str(field_type or '').upper()
+    numeric = _numeric_problem(ft, op, value, label)
+    if numeric:
+        return numeric
+    if op not in (ops.ADD, ops.SUB):
+        return None
+    base = ft.split(':', 1)[0]
+    if not base or base == 'NUMBER':
+        return None
+    if base == 'DICT':
+        if not isinstance(value, dict):
+            return (f'{label} 是 DICT 字段，{op} 的值必须是对象（dict），'
+                    f'实际是 {type(value).__name__}')
+        return None
+    if base == 'LIST':
+        if not isinstance(value, list):
+            return (f'{label} 是 LIST 字段，{op} 的值必须是数组（list），'
+                    f'实际是 {type(value).__name__}')
+        return None
+    return f'{label} 是 {ft} 字段，不能使用 {op} 增减（仅 NUMBER/DICT/LIST 字段支持 ADD/SUB）'
+
+
 def _resolve_target(company, parties, name_to_role, company_state):
     """把 effect.company（角色或公司名）解析成初值状态键。"""
     if company in company_state:
@@ -583,13 +609,15 @@ def run_contract_case(module, case: dict) -> dict:
             label = f'{company}.{field}'
             ft = _field_type(field_types, target, field, company)
 
-        problem = _numeric_problem(ft, op, value, label)
-        if problem:
-            errors.append(f'效果 #{index}：{problem}')
-            continue
-        if ft == 'DICT' and op in (ops.ADD, ops.SUB) and not isinstance(value, dict):
+        if ft:
+            problem = _effect_type_problem(ft, op, value, label)
+            if problem:
+                errors.append(f'效果 #{index}：{problem}')
+                continue
+        elif not region and op in (ops.ADD, ops.SUB):
             warnings.append(
-                f'效果 #{index}：{label} 是 DICT 字段，但 {op} 的值不是对象，落账不会产生预期变更')
+                f'效果 #{index}：未声明字段 {label} 的类型（field_types），'
+                f'无法校验 {op} 增减值类型')
 
         try:
             after = ops.apply(before, op, value)

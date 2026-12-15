@@ -105,6 +105,70 @@ class LocalRunnerTests(unittest.TestCase):
         result = self._run(case)[0]
         self.assertTrue(any('数值字段' in error for error in result['errors']))
 
+    def test_dict_add_sub_requires_dict_value(self):
+        source = PLUGIN_SOURCE.replace(
+            "Effect.sub('seller', 'raw_stock', _need(ctx))",
+            "Effect.sub('seller', 'raw_stock', 5)",
+        )
+        self.plugin.write_text(source, encoding='utf-8')
+        result = self._run(_case(5, 10))[0]
+        self.assertEqual(result['changes'], [])
+        self.assertTrue(any(
+            'DICT 字段' in error and '必须是对象' in error
+            for error in result['errors']))
+
+    def test_list_add_sub_requires_list_value(self):
+        source = PLUGIN_SOURCE.replace(
+            "Effect.sub('seller', 'raw_stock', _need(ctx))",
+            "Effect.add('seller', 'tags', {'bad': 1})",
+        )
+        self.plugin.write_text(source, encoding='utf-8')
+        case = _case(5, 10)
+        case['fields']['seller']['tags'] = ['a']
+        case['field_types']['tags'] = 'LIST'
+        result = self._run(case)[0]
+        self.assertEqual(result['changes'], [])
+        self.assertTrue(any(
+            'LIST 字段' in error and '必须是数组' in error
+            for error in result['errors']))
+
+    def test_list_add_with_list_value_preview(self):
+        source = PLUGIN_SOURCE.replace(
+            "Effect.sub('seller', 'raw_stock', _need(ctx))",
+            "Effect.add('seller', 'tags', ['c'])",
+        )
+        self.plugin.write_text(source, encoding='utf-8')
+        case = _case(5, 10)
+        case['fields']['seller']['tags'] = ['a']
+        case['field_types']['tags'] = 'LIST'
+        result = self._run(case)[0]
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(result['changes'][0]['after'], ['a', 'c'])
+
+    def test_add_sub_rejects_scalar_field(self):
+        source = PLUGIN_SOURCE.replace(
+            "Effect.sub('seller', 'raw_stock', _need(ctx))",
+            "Effect.add('seller', 'cash', 5)",
+        )
+        self.plugin.write_text(source, encoding='utf-8')
+        case = _case(5, 10)
+        case['fields']['seller']['cash'] = 10
+        case['field_types']['cash'] = 'TEXT'
+        result = self._run(case)[0]
+        self.assertEqual(result['changes'], [])
+        self.assertTrue(any(
+            'TEXT 字段' in error and '不能使用 ADD' in error
+            for error in result['errors']))
+
+    def test_missing_field_type_warns_for_add_sub(self):
+        case = _case(5, 10)
+        case.pop('field_types')
+        result = self._run(case)[0]
+        self.assertEqual(result['errors'], [])
+        self.assertTrue(any(
+            '未声明字段' in warning and '无法校验' in warning
+            for warning in result['warnings']))
+
     def test_unknown_company_reported(self):
         source = PLUGIN_SOURCE.replace(
             "Effect.sub('seller', 'raw_stock', _need(ctx))",

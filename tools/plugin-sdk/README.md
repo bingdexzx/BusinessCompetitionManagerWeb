@@ -169,7 +169,9 @@ python -m bcm_plugin_sdk run plugins/contract_x.py --strict
 ```
 
 - 每个参与方在 `parties.<role>.fields` 里给模拟数据初值；也可写 `parties` 数组 `[{role, company, fields}]`；兼容顶层 `fields`，同名字段顶层覆盖参与方内值；
-- 输出按参与方列出字段初值和字段终值，再列 `check` 问题、`apply` 效果与 `before → after`；`field_types` 可选，对 `NUMBER` 字段按服务端口径校验写入类型；
+- 输出按参与方列出字段初值和字段终值，再列 `check` 问题、`apply` 效果与 `before → after`；会按 `field_types` 校验效果值与目标字段类型：
+  `NUMBER` 字段按服务端口径校验写入类型，`DICT`/`LIST` 字段的 `ADD`/`SUB` 增减值必须分别是对象/数组，
+  其他标量字段不允许 `ADD`/`SUB`；没有声明字段类型的 `ADD`/`SUB` 会给出警告；
 - 试跑前会做「提交前校验」：参与方角色/公司、必填输入项、数值上下限、清单行字段；与正式提交一样，缺必选参与方或必填输入会报错；
 - 依赖基础数据的 `REF`/`LIST` 引用存在性本地无法校验，结果里会用「说明」标出，正式提交时仍会检查；
 - `items` / `basedata` / `material_prices` / `node_regions` / `node_cities` / `region_fields` 分别对应 `ctx.item(s)`、`ctx.basedata`、`ctx.price`、`ctx.node_region`、`ctx.node_city` 和区域字段效果；

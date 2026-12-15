@@ -10,7 +10,8 @@
 
 校验内容：manifest 结构；插件文件存在 / sha256 / kind / key / version 合法；插件源码 AST 危险调用
 扫描及 CONTRACT_KEY / INPUT_SCHEMA / check / apply 等符号；插件 key 与 manifest 一致、角色/输入项
-类型合法；xlsx 表头/工作表合规；zip 路径穿越（zip-slip）。
+类型合法；xlsx 表头/工作表合规；zip 路径穿越（zip-slip）；`test` 试跑时按 `field_types` 校验
+效果增减值与目标字段类型（`DICT`/`LIST` 的 `ADD`/`SUB` 值必须分别是对象/数组，标量字段不允许增减）。
 """
 
 from __future__ import annotations

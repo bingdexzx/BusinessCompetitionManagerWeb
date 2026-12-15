@@ -140,6 +140,8 @@ tools/package-studio/
 7. 结果区显示与命令行相同的试跑输出：每个参与方的字段初值和终值、`check` 问题、`apply` 效果、
    落账前后预览、警告和错误。
    运行前会先做「提交前校验」：参与方角色/公司、必填输入项、数值上下限和清单行；`REF`/`LIST` 的基础数据存在性本地无法校验。
+   试跑还会按 `field_types` 校验效果增减值与目标字段类型：`DICT`/`LIST` 的 `ADD`/`SUB` 必须分别是对象/数组，
+   其他标量字段不允许 `ADD`/`SUB`；未声明目标字段类型时会警告。
 
 测试文件保存在工作区的 `tests/cases.json`，格式与 `package-tools test --case` / SDK runner 一致；
 可在「JSON 源码」子页签直接编辑。`tests/` 是本地测试目录，**不会打进比赛包 zip**。
