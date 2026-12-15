@@ -241,7 +241,7 @@ sheets/
   contracts.xlsx
 ```
 
-修改插件后记得重新 `build`（会重写 manifest 里的 sha256），否则导入会校验失败。
+修改插件或表格后记得重新 `build`（会重写 manifest 里的 sha256），否则导入会校验失败。
 '''
 
 
@@ -643,7 +643,7 @@ def validate_manifest(root: Path) -> dict | None:
             error(f'表格不存在：{entry["file"]}')
             continue
         if entry.get('sha256') and entry['sha256'] != sha256_file(sheet_path):
-            error(f'{entry["file"]}: sha256 与 manifest 不一致')
+            error(f'{entry["file"]}: sha256 与 manifest 不一致（文件被改过后需重新 build）')
         validate_sheet(sheet_path, root, manifest)
     for key, label in (('dashboard', '仪表盘'), ('regionFields', '区域字段')):
         rel = manifest.get(key)

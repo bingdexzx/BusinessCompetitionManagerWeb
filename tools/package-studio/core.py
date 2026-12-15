@@ -230,6 +230,33 @@ def _write_manifest(root: Path, manifest: dict) -> None:
         yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding='utf-8')
 
 
+def _refresh_sheet_manifest_sha(root: Path, target: Path) -> None:
+    """工坊保存表格后，同步 manifest.sheets 里的 sha256（没有条目则补登记）。"""
+    manifest_path = root / 'manifest.yaml'
+    if not manifest_path.exists():
+        return
+    rel = str(target.relative_to(root)).replace('\\', '/')
+    manifest = _read_manifest(root)
+    sheets = manifest.get('sheets')
+    if not isinstance(sheets, list):
+        sheets = []
+    digest = _sha(target)
+    found = False
+    changed = False
+    for entry in sheets:
+        if isinstance(entry, dict) and str(entry.get('file')) == rel:
+            found = True
+            if entry.get('sha256') != digest:
+                entry['sha256'] = digest
+                changed = True
+    if not found:
+        sheets.append({'file': rel, 'sha256': digest})
+        changed = True
+    if changed:
+        manifest['sheets'] = sheets
+        _write_manifest(root, manifest)
+
+
 def summary(root: Path) -> dict:
     root = _root(root)
     manifest = _read_manifest(root)
@@ -768,6 +795,7 @@ def save_sheet(path: str | Path, file: str, sheet: str,
             for column, value in enumerate(row, start=1):
                 _write_cell(worksheet, index, column, value)
     workbook.save(target)
+    _refresh_sheet_manifest_sha(root, target)
 
 
 def repair_permissions(path: str | Path) -> str:

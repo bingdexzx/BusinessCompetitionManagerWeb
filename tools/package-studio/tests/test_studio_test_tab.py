@@ -173,6 +173,23 @@ class StudioPackageTest(unittest.TestCase):
         self.assertFalse(ok_single)
         self.assertIn('提交前校验：未通过', single_output)
 
+    def test_save_sheet_refreshes_manifest_sha256(self):
+        headers = ['contractTypeKey', 'name', 'partiesJSON', 'inputsJSON']
+        rows = [['inventory_studio_test', '合同一', '[]', '{}']]
+        target = self.root / 'sheets' / 'contracts.xlsx'
+        core.save_sheet(self.root, 'sheets/contracts.xlsx', 'contracts', headers, rows)
+        manifest = core.summary(self.root)['manifest']
+        entry = next(item for item in manifest['sheets']
+                     if item['file'] == 'sheets/contracts.xlsx')
+        self.assertEqual(entry['sha256'], hashlib.sha256(target.read_bytes()).hexdigest())
+
+        rows[0][1] = '合同二'
+        core.save_sheet(self.root, 'sheets/contracts.xlsx', 'contracts', headers, rows)
+        manifest = core.summary(self.root)['manifest']
+        entry = next(item for item in manifest['sheets']
+                     if item['file'] == 'sheets/contracts.xlsx')
+        self.assertEqual(entry['sha256'], hashlib.sha256(target.read_bytes()).hexdigest())
+
 
 if __name__ == '__main__':
     unittest.main()
