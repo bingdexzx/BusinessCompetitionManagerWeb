@@ -62,7 +62,11 @@ def _build_package(root: Path) -> Path:
     region_fields = root / 'region-fields.json'
     region_fields.write_text(json.dumps({
         'fields': [
-            {'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER', 'default': 100},
+            {'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER', 'default': 100,
+             'timerEnabled': True, 'timerTrigger': 'FY_START',
+             'timerOp': 'SET', 'timerValue': 0},
+            {'key': 'legacy_metric', 'name': '旧指标', 'type': 'NUMBER', 'default': 1,
+             'timerEnabled': True, 'timerTrigger': 'FY_START'},
             {'key': 'secret_index', 'name': '隐藏指标', 'type': 'NUMBER',
              'default': 5, 'visible': False},
         ],
@@ -128,15 +132,22 @@ class PackageReimportTests(TestCase):
         report = package.import_report
         self.assertEqual(report['status'], 'SUCCESS', report['errors'])
         self.assertEqual(report['regionFields']['status'], 'OK', report)
-        self.assertEqual(report['regionFields']['count'], 2)
+        self.assertEqual(report['regionFields']['count'], 3)
+        warnings = '\n'.join(report['warnings'])
+        self.assertIn('未配置定时操作', warnings)
 
         ctx.set_competition_context(self.cid, ALIAS)
         from apps.competition.regions.models import RegionField
 
         rows = {field.field_key: field for field in RegionField.objects.all()}
-        self.assertEqual(set(rows), {'market_capacity', 'secret_index'})
+        self.assertEqual(set(rows), {'market_capacity', 'legacy_metric', 'secret_index'})
         self.assertTrue(rows['market_capacity'].visible)
         self.assertFalse(rows['secret_index'].visible)
+        self.assertEqual(rows['market_capacity'].timer_enabled, True)
+        self.assertEqual(rows['market_capacity'].timer_trigger, 'FY_START')
+        self.assertEqual(rows['market_capacity'].timer_op, 'SET')
+        self.assertEqual(rows['market_capacity'].timer_value, 0)
+        self.assertEqual(rows['legacy_metric'].timer_op, '')
 
     def test_reimport_applies_package_visibility(self):
         """展示开关以包为准：未写 visible 默认展示，显式 false 保持隐藏。"""

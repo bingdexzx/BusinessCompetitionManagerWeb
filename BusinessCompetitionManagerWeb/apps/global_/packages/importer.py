@@ -467,7 +467,7 @@ REGION_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'DATE'}
 def _import_region_fields(root: Path, manifest: dict, report: dict):
     """比赛包区域字段定义（默认 region-fields.json，manifest.regionFields 可改名）。
 
-    结构：``{"fields": [{"key","name","type","default","formula"}]}``；
+    结构：``{"fields": [{"key","name","type","default","formula","visible","timerEnabled","timerTrigger","timerOp","timerValue"}]}``；
     定义是比赛级（所有区域共用），值按区域存。重导入时以包为准：更新/新增，包中移除的定义删除。
     """
     rel = str(manifest.get('regionFields') or 'region-fields.json')
@@ -531,6 +531,18 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
             except Exception:
                 problems.append(f'{where}：formula 无法解析：{formula!r}')
                 continue
+        timer_enabled = bool(spec.get('timerEnabled'))
+        timer_trigger = str(spec.get('timerTrigger') or '').strip().upper()
+        timer_op = str(spec.get('timerOp') or '').strip().upper()
+        if timer_op not in industry_services.TIMER_OPS:
+            timer_op = ''
+        timer_value = spec.get('timerValue')
+        timer_problem = industry_services.timer_config_problem(
+            field_type, enabled=timer_enabled, trigger=timer_trigger,
+            op=spec.get('timerOp'), value=timer_value,
+            has_formula=bool(formula))
+        if timer_problem:
+            report['warnings'].append(f'{rel} 字段 {key}：{timer_problem}，已忽略')
         cleaned.append({
             'key': key,
             'name': name,
@@ -538,6 +550,10 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
             'default_value': spec.get('default', spec.get('defaultValue')),
             'formula': formula,
             'visible': visible,
+            'timer_enabled': timer_enabled,
+            'timer_trigger': timer_trigger,
+            'timer_op': timer_op,
+            'timer_value': timer_value,
         })
 
     if cleaned:

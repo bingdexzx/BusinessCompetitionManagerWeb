@@ -10,6 +10,7 @@ if str(STUDIO_DIR) not in sys.path:
 
 import plugin_builder  # noqa: E402
 import plugin_source  # noqa: E402
+import editors  # noqa: E402
 
 
 SOURCE = """\
@@ -78,6 +79,31 @@ class TimerStudioTests(unittest.TestCase):
             'timerOp': 'SET', 'timerValue': '0',
         })
         self.assertIn('数字', problem)
+
+
+class RegionTimerValidationTests(unittest.TestCase):
+    def test_valid_region_timer(self):
+        problems = editors._region_timer_problems([{
+            'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER',
+            'timerEnabled': True, 'timerTrigger': 'FY_START',
+            'timerOp': 'ADD', 'timerValue': 5,
+        }])
+        self.assertEqual(problems, [])
+
+    def test_region_timer_missing_operation(self):
+        problems = editors._region_timer_problems([{
+            'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER',
+            'timerEnabled': True, 'timerTrigger': 'FY_START', 'timerValue': 5,
+        }])
+        self.assertTrue(any('操作' in problem for problem in problems), problems)
+
+    def test_region_text_timer_cannot_add(self):
+        problems = editors._region_timer_problems([{
+            'key': 'level', 'name': '等级', 'type': 'TEXT',
+            'timerEnabled': True, 'timerTrigger': 'FY_END',
+            'timerOp': 'ADD', 'timerValue': '一线',
+        }])
+        self.assertTrue(any('不支持' in problem for problem in problems), problems)
 
 
 if __name__ == '__main__':

@@ -83,6 +83,8 @@ python -m bcm_plugin_sdk check --all plugins/
 
 - `fields[]` 的 `key` 只能是字母/数字/下划线，`name` 非空，`type ∈ NUMBER/TEXT/BOOL/DATE`；
   可选 `visible`（布尔）控制是否在区域总览展示，`formula` 仅 `NUMBER` 可写；
+  可选财年定时器 `timerEnabled/timerTrigger/timerOp/timerValue`（启用时必须有合法操作和值，不能与公式同字段；
+  区域字段值不分财年，财年开始/结束都作用于每个区域的当前值）；
 
 **zip**
 

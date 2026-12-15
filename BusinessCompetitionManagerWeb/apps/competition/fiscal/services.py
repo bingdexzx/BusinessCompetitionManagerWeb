@@ -1,6 +1,6 @@
 """财年编排。
 
-- 开启财年：创建 FiscalYear(OPEN)，触发产业字段**财年定时器**（FY_START）；
+- 开启财年：创建 FiscalYear(OPEN)，触发产业字段与区域字段的**财年定时器**（FY_START）；
 - 结束财年：先执行 FY_END 定时器 → **自动备份一次各公司字段数据表** → FiscalYear(CLOSED)；
 - 补录：以所补录财年末备份快照为执行基准（engine._backup_basis）。
 """
@@ -107,45 +107,47 @@ def _run_timers(fy: FiscalYear, *, trigger, user):
             timer_enabled=True, timer_trigger=trigger).order_by('id')
         if not timer_field_problem(field)
     ]
-    if not fields:
-        return
-    for company in Company.objects.all():
-        touched = False
-        for field in fields:
-            target_fy = (fy if field.data_table == IndustryField.DataTable.FINANCE
-                         else None)
-            before = _timer_base_value(company, field, fy, trigger)
-            op = str(field.timer_op or '').upper()
-            try:
-                after = (copy.deepcopy(field.timer_value) if op == 'SET'
-                         else ops.apply(before, op, copy.deepcopy(field.timer_value)))
-            except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
-                continue
-            row = CompanyFieldValue.objects.filter(
-                company=company, field_key=field.field_key, fiscal_year=target_fy).first()
-            if row is None:
-                CompanyFieldValue.objects.create(
-                    company=company, field_key=field.field_key, fiscal_year=target_fy,
-                    value=after, version=1)
-            elif row.value != after:
-                row.value = after
-                row.version += 1
-                row.save(update_fields=['value', 'version', 'updated_at'])
-            else:
-                continue
-            touched = True
-            if after != before:
-                FieldLog.objects.create(
+    if fields:
+        for company in Company.objects.all():
+            touched = False
+            for field in fields:
+                target_fy = (fy if field.data_table == IndustryField.DataTable.FINANCE
+                             else None)
+                before = _timer_base_value(company, field, fy, trigger)
+                op = str(field.timer_op or '').upper()
+                try:
+                    after = (copy.deepcopy(field.timer_value) if op == 'SET'
+                             else ops.apply(before, op, copy.deepcopy(field.timer_value)))
+                except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
+                    continue
+                row = CompanyFieldValue.objects.filter(
                     company=company, field_key=field.field_key,
-                    data_table=field.data_table, event=FieldLog.Event.VALUE_CHANGE,
-                    op=op, before_raw=before, after_raw=after,
-                    source=FieldLog.Source.FY_TIMER, round_no=0,
-                    operator_id=getattr(user, 'id', None),
-                    operator_username=getattr(user, 'username', ''),
-                )
-        if touched:
-            recompute_company_fields(
-                company, fiscal_year=fy, operator=user, log_source=FieldLog.Source.CALC)
+                    fiscal_year=target_fy).first()
+                if row is None:
+                    CompanyFieldValue.objects.create(
+                        company=company, field_key=field.field_key, fiscal_year=target_fy,
+                        value=after, version=1)
+                elif row.value != after:
+                    row.value = after
+                    row.version += 1
+                    row.save(update_fields=['value', 'version', 'updated_at'])
+                else:
+                    continue
+                touched = True
+                if after != before:
+                    FieldLog.objects.create(
+                        company=company, field_key=field.field_key,
+                        data_table=field.data_table, event=FieldLog.Event.VALUE_CHANGE,
+                        op=op, before_raw=before, after_raw=after,
+                        source=FieldLog.Source.FY_TIMER, round_no=0,
+                        operator_id=getattr(user, 'id', None),
+                        operator_username=getattr(user, 'username', ''),
+                    )
+            if touched:
+                recompute_company_fields(
+                    company, fiscal_year=fy, operator=user,
+                    log_source=FieldLog.Source.CALC)
+    _run_region_timers(trigger=trigger, user=user)
 
 
 def _timer_default(field):
@@ -186,3 +188,58 @@ def _timer_base_value(company, field, fy, trigger):
         if row is not None and row.value is not None:
             return copy.deepcopy(row.value)
     return _timer_default(field)
+
+
+def _run_region_timers(*, trigger, user):
+    """区域字段值不按财年存：财年开始/结束都直接作用于每个区域的当前值。"""
+    from apps.competition.industries.services import timer_config_problem
+    from apps.competition.regions.models import Region, RegionField, RegionFieldValue
+    from apps.competition.regions.services import recompute_region_formulas
+    from plugins_runtime import ops
+
+    fields = [
+        field for field in RegionField.objects.filter(
+            timer_enabled=True, timer_trigger=trigger).order_by('id')
+        if not timer_config_problem(
+            field.field_type, enabled=bool(field.timer_enabled),
+            trigger=field.timer_trigger, op=field.timer_op,
+            value=field.timer_value, has_formula=bool(field.formula))
+    ]
+    if not fields:
+        return
+    for region in Region.objects.all():
+        touched = False
+        for field in fields:
+            row = RegionFieldValue.objects.filter(
+                region=region, field_key=field.field_key).first()
+            before = (copy.deepcopy(row.value)
+                      if row is not None and row.value is not None
+                      else _timer_default(field))
+            op = str(field.timer_op or '').upper()
+            try:
+                after = (copy.deepcopy(field.timer_value) if op == 'SET'
+                         else ops.apply(before, op, copy.deepcopy(field.timer_value)))
+            except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
+                continue
+            if row is None:
+                RegionFieldValue.objects.create(
+                    region=region, field_key=field.field_key,
+                    value=after, version=1)
+            elif row.value != after:
+                row.value = after
+                row.version += 1
+                row.save(update_fields=['value', 'version', 'updated_at'])
+            else:
+                continue
+            touched = True
+            if after != before:
+                FieldLog.objects.create(
+                    company=None, region=region, field_key=field.field_key,
+                    data_table='REGION', event=FieldLog.Event.VALUE_CHANGE,
+                    op=op, before_raw=before, after_raw=after,
+                    source=FieldLog.Source.FY_TIMER, round_no=0,
+                    operator_id=getattr(user, 'id', None),
+                    operator_username=getattr(user, 'username', ''),
+                )
+        if touched:
+            recompute_region_formulas(region.id)

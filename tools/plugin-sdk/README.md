@@ -100,7 +100,8 @@ from bcm_plugin_sdk import (
 )
 
 doc = region_fields_document([
-    region_field("market_capacity", "市场容量", "NUMBER", default=100),
+    region_field("market_capacity", "市场容量", "NUMBER", default=100,
+                 timer_enabled=True, timer_trigger="FY_START", timer_op="SET", timer_value=100),
     region_field("level", "等级", "TEXT", default="二线"),
     region_field("double_capacity", "双倍容量", "NUMBER", formula="market_capacity * 2"),
     region_field("secret_index", "内部指标", "NUMBER", default=5, visible=False),
@@ -111,6 +112,10 @@ doc = region_fields_document([
 - `type` 只能是 `NUMBER | TEXT | BOOL | DATE`；
 - `formula`（可选，仅 `NUMBER`）：由引擎按同区域其它区域字段重算，引用写字段 key；
 - `visible=False` 写 `"visible": false`（不在区域总览「区域数据」展示），默认不写 = 展示；
+- `timer_enabled` / `timer_trigger` / `timer_op` / `timer_value`（可选）：财年定时器；区域字段值不分财年，
+  财年开始/结束都直接作用于每个区域的当前值，`SET` 支持所有类型，`ADD`/`SUB` 仅支持 `NUMBER`；
+  公式字段不能同时配置定时器；只提供 `timer_op` / `timer_value` 会自动启用定时器；
+  旧的仅 `timer_enabled` 配置不会执行，导入/校验会提示。
 - 合同修改该区域字段时，只校验公司「所在区域」是否包含该区域名。
 
 `table` 的合法值（`TableName` 字面量，编辑器会提示/拦截）：

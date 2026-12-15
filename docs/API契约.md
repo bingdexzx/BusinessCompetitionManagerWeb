@@ -36,7 +36,7 @@
 | **补录** 更新日志 | `GET/POST /update-logs`、`GET /update-logs/latest`、`POST /update-logs/{id}/read`（`accounts/urls.py` L13-15） |
 | **补录** 角色权限矩阵 | `GET/PUT /competitions/{cid}/permissions`（`competitions/urls.py` L12-13） |
 | **补录** 合同操作 | `PATCH /contracts/{id}`、`POST .../reject`、`.../terminate`、`.../retry-execute`、`POST /contracts/plugins/{key}/dry-run`（`contracts/urls.py` L7-16） |
-| **补录** 区域字段（公式 2026-11-27 新增） | `GET /competitions/{cid}/region-fields`、`GET/PATCH /regions/by-name/{name}/field-values[/{key}]`，支持公式与内置键 `consumerDemand`（`regions/urls.py` L18-23） |
+| **补录** 区域字段（公式 2026-11-27 新增；财年定时器 2026-12 新增） | `GET /competitions/{cid}/region-fields`、`GET/PATCH /regions/by-name/{name}/field-values[/{key}]`，支持公式、内置键 `consumerDemand` 与财年定时器（`regions/urls.py` L18-23） |
 | **补录** 产业字段治理 | `PATCH /industry-fields/{key}`（分组/顺序/启停）、`POST /industry-fields/reorder`（`industries/urls.py` L9-12） |
 | **补录** 公司区域 | `PATCH /companies/{id}/region`（`companies/urls.py` L12） |
 | **补录** 字段日志 | `GET /competitions/{cid}/logs/fields/companies`；字段日志查看改由 `view.fieldlogs` 能力控制（默认仅系统超管）（`fieldlogs/views.py` L24-56） |
@@ -207,8 +207,8 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/competitions/{cid}/fiscal-years` | 财年列表（含备份数） |
-| POST | `.../fiscal-years/open` | 开启财年（FY_START 定时器；超管） |
-| POST | `.../fiscal-years/close` | 结束财年（自动备份各公司字段数据表 + FY_END 定时器；超管） |
+| POST | `.../fiscal-years/open` | 开启财年（执行产业字段/区域字段的 FY_START 定时器；超管） |
+| POST | `.../fiscal-years/close` | 结束财年（先执行产业字段/区域字段的 FY_END 定时器，再自动备份各公司字段数据表；超管） |
 | GET | `.../fiscal-years/{id}/backups` | 备份快照（实体信息表+财务报表） |
 
 补录合同：创建时 `isBackfill: true, fiscalYearId` → `BACKFILL_REVIEW` → 超管审核 → 正常确认链 →
@@ -337,7 +337,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | GET/POST | `/api/competitions/{cid}/regions` | 区域列表（`?q=` 按名过滤，含 demandCount）/ 新建 `{name, description?}`（名称唯一） | 读=成员；写=系统超管 |
 | GET/PATCH/DELETE | `/api/competitions/{cid}/regions/{id}` | 区域详情 / 改名、改描述 / 删除（区域下仍有地图节点时拒绝删除） | 读=成员；写=系统超管 |
 | GET/PUT/PATCH | `/api/competitions/{cid}/regions/{id}/overview-cards` | 按区域 id 读取/整表替换卡片（与 by-name 等价，保留兼容） | 读=成员；写=系统超管 |
-| GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,formula,visible}]`（含 `visible=false` 的隐藏字段） | 读=成员 |
+| GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,formula,visible,timerEnabled,timerTrigger,timerOp,timerValue}]`（含 `visible=false` 的隐藏字段） | 读=成员 |
 | GET | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values` | 某区域**展示中**的区域字段值（`visible=false` 的不返回；无值时回落默认值） | 读=成员 |
 | PATCH | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values/{key}` | 手工改区域字段值 `{value}` → `{key,value,version}`（公式字段拒绝；写 REGION 字段日志） | 写=系统超管 |
 | GET/POST | `/api/competitions/{cid}/consumer-demands` | 需求列表（?regionId，含 `regionName`）/ 新建（**`region` 区域名** 或 `regionId`、productId、productName?、quantity、note） | 读=成员；写=系统超管 |

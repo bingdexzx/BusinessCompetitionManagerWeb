@@ -541,6 +541,10 @@ export interface RegionField {
   defaultValue: unknown
   /** 比赛包 region-fields.json 的 visible 定义：false = 不在区域总览展示（仍参与公式与合同效果） */
   visible?: boolean
+  timerEnabled?: boolean
+  timerTrigger?: string
+  timerOp?: 'SET' | 'ADD' | 'SUB' | ''
+  timerValue?: unknown
   value: unknown
   updatedAt?: string
 }

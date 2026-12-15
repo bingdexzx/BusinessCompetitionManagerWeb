@@ -9,6 +9,7 @@ if str(SDK_DIR) not in sys.path:
     sys.path.insert(0, str(SDK_DIR))
 
 from bcm_plugin_sdk.schema import industry_field  # noqa: E402
+from bcm_plugin_sdk.regions import region_field  # noqa: E402
 from bcm_plugin_sdk.validate import validate_source  # noqa: E402
 
 
@@ -72,6 +73,23 @@ class TimerFieldValidationTests(unittest.TestCase):
             "'timerOp': 'SET', 'timerValue': 0}]")
         problems = validate_source(source)
         self.assertTrue(any('公式' in problem for problem in problems), problems)
+
+
+class RegionTimerFieldSchemaTests(unittest.TestCase):
+    def test_region_timer_auto_enables(self):
+        field = region_field(
+            'market_capacity', '市场容量', 'NUMBER',
+            timer_op='ADD', timer_value=5, timer_trigger='fy_end')
+        self.assertTrue(field['timerEnabled'])
+        self.assertEqual(field['timerTrigger'], 'FY_END')
+        self.assertEqual(field['timerOp'], 'ADD')
+        self.assertEqual(field['timerValue'], 5)
+
+    def test_region_timer_value_alone_enables_timer(self):
+        field = region_field('level', '等级', 'TEXT', timer_value='一线')
+        self.assertTrue(field['timerEnabled'])
+        self.assertNotIn('timerOp', field)
+        self.assertEqual(field['timerValue'], '一线')
 
 
 if __name__ == '__main__':

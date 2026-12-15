@@ -68,7 +68,7 @@ class RegionField(models.Model):
     """区域字段定义（**比赛级、由比赛包定义**，所有区域共用同一套字段）。
 
     公司「所在区域」包含该区域名时才允许通过合同修改该区域字段值。字段值按区域存
-    （RegionFieldValue）。
+    （RegionFieldValue），不分财年；财年定时器直接作用于当前区域值。
     """
 
     class FieldType(models.TextChoices):
@@ -77,6 +77,15 @@ class RegionField(models.Model):
         BOOL = 'BOOL', '布尔'
         DATE = 'DATE', '日期'
 
+    class TimerTrigger(models.TextChoices):
+        FY_START = 'FY_START', '财年开始'
+        FY_END = 'FY_END', '财年结束'
+
+    class TimerOp(models.TextChoices):
+        SET = 'SET', '设置为'
+        ADD = 'ADD', '增加'
+        SUB = 'SUB', '减少'
+
     field_key = models.CharField('字段键', max_length=64, unique=True)
     name = models.CharField('字段名', max_length=100)
     field_type = models.CharField(
@@ -84,6 +93,12 @@ class RegionField(models.Model):
     default_value = models.JSONField('初始值', null=True, blank=True)
     formula = models.CharField('计算公式', max_length=500, blank=True, default='')
     visible = models.BooleanField('在区域总览展示', default=True)
+    timer_enabled = models.BooleanField('财年定时器', default=False)
+    timer_trigger = models.CharField(
+        '定时器触发', max_length=16, choices=TimerTrigger.choices, blank=True)
+    timer_op = models.CharField(
+        '定时器操作', max_length=8, choices=TimerOp.choices, blank=True)
+    timer_value = models.JSONField('定时器值', null=True, blank=True)
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
 

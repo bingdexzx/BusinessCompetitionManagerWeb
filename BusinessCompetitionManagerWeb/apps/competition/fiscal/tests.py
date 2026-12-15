@@ -9,6 +9,7 @@ from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fiscal import services as fiscal_services
 from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
+from apps.competition.regions.models import Region, RegionField, RegionFieldValue
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.messages.models import Message, MessageRecipient
@@ -267,3 +268,125 @@ class FiscalYearTimerTests(TestCase):
             company=self.company, field_key='legacy').exists())
         self.assertFalse(FieldLog.objects.filter(
             source=FieldLog.Source.FY_TIMER, field_key='legacy').exists())
+
+
+class FiscalYearRegionTimerTests(TestCase):
+    databases = {'default', ALIAS}
+
+    @classmethod
+    def tearDownClass(cls):
+        ctx.clear_request_context()
+        super().tearDownClass()
+
+    def setUp(self):
+        self.competition = Competition.objects.create(
+            name='区域定时器赛', code='FYR', db_name=ALIAS)
+        self.cid = self.competition.pk
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.user = get_user_model().objects.create_user(
+            username='fyr_admin', password='x' * 12, email='fyr_admin@test.local',
+            is_superuser=True)
+        self.region = Region.objects.create(name='华东')
+
+    def tearDown(self):
+        ctx.clear_request_context()
+
+    def _field(self, key, **extra):
+        values = {
+            'field_key': key, 'name': key, 'field_type': 'NUMBER',
+            'timer_enabled': True,
+            'timer_trigger': RegionField.TimerTrigger.FY_START,
+        }
+        values.update(extra)
+        return RegionField.objects.create(**values)
+
+    def test_fy_start_set_applies_to_all_regions_and_logs(self):
+        other = Region.objects.create(name='华南')
+        self._field(
+            'market_capacity', default_value=100,
+            timer_op='SET', timer_value=5)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        for region in (self.region, other):
+            row = RegionFieldValue.objects.get(
+                region=region, field_key='market_capacity')
+            self.assertEqual(row.value, 5)
+        logs = list(FieldLog.objects.filter(
+            source=FieldLog.Source.FY_TIMER, field_key='market_capacity'))
+        self.assertEqual({log.region_id for log in logs}, {self.region.id, other.id})
+        self.assertTrue(all(log.company_id is None for log in logs))
+        self.assertTrue(all(log.data_table == 'REGION' for log in logs))
+        self.assertTrue(all(log.op == 'SET' for log in logs))
+        self.assertTrue(all(log.before_raw == 100 for log in logs))
+        self.assertTrue(all(log.after_raw == 5 for log in logs))
+
+    def test_fy_start_add_uses_current_value_and_recomputes_formula(self):
+        self._field('base', default_value=0, timer_op='ADD', timer_value=5)
+        self._field(
+            'double', default_value=0, formula='base * 2',
+            timer_enabled=False, timer_trigger='')
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='base', value=10, version=1)
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='double', value=20, version=1)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='base').value, 15)
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='double').value, 30)
+        log = FieldLog.objects.get(
+            region=self.region, field_key='base',
+            source=FieldLog.Source.FY_TIMER)
+        self.assertEqual(log.op, 'ADD')
+        self.assertEqual(log.before_raw, 10)
+        self.assertEqual(log.after_raw, 15)
+
+    def test_fy_start_add_region_falls_back_to_default(self):
+        self._field('metric', default_value=7, timer_op='ADD', timer_value=2)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='metric').value, 9)
+
+    def test_fy_end_sub_uses_current_region_value(self):
+        self._field(
+            'market_capacity', default_value=100,
+            timer_trigger=RegionField.TimerTrigger.FY_END,
+            timer_op='SUB', timer_value=20)
+        FiscalYear.objects.create(year=0, status=FiscalYear.Status.OPEN)
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='market_capacity', value=100, version=1)
+
+        fiscal_services.close_fiscal_year(user=self.user)
+
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='market_capacity').value, 80)
+        log = FieldLog.objects.get(
+            region=self.region, field_key='market_capacity',
+            source=FieldLog.Source.FY_TIMER)
+        self.assertEqual(log.op, 'SUB')
+        self.assertEqual(log.before_raw, 100)
+        self.assertEqual(log.after_raw, 80)
+
+    def test_region_timer_without_operation_is_ignored(self):
+        self._field('legacy', timer_op='', timer_value=None)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertFalse(RegionFieldValue.objects.filter(
+            field_key='legacy').exists())
+        self.assertFalse(FieldLog.objects.filter(
+            source=FieldLog.Source.FY_TIMER, field_key='legacy').exists())
+
+    def test_region_formula_timer_conflict_is_ignored(self):
+        self._field(
+            'derived', formula='base * 2', default_value=0,
+            timer_op='SET', timer_value=9)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertFalse(RegionFieldValue.objects.filter(field_key='derived').exists())

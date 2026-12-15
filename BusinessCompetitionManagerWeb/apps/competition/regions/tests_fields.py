@@ -60,6 +60,7 @@ class RegionFieldApiTests(TestCase):
         self.assertEqual(rows[0]['key'], 'market_capacity')
         self.assertEqual(rows[0]['name'], '市场容量')
         self.assertTrue(rows[0]['visible'])
+        self.assertFalse(rows[0]['timerEnabled'])
         self.assertNotIn('condition', rows[0])
 
     def test_hidden_field_excluded_from_region_overview_values(self):

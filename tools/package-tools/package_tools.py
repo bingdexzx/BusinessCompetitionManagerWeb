@@ -12,7 +12,8 @@
 扫描及 CONTRACT_KEY / INPUT_SCHEMA / check / apply 等符号；插件 key 与 manifest 一致、角色/输入项
 类型合法；zip 路径穿越（zip-slip）；`test` 试跑时按 `field_types` 校验
 效果增减值与目标字段类型（`DICT`/`LIST` 的 `ADD`/`SUB` 值必须分别是对象/数组，标量字段不允许增减）。
-产业插件同时校验财年定时器：启用时必须有合法 `timerTrigger` / `timerOp` / `timerValue`，且不能与公式同字段。
+产业插件与 `region-fields.json` 同时校验财年定时器：启用时必须有合法 `timerTrigger` / `timerOp` / `timerValue`，
+且不能与公式同字段。
 """
 
 from __future__ import annotations
@@ -814,6 +815,9 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
                             break
                     if _cycle:
                         error(f'{rel} 区域字段公式循环引用：{" → ".join(_cycle)}')
+        timer_problem = timer_field_problem({**spec, 'type': field_type})
+        if timer_problem:
+            error(f'{where}：{timer_problem}')
     ok(f'{rel} 区域字段定义合法（{len(specs)} 个）')
 
 

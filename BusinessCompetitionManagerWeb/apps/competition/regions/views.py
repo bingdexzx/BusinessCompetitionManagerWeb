@@ -509,6 +509,10 @@ def _region_field_data(field, value=None) -> dict:
         'defaultValue': field.default_value,
         'formula': field.formula or '',
         'visible': bool(field.visible),
+        'timerEnabled': field.timer_enabled,
+        'timerTrigger': field.timer_trigger,
+        'timerOp': field.timer_op,
+        'timerValue': field.timer_value,
         'value': value,
         'updatedAt': field.updated_at.isoformat(),
     }

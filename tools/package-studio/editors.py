@@ -13,7 +13,16 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 import core
-from plugin_builder import FormulaEditor, slug_key
+from plugin_builder import (
+    TIMER_OP_CODES,
+    TIMER_OP_LABELS,
+    TIMER_TRIGGER_CODES,
+    TIMER_TRIGGER_LABELS,
+    FormulaEditor,
+    _parse_field_literal,
+    _timer_problem,
+    slug_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -908,6 +917,10 @@ class _RegionsVisual(ttk.Frame):
         self.var_default = tk.StringVar()
         self.var_formula = tk.StringVar()
         self.var_visible = tk.BooleanVar(value=True)
+        self.var_timer = tk.BooleanVar(value=False)
+        self.var_timer_trigger = tk.StringVar(value='财年开始')
+        self.var_timer_op = tk.StringVar(value='设置为')
+        self.var_timer_value = tk.StringVar()
         self._auto_key = True
         key_row = ttk.Frame(form)
         key_row.pack(fill='x', pady=2)
@@ -945,7 +958,27 @@ class _RegionsVisual(ttk.Frame):
             visible_row, text='在区域总览展示（取消勾选则不显示）',
             variable=self.var_visible,
         ).pack(side='left')
-        ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01',
+        timer_row = ttk.Frame(form)
+        timer_row.pack(fill='x', pady=2)
+        ttk.Label(timer_row, text='财年定时器', width=10).pack(side='left')
+        ttk.Checkbutton(timer_row, text='启用', variable=self.var_timer).pack(side='left')
+        ttk.Label(timer_row, text='触发时机').pack(side='left', padx=(10, 4))
+        ttk.Combobox(
+            timer_row, textvariable=self.var_timer_trigger, state='readonly',
+            width=10, values=list(TIMER_TRIGGER_LABELS.values()),
+        ).pack(side='left')
+        timer_action_row = ttk.Frame(form)
+        timer_action_row.pack(fill='x', pady=2)
+        ttk.Label(timer_action_row, text='操作', width=10).pack(side='left')
+        ttk.Combobox(
+            timer_action_row, textvariable=self.var_timer_op, state='readonly',
+            width=10, values=list(TIMER_OP_LABELS.values()),
+        ).pack(side='left')
+        ttk.Label(timer_action_row, text='值').pack(side='left', padx=(10, 4))
+        ttk.Entry(timer_action_row, textvariable=self.var_timer_value).pack(
+            side='left', fill='x', expand=True)
+        ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01；'
+                             '定时器仅 NUMBER 可增加/减少，启用时操作和值必填，公式字段不能配置定时器',
                   foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
         self.default_box.configure(state='normal')
@@ -961,7 +994,8 @@ class _RegionsVisual(ttk.Frame):
         self.preview.pack(fill='both', expand=True)
 
         for var in (self.var_key, self.var_name, self.var_type, self.var_default,
-                    self.var_visible):
+                    self.var_visible, self.var_timer, self.var_timer_trigger,
+                    self.var_timer_op, self.var_timer_value):
             var.trace_add('write', lambda *a: self._commit_form())
 
     # -- 数据 -----------------------------------------------------
@@ -1029,6 +1063,12 @@ class _RegionsVisual(ttk.Frame):
             self.var_default.set(_fmt(field.get('default')))
             self.var_formula.set(str(field.get('formula') or ''))
             self.var_visible.set(field.get('visible', True) is not False)
+            self.var_timer.set(bool(field.get('timerEnabled')))
+            trigger_code = str(field.get('timerTrigger') or 'FY_START').upper()
+            self.var_timer_trigger.set(TIMER_TRIGGER_LABELS.get(trigger_code, trigger_code))
+            op_code = str(field.get('timerOp') or '').upper()
+            self.var_timer_op.set(TIMER_OP_LABELS.get(op_code, op_code) if op_code else '')
+            self.var_timer_value.set(_fmt(field.get('timerValue')))
             self._on_type_change()
             self._auto_key = not str(field.get('key') or '').strip()
         finally:
@@ -1038,8 +1078,11 @@ class _RegionsVisual(ttk.Frame):
         self._loading = True
         try:
             for var in (self.var_key, self.var_name, self.var_default,
-                        self.var_formula):
+                        self.var_formula, self.var_timer_value):
                 var.set('')
+            self.var_timer.set(False)
+            self.var_timer_trigger.set('财年开始')
+            self.var_timer_op.set('设置为')
             self.var_visible.set(True)
             self._auto_key = True
         finally:
@@ -1097,6 +1140,26 @@ class _RegionsVisual(ttk.Frame):
             field.pop('visible', None)
         else:
             field['visible'] = False
+        if self.var_timer.get():
+            field['timerEnabled'] = True
+            trigger_label = self.var_timer_trigger.get()
+            field['timerTrigger'] = (
+                TIMER_TRIGGER_CODES.get(trigger_label, trigger_label) or 'FY_START')
+            op_label = self.var_timer_op.get()
+            op_code = TIMER_OP_CODES.get(op_label, op_label)
+            if op_code:
+                field['timerOp'] = op_code
+            else:
+                field.pop('timerOp', None)
+            timer_value = _parse_field_literal(
+                field.get('type') or 'NUMBER', self.var_timer_value.get())
+            if timer_value is None:
+                field.pop('timerValue', None)
+            else:
+                field['timerValue'] = timer_value
+        else:
+            for timer_key in ('timerEnabled', 'timerTrigger', 'timerOp', 'timerValue'):
+                field.pop(timer_key, None)
         field.pop('condition', None)
         self._refresh_tree()
         if self.index is not None and self.tree.exists(str(self.index)):
@@ -1160,6 +1223,7 @@ class _RegionsVisual(ttk.Frame):
             if 'visible' in field and not isinstance(field.get('visible'), bool):
                 problems.append(f'字段 {key} 的 visible 必须是布尔值')
         problems.extend(_region_formula_problems(fields))
+        problems.extend(_region_timer_problems(fields))
         if problems:
             messagebox.showerror(APP_TITLE, '保存前请先修正：\n\n' + '\n'.join(problems))
             return
@@ -1180,10 +1244,20 @@ class _RegionsVisual(ttk.Frame):
                  '公式内置字段：consumerDemand = 该区域需求栏合计', '']
         for field in fields:
             formula = str(field.get('formula') or '').strip()
+            timer_text = ''
+            if field.get('timerEnabled'):
+                trigger_code = str(field.get('timerTrigger') or 'FY_START').upper()
+                trigger_label = TIMER_TRIGGER_LABELS.get(trigger_code, trigger_code)
+                op_code = str(field.get('timerOp') or '').upper()
+                op_label = TIMER_OP_LABELS.get(op_code, op_code or '未配置')
+                timer_text = (
+                    f"　定时：{trigger_label} {op_label} "
+                    f"{_fmt(field.get('timerValue')) or '—'}")
             lines.append(
                 f"· {field.get('name') or '(未命名)'}（{field.get('key')}）"
                 f"　{field.get('type')}　默认 {_fmt(field.get('default')) or '—'}"
                 + (f"　公式：{formula}" if formula else '')
+                + timer_text
                 + ('　（隐藏）' if field.get('visible', True) is False else ''))
         self.preview.configure(state='normal')
         self.preview.delete('1.0', 'end')
@@ -1243,6 +1317,18 @@ def _region_formula_problems(fields: list[dict]) -> list[str]:
     for key in list(formulas):
         visit(key, [])
     return problems
+
+
+def _region_timer_problems(fields: list[dict]) -> list[str]:
+    """保存前检查区域字段财年定时器配置。"""
+    problems: list[str] = []
+    for field in fields:
+        problem = _timer_problem(field)
+        if problem:
+            key = str(field.get('key') or '(空)')
+            problems.append(f'字段 {key} {problem}')
+    return problems
+
 
 def ask_choice(master, title: str, prompt: str, options: list[str]) -> str:
     """下拉选择对话框：有候选时下拉（可手填），没有候选时退化为纯输入。"""
