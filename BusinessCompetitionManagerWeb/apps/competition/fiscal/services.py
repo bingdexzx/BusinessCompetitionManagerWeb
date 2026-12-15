@@ -1,10 +1,11 @@
 """财年编排。
 
 - 开启财年：创建 FiscalYear(OPEN)，触发产业字段**财年定时器**（FY_START）；
-- 结束财年：FiscalYear(CLOSED) → **自动备份一次各公司字段数据表** + FY_END 定时器；
+- 结束财年：先执行 FY_END 定时器 → **自动备份一次各公司字段数据表** → FiscalYear(CLOSED)；
 - 补录：以所补录财年末备份快照为执行基准（engine._backup_basis）。
 """
 
+import copy
 import logging
 
 from django.db import transaction
@@ -96,32 +97,92 @@ def _backup_all(fy: FiscalYear):
 
 
 def _run_timers(fy: FiscalYear, *, trigger, user):
-    """财年定时器字段（timerEnabled/timerTrigger）：公式级联重算 + 字段日志 FY_TIMER。"""
-    from apps.competition.industries.services import recompute_company_fields
+    """按字段的 timerOp/timerValue 在财年开始/结束时设置或增减字段值。"""
+    from apps.competition.industries.services import (
+        recompute_company_fields, timer_field_problem)
+    from plugins_runtime import ops
 
-    fields = list(IndustryField.objects.filter(timer_enabled=True, timer_trigger=trigger))
+    fields = [
+        field for field in IndustryField.objects.filter(
+            timer_enabled=True, timer_trigger=trigger).order_by('id')
+        if not timer_field_problem(field)
+    ]
     if not fields:
         return
     for company in Company.objects.all():
+        touched = False
         for field in fields:
-            before = _value(company, field.field_key, fy)
-            recompute_company_fields(company, fiscal_year=fy, only_keys={field.field_key})
-            after = _value(company, field.field_key, fy)
+            target_fy = (fy if field.data_table == IndustryField.DataTable.FINANCE
+                         else None)
+            before = _timer_base_value(company, field, fy, trigger)
+            op = str(field.timer_op or '').upper()
+            try:
+                after = (copy.deepcopy(field.timer_value) if op == 'SET'
+                         else ops.apply(before, op, copy.deepcopy(field.timer_value)))
+            except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
+                continue
+            row = CompanyFieldValue.objects.filter(
+                company=company, field_key=field.field_key, fiscal_year=target_fy).first()
+            if row is None:
+                CompanyFieldValue.objects.create(
+                    company=company, field_key=field.field_key, fiscal_year=target_fy,
+                    value=after, version=1)
+            elif row.value != after:
+                row.value = after
+                row.version += 1
+                row.save(update_fields=['value', 'version', 'updated_at'])
+            else:
+                continue
+            touched = True
             if after != before:
                 FieldLog.objects.create(
                     company=company, field_key=field.field_key,
                     data_table=field.data_table, event=FieldLog.Event.VALUE_CHANGE,
-                    op='SET', before_raw=before, after_raw=after,
+                    op=op, before_raw=before, after_raw=after,
                     source=FieldLog.Source.FY_TIMER, round_no=0,
                     operator_id=getattr(user, 'id', None),
                     operator_username=getattr(user, 'username', ''),
                 )
+        if touched:
+            recompute_company_fields(
+                company, fiscal_year=fy, operator=user, log_source=FieldLog.Source.CALC)
 
 
-def _value(company, field_key, fy):
-    row = CompanyFieldValue.objects.filter(
-        company=company, field_key=field_key, fiscal_year=fy).first()
-    if row is None:
+def _timer_default(field):
+    """定时器没有可结转值时的基准值（字段默认值，缺失按类型零值）。"""
+    field_type = str(field.field_type or 'NUMBER').upper()
+    if field_type == 'BOOLEAN':
+        field_type = 'BOOL'
+    value = field.default_value
+    if field_type == 'NUMBER':
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+    if field_type == 'BOOL':
+        return value if isinstance(value, bool) else False
+    if field_type == 'DICT':
+        return copy.deepcopy(value) if isinstance(value, dict) else {}
+    if field_type == 'LIST':
+        return copy.deepcopy(value) if isinstance(value, list) else []
+    if field_type in ('TEXT', 'REF', 'DATE'):
+        return value if isinstance(value, str) else ''
+    return copy.deepcopy(value)
+
+
+def _timer_base_value(company, field, fy, trigger):
+    """计算定时器的基准值：财务字段按财年结转，实体字段取无财年行。"""
+    if field.data_table == IndustryField.DataTable.FINANCE:
+        if str(trigger) == 'FY_START':
+            source_fy = FiscalYear.objects.filter(year__lt=fy.year).order_by('-year').first()
+        else:
+            source_fy = fy
+        if source_fy is not None:
+            row = CompanyFieldValue.objects.filter(
+                company=company, field_key=field.field_key,
+                fiscal_year=source_fy).first()
+            if row is not None and row.value is not None:
+                return copy.deepcopy(row.value)
+    else:
         row = CompanyFieldValue.objects.filter(
-            company=company, field_key=field_key, fiscal_year__isnull=True).first()
-    return row.value if row else None
+            company=company, field_key=field.field_key, fiscal_year__isnull=True).first()
+        if row is not None and row.value is not None:
+            return copy.deepcopy(row.value)
+    return _timer_default(field)

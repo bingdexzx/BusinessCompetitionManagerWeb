@@ -1,6 +1,6 @@
 [project]
 name = "bcm-plugin-sdk"
-version = "1.3.0"
+version = "1.4.0"
 description = "比赛包插件开发类型提示与本地试跑（ctx 方法/参数说明、INPUT_SCHEMA 键补全、manifest JSON Schema）"
 readme = "README.md"
 requires-python = ">=3.11"

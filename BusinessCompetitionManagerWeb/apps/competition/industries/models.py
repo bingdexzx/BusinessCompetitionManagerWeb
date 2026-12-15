@@ -26,6 +26,11 @@ class IndustryField(models.Model):
         FY_START = 'FY_START', '财年开始'
         FY_END = 'FY_END', '财年结束'
 
+    class TimerOp(models.TextChoices):
+        SET = 'SET', '设置为'
+        ADD = 'ADD', '增加'
+        SUB = 'SUB', '减少'
+
     field_key = models.CharField('字段键', max_length=64)
     name = models.CharField('字段名', max_length=100)
     field_type = models.CharField('数据类型', max_length=16, choices=FieldType.choices, default=FieldType.NUMBER)
@@ -39,6 +44,10 @@ class IndustryField(models.Model):
     timer_trigger = models.CharField(
         '定时器触发', max_length=16, choices=TimerTrigger.choices, blank=True,
     )
+    timer_op = models.CharField(
+        '定时器操作', max_length=8, choices=TimerOp.choices, blank=True,
+    )
+    timer_value = models.JSONField('定时器值', null=True, blank=True)
     industry_key = models.CharField('产业类型', max_length=64, blank=True)
     plugin_key = models.CharField('来源插件', max_length=64, blank=True)
     plugin_version = models.CharField('插件版本', max_length=32, blank=True)

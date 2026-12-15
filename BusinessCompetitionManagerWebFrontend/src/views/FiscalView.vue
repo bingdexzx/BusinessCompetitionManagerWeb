@@ -64,7 +64,7 @@ const closedTotalShown = useCountUp(closedTotal)
 const backupTotalShown = useCountUp(backupTotal)
 
 // ---------- 开启 / 结束财年 ----------
-/** 开启/结束财年都走后台任务：定时器重算、整表备份耗时较长，避免阻塞请求 */
+/** 开启/结束财年都走后台任务：定时器执行、整表备份耗时较长，避免阻塞请求 */
 async function runFiscalJob(kind: 'FISCAL_OPEN' | 'FISCAL_CLOSE', success: string): Promise<void> {
   acting.value = true
   try {

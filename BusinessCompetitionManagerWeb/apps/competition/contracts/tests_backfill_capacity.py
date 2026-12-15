@@ -65,7 +65,8 @@ class BackfillCapacityScenarioTests(TestCase):
         IndustryField.objects.create(
             field_key='capacity', name='产能', field_type='NUMBER',
             data_table=IndustryField.DataTable.ENTITY, timer_enabled=True,
-            timer_trigger=IndustryField.TimerTrigger.FY_START)
+            timer_trigger=IndustryField.TimerTrigger.FY_START,
+            timer_op='SET', timer_value=0)
         IndustryField.objects.create(
             field_key='product', name='产品库存', field_type='NUMBER',
             data_table=IndustryField.DataTable.ENTITY)

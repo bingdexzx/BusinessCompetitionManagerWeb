@@ -1,4 +1,4 @@
-"""落账后公式重算：派生字段不等财年定时器。"""
+"""落账后公式实时重算。"""
 
 from unittest import mock
 
@@ -82,7 +82,7 @@ class RecomputeAfterPostTests(TestCase):
         loan_limit = CompanyFieldValue.objects.get(
             company=self.company, field_key='loan_limit', fiscal_year__isnull=True)
         self.assertEqual(float(cash.value), 200.0)
-        # 不等定时器：落账当场重算
+        # 公式实时重算：落账当场更新
         self.assertEqual(float(loan_limit.value), 100.0)
         self.assertTrue(FieldLog.objects.filter(
             company=self.company, field_key='loan_limit',

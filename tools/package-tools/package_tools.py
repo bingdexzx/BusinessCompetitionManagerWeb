@@ -12,6 +12,7 @@
 扫描及 CONTRACT_KEY / INPUT_SCHEMA / check / apply 等符号；插件 key 与 manifest 一致、角色/输入项
 类型合法；zip 路径穿越（zip-slip）；`test` 试跑时按 `field_types` 校验
 效果增减值与目标字段类型（`DICT`/`LIST` 的 `ADD`/`SUB` 值必须分别是对象/数组，标量字段不允许增减）。
+产业插件同时校验财年定时器：启用时必须有合法 `timerTrigger` / `timerOp` / `timerValue`，且不能与公式同字段。
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import argparse
 import ast
 import hashlib
 import json
+import math
 import re
 import sys
 import tempfile
@@ -405,6 +407,45 @@ def module_functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
     return {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
 
 
+def timer_field_problem(field: dict) -> str:
+    """财年定时器 FIELDS 配置问题；空字符串表示有效。"""
+    if not field.get('timerEnabled'):
+        return ''
+    if str(field.get('formula') or '').strip():
+        return '财年定时器不能与公式同时配置（公式会实时重算并覆盖定时器）'
+    if str(field.get('timerTrigger') or '').upper() not in ('FY_START', 'FY_END'):
+        return '启用了财年定时器但缺少合法 timerTrigger（FY_START/FY_END）'
+    op = str(field.get('timerOp') or '').upper()
+    if op not in ('SET', 'ADD', 'SUB'):
+        return '启用了财年定时器但未配置 timerOp（SET/ADD/SUB）'
+    if 'timerValue' not in field or field.get('timerValue') is None:
+        return '启用了财年定时器但未配置 timerValue'
+    field_type = str(field.get('type') or 'NUMBER').upper()
+    if field_type == 'BOOLEAN':
+        field_type = 'BOOL'
+    value = field.get('timerValue')
+    if field_type == 'NUMBER':
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return '定时值必须是有限数字'
+        try:
+            finite = math.isfinite(float(value))
+        except (OverflowError, ValueError):
+            finite = False
+        if not finite:
+            return '定时值必须是有限数字'
+    elif field_type == 'BOOL' and not isinstance(value, bool):
+        return '定时值必须是布尔值'
+    elif field_type in ('TEXT', 'REF', 'DATE') and not isinstance(value, str):
+        return '定时值必须是文本'
+    elif field_type == 'DICT' and not isinstance(value, dict):
+        return '定时值必须是字典'
+    elif field_type == 'LIST' and not isinstance(value, list):
+        return '定时值必须是列表'
+    if op in ('ADD', 'SUB') and field_type not in ('NUMBER', 'DICT', 'LIST'):
+        return f'{field_type} 字段不支持 {op} 定时操作'
+    return ''
+
+
 def validate_plugin(path: Path, entry: dict) -> None:
     tree = scan_plugin(path)
     if tree is None:
@@ -525,6 +566,9 @@ def validate_plugin(path: Path, entry: dict) -> None:
                           f'{field.get("type")}（NUMBER/TEXT/BOOL/REF/DATE/DICT/LIST）')
                 elif field.get('formula') and field_type != 'NUMBER':
                     error(f'{path.name}: 字段 {field["key"]} 只有 NUMBER 字段可以写 formula')
+                problem = timer_field_problem(field)
+                if problem:
+                    error(f'{path.name}: 字段 {field["key"]} {problem}')
     else:
         error(f'{path.name}: 未知插件类型 {kind!r}')
 

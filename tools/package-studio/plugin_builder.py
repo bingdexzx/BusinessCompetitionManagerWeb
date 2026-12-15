@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import json
 import logging
+import math
 import re
 
 import tkinter as tk
@@ -36,6 +37,12 @@ FIELD_KINDS = (
 INDUSTRY_TYPES = (('NUMBER', '数值'), ('TEXT', '文本'), ('BOOL', '开关'),
                   ('DICT', '字典'), ('LIST', '列表'))
 INDUSTRY_TABLES = (('entity', '实体信息 entity'), ('finance', '财务报表 finance'))
+TIMER_OPS = (('SET', '设置为'), ('ADD', '增加'), ('SUB', '减少'))
+TIMER_TRIGGERS = (('FY_START', '财年开始'), ('FY_END', '财年结束'))
+TIMER_OP_LABELS = {code: label for code, label in TIMER_OPS}
+TIMER_OP_CODES = {label: code for code, label in TIMER_OPS}
+TIMER_TRIGGER_LABELS = {code: label for code, label in TIMER_TRIGGERS}
+TIMER_TRIGGER_CODES = {label: code for code, label in TIMER_TRIGGERS}
 
 
 def _pinyin(text: str) -> str:
@@ -370,7 +377,7 @@ def generate_industry_code(spec: dict) -> str:
         f'INDUSTRY_KEY = {_py(key)}',
         f'INDUSTRY_NAME = {_py(name)}',
         '',
-        '# 字段定义：table=entity（实体信息表）/ finance（财务报表）；formula 非空时由引擎重算',
+        '# 字段定义：table=entity（实体信息表）/ finance（财务报表）；公式实时重算，财年定时器按 timerOp/timerValue 执行',
         'FIELDS: list[IndustryFieldSpec] = [',
     ]
     for field in spec.get('fields') or []:
@@ -386,6 +393,10 @@ def generate_industry_code(spec: dict) -> str:
         if field.get('timerEnabled'):
             pairs.append(('timerEnabled', True))
             pairs.append(('timerTrigger', field.get('timerTrigger') or 'FY_START'))
+            if field.get('timerOp'):
+                pairs.append(('timerOp', field['timerOp']))
+            if field.get('timerValue') is not None:
+                pairs.append(('timerValue', field['timerValue']))
         lines.append(f'    {_dict_item(pairs)},')
     lines += [']']
     if spec.get('raw_initial'):
@@ -1432,21 +1443,33 @@ class IndustryBuilder(_Builder):
         self.group_box.configure(values=list(self.catalog.get('groups') or []))
         timer_row = ttk.Frame(detail)
         timer_row.grid(row=7, column=0, columnspan=4, sticky='w', pady=(6, 0))
-        ttk.Label(timer_row, text='财年定时重算', width=14).pack(side='left')
+        ttk.Label(timer_row, text='财年定时器', width=14).pack(side='left')
         self.var_timer = tk.BooleanVar(value=False)
-        ttk.Checkbutton(timer_row, text='启用 timerEnabled', variable=self.var_timer).pack(
-            side='left')
+        ttk.Checkbutton(timer_row, text='启用', variable=self.var_timer).pack(side='left')
         ttk.Label(timer_row, text='触发时机').pack(side='left', padx=(12, 4))
-        self.var_timer_trigger = tk.StringVar(value='FY_START')
+        self.var_timer_trigger = tk.StringVar(value='财年开始')
         ttk.Combobox(timer_row, textvariable=self.var_timer_trigger, state='readonly',
-                     width=12, values=['FY_START', 'FY_END']).pack(side='left')
+                     width=10, values=[label for _v, label in TIMER_TRIGGERS]).pack(side='left')
+        timer_action_row = ttk.Frame(detail)
+        timer_action_row.grid(row=8, column=0, columnspan=4, sticky='w', pady=(4, 0))
+        ttk.Label(timer_action_row, text='操作', width=14).pack(side='left')
+        self.var_timer_op = tk.StringVar(value='设置为')
+        ttk.Combobox(timer_action_row, textvariable=self.var_timer_op, state='readonly',
+                     width=10, values=[label for _v, label in TIMER_OPS]).pack(
+            side='left', padx=(0, 12))
+        ttk.Label(timer_action_row, text='值').pack(side='left')
+        self.var_timer_value = tk.StringVar()
+        ttk.Entry(timer_action_row, textvariable=self.var_timer_value, width=24).pack(
+            side='left', padx=(4, 0))
+        ttk.Label(timer_action_row, text='（未选操作/值不生效；保存前会提示）',
+                  foreground='#6b7280').pack(side='left', padx=(8, 0))
         self.var_field_initial = tk.StringVar()
-        self._row(detail, 8, '成立初始值', lambda p: ttk.Entry(
+        self._row(detail, 9, '成立初始值', lambda p: ttk.Entry(
             p, textvariable=self.var_field_initial))
         ttk.Label(detail, text='（可空；不填用上面的默认值）', foreground='#6b7280').grid(
-            row=8, column=2, sticky='w', padx=(6, 0))
+            row=9, column=2, sticky='w', padx=(6, 0))
         initial_row = ttk.Frame(detail)
-        initial_row.grid(row=9, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        initial_row.grid(row=10, column=0, columnspan=4, sticky='w', pady=(6, 0))
         self.var_emit_initial = tk.BooleanVar(value=False)
         self.emit_initial_check = ttk.Checkbutton(
             initial_row, text='生成 initial_values()（公司成立时的初始值）',
@@ -1456,13 +1479,15 @@ class IndustryBuilder(_Builder):
         self.initial_note.pack(side='left', padx=(10, 0))
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
         self._on_type_change()
-        ttk.Label(form, text='默认值写法：数字 0、文本 直接写、开关 True/False；公式只用 IF/round/min/max/abs/sqrt/pow/log/ln 与字段 key（从下拉选）',
+        ttk.Label(form, text='默认值写法：数字 0、文本 直接写、开关 True/False；公式只用 IF/round/min/max/abs/sqrt/pow/log/ln 与字段 key（从下拉选）；财年定时器的值按字段类型填写（开关 True/False，DICT/LIST 填 JSON）',
                   foreground='#6b7280', wraplength=480, justify='left').grid(
             row=6, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
         for var in (self.var_key, self.var_name, self.var_field_key, self.var_field_name,
                     self.var_field_type, self.var_field_table, self.var_default,
-                    self.var_formula, self.var_group, self.var_field_initial):
+                    self.var_formula, self.var_group, self.var_timer,
+                    self.var_timer_trigger, self.var_timer_op, self.var_timer_value,
+                    self.var_field_initial):
             var.trace_add('write', lambda *a: self._schedule_preview())
         self.var_emit_initial.trace_add('write', lambda *a: self._schedule_preview())
 
@@ -1584,7 +1609,11 @@ class IndustryBuilder(_Builder):
         self.var_formula.set(field.get('formula', ''))
         self.var_group.set(field.get('group', ''))
         self.var_timer.set(bool(field.get('timerEnabled')))
-        self.var_timer_trigger.set(str(field.get('timerTrigger') or 'FY_START'))
+        trigger_code = str(field.get('timerTrigger') or 'FY_START').upper()
+        self.var_timer_trigger.set(TIMER_TRIGGER_LABELS.get(trigger_code, trigger_code))
+        op_code = str(field.get('timerOp') or '').upper()
+        self.var_timer_op.set(TIMER_OP_LABELS.get(op_code, op_code) if op_code else '')
+        self.var_timer_value.set(core_text_default(field.get('timerValue')))
         self.var_field_initial.set(core_text_default(field.get('initial')))
         self._on_type_change()
 
@@ -1597,7 +1626,9 @@ class IndustryBuilder(_Builder):
             self.var_formula.set('')
             self.var_group.set('')
             self.var_timer.set(False)
-            self.var_timer_trigger.set('FY_START')
+            self.var_timer_trigger.set('财年开始')
+            self.var_timer_op.set('设置为')
+            self.var_timer_value.set('')
             self.var_field_initial.set('')
         finally:
             self._loading_row = False
@@ -1683,10 +1714,25 @@ class IndustryBuilder(_Builder):
                 field.pop('group', None)
             if self.var_timer.get():
                 field['timerEnabled'] = True
-                field['timerTrigger'] = self.var_timer_trigger.get() or 'FY_START'
+                trigger_label = self.var_timer_trigger.get()
+                field['timerTrigger'] = TIMER_TRIGGER_CODES.get(trigger_label, trigger_label) or 'FY_START'
+                op_label = self.var_timer_op.get()
+                op_code = TIMER_OP_CODES.get(op_label, op_label)
+                if op_code:
+                    field['timerOp'] = op_code
+                else:
+                    field.pop('timerOp', None)
+                timer_value = _parse_field_literal(
+                    field.get('type', 'NUMBER'), self.var_timer_value.get())
+                if timer_value is None:
+                    field.pop('timerValue', None)
+                else:
+                    field['timerValue'] = timer_value
             else:
                 field.pop('timerEnabled', None)
                 field.pop('timerTrigger', None)
+                field.pop('timerOp', None)
+                field.pop('timerValue', None)
             initial_text = self.var_field_initial.get().strip()
             if initial_text:
                 field['initial'] = _parse_literal(initial_text)
@@ -1756,6 +1802,10 @@ class IndustryBuilder(_Builder):
                 problems.append(f'字段 {key} 数据表必须是 entity/finance')
             if field.get('formula') and field.get('type') != 'NUMBER':
                 problems.append(f'字段 {key} 只有数值字段能写公式')
+            if field.get('timerEnabled'):
+                problem = _timer_problem(field)
+                if problem:
+                    problems.append(f'字段 {key} {problem}')
         formulas = {field['key']: str(field.get('formula') or '').strip()
                     for field in self.spec['fields']
                     if field.get('key') and str(field.get('formula') or '').strip()}
@@ -1822,6 +1872,69 @@ def _parse_literal(text: str):
         return float(text)
     except ValueError:
         return text
+
+
+def _parse_field_literal(field_type: str, text: str):
+    """按字段类型解析工坊里的固定值（定时器值/默认值）。空串返回 None。"""
+    raw = (text or '').strip()
+    if not raw:
+        return None
+    field_type = str(field_type or 'NUMBER').upper()
+    if field_type in ('DICT', 'LIST'):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw
+    if field_type in ('TEXT', 'REF', 'DATE'):
+        return raw
+    if field_type in ('BOOL', 'BOOLEAN'):
+        lowered = raw.lower()
+        if lowered in ('true', 'false'):
+            return lowered == 'true'
+        return raw
+    return _parse_literal(raw)
+
+
+def _timer_problem(field: dict) -> str:
+    """工坊保存前校验财年定时器配置；空字符串表示有效。"""
+    if not field.get('timerEnabled'):
+        return ''
+    if str(field.get('formula') or '').strip():
+        return '财年定时器不能与公式同时配置（公式会实时重算并覆盖定时器）'
+    if str(field.get('timerTrigger') or '').upper() not in ('FY_START', 'FY_END'):
+        return '请配置财年定时器的触发时机'
+    op = str(field.get('timerOp') or '').upper()
+    if op not in ('SET', 'ADD', 'SUB'):
+        return '请选择财年定时器的操作（设置为/增加/减少）'
+    value = field.get('timerValue')
+    if value is None:
+        return '请填写财年定时器的值'
+    field_type = str(field.get('type') or 'NUMBER').upper()
+    if field_type == 'NUMBER':
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return '数值字段的定时值必须是有限数字'
+        try:
+            finite = math.isfinite(float(value))
+        except (OverflowError, ValueError):
+            finite = False
+        if not finite:
+            return '数值字段的定时值必须是有限数字'
+    elif field_type == 'BOOL':
+        if not isinstance(value, bool):
+            return '开关字段的定时值必须是 True/False'
+    elif field_type in ('TEXT', 'REF', 'DATE'):
+        if not isinstance(value, str):
+            return '文本字段的定时值必须是文本'
+    elif field_type == 'DICT':
+        if not isinstance(value, dict):
+            return '字典字段的定时值必须是 JSON 对象'
+    elif field_type == 'LIST':
+        if not isinstance(value, list):
+            return '列表字段的定时值必须是 JSON 数组'
+    if op in ('ADD', 'SUB') and field_type not in ('NUMBER', 'DICT', 'LIST'):
+        return f'{field_type} 字段不支持增加/减少定时操作'
+    return ''
+
 
 FORMULA_FUNCTIONS = ('IF', 'round', 'min', 'max', 'abs', 'sqrt', 'pow', 'log', 'ln')
 FORMULA_OPERATORS = ('+', '-', '*', '/', '%', '(', ')', ',')

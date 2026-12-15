@@ -479,8 +479,8 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
     """落账：单事务内读当前值 → 计算后值 → 写字段值 + 不可变审计 + 字段日志。
 
     区域字段（``effect.region`` 非空）先校验公司所属区域再落账。
-    补录（``basis`` 非空）：同一合同内多个效果按内存叠加；财年计时器实体字段（产能/开采上限等）
-    只写历史审计、不回写当前值，避免污染当前财年（当前值已由 FY 计时器重置）。
+    补录（``basis`` 非空）：同一合同内多个效果按内存叠加；标记为财年定时器的实体字段（产能/开采上限等）
+    只写历史审计、不回写当前值，避免污染当前财年（当前值可能已由 FY 定时器按配置改过）。
     """
     companies = party_company_map(contract)
     fiscal_year = contract.fiscal_year
@@ -971,7 +971,7 @@ def _submit_contract(contract: Contract, *, user):
     module = load_contract_module(contract)
     basis = None
     if contract.is_backfill:
-        # 补录检查必须用「所补录财年末备份快照」，不能用当前值（当前值可能已被财年计时器重置）
+        # 补录检查必须用「所补录财年末备份快照」，不能用当前值（当前值可能已被财年定时器按配置改过）
         basis = _contract_basis(contract)
     problems, check_basis = run_check_ex(module, contract, basis=basis)
     record_check(contract, 'SUBMIT', problems, user=user, basis=check_basis)  # 检查内容+依据落库
@@ -1180,7 +1180,7 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     apply_effects(contract, effects, source=source, operator=operator, basis=basis)
     if contract.is_backfill:
         _backfill_sync(contract, effects, operator)
-    # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）不用等财年定时器
+    # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）实时重算
     recompute_after_post(contract, operator=operator)
 
     contract.status = Contract.Status.POSTED
@@ -1372,7 +1372,7 @@ def _notify_companies_changed(competition_id):
 
 
 def recompute_after_post(contract: Contract, *, operator=None):
-    """落账后重算受影响公司的公式字段：不等财年定时器，落账即自洽。"""
+    """落账后重算受影响公司的公式字段（公式实时重算，落账即自洽）。"""
     return recompute_contract_companies(contract, operator=operator)
 
 

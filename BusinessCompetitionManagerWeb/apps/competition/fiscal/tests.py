@@ -4,8 +4,11 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from apps.common import context as ctx
+from apps.competition.companies.models import Company
+from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fiscal import services as fiscal_services
-from apps.competition.fiscal.models import FiscalYear
+from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
+from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.messages.models import Message, MessageRecipient
@@ -116,3 +119,151 @@ class FiscalYearNoticeTests(TestCase):
         CompetitionMembership.objects.filter(competition=self.competition).update(is_active=False)
         fiscal_services.open_fiscal_year(user=self.user)
         self.assertFalse(self._notices().exists())
+
+
+class FiscalYearTimerTests(TestCase):
+    databases = {'default', ALIAS}
+
+    @classmethod
+    def tearDownClass(cls):
+        ctx.clear_request_context()
+        super().tearDownClass()
+
+    def setUp(self):
+        self.competition = Competition.objects.create(
+            name='财年定时器赛', code='FYT', db_name=ALIAS)
+        self.cid = self.competition.pk
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.user = get_user_model().objects.create_user(
+            username='fyt_admin', password='x' * 12, email='fyt_admin@test.local',
+            is_superuser=True)
+        self.company = Company.objects.create(name='定时器公司')
+
+    def tearDown(self):
+        ctx.clear_request_context()
+
+    def _field(self, key, field_type='NUMBER', table='ENTITY', **extra):
+        values = {
+            'field_key': key, 'name': key, 'field_type': field_type,
+            'data_table': table, 'timer_enabled': True,
+            'timer_trigger': IndustryField.TimerTrigger.FY_START,
+        }
+        values.update(extra)
+        return IndustryField.objects.create(**values)
+
+    def _value(self, key, value, fiscal_year=None):
+        return CompanyFieldValue.objects.create(
+            company=self.company, field_key=key,
+            fiscal_year=fiscal_year, value=value,
+            version=1)
+
+    def test_fy_start_set_entity(self):
+        self._field('labor', timer_op='SET', timer_value=7)
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='labor', fiscal_year__isnull=True)
+        self.assertEqual(row.value, 7)
+        log = FieldLog.objects.get(company=self.company, field_key='labor')
+        self.assertEqual(log.source, FieldLog.Source.FY_TIMER)
+        self.assertEqual(log.op, 'SET')
+        self.assertEqual(log.before_raw, 0.0)
+        self.assertEqual(log.after_raw, 7)
+
+    def test_fy_start_add_entity_uses_current_value_and_recalculates_formula(self):
+        self._field('base', timer_op='ADD', timer_value=10)
+        self._value('base', 100)
+        self._field(
+            'total', formula='base * 2', is_calculated=True,
+            timer_enabled=False, timer_trigger='')
+        self._value('total', 200)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        base = CompanyFieldValue.objects.get(
+            company=self.company, field_key='base', fiscal_year__isnull=True)
+        total = CompanyFieldValue.objects.get(
+            company=self.company, field_key='total', fiscal_year__isnull=True)
+        self.assertEqual(base.value, 110)
+        self.assertEqual(total.value, 220)
+        calc_log = FieldLog.objects.get(
+            company=self.company, field_key='total',
+            source=FieldLog.Source.CALC)
+        self.assertEqual(calc_log.before_raw, 200)
+        self.assertEqual(calc_log.after_raw, 220)
+
+    def test_fy_start_add_finance_uses_previous_year_value(self):
+        self._field(
+            'cash', table='FINANCE', default_value=0,
+            timer_op='ADD', timer_value=10)
+        fy0 = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.CLOSED)
+        self._value('cash', 100, fiscal_year=fy0)
+
+        fy1 = fiscal_services.open_fiscal_year(user=self.user)
+
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year=fy1)
+        self.assertEqual(row.value, 110)
+        log = FieldLog.objects.get(
+            company=self.company, field_key='cash',
+            source=FieldLog.Source.FY_TIMER)
+        self.assertEqual(log.op, 'ADD')
+        self.assertEqual(log.before_raw, 100)
+        self.assertEqual(log.after_raw, 110)
+
+    def test_fy_start_add_finance_falls_back_to_default(self):
+        self._field(
+            'cash', table='FINANCE', default_value=5,
+            timer_op='ADD', timer_value=2)
+        fy0 = fiscal_services.open_fiscal_year(user=self.user)
+
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year=fy0)
+        self.assertEqual(row.value, 7)
+
+    def test_fy_end_sub_finance_runs_before_backup(self):
+        self._field(
+            'cash', table='FINANCE', default_value=0,
+            timer_trigger=IndustryField.TimerTrigger.FY_END,
+            timer_op='SUB', timer_value=30)
+        fy0 = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.OPEN)
+        self._value('cash', 100, fiscal_year=fy0)
+
+        fiscal_services.close_fiscal_year(user=self.user)
+
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year=fy0)
+        self.assertEqual(row.value, 70)
+        backup = FiscalYearBackup.objects.get(
+            fiscal_year=fy0, company=self.company)
+        self.assertEqual(backup.snapshot.get('cash'), 70)
+        log = FieldLog.objects.get(
+            company=self.company, field_key='cash',
+            source=FieldLog.Source.FY_TIMER)
+        self.assertEqual(log.op, 'SUB')
+        self.assertEqual(log.before_raw, 100)
+        self.assertEqual(log.after_raw, 70)
+
+    def test_dict_timer_add_uses_current_entity_value(self):
+        self._field(
+            'stock', field_type='DICT', default_value={'a': 1},
+            timer_op='ADD', timer_value={'a': 2})
+        self._value('stock', {'a': 10})
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='stock', fiscal_year__isnull=True)
+        self.assertEqual(row.value, {'a': 12})
+
+    def test_timer_without_operation_is_ignored(self):
+        self._field('legacy', timer_op='', timer_value=None)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertFalse(CompanyFieldValue.objects.filter(
+            company=self.company, field_key='legacy').exists())
+        self.assertFalse(FieldLog.objects.filter(
+            source=FieldLog.Source.FY_TIMER, field_key='legacy').exists())

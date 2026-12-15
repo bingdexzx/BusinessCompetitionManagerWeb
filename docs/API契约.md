@@ -5,7 +5,7 @@
 > 请求头约定：`X-Competition-Id`（缺省时按 URL 解析）、`X-Trace-Id`、`X-Device-Screen`。
 > 错误响应统一：`{ code, message, details }`；成功响应均为 camelCase JSON。
 >
-> **维护约定（2026-11 起）**：接口以代码为准，本文随改动同步；最近一次核对：2026-12-10。
+> **维护约定（2026-11 起）**：接口以代码为准，本文随改动同步；最近一次核对：2026-12-15。
 
 ## 2026-11 接口变更
 
@@ -88,7 +88,7 @@
 | PATCH | `/competitions/{cid}/teams/{tid}/industry` | **手动调整队伍产业** `{industryFinal, industryChoice?, industryAdjustAccepted?}`（系统超管）；同步创建/更新公司并回填产业初始值 |
 | POST | `/competitions/{cid}/teams/{tid}/company` | **分配/修改队伍公司** `{industryKey, companyName}`（系统超管）→ 建/改公司（一队一公司）并按产业回填初始字段值；产业须已导入；分配后公司由**所辖管理员**管理，参赛代表只读 |
 | GET | `/competitions/{cid}/industries` | 本比赛**已导入**的产业插件 `[{key, name, version}]`（分配公司选产业用；比赛成员可见） |
-| GET | `/competitions/{cid}/industry-fields` | 本比赛产业字段元数据（默认仅启用字段，`?includeInactive=1` 含停用）：`[{id, key, name, fieldType, dataTable, pluginKey, formula, isCalculated, timerEnabled, group, order, active}]`（比赛成员可见） |
+| GET | `/competitions/{cid}/industry-fields` | 本比赛产业字段元数据（默认仅启用字段，`?includeInactive=1` 含停用）：`[{id, key, name, fieldType, dataTable, pluginKey, formula, isCalculated, timerEnabled, timerTrigger, timerOp, timerValue, group, order, active}]`（比赛成员可见） |
 | PATCH | `/competitions/{cid}/industry-fields/{key}` | 字段治理 `{group?, order?, active?}`（系统超管；写 `SCHEMA_CHANGE` 字段日志） |
 | POST | `/competitions/{cid}/industry-fields/reorder` | 按 `{keys: [...]}` 顺序重排字段（系统超管）→ `{ok, count}` |
 | GET/POST | `/competitions/{cid}/invites` | 激活码列表 / 生成 `{identity?, maxUses?, validDays?, note?}`（超管） |

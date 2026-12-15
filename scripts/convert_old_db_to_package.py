@@ -515,7 +515,8 @@ def main():
         '## 转换约定',
         '',
         '- **产业字段**：旧 `field_type` → 新 `NUMBER/TEXT/BOOL`；默认值按 JSON/数字解析；',
-        '  `calc_graph` 里的公式表达式提取为字段 `formula`；定时器 `timer_enabled/timer_trigger` 保留；',
+        '  `calc_graph` 里的公式表达式提取为字段 `formula`；定时器 `timer_enabled/timer_trigger` 保留为旧配置，'
+        '新格式还需补 `timerOp/timerValue`（不补则导入时忽略并提示）；',
         '- **数据表归属**：旧库无「实体表/财务报表」概念，统一按 `entity` 转换（如需按财年记账请手工调整 `table: finance`）；',
         '- **合同类型**：DSL 的 conditions/effects 内联为插件求值器；参与方/输入项保留中文 key；',
         '  `INDUSTRY_IS` 条件已改写为新产业 key，并依赖运行时 `ctx.company_industry()`；',

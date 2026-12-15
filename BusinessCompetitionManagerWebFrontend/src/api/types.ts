@@ -369,6 +369,10 @@ export interface IndustryFieldMeta {
   pluginKey?: string
   formula?: string
   isCalculated?: boolean
+  timerEnabled?: boolean
+  timerTrigger?: string
+  timerOp?: 'SET' | 'ADD' | 'SUB' | ''
+  timerValue?: unknown
 }
 
 export type PluginKind = 'CONTRACT' | 'INDUSTRY'

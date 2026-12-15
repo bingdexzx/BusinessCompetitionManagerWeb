@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import ast
+import math
 import sys
 from pathlib import Path
 
@@ -172,6 +173,52 @@ def _check_field(problems: list[str], where: str, field) -> None:
                 problems.append(f'{where}.fields[{index}].type 目前只支持 NUMBER')
 
 
+VALID_TIMER_TRIGGERS = {'FY_START', 'FY_END'}
+VALID_TIMER_OPS = {'SET', 'ADD', 'SUB'}
+TIMER_ADD_SUB_TYPES = {'NUMBER', 'DICT', 'LIST'}
+
+
+def _timer_field_problem(field: dict) -> str:
+    """财年定时器配置问题；空字符串表示无需处理。"""
+    if not field.get('timerEnabled'):
+        return ''
+    if str(field.get('formula') or '').strip():
+        return '财年定时器不能与公式同时配置（公式会实时重算并覆盖定时器）'
+    if str(field.get('timerTrigger') or '').upper() not in VALID_TIMER_TRIGGERS:
+        return '启用了财年定时器但缺少合法 timerTrigger（FY_START/FY_END）'
+    op = str(field.get('timerOp') or '').upper()
+    if op not in VALID_TIMER_OPS:
+        return '启用了财年定时器但未配置 timerOp（SET/ADD/SUB）'
+    if 'timerValue' not in field or field.get('timerValue') is None:
+        return '启用了财年定时器但未配置 timerValue'
+    field_type = str(field.get('type') or 'NUMBER').upper()
+    if field_type == 'BOOLEAN':
+        field_type = 'BOOL'
+    value = field.get('timerValue')
+    if field_type == 'NUMBER':
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return '定时值必须是有限数字'
+        try:
+            finite = math.isfinite(float(value))
+        except (OverflowError, ValueError):
+            finite = False
+        if not finite:
+            return '定时值必须是有限数字'
+    elif field_type == 'BOOL' and not isinstance(value, bool):
+        return '定时值必须是布尔值'
+    elif field_type in ('TEXT', 'REF', 'DATE') and not isinstance(value, str):
+        return '定时值必须是文本'
+    elif field_type == 'DICT' and not isinstance(value, dict):
+        return '定时值必须是字典'
+    elif field_type == 'LIST' and not isinstance(value, list):
+        return '定时值必须是列表'
+    elif field_type not in VALID_INDUSTRY_FIELD_TYPES:
+        return f'字段类型 {field_type} 不支持财年定时器'
+    if op in ('ADD', 'SUB') and field_type not in TIMER_ADD_SUB_TYPES:
+        return f'{field_type} 字段不支持 {op} 定时操作'
+    return ''
+
+
 def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
     """校验一段插件源码，返回问题列表（空 = 通过）。"""
     problems: list[str] = []
@@ -307,6 +354,9 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
                         '（NUMBER/TEXT/BOOL/REF/DATE/DICT/LIST）')
                 elif field.get('formula') and field_type != 'NUMBER':
                     problems.append(f'FIELDS[{index}] 只有 NUMBER 字段可以写 formula')
+                timer_problem = _timer_field_problem(field)
+                if timer_problem:
+                    problems.append(f'FIELDS[{index}]（{field["key"]}）：{timer_problem}')
     else:
         problems.append('既不是合同插件（CONTRACT_KEY）也不是产业插件（INDUSTRY_KEY）')
     return problems

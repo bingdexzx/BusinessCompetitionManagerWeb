@@ -91,6 +91,8 @@ class IndustryFieldSpec(TypedDict):
     group: NotRequired[str]
     timerEnabled: NotRequired[bool]
     timerTrigger: NotRequired[str]
+    timerOp: NotRequired[str]
+    timerValue: NotRequired[Any]
 
 
 # ---------------------------------------------------------------- 构造函数
@@ -168,50 +170,60 @@ def party_role(role: str, label: str, optional: bool = False) -> PartyRole:
 def industry_number_field(key: str, name: str, table: str = 'entity',
                           default: float | None = 0, group: str = '',
                           timer_enabled: bool = False,
-                          timer_trigger: str = 'FY_START') -> IndustryFieldSpec:
+                          timer_trigger: str = 'FY_START',
+                          timer_op: str = '', timer_value: Any = None) -> IndustryFieldSpec:
     """产业数值字段（NUMBER）——注意与合同输入项的 ``number_field`` 区分。"""
     return industry_field(key, name, 'NUMBER', table, default, '', group,
-                          timer_enabled, timer_trigger)
+                          timer_enabled, timer_trigger, timer_op, timer_value)
 
 
 def industry_text_field(key: str, name: str, table: str = 'entity',
                         default: str = '', group: str = '',
                         timer_enabled: bool = False,
-                        timer_trigger: str = 'FY_START') -> IndustryFieldSpec:
+                        timer_trigger: str = 'FY_START',
+                        timer_op: str = '', timer_value: Any = None) -> IndustryFieldSpec:
     """产业文本字段（TEXT）——注意与合同输入项的 ``text_field`` 区分。"""
     return industry_field(key, name, 'TEXT', table, default, '', group,
-                          timer_enabled, timer_trigger)
+                          timer_enabled, timer_trigger, timer_op, timer_value)
 
 
 def industry_bool_field(key: str, name: str, table: str = 'entity',
                         default: bool = False, group: str = '',
                         timer_enabled: bool = False,
-                        timer_trigger: str = 'FY_START') -> IndustryFieldSpec:
+                        timer_trigger: str = 'FY_START',
+                        timer_op: str = '', timer_value: Any = None) -> IndustryFieldSpec:
     """产业开关字段（BOOL）——注意与合同输入项的 ``bool_field`` 区分。"""
     return industry_field(key, name, 'BOOL', table, default, '', group,
-                          timer_enabled, timer_trigger)
+                          timer_enabled, timer_trigger, timer_op, timer_value)
 
 
 def industry_dict_field(key: str, name: str, table: str = 'entity',
-                        default: dict | None = None, group: str = '') -> IndustryFieldSpec:
+                        default: dict | None = None, group: str = '',
+                        timer_enabled: bool = False, timer_trigger: str = 'FY_START',
+                        timer_op: str = '', timer_value: Any = None) -> IndustryFieldSpec:
     """产业字典字段（DICT）：值是 JSON 对象；效果 ADD 同名键数值相加、SUB 逐键减数值。"""
-    return industry_field(key, name, 'DICT', table, default if default is not None else {},
-                          '', group)
+    return industry_field(
+        key, name, 'DICT', table, default if default is not None else {}, '', group,
+        timer_enabled, timer_trigger, timer_op, timer_value)
 
 
 def industry_list_field(key: str, name: str, table: str = 'entity',
-                        default: list | None = None, group: str = '') -> IndustryFieldSpec:
+                        default: list | None = None, group: str = '',
+                        timer_enabled: bool = False, timer_trigger: str = 'FY_START',
+                        timer_op: str = '', timer_value: Any = None) -> IndustryFieldSpec:
     """产业列表字段（LIST）：值是 JSON 数组；效果 ADD 并集去重追加、SUB 移除值。"""
-    return industry_field(key, name, 'LIST', table, default if default is not None else [],
-                          '', group)
+    return industry_field(
+        key, name, 'LIST', table, default if default is not None else [], '', group,
+        timer_enabled, timer_trigger, timer_op, timer_value)
 
 
 def industry_field(key: str, name: str, type: str = 'NUMBER',
                    table: Literal['entity', 'finance'] = 'entity',
                    default: Any = None, formula: str = '', group: str = '',
                    timer_enabled: bool = False,
-                   timer_trigger: Literal['FY_START', 'FY_END'] = 'FY_START') -> IndustryFieldSpec:
-    """产业字段（写 FIELDS 用）；formula 非空时由引擎重算。"""
+                   timer_trigger: Literal['FY_START', 'FY_END'] = 'FY_START',
+                   timer_op: str = '', timer_value: Any = None) -> IndustryFieldSpec:
+    """产业字段（写 FIELDS 用）；公式实时重算，财年定时器按 timerOp/timerValue 执行。"""
     field: IndustryFieldSpec = {'key': key, 'name': name, 'type': type, 'table': table}
     if default is not None:
         field['default'] = default
@@ -219,7 +231,11 @@ def industry_field(key: str, name: str, type: str = 'NUMBER',
         field['formula'] = formula
     if group:
         field['group'] = group
-    if timer_enabled:
+    if timer_enabled or timer_op or timer_value is not None:
         field['timerEnabled'] = True
-        field['timerTrigger'] = timer_trigger
+        field['timerTrigger'] = str(timer_trigger or 'FY_START').upper()
+        if timer_op:
+            field['timerOp'] = str(timer_op).upper()
+        if timer_value is not None:
+            field['timerValue'] = timer_value
     return field

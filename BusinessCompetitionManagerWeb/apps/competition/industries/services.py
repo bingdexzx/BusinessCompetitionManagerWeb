@@ -56,11 +56,19 @@ def _normalize_default(field_type, default):
     return default
 
 
+TIMER_OPS = {'SET', 'ADD', 'SUB'}
+TIMER_TRIGGERS = {'FY_START', 'FY_END'}
+TIMER_ADD_SUB_TYPES = {'NUMBER', 'DICT', 'LIST'}
+
+
 def _field_defaults(spec: dict, plugin_key: str, plugin_version: str) -> dict:
     formula = spec.get('formula') or ''
     # 插件可给字段指定展示分组（如「资产负债」「现金流」）；未指定则不设 group
     group = (spec.get('group') or '').strip()
     field_type = TYPE_MAP.get(spec.get('type'), IndustryField.FieldType.NUMBER)
+    timer_op = str(spec.get('timerOp') or '').strip().upper()
+    if timer_op not in TIMER_OPS:
+        timer_op = ''
     return {
         'name': spec.get('name') or spec['key'],
         'field_type': field_type,
@@ -69,11 +77,89 @@ def _field_defaults(spec: dict, plugin_key: str, plugin_version: str) -> dict:
         'data_table': TABLE_MAP.get(spec.get('table'), IndustryField.DataTable.ENTITY),
         'is_calculated': bool(spec.get('isCalculated')) or bool(formula),
         'timer_enabled': bool(spec.get('timerEnabled')),
-        'timer_trigger': spec.get('timerTrigger') or '',
+        'timer_trigger': str(spec.get('timerTrigger') or '').strip().upper(),
+        'timer_op': timer_op,
+        'timer_value': spec.get('timerValue'),
         'meta': {'group': group} if group else {},
         'plugin_key': plugin_key,
         'plugin_version': plugin_version,
     }
+
+
+def _timer_type(field_type) -> str:
+    value = str(field_type or 'NUMBER').upper()
+    return 'BOOL' if value in ('BOOL', 'BOOLEAN') else value
+
+
+def _timer_value_problem(field_type, op: str, value) -> str:
+    ft = _timer_type(field_type)
+    if value is None:
+        return '未配置定时值'
+    if ft == 'NUMBER':
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return '定时值必须是有限数字'
+        try:
+            finite = math.isfinite(float(value))
+        except (OverflowError, ValueError):
+            finite = False
+        if not finite:
+            return '定时值必须是有限数字'
+    elif ft == 'BOOL':
+        if not isinstance(value, bool):
+            return '定时值必须是布尔值'
+    elif ft == 'TEXT':
+        if not isinstance(value, str):
+            return '定时值必须是文本'
+    elif ft == 'DICT':
+        if not isinstance(value, dict):
+            return '定时值必须是字典'
+    elif ft == 'LIST':
+        if not isinstance(value, list):
+            return '定时值必须是列表'
+    elif ft in ('REF', 'DATE'):
+        if not isinstance(value, str):
+            return '定时值必须是文本'
+    else:
+        return f'字段类型 {ft} 不支持财年定时器'
+    if op in ('ADD', 'SUB') and ft not in TIMER_ADD_SUB_TYPES:
+        return f'{ft} 字段不支持 {op} 定时操作'
+    return ''
+
+
+def timer_config_problem(field_type, *, enabled: bool, trigger, op, value,
+                         has_formula: bool = False) -> str:
+    """财年定时器配置问题；空字符串表示配置有效。"""
+    if not enabled:
+        return ''
+    if has_formula:
+        return '财年定时器字段不能同时配置公式（公式会实时重算并覆盖定时器）'
+    if str(trigger or '').upper() not in TIMER_TRIGGERS:
+        return '启用了财年定时器但未配置合法触发时机（FY_START/FY_END）'
+    op_text = str(op or '').strip().upper()
+    if op_text not in TIMER_OPS:
+        return ('启用了财年定时器但未配置定时操作（SET/ADD/SUB）'
+                if not op_text else f'定时器操作非法：{op}')
+    return _timer_value_problem(field_type, op_text, value)
+
+
+def timer_spec_problem(spec: dict) -> str:
+    """插件 FIELDS 项（dict）的财年定时器配置问题。"""
+    return timer_config_problem(
+        spec.get('type'), enabled=bool(spec.get('timerEnabled')),
+        trigger=spec.get('timerTrigger'), op=spec.get('timerOp'),
+        value=spec.get('timerValue'),
+        has_formula=bool(str(spec.get('formula') or '').strip()),
+    )
+
+
+def timer_field_problem(field: IndustryField) -> str:
+    """数据库字段定义的财年定时器配置问题。"""
+    return timer_config_problem(
+        field.field_type, enabled=bool(field.timer_enabled),
+        trigger=field.timer_trigger, op=field.timer_op,
+        value=field.timer_value,
+        has_formula=bool(field.is_calculated or field.formula),
+    )
 
 
 # 「所在地」字段键：区域总览按「公司所在地 == 该区域下的地图节点名」把公司归入区域

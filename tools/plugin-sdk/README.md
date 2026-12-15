@@ -74,12 +74,17 @@ def apply(ctx: ContractContext) -> list[Effect]:
 | `list_field(key, label, table, item_label, fields=None, optional=False)` | 清单（LIST:\<表\>） | `fields=[]` 表示只登记条目 |
 | `list_sub_field(key, label, min=0, max=None)` | 清单行内数量 | — |
 | `party_role(role, label, optional=False)` | 参与方角色 | `role` 是 `ctx.party()` / `Effect` 的键 |
-| `industry_number_field(key, name, table='entity', default=0, group='', timer_enabled=False, timer_trigger='FY_START')` | **产业**数值字段 | 写 `FIELDS` 用，等价 `industry_field(..., 'NUMBER', ...)` |
+| `industry_number_field(key, name, table='entity', default=0, group='', timer_enabled=False, timer_trigger='FY_START', timer_op='', timer_value=None)` | **产业**数值字段 | 写 `FIELDS` 用，等价 `industry_field(..., 'NUMBER', ...)` |
 | `industry_text_field(key, name, table='entity', default='', …)` | **产业**文本字段 | 写 `FIELDS` 用 |
 | `industry_bool_field(key, name, table='entity', default=False, …)` | **产业**开关字段 | 写 `FIELDS` 用 |
 | `industry_dict_field(key, name, table='entity', default=None, …)` | **产业**字典字段（DICT） | 值是 JSON 对象；效果 ADD 同名键数值相加、SUB 逐键减数值 |
 | `industry_list_field(key, name, table='entity', default=None, …)` | **产业**列表字段（LIST） | 值是 JSON 数组；效果 ADD 并集去重、SUB 移除值 |
-| `industry_field(key, name, type='NUMBER', table='entity', default=None, formula='', group='', timer_enabled=False, timer_trigger='FY_START')` | 产业字段（通用） | 参数均可按顺序位置传；`formula` 非空即由引擎重算 |
+| `industry_field(key, name, type='NUMBER', table='entity', default=None, formula='', group='', timer_enabled=False, timer_trigger='FY_START', timer_op='', timer_value=None)` | 产业字段（通用） | 参数均可按顺序位置传；`formula` 非空即由引擎实时重算 |
+
+> 财年定时器字段：`timer_trigger` 取 `FY_START` / `FY_END`，`timer_op` 取 `SET` / `ADD` / `SUB`，
+> `timer_value` 是固定值（类型须与字段一致；`ADD` / `SUB` 还支持 `DICT` / `LIST` 的合并/移除语义）。
+> timer 操作只在财年开始或结束时执行；`formula` 字段实时重算，不能同时配置定时器。
+> 只提供 `timer_op` / `timer_value` 会自动启用定时器；旧的仅 `timer_enabled` 配置不会重算，校验会提示。
 
 > **别混用两套构造器**：
 > - 合同的 `number_field/text_field/bool_field/ref_field/list_field` 返回 `InputField`，只能放 `INPUT_SCHEMA`；
@@ -196,7 +201,7 @@ python tools/package-tools/package_tools.py test my_package --case cases.json
 | [examples/case_contract_purchase.json](examples/case_contract_purchase.json) | 上面采购合同对应的本地试跑用例 |
 | [examples/contract_inventory_check.py](examples/contract_inventory_check.py) | 字典库存校验 + 扣减示例（check 报告不足，apply 扣减 `raw_stock` 字典） |
 | [examples/case_inventory_check.json](examples/case_inventory_check.json) | 库存充足 / 不足两个本地试跑用例 |
-| [examples/industry_manufacture.py](examples/industry_manufacture.py) | 产业字段、公式、财年重置字段配置 |
+| [examples/industry_manufacture.py](examples/industry_manufacture.py) | 产业字段、公式、财年定时器配置 |
 
 ## 4. 类型/补全能力
 

@@ -442,6 +442,15 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
                         f'{stats["industryName"]}：公式循环 {path_text}，已拒绝计算'
                         '（这些字段不会参与重算，请修正公式后重新导入）')
 
+                for spec in entry['module'].FIELDS:
+                    if not isinstance(spec, dict):
+                        continue
+                    problem = industry_services.timer_spec_problem(spec)
+                    if problem:
+                        report['warnings'].append(
+                            f'{stats["industryName"]}.{spec.get("key") or "?"}：'
+                            f'{problem}，已忽略')
+
             # 区域字段定义（比赛包 region-fields.json）
             _import_region_fields(root, manifest, report)
             if report['errors']:
