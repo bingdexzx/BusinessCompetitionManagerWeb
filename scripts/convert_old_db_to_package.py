@@ -1,7 +1,7 @@
 """把旧版 SQLite 库（dist/db.sqlite3）中的产业类型 / 合同类型 / 合同实例转换为新版比赛包。
 
 旧版合同 DSL（conditions + effects + graph）翻译为新版 Python 插件（check/apply + 内嵌求值器），
-并生成 industries.xlsx / contracts.xlsx；依赖 basedata 清单聚合的合同类型跳过并写入报告。
+并生成 contracts.xlsx；依赖 basedata 清单聚合的合同类型跳过并写入报告。
 
 用法：
     .venv\\Scripts\\python.exe scripts\\convert_old_db_to_package.py
@@ -302,7 +302,7 @@ def parse_default(value):
         s = value.strip()
         if s in ('{}', '[]') or s.startswith('{') or s.startswith('['):
             try:
-                # 字典/列表默认值按 JSON 字符串保存（与 xlsx 单元格类型一致，便于对账）
+                # 字典/列表默认值按 JSON 字符串保存
                 return json.dumps(json.loads(s), ensure_ascii=False)
             except ValueError:
                 return value
@@ -490,28 +490,9 @@ def main():
     # ---------- xlsx ----------
     from openpyxl import Workbook
 
-    wb = Workbook()
-    ws = wb.active
-    ws.title = 'industries'
-    ws.append(['industryKey', 'name', 'pluginFile', 'description'])
-    for ind in industries:
-        key = industry_key_by_id[ind['id']]
-        ws.append([key, ind['name'],
-                   f'plugins/industry_{key}.py', ind.get('description') or ''])
-    ws2 = wb.create_sheet('fields')
-    ws2.append(['industryKey', 'fieldKey', 'name', 'type', 'defaultValue', 'formula',
-                'table', 'isCalculated', 'timerEnabled', 'timerTrigger'])
-    for key, fields in fields_by_industry.items():
-        for f in fields:
-            ftype = FIELD_TYPE_MAP.get((f['field_type'] or 'STRING').upper(), 'TEXT')
-            default = parse_default(f['default_value'])
-            ws2.append([key, f['field_key'], f['name'], ftype,
-                        '' if default is None else default,
-                        extract_formula(f), 'entity',
-                        'TRUE' if f['is_calculated'] else 'FALSE',
-                        'TRUE' if f['timer_enabled'] else 'FALSE',
-                        f['timer_trigger'] or ''])
-    wb.save(OUT / 'sheets' / 'industries.xlsx')
+    stale_industries = OUT / 'sheets' / 'industries.xlsx'
+    if stale_industries.exists():
+        stale_industries.unlink()
 
     wb2 = Workbook()
     ws3 = wb2.active

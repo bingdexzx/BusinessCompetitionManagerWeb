@@ -34,7 +34,6 @@ my_package/
 ├── dashboard.json              # 仪表盘布局（可选，init 会生成示例）
 ├── region-fields.json          # 区域字段定义（可选，init 会生成示例）
 ├── sheets/
-│   ├── industries.xlsx         # industries + fields 两个工作表
 │   └── contracts.xlsx
 ├── .vscode/settings.json        # 让编辑器解析 bcm_plugin_sdk（不进 zip）
 ├── pyrightconfig.json           # pyright/Pylance 配置（不进 zip）
@@ -74,10 +73,10 @@ python -m bcm_plugin_sdk check --all plugins/
 
 **xlsx**
 
-- `industries.xlsx`：必须有 `industries` 表及 `industryKey/name/pluginFile` 列，
-  行里的 `industryKey` 必须对应 INDUSTRY 插件、`pluginFile` 必须存在；
 - `contracts.xlsx`：必须有 `contractTypeKey/name/partiesJSON/inputsJSON` 列，
   `contractTypeKey` 必须对应 CONTRACT 插件；
+- `industries.xlsx`（industries / fields 两张对账表）已废弃：`init` 不再生成、`check` 不再校验；
+  旧包里的该文件会按普通表格文件保留，但导入器不再读取或对账；
 - 可选 `dashboard.json` / `region-fields.json` 必须是合法 JSON。
 
 **dashboard.json（可选）**

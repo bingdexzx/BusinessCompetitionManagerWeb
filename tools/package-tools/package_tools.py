@@ -238,7 +238,6 @@ plugins/
   contract_example.py
   industry_example.py
 sheets/
-  industries.xlsx
   contracts.xlsx
 ```
 
@@ -291,18 +290,6 @@ def cmd_init(args) -> int:
         'pythonVersion': '3.12',
     }, ensure_ascii=False, indent=2), encoding='utf-8')
 
-    _write_xlsx(root / 'sheets' / 'industries.xlsx', {
-        'industries': (
-            ['industryKey', 'name', 'pluginFile', 'description'],
-            [['example_industry', '示例产业', 'plugins/industry_example.py', '示例产业']],
-        ),
-        'fields': (
-            ['industryKey', 'fieldKey', 'name', 'type', 'defaultValue', 'formula',
-             'table', 'isCalculated', 'timerEnabled', 'timerTrigger'],
-            [['example_industry', 'cash', '现金', 'NUMBER', 100000, '', 'finance',
-              'FALSE', 'FALSE', '']],
-        ),
-    })
     _write_xlsx(root / 'sheets' / 'contracts.xlsx', {
         'contracts': (
             ['contractTypeKey', 'name', 'partiesJSON', 'inputsJSON', 'fiscalYear', 'notes'],
@@ -324,8 +311,6 @@ def cmd_init(args) -> int:
              'sha256': sha256_file(root / 'plugins/industry_example.py')},
         ],
         'sheets': [
-            {'file': 'sheets/industries.xlsx',
-             'sha256': sha256_file(root / 'sheets/industries.xlsx')},
             {'file': 'sheets/contracts.xlsx',
              'sha256': sha256_file(root / 'sheets' / 'contracts.xlsx')},
         ],
@@ -677,35 +662,7 @@ def validate_sheet(path: Path, root: Path, manifest: dict) -> None:
         error(f'{path.name}: 无法读取：{exc}')
         return
     names = set(workbook.sheetnames)
-    if path.name == 'industries.xlsx':
-        if 'industries' not in names:
-            error(f'{path.name}: 缺少 industries 工作表')
-        else:
-            headers = _headers(workbook['industries'])
-            for col in ('industryKey', 'name', 'pluginFile'):
-                if col not in headers:
-                    error(f'{path.name}: industries 缺少列 {col}')
-        industry_keys = {entry.get('key') for entry in manifest.get('plugins') or []
-                         if str(entry.get('kind')).upper() == 'INDUSTRY'}
-        if 'industries' in names:
-            sheet = workbook['industries']
-            headers = _headers(sheet)
-            if 'industryKey' in headers and 'pluginFile' in headers:
-                index_key = _column_index(sheet, 'industryKey')
-                index_file = _column_index(sheet, 'pluginFile')
-                for row in sheet.iter_rows(min_row=2, values_only=True):
-                    key = row[index_key] if index_key < len(row) else None
-                    file_rel = row[index_file] if index_file < len(row) else None
-                    if key and industry_keys and key not in industry_keys:
-                        error(f'{path.name}: 产业 {key} 没有对应的 INDUSTRY 插件')
-                    if file_rel and not (root / str(file_rel)).exists():
-                        error(f'{path.name}: pluginFile 不存在：{file_rel}')
-        if 'fields' in names:
-            headers = _headers(workbook['fields'])
-            for col in ('industryKey', 'fieldKey', 'name', 'type', 'table'):
-                if col not in headers:
-                    error(f'{path.name}: fields 缺少列 {col}')
-    elif path.name == 'contracts.xlsx':
+    if path.name == 'contracts.xlsx':
         sheet = 'contracts' if 'contracts' in names else (
             workbook.sheetnames[0] if workbook.sheetnames else '')
         if not sheet:

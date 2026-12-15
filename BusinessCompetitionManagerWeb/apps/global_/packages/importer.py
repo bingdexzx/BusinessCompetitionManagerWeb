@@ -285,7 +285,7 @@ def import_package(*, competition, zip_path, file_name, user):
             dashboard_layout = _load_dashboard(root, manifest, competition, report)
 
         if report['errors']:
-            # 后续阶段（dashboard 校验 / industries 字段对账等）追加了错误：
+            # 后续阶段（dashboard 校验等）追加了错误：
             # 即使主体数据已导入，也必须按失败处理（回滚新建库 + 落 FAILED 报告）
             raise ImportFailure(report)
 
@@ -462,12 +462,6 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
                         f'{stats["industryName"]}：公式循环 {path_text}，已拒绝计算'
                         '（这些字段不会参与重算，请修正公式后重新导入）')
 
-            # industries.xlsx 对账
-            _import_industries_sheet(root, industry_modules, report)
-            if report['errors']:
-                # 对账错误必须让比赛库事务回滚，不能只把错误写进报告后照常提交
-                raise ImportFailure(report)
-
             # 区域字段定义（比赛包 region-fields.json）
             _import_region_fields(root, manifest, report)
             if report['errors']:
@@ -499,117 +493,6 @@ def _find_sheet(root: Path, sheet_key: str):
             if path.exists():
                 return path
     return None
-
-
-def _norm_text(value) -> str:
-    return '' if value is None else str(value).strip()
-
-
-def _norm_type(value) -> str:
-    text = _norm_text(value).upper() or 'NUMBER'
-    return 'BOOL' if text == 'BOOLEAN' else text
-
-
-def _norm_table(value) -> str:
-    return (_norm_text(value) or 'entity').lower()
-
-
-def _norm_bool(value) -> bool:
-    if isinstance(value, bool):
-        return value
-    return _norm_text(value).lower() in ('true', '1', 'yes', 'y', '是')
-
-
-def _norm_default(value) -> str:
-    """defaultValue 单元格 ↔ 插件 default 的宽松比较（''/None 等价、布尔大小写等价）。"""
-    import json as _json
-
-    if isinstance(value, bool):
-        return 'true' if value else 'false'
-    if isinstance(value, (int, float)):
-        return _json.dumps(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return ''
-        low = text.lower()
-        if low in ('true', 'false'):
-            return low
-        try:
-            return _json.dumps(_json.loads(text), ensure_ascii=False, sort_keys=True)
-        except ValueError:
-            return text
-    return _json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-
-
-def _field_row_mismatches(row: dict, spec: dict, headers: list[str]) -> list[str]:
-    """表格行与插件 FIELDS 的差异（只比对表里出现的列）。"""
-    problems: list[str] = []
-
-    def compare(column: str, sheet_value, plugin_value, label: str, normalizer) -> None:
-        if column not in headers:
-            return
-        left, right = normalizer(sheet_value), normalizer(plugin_value)
-        if left != right:
-            problems.append(f'{label} 与插件不一致（表格 {left!r} / 插件 {right!r}）')
-
-    compare('name', row.get('name'), spec.get('name'), '字段名', _norm_text)
-    compare('type', row.get('type'), spec.get('type'), '类型', _norm_type)
-    compare('table', row.get('table'), spec.get('table'), '数据表', _norm_table)
-    compare('formula', row.get('formula'), spec.get('formula'), '公式', _norm_text)
-    compare('defaultvalue', row.get('defaultvalue'), spec.get('default'),
-            '默认值', _norm_default)
-    compare('iscalculated', row.get('iscalculated'),
-            spec.get('isCalculated') if spec.get('isCalculated') is not None
-            else bool(spec.get('formula')),
-            'isCalculated', _norm_bool)
-    compare('timerenabled', row.get('timerenabled'),
-            spec.get('timerEnabled'), 'timerEnabled', _norm_bool)
-    compare('timertrigger', row.get('timertrigger'),
-            spec.get('timerTrigger'), 'timerTrigger',
-            lambda value: _norm_text(value).upper())
-    return problems
-
-
-def _import_industries_sheet(root: Path, industry_modules: dict, report: dict):
-    path = _find_sheet(root, 'industries')
-    if path is None:
-        return
-    headers, rows = parsers.read_table(path)
-    known = {str(r.get('industryKey') or r.get('industrykey') or '').strip() for r in rows}
-    for key in known - set(industry_modules):
-        if key:
-            report['warnings'].append(f'industries：表格声明的产业 {key} 没有对应插件')
-
-    # fields 工作表对账：以插件 FIELDS 为准逐列比对
-    if path.suffix.lower() != '.xlsx':
-        return
-    from openpyxl import load_workbook
-    parsers.ensure_xlsx_limits(path)
-    wb = load_workbook(path, read_only=True, data_only=True)
-    if 'fields' not in wb.sheetnames:
-        wb.close()
-        return
-    ws = wb['fields']
-    raw = list(ws.iter_rows(values_only=True))
-    wb.close()
-    if not raw:
-        return
-    f_headers = [str(h).strip().lower() if h else '' for h in raw[0]]
-    for line in raw[1:]:
-        row = {f_headers[i]: line[i] for i in range(min(len(f_headers), len(line)))}
-        key = str(row.get('industrykey') or '').strip()
-        field_key = str(row.get('fieldkey') or '').strip()
-        entry = industry_modules.get(key)
-        if not entry or not field_key:
-            continue
-        spec = next((f for f in entry['module'].FIELDS if f.get('key') == field_key), None)
-        where = f'industries!fields：{key}.{field_key}'
-        if spec is None:
-            report['errors'].append(f'{where} 在插件 FIELDS 中不存在')
-            continue
-        report['errors'] += [f'{where} {problem}'
-                             for problem in _field_row_mismatches(row, spec, f_headers)]
 
 
 REGION_FIELD_KEY_RE = re.compile(r'^[A-Za-z0-9_]{1,64}$')

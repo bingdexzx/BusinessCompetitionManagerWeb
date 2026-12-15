@@ -1,7 +1,7 @@
 """生成示例比赛包（《比赛包格式规范》配套交付物）。
 
 输出：dist/sample_competition_package.zip（含 manifest.yaml、dashboard.json、3 个插件、
-产业/合同/基础数据表）
+合同表）
 
 运行：.venv\\Scripts\\python.exe scripts\\make_sample_package.py [--out <目录>]
 """
@@ -139,7 +139,7 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def write_xlsx(path: Path, headers, rows, extra_sheets=None):
+def write_xlsx(path: Path, headers, rows):
     from openpyxl import Workbook
     wb = Workbook()
     ws = wb.active
@@ -147,11 +147,6 @@ def write_xlsx(path: Path, headers, rows, extra_sheets=None):
     ws.append(headers)
     for row in rows:
         ws.append(row)
-    for name, (h, r) in (extra_sheets or {}).items():
-        ws2 = wb.create_sheet(name)
-        ws2.append(h)
-        for row in r:
-            ws2.append(row)
     wb.save(path)
 
 
@@ -159,28 +154,14 @@ def build(out_dir: Path) -> Path:
     root = out_dir / 'sample_package'
     (root / 'plugins').mkdir(parents=True, exist_ok=True)
     (root / 'sheets').mkdir(parents=True, exist_ok=True)
+    stale_industries = root / 'sheets' / 'industries.xlsx'
+    if stale_industries.exists():
+        stale_industries.unlink()
 
     # 插件
     (root / 'plugins' / 'contract_purchase.py').write_text(CONTRACT_PURCHASE, encoding='utf-8')
     (root / 'plugins' / 'contract_loan.py').write_text(CONTRACT_LOAN, encoding='utf-8')
     (root / 'plugins' / 'industry_manufacturer.py').write_text(INDUSTRY_MANUFACTURER, encoding='utf-8')
-
-    # industries.xlsx（双工作表：industries + fields 对账）
-    write_xlsx(
-        root / 'sheets' / 'industries.xlsx',
-        ['industryKey', 'name', 'pluginFile', 'description'],
-        [['manufacturer', '制造业', 'plugins/industry_manufacturer.py', '示例制造业产业']],
-        extra_sheets={'fields': (
-            ['industryKey', 'fieldKey', 'name', 'type', 'defaultValue', 'formula',
-             'table', 'isCalculated', 'timerEnabled', 'timerTrigger'],
-            [
-                ['manufacturer', 'cash', '现金', 'NUMBER', 100000, '', 'finance', 'FALSE', 'FALSE', ''],
-                ['manufacturer', 'capacity', '产能', 'NUMBER', 10, '', 'entity', 'FALSE', 'FALSE', ''],
-                ['manufacturer', 'loan_limit', '贷款额度', 'NUMBER', '', 'cash * 0.5',
-                 'finance', 'TRUE', 'FALSE', ''],
-            ],
-        )},
-    )
 
     # contracts.xlsx（合同实例；公司需先在系统中存在，示例包不预置公司，故只留表头）
     write_xlsx(

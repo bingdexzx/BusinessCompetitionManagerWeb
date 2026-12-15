@@ -681,11 +681,11 @@ def read_workbook(path: Path) -> dict:
     return result
 
 
-PACKAGE_SHEET_FILES = ('industries.xlsx', 'contracts.xlsx')
+PACKAGE_SHEET_FILES = ('contracts.xlsx',)
 
 
 def list_sheets(path: str | Path) -> list[dict]:
-    """读取比赛包表格：``sheets/*.xlsx``，并兼容放在包根的 industries/contracts。"""
+    """读取比赛包表格：``sheets/*.xlsx``，并兼容放在包根的 contracts。"""
     root = _root(path)
     files = []
     folder = root / 'sheets'
@@ -897,11 +897,6 @@ def build(path: str | Path, destination: str | Path) -> str:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-INDUSTRY_HEADERS = ['industryKey', 'name', 'pluginFile', 'description']
-FIELD_HEADERS = ['industryKey', 'fieldKey', 'name', 'type', 'defaultValue',
-                 'formula', 'table', 'isCalculated', 'timerEnabled', 'timerTrigger']
-
-
 def _scan_plugin_files(root: Path) -> list[dict]:
     """扫描 plugins/*.py，解析出 kind/key/name 与常量。"""
     found: list[dict] = []
@@ -1005,86 +1000,6 @@ def _rel(root: Path, path: Path) -> str:
         return str(path).replace('\\', '/')
 
 
-def sync_industries_sheet(path: str | Path) -> list[str]:
-    """按 INDUSTRY 插件重写 industries.xlsx 的 industries / fields 两张表。"""
-    from openpyxl import Workbook, load_workbook
-
-    root = _root(path)
-    log: list[str] = []
-    plugins = [item for item in _scan_plugin_files(root) if item['kind'] == 'INDUSTRY']
-    target = root / 'sheets' / 'industries.xlsx'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    workbook = load_workbook(target) if target.exists() else Workbook()
-    if not target.exists():
-        workbook.remove(workbook.active)
-    descriptions: dict[str, str] = {}
-    if 'industries' in workbook.sheetnames:
-        sheet = workbook['industries']
-        headers = [('' if cell.value is None else str(cell.value).strip())
-                   for cell in next(sheet.iter_rows(min_row=1, max_row=1), [])]
-        if 'industryKey' in headers and 'description' in headers:
-            key_idx = headers.index('industryKey')
-            desc_idx = headers.index('description')
-            for row in sheet.iter_rows(min_row=2, values_only=True):
-                if key_idx < len(row) and row[key_idx]:
-                    descriptions[str(row[key_idx])] = str(row[desc_idx] or '') if desc_idx < len(row) else ''
-    # industries 表
-    if 'industries' in workbook.sheetnames:
-        del workbook['industries']
-    industries = workbook.create_sheet('industries', 0)
-    industries.append(list(INDUSTRY_HEADERS))
-    for item in plugins:
-        industries.append([item['key'], item['name'], f'plugins/{item["path"].name}',
-                           descriptions.get(item['key'], '')])
-    log.append(f'industries 表：{len(plugins)} 个产业')
-    # fields 表（对账用，直接取插件 FIELDS）
-    if 'fields' in workbook.sheetnames:
-        del workbook['fields']
-    fields_sheet = workbook.create_sheet('fields', 1)
-    fields_sheet.append(list(FIELD_HEADERS))
-    count = 0
-    for item in plugins:
-        for field in item['constants'].get('FIELDS') or []:
-            if not isinstance(field, dict) or not field.get('key'):
-                continue
-            formula = str(field.get('formula') or '')
-            fields_sheet.append([
-                item['key'], str(field.get('key')), str(field.get('name') or ''),
-                str(field.get('type') or 'NUMBER'),
-                '' if field.get('default') is None else field.get('default'),
-                formula,
-                str(field.get('table') or 'entity'),
-                'true' if formula else '',
-                'true' if field.get('timerEnabled') else '',
-                str(field.get('timerTrigger') or ''),
-            ])
-            count += 1
-    log.append(f'fields 表：{count} 个字段（按插件 FIELDS 重建）')
-    workbook.save(target)
-    _update_manifest_file_sha(root, 'sheets/industries.xlsx')
-    return log
-
-
-def _update_manifest_file_sha(root: Path, rel: str) -> None:
-    manifest_path = root / 'manifest.yaml'
-    if not manifest_path.exists():
-        return
-    manifest = _read_manifest(root)
-    changed = False
-    for entry in manifest.get('sheets') or []:
-        if str(entry.get('file')) == rel:
-            entry['sha256'] = _sha(root / rel)
-            changed = True
-    if changed:
-        _write_manifest(root, manifest)
-
-
-def sync_workspace(path: str | Path) -> list[str]:
-    """插件/清单/表格一次性对齐：manifest 登记 + industries.xlsx 两张表。"""
-    root = _root(path)
-    log = sync_plugins(root)
-    log.extend(sync_industries_sheet(root))
-    return log
 SETTINGS_DIR = Path(os.environ.get('APPDATA') or Path.home()) / 'BCMPackageStudio'
 SETTINGS_FILE = SETTINGS_DIR / 'settings.json'
 

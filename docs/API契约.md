@@ -113,7 +113,7 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/competitions/{cid}/package` | 上传比赛包（multipart `file`，系统超管）。**CREATED / PACKAGE_IMPORTED** 直接导入 → 比赛包记录（`report` 含导入报告）；`?async=1` 入队返回 202 `{job}`，导入失败 422。**ENROLLING / RUNNING / SETTLING** 不直接导入：返回 202 `{request}`（规则变更待审批）。比赛包不导入基础数据与公司数据；合同实例按指纹（类型+财年+名称+参与方+输入）幂等去重（报告 `contractsSkipped`，见《比赛包格式规范》§7.1） |
+| POST | `/competitions/{cid}/package` | 上传比赛包（multipart `file`，系统超管）。**CREATED / PACKAGE_IMPORTED** 直接导入 → 比赛包记录（`report` 含导入报告）；`?async=1` 入队返回 202 `{job}`，导入失败 422。**ENROLLING / RUNNING / SETTLING** 不直接导入：返回 202 `{request}`（规则变更待审批）。比赛包不导入基础数据与公司数据；合同实例按指纹（类型+财年+名称+参与方+输入）幂等去重（报告 `contractsSkipped`，见《比赛包格式规范》§6.1） |
 | GET | `/competitions/{cid}/package-requests` | 规则变更申请列表（系统超管） |
 | POST | `/competitions/{cid}/package-requests/{id}/approve` | 批准 `{note?}`：进入规则冻结窗口并入队导入；除审批接口外的比赛写请求返回 423（系统超管） |
 | POST | `/competitions/{cid}/package-requests/{id}/reject` | 拒绝 `{note?}`：删除暂存包，不冻结（系统超管） |

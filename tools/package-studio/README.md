@@ -46,7 +46,7 @@ uv run python app.py
 | 包信息 | manifest 表单、插件清单、哈希状态 |
 | 插件 | 左侧插件列表，右侧 Python 编辑器；**可视化新建/编辑合同·产业插件**（填表生成代码）；保存/删除 |
 | 测试 | **可视化新建/编辑测试用例并本地试跑**；字段初值按参与方填写，输入项按 `INPUT_SCHEMA` 生成；可只跑当前用例或整包运行 |
-| 产业表 | 选 `industries.xlsx`（industries 与 fields 两个工作表），双击单元格编辑、增删行列；新建包不含 `contracts.xlsx` |
+| 合同表 | 查看/编辑旧包里的 `contracts.xlsx`，双击单元格编辑、增删行列；新建包不含该表（合同实例由系统在比赛期产生） |
 | 仪表盘 | **可视化**：页签（通用 + 产业）→ 组件列表 → 属性表单 → 预览；另有 JSON 源码子页签 |
 | 区域字段 | **可视化**：字段列表 + 属性/条件表单 + 预览；另有 JSON 源码子页签 |
 | 校验 / 打包 | 一键校验，`打包并另存为…` 生成 zip |
@@ -238,12 +238,11 @@ key 与已有插件（含另一类）重复会直接拒绝。
 - **最近打开**：工具栏「最近打开」列出最近 6 个比赛包，点一下直接打开。
 - **合同表（旧包兼容）**：新建的包不含 `contracts.xlsx`（合同实例由系统在比赛期产生）；打开含合同的旧包时仍可查看/编辑。
 - **包信息只随包记录**：`competition` 段（名称/封面/人员配置）导入时系统不读取，名称请在系统里维护。
-- **自动同步清单**：保存/删除插件、或点顶部「同步清单/表格」时，工坊会
+- **自动同步清单**：保存/删除插件时，工坊会
   1) 把 `plugins/*.py` 与 `manifest.yaml` 对齐（补登记、按源码里的 KEY/NAME 更新、sha256 重算、
      key 变了且文件名是 `contract_<旧key>.py` 这种自动改名的才重命名，删掉的插件移除登记）；
-  2) 按产业插件重写 `sheets/industries.xlsx` 的 `industries` 表（industryKey / name / pluginFile / 保留原描述）
-     和 `fields` 对账表（直接取插件 `FIELDS`，永远对得上）；
-  - 所以新建产业插件后不用再手动去表格加行，删插件也不会留下孤儿行。
+- `industries.xlsx` 的 industries / fields 两张对账表已移除：工坊不再生成或同步它们，
+  产业信息与字段定义以插件 `FIELDS` 为准；旧包里的该文件不会在「合同表」页签显示。
 - **key 全自动、全英文**：所有 key 输入框都去掉了，只填名称：
   - 插件 key：`钢铁产业` → `gangtiechanye`、`Steel Purchase` → `steel_purchase`；
   - 字段 key：`产能利用率` → `channengliyonglv`；参与方 role：`买方` → `maifang`；
@@ -261,8 +260,7 @@ key 与已有插件（含另一类）重复会直接拒绝。
     插件改完点「刷新字段」重新读取；
   - 区域字段：类型、条件来源、条件字段（COMPANY→产业实体字段名；REGION→其它区域字段名）、比较符、
     默认值（BOOL 固定 `true/false`）；
-  - 产业表（旧包的合同表同样支持）：`industryKey` / `contractTypeKey` / `pluginFile` / `fieldKey` / `type` / `table` / `isCalculated` / `timerEnabled` / `timerTrigger` 列双击后是下拉；
-    `type` / `table` / `isCalculated` / `timerEnabled` / `timerTrigger` 列双击后是下拉；
+  - 合同表：`contractTypeKey` 列双击后是下拉（来自 manifest 里的合同插件）；
   - 包信息：仪表盘文件、区域字段文件（包内 `*.json`）；
   - 插件创建器：类型、数据表、分组、开关字段的默认值。
   （空格和标点换成下划线，中英文都保留，如「产能利用率」→ `产能利用率`）；

@@ -49,7 +49,7 @@
     },
     "sheets": {
       "type": "array",
-      "description": "附加数据表（contracts.xlsx / industries.xlsx 等）",
+      "description": "附加数据表（contracts.xlsx 等）",
       "items": {
         "type": "object",
         "required": ["file", "sha256"],

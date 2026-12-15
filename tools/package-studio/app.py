@@ -395,7 +395,6 @@ class SheetTab(ttk.Frame):
         self.current_file = ''
         self.current_sheet = ''
         self.catalog: dict = {}
-        self.plugin_files: list[dict] = []
         self._cell_maps: dict = {}
 
         top = ttk.Frame(self)
@@ -435,20 +434,17 @@ class SheetTab(ttk.Frame):
         self.files = core.list_sheets(summary['path'])
         self.refresh_catalog(summary['path'])
         files = [item['file'] for item in self.files
-                 if Path(item['file']).name in ('industries.xlsx', 'contracts.xlsx')]
+                 if Path(item['file']).name == 'contracts.xlsx']
         self.file_box['values'] = files
         if not files:
             self.current_file = ''
             self.current_sheet = ''
             self.headers, self.rows = [], []
             self.render()
-            self.hint.configure(text='')
+            self.hint.configure(
+                text='当前包没有合同表（contracts.xlsx 可选；合同实例由系统在比赛期产生）。')
             return
-        preferred = next((f for f in files if f.endswith('industries.xlsx')), '')
-        preferred = preferred or next((f for f in files if f.endswith('contracts.xlsx')), '')
-        preferred = preferred or self.current_file or files[0]
-        if preferred not in files:
-            preferred = files[0]
+        preferred = self.current_file if self.current_file in files else files[0]
         self.file_var.set(preferred)
         self.select_file(preferred)
 
@@ -457,9 +453,8 @@ class SheetTab(ttk.Frame):
         path = path or self.app.summary['path']
         try:
             self.catalog = core.plugin_catalog(path)
-            self.plugin_files = core.list_plugins(path)
         except Exception:
-            self.catalog, self.plugin_files = {}, []
+            self.catalog = {}
         self._cell_maps = {}
 
     def select_file(self, file=None):
@@ -484,8 +479,6 @@ class SheetTab(ttk.Frame):
         if name.endswith('contracts.xlsx'):
             text = ('合同实例由系统在比赛期产生（组队/落账后生成），这里通常留空；'
                     '确需预置时按 partiesJSON=[{"role","companyName"}]、inputsJSON={key:value} 填。')
-        elif name.endswith('industries.xlsx'):
-            text = '产业清单与字段对账表由插件自动生成（保存插件或点「同步清单/表格」）；新增产业插件后无需手填。'
         else:
             text = ''
         self.hint.configure(text=text)
@@ -583,26 +576,9 @@ class SheetTab(ttk.Frame):
         header = str(self.headers[col_index])
         catalog = getattr(self, 'catalog', None) or {}
         pairs: list[tuple[str, str]] = []
-        if header == 'industryKey':
-            pairs = [(item['name'] or item['key'], item['key'])
-                     for item in catalog.get('industries') or []]
-        elif header == 'contractTypeKey':
+        if header == 'contractTypeKey':
             pairs = [(item['name'] or item['key'], item['key'])
                      for item in catalog.get('contracts') or []]
-        elif header == 'fieldKey':
-            pairs = [(field['name'] or field['key'], field['key'])
-                     for field in catalog.get('fields') or []]
-        elif header == 'pluginFile':
-            return [p['file'].split('/')[-1] for p in getattr(self, 'plugin_files', [])
-                    if p['file'].split('/')[-1].startswith('industry_')]
-        elif header == 'type':
-            return ['NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'DATE', 'DICT', 'LIST']
-        elif header == 'table':
-            return ['entity', 'finance']
-        elif header in ('isCalculated', 'timerEnabled'):
-            return ['true', 'false', 'True', 'False']
-        elif header == 'timerTrigger':
-            return ['FY_START', 'FY_END']
         if not pairs:
             return []
         maps = getattr(self, '_cell_maps', None)
@@ -767,7 +743,7 @@ class App:
         for tab, title in (
             (self.manifest_tab, '包信息'), (self.plugin_tab, '插件'),
             (self.test_tab, '测试'),
-            (self.sheet_tab, '产业表'),
+            (self.sheet_tab, '合同表'),
             (self.dashboard_tab, '仪表盘'), (self.regions_tab, '区域字段'),
             (self.build_tab, '校验 / 打包'),
         ):
@@ -970,11 +946,11 @@ class App:
         messagebox.showerror(APP_TITLE, text)
 
     def sync_package(self, silent=False):
-        """按插件对齐 manifest 与 industries.xlsx（industries + fields 两张表）。"""
+        """按插件对齐 manifest 登记（不再生成对账表）。"""
         if not self.summary:
             return []
         try:
-            log = core.sync_workspace(self.summary['path'])
+            log = core.sync_plugins(self.summary['path'])
         except Exception as exc:
             messagebox.showerror(APP_TITLE, f'同步失败：{exc}')
             return []
