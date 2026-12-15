@@ -100,6 +100,30 @@ class ContainerEffectTests(TestCase):
         engine.rollback_round(self.contract, operator=self.user)
         self.assertEqual(self._value('guquan'), {'A': 1, 'C': 3})
 
+    def test_rollback_set_dict_keeps_later_contract_dict_change(self):
+        """字典 SET 落账后又被别的合同改键：回滚只撤 SET 改过的键，后续键保留。"""
+        engine.apply_effects(
+            self.contract, [Effect.set('buyer', 'guquan', {'B': 2})],
+            source='EXECUTE', operator=self.user)
+        later = self._other_contract('CBOX-FY0-00004')
+        engine.apply_effects(
+            later, [Effect.add('buyer', 'guquan', {'C': 3})],
+            source='EXECUTE', operator=self.user)
+        self.assertEqual(self._value('guquan'), {'B': 2, 'C': 3})
+
+        engine.rollback_round(self.contract, operator=self.user)
+        self.assertEqual(self._value('guquan'), {'A': 1, 'C': 3})
+
+    def test_rollback_set_dict_keeps_later_manual_value_change(self):
+        """字典 SET 后被手工改过同名键/新增键：冲突键保留当前值，未变键回退旧值。"""
+        engine.apply_effects(
+            self.contract, [Effect.set('buyer', 'guquan', {'A': 2, 'B': 3})],
+            source='EXECUTE', operator=self.user)
+        self._set('guquan', {'A': 2, 'B': 9, 'M': 4})
+
+        engine.rollback_round(self.contract, operator=self.user)
+        self.assertEqual(self._value('guquan'), {'A': 1, 'B': 9, 'M': 4})
+
     def test_rollback_keeps_later_contract_list_change(self):
         engine.apply_effects(
             self.contract, [Effect.add('buyer', 'tags', ['b'])],

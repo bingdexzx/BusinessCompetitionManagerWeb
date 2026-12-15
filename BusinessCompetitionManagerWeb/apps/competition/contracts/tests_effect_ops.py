@@ -1,4 +1,4 @@
-"""效果算子：数值 / 字典 / 列表的 ADD/SUB 与回滚语义。"""
+"""效果算子：数值 / 字典 / 列表的 ADD/SUB/SET 与回滚语义。"""
 
 from django.test import SimpleTestCase
 
@@ -76,14 +76,56 @@ class DictOpsTests(SimpleTestCase):
             ops.inverse_apply(current, ops.SUB, {'A': 3}, base, after),
             ({'A': 10, 'B': 5, 'C': 3}, ops.SET))
 
-    def test_conflict_with_set_falls_back_to_snapshot(self):
-        """SET 没有可补偿的增量：仍按快照恢复（会覆盖后续改动，文档已声明）。"""
+    def test_dict_set_rollback_preserves_later_added_key(self):
+        """字典 SET 回滚只撤本条改动的键，后续新增的键保留。"""
         base = {'A': 1}
         after = {'Z': 9}
         current = {'Z': 9, 'Y': 2}
         self.assertEqual(
             ops.inverse_apply(current, ops.SET, {'Z': 9}, base, after),
+            ({'A': 1, 'Y': 2}, ops.SET))
+
+    def test_dict_set_rollback_preserves_later_value_change(self):
+        """字典 SET 改过的键又被后续改成其它值：保留后续值，不恢复旧值。"""
+        base = {'A': 1}
+        after = {'A': 2, 'B': 3}
+        current = {'A': 9, 'B': 3, 'C': 4}
+        self.assertEqual(
+            ops.inverse_apply(current, ops.SET, {'A': 2, 'B': 3}, base, after),
+            ({'A': 9, 'C': 4}, ops.SET))
+
+    def test_dict_set_rollback_keeps_later_change_to_added_key(self):
+        """本条新增的键又被后续改值：保留该键和后续值。"""
+        base = {'A': 1}
+        after = {'A': 1, 'B': 2}
+        current = {'A': 1, 'B': 5}
+        self.assertEqual(
+            ops.inverse_apply(current, ops.SET, after, base, after),
+            ({'A': 1, 'B': 5}, ops.SET))
+
+    def test_dict_set_rollback_restores_removed_key_when_not_readded(self):
+        """本条 SET 删掉的键，后续没人重写回来时恢复旧值；后续新增键保留。"""
+        base = {'A': 1, 'B': 2}
+        after = {'A': 1}
+        current = {'A': 1, 'C': 3}
+        self.assertEqual(
+            ops.inverse_apply(current, ops.SET, after, base, after),
+            ({'A': 1, 'B': 2, 'C': 3}, ops.SET))
+
+    def test_dict_set_rollback_without_later_change_restores_base(self):
+        base = {'A': 1}
+        after = {'B': 2}
+        self.assertEqual(
+            ops.inverse_apply(after, ops.SET, after, base, after),
             (base, ops.SET))
+
+    def test_dict_set_rollback_from_missing_field_keeps_later_keys(self):
+        """字段原本没有值（0 哨兵）：只撤销本条写入的键，后续键保留。"""
+        after = {'B': 2}
+        current = {'B': 2, 'C': 3}
+        self.assertEqual(
+            ops.inverse_apply(current, ops.SET, after, 0, after),
+            ({'C': 3}, ops.SET))
 
     def test_rollback_to_empty_dict_when_field_had_no_value(self):
         """字段原本没有值（引擎用 0 表示缺失）：回滚恢复空字典，不把数字写进容器字段。"""

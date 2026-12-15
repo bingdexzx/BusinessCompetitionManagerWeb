@@ -8,9 +8,11 @@
 - 字典：``ADD`` 合并数字（同名键数值相加，新键新增），``SUB`` 按给定键逐项减去数值；
 - 列表：``ADD`` 并集去重追加，``SUB`` 移除给出的值；
 - ``SET``：直接覆盖为给定值。
-回滚：数值走算术逆；``SET`` 恢复落账前快照 before_raw；字典/列表的 ``ADD``/``SUB``
-分两种情况——落账后没人再动过（当前值 == 落账后快照）就恢复落账前快照（最精确）；
-之后又被改过则只撤销本条效果自己的贡献（``compensate``），不覆盖别人的改动。
+回滚：数值走算术逆；``SET`` 标量/列表恢复落账前快照 before_raw；
+字典/列表的 ``ADD``/``SUB`` 分两种情况——落账后没人再动过（当前值 == 落账后快照）
+就恢复落账前快照（最精确）；之后又被改过则只撤销本条效果自己的贡献（``compensate``），
+不覆盖别人的改动。字典 ``SET`` 按顶层键补偿（只回退本条改动过的键），
+避免覆盖落账后其他合同/手工对该字典的键级修改。
 """
 
 ADD = 'ADD'
@@ -146,6 +148,31 @@ def _compensate_dict(current, op, patch, before_raw):
     return result
 
 
+def _compensate_dict_set(current, before_raw, after_raw):
+    """字典 SET 冲突补偿：按顶层键回退本条 SET 的改动，保留后续键级修改。
+
+    - 仍等于本条 SET 写入值的键：有旧值则恢复旧值，原本不存在的键则删除；
+    - 已被后续改成其它值的键：保留当前值，不覆盖；
+    - 本条 SET 删除的键：若当前没有被重新写入，则补回旧值；
+    - 本条 SET 未触及的键（后续新增/原有未变）：原样保留。
+    """
+    result = dict(_as_dict(current))
+    base = dict(before_raw) if isinstance(before_raw, dict) else {}
+    after = dict(after_raw) if isinstance(after_raw, dict) else {}
+    for key, new_value in after.items():
+        if key in result and result[key] == new_value:
+            if key in base:
+                result[key] = base[key]
+            else:
+                result.pop(key, None)
+    for key, old_value in base.items():
+        if key in after:
+            continue
+        if key not in result:
+            result[key] = old_value
+    return result
+
+
 def _compensate_list(current, op, patch, before_raw):
     """列表冲突补偿：ADD 删掉本条追加的元素；SUB 把移除的元素按原位置插回。"""
     result = list(_as_list(current))
@@ -171,9 +198,18 @@ def compensate(before, op, value, before_raw, after_raw=None):
 
     字典：原有键减回/加回增量，自己新增的键删掉（值被别人改过就保留）；
     列表：``ADD`` 删掉自己追加的元素，``SUB`` 把移除的元素插回原位置；
-    类型对不上或 ``SET``：退回落账前快照（``SET`` 本身没有可补偿的增量）。
+    字典 ``SET``：按键回退（只恢复仍等于本条写入值的键，保留后续键级修改）；
+    类型对不上、列表/标量 ``SET``：退回落账前快照。
     """
     fallback = _restore_snapshot(before_raw, after_raw)
+    if op == SET:
+        if (isinstance(after_raw, dict) and isinstance(before, dict)
+                and (isinstance(before_raw, dict)
+                     or (isinstance(before_raw, (int, float))
+                         and not isinstance(before_raw, bool)
+                         and before_raw == 0))):
+            return _compensate_dict_set(before, before_raw, after_raw)
+        return fallback
     if op not in (ADD, SUB):
         return fallback
     if isinstance(before_raw, dict) or isinstance(value, dict):
@@ -188,7 +224,7 @@ def compensate(before, op, value, before_raw, after_raw=None):
 def inverse_apply(before, op, value, before_raw, after_raw=None):
     """回滚一条效果 → ``(after, inverse_op)``。
 
-    数值 ADD/SUB 用算术逆；SET 恢复落账前快照。
+    数值 ADD/SUB 用算术逆；标量/列表 SET 恢复落账前快照；字典 SET 走键级补偿。
     字典/列表的 ADD/SUB：落账后没人再改过（``before == after_raw``）就恢复落账前快照，
     最精确；之后又被改过则走 ``compensate``，只撤销本条效果自己的贡献，不覆盖别人的改动。
     ``after_raw`` 不传（旧调用）时按快照恢复。
@@ -196,6 +232,8 @@ def inverse_apply(before, op, value, before_raw, after_raw=None):
     if (_is_container(before) or _is_container(value)
             or _is_container(before_raw) or _is_container(after_raw)):
         if op in (ADD, SUB) and after_raw is not None and before != after_raw:
+            return compensate(before, op, value, before_raw, after_raw), SET
+        if op == SET:
             return compensate(before, op, value, before_raw, after_raw), SET
         return _restore_snapshot(before_raw, after_raw), SET
     inv = inverse(op)
