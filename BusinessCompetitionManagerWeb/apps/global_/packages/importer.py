@@ -1,7 +1,7 @@
 """比赛包导入编排。
 
 流程：解压 → manifest/SHA-256 校验 → AST 扫描插件 → 建库即迁移 → 产业字段迁移
-→ 区域字段/合同实例导入 → 仪表盘布局解析（全部成功后才写）→ 导入报告。
+→ 区域字段导入 → 仪表盘布局解析（全部成功后才写）→ 导入报告。
 **公司数据不从比赛包导入**；公司由组队/分配产生。
 失败策略：任一阶段出错 → 全局库/比赛库整体回滚（新建的比赛库直接删除），并持久化 FAILED 报告。"""
 
@@ -22,9 +22,7 @@ from django.db import transaction
 from apps.common import context as ctx
 from apps.common.tempdirs import temporary_dir
 from apps.competition import provisioning
-from apps.competition.contracts import services as contract_services
 from apps.competition.industries import services as industry_services
-from apps.global_.packages import parsers
 from apps.global_.packages.models import Package, PackagePlugin
 from apps.global_.plugins.models import PluginRegistry
 from plugins_runtime import loader
@@ -103,23 +101,6 @@ def _validate_manifest(manifest: dict, root: Path, report: dict):
             errors.append(f'kind=CONTRACT 但文件名不符合 contract_ 前缀：{file_rel}')
         if kind == 'INDUSTRY' and not fname.startswith('industry_'):
             errors.append(f'kind=INDUSTRY 但文件名不符合 industry_ 前缀：{file_rel}')
-
-    for entry in manifest.get('sheets') or []:
-        file_rel = entry.get('file')
-        if not file_rel:
-            continue
-        declared.add(file_rel)
-        path = _package_path(root, file_rel)
-        if path is None:
-            errors.append(f'表格路径越界：{file_rel}（必须是包内相对路径）')
-            continue
-        if not path.exists():
-            errors.append(f'表格文件缺失：{file_rel}')
-            continue
-        if entry.get('sha256'):
-            sha = loader.sha256_file(path)
-            if entry['sha256'] != sha:
-                errors.append(f'表格哈希不一致：{file_rel}')
 
     # dashboard.json（或 manifest.dashboard 指定名）是合法声明文件，先入 declared 以免被误报
     declared.add(str(manifest.get('dashboard') or 'dashboard.json'))
@@ -261,8 +242,7 @@ def import_package(*, competition, zip_path, file_name, user):
     report = {
         'status': 'FAILED', 'startedAt': _now(), 'finishedAt': None,
         'files': [], 'plugins': [], 'createdDatabase': None,
-        'fieldMigrations': [], 'contractsCreated': 0,
-        'contractsSkipped': 0,
+        'fieldMigrations': [],
         'errors': [], 'warnings': [],
     }
     db_created_this_run = False
@@ -467,32 +447,8 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
             if report['errors']:
                 raise ImportFailure(report)
 
-            # 合同实例导入
-            contract_modules = {k: {'module': v['module'], 'version': v['version']}
-                                for k, v in plugins.items() if v['kind'] == 'CONTRACT'}
-            contracts_path = _find_sheet(root, 'contracts')
-            if contracts_path and contract_modules:
-                headers, rows = parsers.read_table(contracts_path)
-                stats = contract_services.import_contract_instances(
-                    rows, contract_modules, user=user)
-                report['contractsCreated'] = stats['created']
-                # 重导入去重：同一条合同已存在 → 跳过，不产生重复合同
-                report['contractsSkipped'] = stats['skipped']
-                report['errors'] += [f'contracts：{e}' for e in stats['errors']]
-                report['warnings'] += stats['skipNotes']
-                if stats['errors']:
-                    raise ImportFailure(report)
     finally:
         ctx.clear_request_context()
-
-
-def _find_sheet(root: Path, sheet_key: str):
-    for ext in ('.xlsx', '.csv'):
-        for prefix in ('sheets/', ''):
-            path = root / f'{prefix}{sheet_key}{ext}'
-            if path.exists():
-                return path
-    return None
 
 
 REGION_FIELD_KEY_RE = re.compile(r'^[A-Za-z0-9_]{1,64}$')

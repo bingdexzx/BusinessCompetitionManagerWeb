@@ -90,7 +90,7 @@ __all__ = [
     'validate_file',
 ]
 
-__version__ = '1.2.0'
+__version__ = '1.3.0'
 
 # 导入 ._runtime.api / .regions / .schema 时 Python 会自动把子模块挂到包属性上。
 # 插件只需使用包公开的构造函数和类型；移除这些子模块属性，避免把内部模块暴露给

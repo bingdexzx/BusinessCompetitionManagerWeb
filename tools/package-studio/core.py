@@ -211,12 +211,6 @@ def validate_manifest_paths(root: Path, manifest: dict) -> None:
         rel = str(entry.get('file') or '').strip()
         if rel:
             package_path(root, rel, '插件')
-    for entry in manifest.get('sheets') or []:
-        if not isinstance(entry, dict):
-            continue
-        rel = str(entry.get('file') or '').strip()
-        if rel:
-            package_path(root, rel, '表格')
     for key, label in (('dashboard', '仪表盘'), ('regionFields', '区域字段')):
         rel = str(manifest.get(key) or '').strip()
         if rel:
@@ -228,33 +222,6 @@ def _write_manifest(root: Path, manifest: dict) -> None:
 
     (root / 'manifest.yaml').write_text(
         yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding='utf-8')
-
-
-def _refresh_sheet_manifest_sha(root: Path, target: Path) -> None:
-    """工坊保存表格后，同步 manifest.sheets 里的 sha256（没有条目则补登记）。"""
-    manifest_path = root / 'manifest.yaml'
-    if not manifest_path.exists():
-        return
-    rel = str(target.relative_to(root)).replace('\\', '/')
-    manifest = _read_manifest(root)
-    sheets = manifest.get('sheets')
-    if not isinstance(sheets, list):
-        sheets = []
-    digest = _sha(target)
-    found = False
-    changed = False
-    for entry in sheets:
-        if isinstance(entry, dict) and str(entry.get('file')) == rel:
-            found = True
-            if entry.get('sha256') != digest:
-                entry['sha256'] = digest
-                changed = True
-    if not found:
-        sheets.append({'file': rel, 'sha256': digest})
-        changed = True
-    if changed:
-        manifest['sheets'] = sheets
-        _write_manifest(root, manifest)
 
 
 def summary(root: Path) -> dict:
@@ -270,15 +237,10 @@ def summary(root: Path) -> dict:
             'exists': bool(path and path.exists()),
             'actualSha256': _sha(path) if path and path.exists() else '',
         })
-    sheet_files = sorted(
-        str(p.relative_to(root)).replace('\\', '/')
-        for p in (root / 'sheets').glob('*.xlsx')
-    ) if (root / 'sheets').is_dir() else []
     return {
         'path': str(root),
         'manifest': manifest,
         'plugins': plugins,
-        'sheetFiles': sheet_files,
         'hasDashboard': (root / str(manifest.get('dashboard') or 'dashboard.json')).exists(),
         'hasRegionFields': (root / str(manifest.get('regionFields') or 'region-fields.json')).exists(),
     }
@@ -307,7 +269,6 @@ def create_workspace(path: str | Path) -> dict:
             code = package_tools.cmd_init(argparse.Namespace(directory=str(root)))
         if code != 0:
             raise StudioError(out.getvalue().strip() or '创建失败')
-        _strip_contracts_sheet(root)
         return summary(root)
     except StudioError:
         raise
@@ -674,130 +635,6 @@ def write_test_cases(path: str | Path, cases: list[dict]) -> None:
                json.dumps({'cases': cases}, ensure_ascii=False, indent=2))
 
 
-def _cell(value):
-    from datetime import date, datetime, time
-    from decimal import Decimal
-
-    if value is None:
-        return ''
-    if isinstance(value, (datetime, date, time)):
-        return value.isoformat()
-    if isinstance(value, Decimal):
-        return float(value)
-    if isinstance(value, (str, int, float, bool)):
-        return value
-    return str(value)
-
-
-def read_workbook(path: Path) -> dict:
-    from openpyxl import load_workbook
-
-    workbook = load_workbook(path, read_only=True, data_only=True)
-    result = {}
-    for worksheet in workbook.worksheets:
-        raw = list(worksheet.iter_rows(values_only=True))
-        headers = [('' if v is None else str(v)) for v in (raw[0] if raw else [])]
-        rows = []
-        for row in raw[1:]:
-            if all(v is None or str(v).strip() == '' for v in row):
-                continue
-            values = [_cell(v) for v in row]
-            rows.append(values + [''] * max(0, len(headers) - len(values)))
-        result[worksheet.title] = {'headers': headers, 'rows': rows}
-    workbook.close()
-    return result
-
-
-PACKAGE_SHEET_FILES = ('contracts.xlsx',)
-
-
-def list_sheets(path: str | Path) -> list[dict]:
-    """读取比赛包表格：``sheets/*.xlsx``，并兼容放在包根的 contracts。"""
-    root = _root(path)
-    files = []
-    folder = root / 'sheets'
-    if folder.is_dir():
-        for file in sorted(folder.glob('*.xlsx')):
-            rel = f'sheets/{file.name}'
-            try:
-                target = package_path(root, rel, '表格')
-                if not target.is_file():
-                    continue
-                files.append({
-                    'file': rel,
-                    'sheets': read_workbook(target),
-                })
-            except Exception as exc:
-                files.append({'file': rel, 'error': str(exc), 'sheets': {}})
-    present = {entry['file'] for entry in files}
-    for name in PACKAGE_SHEET_FILES:
-        if f'sheets/{name}' in present or not (root / name).is_file():
-            continue
-        try:
-            target = package_path(root, name, '表格')
-            if not target.is_file():
-                continue
-            files.append({'file': name, 'sheets': read_workbook(target)})
-        except Exception as exc:
-            files.append({'file': name, 'error': str(exc), 'sheets': {}})
-    return files
-
-
-_ILLEGAL_CELL_CHARS = re.compile(r'[\000-\010\013-\037]')
-
-
-def _write_cell(worksheet, row: int, column: int, value):
-    """写单元格：去掉 Excel 非法控制字符；以 = 开头的文本按字符串写（不当公式）。"""
-    if isinstance(value, str):
-        value = _ILLEGAL_CELL_CHARS.sub('', value)
-    cell = worksheet.cell(row=row, column=column)
-    cell.value = value
-    if isinstance(value, str) and value.startswith('='):
-        cell.data_type = 's'
-    return cell
-
-
-def save_sheet(path: str | Path, file: str, sheet: str,
-               headers: list, rows: list[list]) -> None:
-    from openpyxl import Workbook, load_workbook
-
-    root = _root(path)
-    target = (root / file).resolve()
-    if root not in target.parents or target.suffix != '.xlsx':
-        raise StudioError('只支持比赛包目录下的 .xlsx')
-    target.parent.mkdir(parents=True, exist_ok=True)
-    workbook = load_workbook(target) if target.exists() else Workbook()
-    if not target.exists():
-        workbook.remove(workbook.active)
-    existing = workbook[sheet] if sheet in workbook.sheetnames else None
-    same_headers = False
-    if existing is not None:
-        first = [('' if cell.value is None else str(cell.value).strip())
-                 for cell in next(existing.iter_rows(min_row=1, max_row=1), [])]
-        same_headers = first[:len(headers)] == [str(item) for item in headers]
-    if existing is not None and same_headers:
-        # 列一致时就地改值，保留原表的格式/列宽
-        worksheet = existing
-        for index, row in enumerate(rows, start=2):
-            for column, value in enumerate(row, start=1):
-                _write_cell(worksheet, index, column, value)
-        total = len(worksheet[1])
-        for index in range(len(rows) + 2, worksheet.max_row + 1):
-            for column in range(1, total + 1):
-                _write_cell(worksheet, index, column, None)
-    else:
-        if sheet in workbook.sheetnames:
-            del workbook[sheet]
-        worksheet = workbook.create_sheet(sheet)
-        for column, value in enumerate(headers, start=1):
-            _write_cell(worksheet, 1, column, value)
-        for index, row in enumerate(rows, start=2):
-            for column, value in enumerate(row, start=1):
-                _write_cell(worksheet, index, column, value)
-    workbook.save(target)
-    _refresh_sheet_manifest_sha(root, target)
-
-
 def repair_permissions(path: str | Path) -> str:
     """Windows：授予当前用户对当前比赛包目录的完全控制。
 
@@ -1091,23 +928,3 @@ def set_plugin_version(path: str | Path, file: str, version: str) -> None:
             _write_manifest(root, manifest)
             return
     raise StudioError(f'manifest 里没有这个插件：{file}')
-
-
-
-def _strip_contracts_sheet(root: Path) -> None:
-    """工坊新建的包不含 contracts.xlsx（合同实例由系统在比赛期产生）。"""
-    target = root / 'sheets' / 'contracts.xlsx'
-    if target.exists():
-        try:
-            target.unlink()
-        except OSError:
-            return
-    manifest_path = root / 'manifest.yaml'
-    if not manifest_path.exists():
-        return
-    manifest = _read_manifest(root)
-    sheets = [entry for entry in manifest.get('sheets') or []
-              if str(entry.get('file')) != 'sheets/contracts.xlsx']
-    if sheets != (manifest.get('sheets') or []):
-        manifest['sheets'] = sheets
-        _write_manifest(root, manifest)

@@ -1,11 +1,11 @@
 # 比赛包工程工具
 
-用于**创建、校验、打包**比赛包工程。不需要启动 Django，装好 `pyyaml` / `openpyxl` 即可
+用于**创建、校验、打包**比赛包工程。不需要启动 Django，装好 `pyyaml` 即可
 （项目 `.venv` 里已有）；`test` 整包试跑还会自动使用仓库里的 `tools/plugin-sdk`
 （或已安装的 `bcm-plugin-sdk`）。
 
 ```bash
-# 1) 创建工程脚手架（manifest + 示例合同/产业插件 + 两张 xlsx）
+# 1) 创建工程脚手架（manifest + 示例合同/产业插件 + 示例 JSON 配置）
 python tools/package-tools/package_tools.py init my_package
 
 cd my_package
@@ -33,8 +33,6 @@ my_package/
 │   └── industry_example.py     # 产业插件模板
 ├── dashboard.json              # 仪表盘布局（可选，init 会生成示例）
 ├── region-fields.json          # 区域字段定义（可选，init 会生成示例）
-├── sheets/
-│   └── contracts.xlsx
 ├── .vscode/settings.json        # 让编辑器解析 bcm_plugin_sdk（不进 zip）
 ├── pyrightconfig.json           # pyright/Pylance 配置（不进 zip）
 └── README.md
@@ -55,8 +53,7 @@ python -m bcm_plugin_sdk check --all plugins/
 
 - `packageVersion` 存在；
 - `plugins` 每项含 `file/kind/key/sha256`，`kind ∈ CONTRACT/INDUSTRY`，`key` 不重复；
-- `file` / `sheets[].file` / `dashboard` / `regionFields` 必须是包内相对路径，绝对路径或 `../` 越界会被拒绝；
-- `sheets` 每项文件存在、sha256 一致；
+- `file` / `dashboard` / `regionFields` 必须是包内相对路径，绝对路径或 `../` 越界会被拒绝；
 - 未列入 manifest 的 `plugins/*.py` 给出警告（导入不会生效）。
 
 **插件源码**
@@ -71,12 +68,9 @@ python -m bcm_plugin_sdk check --all plugins/
 - 参与方角色不重复；输入项 key 不重复、`type` 合法（`NUMBER/TEXT/BOOLEAN/REF:* /LIST:*`）、
   清单表名合法、子字段合法。
 
-**xlsx**
+**已移除的表格**
 
-- `contracts.xlsx`：必须有 `contractTypeKey/name/partiesJSON/inputsJSON` 列，
-  `contractTypeKey` 必须对应 CONTRACT 插件；
-- `industries.xlsx`（industries / fields 两张对账表）已废弃：`init` 不再生成、`check` 不再校验；
-  旧包里的该文件会按普通表格文件保留，但导入器不再读取或对账；
+- 包内不再生成或校验 `industries.xlsx`、`contracts.xlsx`；旧包带回这些文件时导入器不读取；
 - 可选 `dashboard.json` / `region-fields.json` 必须是合法 JSON。
 
 **dashboard.json（可选）**
@@ -98,7 +92,7 @@ python -m bcm_plugin_sdk check --all plugins/
 
 ## test：整包本地试跑
 
-`test` 先跑一遍完整 `check`（manifest/插件/表格/dashboard/region-fields/zip-slip），
+`test` 先跑一遍完整 `check`（manifest/插件/dashboard/region-fields/zip-slip），
 通过后对 manifest 里的**全部合同插件**用本地 SDK 执行 `check(ctx)` / `apply(ctx)`，
 并用落账算子模拟每个字段的 `before → after`（不写数据库、不跑公式）；产业插件只做静态校验。
 
@@ -144,7 +138,7 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
 2. 跑一遍 `check`；
 3. 通过后打包为 zip（含 manifest 与全部文件；`tests/` 本地测试用例和 `__pycache__` 不会打进 zip）。
 
-> 导入系统会校验 sha256，所以**改完插件/表格后必须重新 build**，否则导入会失败。
+> 导入系统会校验 sha256，所以**改完插件后必须重新 build**，否则导入会失败。
 
 ## 与插件 SDK 的关系
 

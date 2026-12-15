@@ -861,15 +861,6 @@ onMounted(() => {
                     {{ activeReport.createdDatabase || '未创建数据库' }}
                   </span>
                 </span>
-                <span class="report-meta">
-                  <span class="report-meta-label">合同实例</span>
-                  <span class="report-meta-value">
-                    <span class="value-num">{{ activeReport.contractsCreated ?? 0 }}</span>
-                    <template v-if="activeReport.contractsSkipped">
-                      （跳过重复 <span class="value-num">{{ activeReport.contractsSkipped }}</span>）
-                    </template>
-                  </span>
-                </span>
               </div>
             </div>
           </template>

@@ -10,7 +10,7 @@
 
 校验内容：manifest 结构；插件文件存在 / sha256 / kind / key / version 合法；插件源码 AST 危险调用
 扫描及 CONTRACT_KEY / INPUT_SCHEMA / check / apply 等符号；插件 key 与 manifest 一致、角色/输入项
-类型合法；xlsx 表头/工作表合规；zip 路径穿越（zip-slip）；`test` 试跑时按 `field_types` 校验
+类型合法；zip 路径穿越（zip-slip）；`test` 试跑时按 `field_types` 校验
 效果增减值与目标字段类型（`DICT`/`LIST` 的 `ADD`/`SUB` 值必须分别是对象/数组，标量字段不允许增减）。
 """
 
@@ -31,12 +31,6 @@ try:
 except ImportError:  # pragma: no cover
     print('缺少 PyYAML：请先 pip install pyyaml')
     raise SystemExit(2) from None
-
-try:
-    from openpyxl import Workbook, load_workbook
-except ImportError:  # pragma: no cover
-    Workbook = None
-    load_workbook = None
 
 # 与 BusinessCompetitionManagerWeb/plugins_runtime/ast_guard.py、SDK validate.py
 # 保持一致的导入白名单；允许列表之外的模块一律拒绝。
@@ -237,30 +231,10 @@ manifest.yaml
 plugins/
   contract_example.py
   industry_example.py
-sheets/
-  contracts.xlsx
 ```
 
-修改插件或表格后记得重新 `build`（会重写 manifest 里的 sha256），否则导入会校验失败。
+修改插件后记得重新 `build`（会重写 manifest 里的 sha256），否则导入会校验失败。
 '''
-
-
-def _write_xlsx(path: Path, sheets: dict[str, tuple[list, list[list]]]) -> None:
-    if Workbook is None:
-        print('缺少 openpyxl，无法创建 xlsx')
-        raise SystemExit(2)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    workbook = Workbook()
-    first = True
-    for name, (headers, rows) in sheets.items():
-        worksheet = workbook.active if first else workbook.create_sheet(name)
-        if first:
-            worksheet.title = name
-            first = False
-        worksheet.append(headers)
-        for row in rows:
-            worksheet.append(row)
-    workbook.save(path)
 
 
 def cmd_init(args) -> int:
@@ -269,7 +243,6 @@ def cmd_init(args) -> int:
         print(f'目录非空，拒绝覆盖：{root}')
         return 1
     (root / 'plugins').mkdir(parents=True, exist_ok=True)
-    (root / 'sheets').mkdir(parents=True, exist_ok=True)
     (root / 'plugins' / 'contract_example.py').write_text(CONTRACT_TEMPLATE, encoding='utf-8')
     (root / 'plugins' / 'industry_example.py').write_text(INDUSTRY_TEMPLATE, encoding='utf-8')
     (root / 'README.md').write_text(PACKAGE_README, encoding='utf-8')
@@ -290,13 +263,6 @@ def cmd_init(args) -> int:
         'pythonVersion': '3.12',
     }, ensure_ascii=False, indent=2), encoding='utf-8')
 
-    _write_xlsx(root / 'sheets' / 'contracts.xlsx', {
-        'contracts': (
-            ['contractTypeKey', 'name', 'partiesJSON', 'inputsJSON', 'fiscalYear', 'notes'],
-            [],
-        ),
-    })
-
     manifest = {
         'packageVersion': '1.0',
         'dashboard': 'dashboard.json',
@@ -309,10 +275,6 @@ def cmd_init(args) -> int:
             {'file': 'plugins/industry_example.py', 'kind': 'INDUSTRY',
              'key': 'example_industry', 'name': '示例产业', 'version': '1.0.0',
              'sha256': sha256_file(root / 'plugins/industry_example.py')},
-        ],
-        'sheets': [
-            {'file': 'sheets/contracts.xlsx',
-             'sha256': sha256_file(root / 'sheets' / 'contracts.xlsx')},
         ],
     }
     (root / 'manifest.yaml').write_text(
@@ -627,74 +589,11 @@ def validate_manifest(root: Path) -> dict | None:
             if rel not in listed:
                 warn(f'{rel} 未列入 manifest.plugins，导入时不会生效')
 
-    sheets = manifest.get('sheets') or []
-    if not isinstance(sheets, list):
-        error('sheets 必须是列表')
-        sheets = []
-    for entry in sheets:
-        if not isinstance(entry, dict) or not entry.get('file'):
-            error('sheets 条目缺少 file')
-            continue
-        sheet_path = _contained_path(root, entry['file'])
-        if sheet_path is None:
-            error(f'表格路径越界：{entry["file"]}（必须是包内相对路径）')
-            continue
-        if not sheet_path.exists():
-            error(f'表格不存在：{entry["file"]}')
-            continue
-        if entry.get('sha256') and entry['sha256'] != sha256_file(sheet_path):
-            error(f'{entry["file"]}: sha256 与 manifest 不一致（文件被改过后需重新 build）')
-        validate_sheet(sheet_path, root, manifest)
     for key, label in (('dashboard', '仪表盘'), ('regionFields', '区域字段')):
         rel = manifest.get(key)
         if rel and _contained_path(root, rel) is None:
             error(f'{label}路径越界：{rel}（必须是包内相对路径）')
     return manifest
-
-
-def validate_sheet(path: Path, root: Path, manifest: dict) -> None:
-    if load_workbook is None:
-        warn('未安装 openpyxl，跳过表格校验')
-        return
-    try:
-        workbook = load_workbook(path, read_only=True)
-    except Exception as exc:
-        error(f'{path.name}: 无法读取：{exc}')
-        return
-    names = set(workbook.sheetnames)
-    if path.name == 'contracts.xlsx':
-        sheet = 'contracts' if 'contracts' in names else (
-            workbook.sheetnames[0] if workbook.sheetnames else '')
-        if not sheet:
-            error(f'{path.name}: 没有工作表')
-        else:
-            headers = _headers(workbook[sheet])
-            for col in ('contractTypeKey', 'name', 'partiesJSON', 'inputsJSON'):
-                if col not in headers:
-                    error(f'{path.name}: 缺少列 {col}')
-            contract_keys = {entry.get('key') for entry in manifest.get('plugins') or []
-                             if str(entry.get('kind')).upper() == 'CONTRACT'}
-            if 'contractTypeKey' in headers:
-                index_key = _column_index(workbook[sheet], 'contractTypeKey')
-                for row in workbook[sheet].iter_rows(min_row=2, values_only=True):
-                    key = row[index_key] if index_key < len(row) else None
-                    if key and contract_keys and key not in contract_keys:
-                        error(f'{path.name}: 合同类型 {key} 没有对应的 CONTRACT 插件')
-    workbook.close()
-
-
-def _column_index(worksheet, name: str) -> int:
-    for index, value in enumerate(next(worksheet.iter_rows(min_row=1, max_row=1,
-                                                           values_only=True), ())):
-        if value == name:
-            return index
-    return 0
-
-
-def _headers(worksheet) -> set[str]:
-    for row in worksheet.iter_rows(min_row=1, max_row=1, values_only=True):
-        return {str(value).strip() for value in row if value is not None}
-    return set()
 
 
 DASHBOARD_TYPES = {'number', 'gauge', 'table', 'text'}
@@ -886,8 +785,7 @@ def check_directory(root: Path) -> int:
     manifest = validate_manifest(root)
     if manifest:
         validate_optional_files(root, manifest)
-        ok(f'manifest.yaml：{len(manifest.get("plugins") or [])} 个插件、'
-           f'{len(manifest.get("sheets") or [])} 张表')
+        ok(f'manifest.yaml：{len(manifest.get("plugins") or [])} 个插件')
     for message in WARNINGS:
         print(f'  ! {message}')
     if ERRORS:
@@ -1187,10 +1085,6 @@ def cmd_build(args) -> int:
         return 1
     manifest = yaml.safe_load(manifest_path.read_text(encoding='utf-8')) or {}
     for entry in manifest.get('plugins') or []:
-        path = _contained_path(root, entry.get('file'))
-        if path is not None and path.exists():
-            entry['sha256'] = sha256_file(path)
-    for entry in manifest.get('sheets') or []:
         path = _contained_path(root, entry.get('file'))
         if path is not None and path.exists():
             entry['sha256'] = sha256_file(path)

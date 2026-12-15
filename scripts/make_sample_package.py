@@ -1,7 +1,6 @@
 """生成示例比赛包（《比赛包格式规范》配套交付物）。
 
-输出：dist/sample_competition_package.zip（含 manifest.yaml、dashboard.json、3 个插件、
-合同表）
+输出：dist/sample_competition_package.zip（含 manifest.yaml、dashboard.json、3 个插件）
 
 运行：.venv\\Scripts\\python.exe scripts\\make_sample_package.py [--out <目录>]
 """
@@ -139,36 +138,14 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def write_xlsx(path: Path, headers, rows):
-    from openpyxl import Workbook
-    wb = Workbook()
-    ws = wb.active
-    ws.title = path.stem
-    ws.append(headers)
-    for row in rows:
-        ws.append(row)
-    wb.save(path)
-
-
 def build(out_dir: Path) -> Path:
     root = out_dir / 'sample_package'
     (root / 'plugins').mkdir(parents=True, exist_ok=True)
-    (root / 'sheets').mkdir(parents=True, exist_ok=True)
-    stale_industries = root / 'sheets' / 'industries.xlsx'
-    if stale_industries.exists():
-        stale_industries.unlink()
 
     # 插件
     (root / 'plugins' / 'contract_purchase.py').write_text(CONTRACT_PURCHASE, encoding='utf-8')
     (root / 'plugins' / 'contract_loan.py').write_text(CONTRACT_LOAN, encoding='utf-8')
     (root / 'plugins' / 'industry_manufacturer.py').write_text(INDUSTRY_MANUFACTURER, encoding='utf-8')
-
-    # contracts.xlsx（合同实例；公司需先在系统中存在，示例包不预置公司，故只留表头）
-    write_xlsx(
-        root / 'sheets' / 'contracts.xlsx',
-        ['contractTypeKey', 'name', 'partiesJSON', 'inputsJSON', 'fiscalYear', 'notes'],
-        [],
-    )
 
     # 仪表盘布局（可选，但示例包带上）
     (root / 'dashboard.json').write_text(
@@ -192,10 +169,6 @@ def build(out_dir: Path) -> Path:
             {'file': f, 'kind': k, 'key': key, 'name': name, 'version': ver,
              'sha256': sha256_file(root / f)}
             for f, k, key, name, ver in plugins
-        ],
-        'sheets': [
-            {'file': f'sheets/{p.name}', 'sha256': sha256_file(p)}
-            for p in sorted((root / 'sheets').glob('*.xlsx'))
         ],
     }
     (root / 'manifest.yaml').write_text(

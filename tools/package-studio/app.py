@@ -385,260 +385,6 @@ class PluginTab(ttk.Frame):
             messagebox.showerror(APP_TITLE, str(exc))
 
 
-class SheetTab(ttk.Frame):
-    def __init__(self, master, app):
-        super().__init__(master, padding=12)
-        self.app = app
-        self.files = []
-        self.headers = []
-        self.rows = []
-        self.current_file = ''
-        self.current_sheet = ''
-        self.catalog: dict = {}
-        self._cell_maps: dict = {}
-
-        top = ttk.Frame(self)
-        top.pack(fill='x', pady=(0, 8))
-        ttk.Label(top, text='文件').pack(side='left')
-        self.file_var = tk.StringVar()
-        self.file_box = ttk.Combobox(top, textvariable=self.file_var, state='readonly', width=32)
-        self.file_box.pack(side='left', padx=(6, 12))
-        self.file_box.bind('<<ComboboxSelected>>', lambda _event: self.select_file())
-        ttk.Label(top, text='工作表').pack(side='left')
-        self.sheet_var = tk.StringVar()
-        self.sheet_box = ttk.Combobox(top, textvariable=self.sheet_var, state='readonly', width=20)
-        self.sheet_box.pack(side='left', padx=(6, 12))
-        self.sheet_box.bind('<<ComboboxSelected>>', lambda _event: self.select_sheet())
-        ttk.Button(top, text='保存表格', command=self.save).pack(side='left')
-        ttk.Button(top, text='添加行', command=self.add_row).pack(side='left', padx=(6, 0))
-        ttk.Button(top, text='添加列', command=self.add_column).pack(side='left', padx=(6, 0))
-        ttk.Button(top, text='删除行', command=self.delete_row).pack(side='left', padx=(6, 0))
-
-        body = ttk.Frame(self)
-        body.pack(fill='both', expand=True)
-        self.tree = ttk.Treeview(body, show='headings', height=18)
-        yscroll = ttk.Scrollbar(body, orient='vertical', command=self.tree.yview)
-        xscroll = ttk.Scrollbar(body, orient='horizontal', command=self.tree.xview)
-        self.tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
-        self.tree.grid(row=0, column=0, sticky='nsew')
-        yscroll.grid(row=0, column=1, sticky='ns')
-        xscroll.grid(row=1, column=0, sticky='ew')
-        body.rowconfigure(0, weight=1)
-        body.columnconfigure(0, weight=1)
-        self.tree.bind('<Double-1>', self.begin_edit)
-        self._editor = None
-        self.hint = ttk.Label(self, text='', foreground='#6b7280')
-        self.hint.pack(fill='x', pady=(6, 0))
-
-    def load(self, summary):
-        self.files = core.list_sheets(summary['path'])
-        self.refresh_catalog(summary['path'])
-        files = [item['file'] for item in self.files
-                 if Path(item['file']).name == 'contracts.xlsx']
-        self.file_box['values'] = files
-        if not files:
-            self.current_file = ''
-            self.current_sheet = ''
-            self.headers, self.rows = [], []
-            self.render()
-            self.hint.configure(
-                text='当前包没有合同表（contracts.xlsx 可选；合同实例由系统在比赛期产生）。')
-            return
-        preferred = self.current_file if self.current_file in files else files[0]
-        self.file_var.set(preferred)
-        self.select_file(preferred)
-
-    def refresh_catalog(self, path=None):
-        """插件变化后刷新下拉选项；不重载当前表格，避免冲掉未保存的编辑。"""
-        path = path or self.app.summary['path']
-        try:
-            self.catalog = core.plugin_catalog(path)
-        except Exception:
-            self.catalog = {}
-        self._cell_maps = {}
-
-    def select_file(self, file=None):
-        file = file or self.file_var.get()
-        item = next((entry for entry in self.files if entry['file'] == file), None)
-        if not item:
-            return
-        self.current_file = file
-        self._update_hint(file)
-        sheets = list((item.get('sheets') or {}).keys())
-        self.sheet_box['values'] = sheets
-        if sheets:
-            self.sheet_var.set(sheets[0])
-            self.select_sheet(sheets[0])
-        else:
-            self.current_sheet = ''
-            self.headers, self.rows = [], []
-            self.render()
-
-    def _update_hint(self, file):
-        name = Path(file).name
-        if name.endswith('contracts.xlsx'):
-            text = ('合同实例由系统在比赛期产生（组队/落账后生成），这里通常留空；'
-                    '确需预置时按 partiesJSON=[{"role","companyName"}]、inputsJSON={key:value} 填。')
-        else:
-            text = ''
-        self.hint.configure(text=text)
-
-    def select_sheet(self, sheet=None):
-        sheet = sheet or self.sheet_var.get()
-        item = next((entry for entry in self.files if entry['file'] == self.current_file), None)
-        data = (item or {}).get('sheets', {}).get(sheet)
-        if not data:
-            self.current_sheet = ''
-            self.headers, self.rows = [], []
-        else:
-            self.current_sheet = sheet
-            self.headers = [str(value) for value in data['headers']]
-            self.rows = [[self._display(value) for value in row] for row in data['rows']]
-        self.render()
-
-    @staticmethod
-    def _display(value):
-        if value is None:
-            return ''
-        if isinstance(value, bool):
-            return 'TRUE' if value else 'FALSE'
-        return str(value)
-
-    def render(self):
-        if self._editor is not None:
-            self._editor.destroy()
-            self._editor = None
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-        columns = [f'c{index}' for index in range(len(self.headers))]
-        self.tree['columns'] = columns
-        for index, column in enumerate(columns):
-            self.tree.heading(column, text=self.headers[index] or f'列 {index + 1}')
-            self.tree.column(column, width=150, anchor='w')
-        for row in self.rows:
-            padded = list(row) + [''] * (len(columns) - len(row))
-            self.tree.insert('', 'end', values=padded[:len(columns)])
-
-    def begin_edit(self, event):
-        if not self.headers:
-            return
-        row_id = self.tree.identify_row(event.y)
-        column = self.tree.identify_column(event.x)
-        if not row_id or not column:
-            return
-        col_index = int(column.lstrip('#')) - 1
-        row_index = self.tree.index(row_id)
-        bbox = self.tree.bbox(row_id, column)
-        if not bbox:
-            return
-        x, y, width, height = bbox
-        if self._editor is not None:
-            self._editor.destroy()
-        value = self.rows[row_index][col_index] if col_index < len(self.rows[row_index]) else ''
-        options = self._cell_options(col_index)
-        header = str(self.headers[col_index]) if col_index < len(self.headers) else ''
-        if options:
-            editor = ttk.Combobox(self.tree, font=EDITOR_FONT, values=options)
-            editor.set(value)
-            editor.bind('<<ComboboxSelected>>', lambda _e: commit())
-        else:
-            editor = tk.Entry(self.tree, font=EDITOR_FONT)
-            editor.insert(0, value)
-            editor.select_range(0, 'end')
-        editor.place(x=x, y=y, width=width, height=height)
-        editor.focus_set()
-        self._editor = editor
-
-        def commit(_event=None):
-            if self._editor is None:
-                return
-            text = self._cell_storage(header, self._editor.get())
-            self._editor.destroy()
-            self._editor = None
-            while len(self.rows[row_index]) < len(self.headers):
-                self.rows[row_index].append('')
-            self.rows[row_index][col_index] = text
-            self.tree.set(row_id, column, text)
-
-        def cancel(_event=None):
-            if self._editor is not None:
-                self._editor.destroy()
-                self._editor = None
-
-        editor.bind('<Return>', commit)
-        editor.bind('<FocusOut>', commit)
-        editor.bind('<Escape>', cancel)
-
-    def _cell_options(self, col_index):
-        """按列名给出下拉选项；空列表表示自由输入。显示名称，落盘键值。"""
-        if col_index >= len(self.headers):
-            return []
-        header = str(self.headers[col_index])
-        catalog = getattr(self, 'catalog', None) or {}
-        pairs: list[tuple[str, str]] = []
-        if header == 'contractTypeKey':
-            pairs = [(item['name'] or item['key'], item['key'])
-                     for item in catalog.get('contracts') or []]
-        if not pairs:
-            return []
-        maps = getattr(self, '_cell_maps', None)
-        if maps is None:
-            maps = self._cell_maps = {}
-        mapping: dict[str, str] = {}
-        displays: list[str] = []
-        for display, value in pairs:
-            if value in mapping.values():
-                continue
-            unique = display
-            suffix = 2
-            while unique in mapping:
-                unique = f'{display} {suffix}'
-                suffix += 1
-            mapping[unique] = value
-            displays.append(unique)
-        maps[header] = mapping
-        return displays
-
-    def _cell_storage(self, header, text):
-        """把下拉里选的显示名换回要写入表格的键值。"""
-        mapping = (getattr(self, '_cell_maps', None) or {}).get(header) or {}
-        return mapping.get(text, text)
-
-    def save(self):
-        if not self.current_file or not self.current_sheet:
-            messagebox.showwarning(APP_TITLE, '请先选择文件和 sheet')
-            return
-        try:
-            core.save_sheet(self.app.summary['path'], self.current_file,
-                            self.current_sheet, self.headers, self.rows)
-            self.app.refresh(('sheets',))
-            messagebox.showinfo(APP_TITLE, '表格已保存')
-        except Exception as exc:
-            messagebox.showerror(APP_TITLE, str(exc))
-
-    def add_row(self):
-        self.rows.append([''] * len(self.headers))
-        self.render()
-
-    def add_column(self):
-        name = simpledialog.askstring(APP_TITLE, '新列名：', parent=self)
-        if not name:
-            return
-        self.headers.append(name)
-        for row in self.rows:
-            row.append('')
-        self.render()
-
-    def delete_row(self):
-        selection = self.tree.selection()
-        if not selection:
-            return
-        index = self.tree.index(selection[0])
-        if 0 <= index < len(self.rows):
-            self.rows.pop(index)
-            self.render()
-
-
 class BuildTab(ttk.Frame):
     def __init__(self, master, app):
         super().__init__(master, padding=12)
@@ -736,14 +482,12 @@ class App:
         self.manifest_tab = ManifestTab(self.notebook, self)
         self.plugin_tab = PluginTab(self.notebook, self)
         self.test_tab = test_ui.TestTab(self.notebook, self)
-        self.sheet_tab = SheetTab(self.notebook, self)
         self.dashboard_tab = editors.DashboardTab(self.notebook, self)
         self.regions_tab = editors.RegionsTab(self.notebook, self)
         self.build_tab = BuildTab(self.notebook, self)
         for tab, title in (
             (self.manifest_tab, '包信息'), (self.plugin_tab, '插件'),
             (self.test_tab, '测试'),
-            (self.sheet_tab, '合同表'),
             (self.dashboard_tab, '仪表盘'), (self.regions_tab, '区域字段'),
             (self.build_tab, '校验 / 打包'),
         ):
@@ -956,7 +700,6 @@ class App:
             return []
         self.refresh(('manifest', 'plugins'))
         if not silent:
-            self.refresh(('sheets',))
             self.show_log('同步结果', '\n'.join(log) if log else '已经是最新，无需同步')
         return log
 
@@ -991,28 +734,24 @@ class App:
             messagebox.showerror(APP_TITLE, str(exc))
             return
         wanted = set(parts) if parts else {
-            'manifest', 'plugins', 'tests', 'sheets', 'dashboard', 'regions'}
+            'manifest', 'plugins', 'tests', 'dashboard', 'regions'}
         self.summary = data
         self.path_var.set(data['path'])
         if 'manifest' in wanted:
             self.manifest_tab.load(data)
         if 'plugins' in wanted:
             self.plugin_tab.load(data)
-            self.sheet_tab.refresh_catalog(data['path'])
         if 'plugins' in wanted or 'tests' in wanted:
             if self.test_tab.is_dirty():
                 self.test_tab.mark_plugins_changed()
             else:
                 self.test_tab.load(data)
-        if 'sheets' in wanted:
-            self.sheet_tab.load(data)
         if 'dashboard' in wanted:
             self.dashboard_tab.load(data)
         if 'regions' in wanted:
             self.regions_tab.load(data)
         self.status.configure(
-            text=f'{role_text()} · 共 {len(data["plugins"])} 个插件 · '
-                 f'{len(data["sheetFiles"])} 个表格')
+            text=f'{role_text()} · 共 {len(data["plugins"])} 个插件')
 
     def apply_summary(self, data):
         self.summary = data
@@ -1020,12 +759,11 @@ class App:
         self.manifest_tab.load(data)
         self.plugin_tab.load(data)
         self.test_tab.load(data)
-        self.sheet_tab.load(data)
         self.dashboard_tab.load(data)
         self.regions_tab.load(data)
         role = role_text()
         self.status.configure(
-            text=f'{role} · 共 {len(data["plugins"])} 个插件 · {len(data["sheetFiles"])} 个表格')
+            text=f'{role} · 共 {len(data["plugins"])} 个插件')
 
 
 def main():

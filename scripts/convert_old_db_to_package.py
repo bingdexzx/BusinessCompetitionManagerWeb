@@ -1,7 +1,7 @@
-"""把旧版 SQLite 库（dist/db.sqlite3）中的产业类型 / 合同类型 / 合同实例转换为新版比赛包。
+"""把旧版 SQLite 库（dist/db.sqlite3）中的产业类型 / 合同类型转换为新版比赛包。
 
-旧版合同 DSL（conditions + effects + graph）翻译为新版 Python 插件（check/apply + 内嵌求值器），
-并生成 contracts.xlsx；依赖 basedata 清单聚合的合同类型跳过并写入报告。
+旧版合同 DSL（conditions + effects + graph）翻译为新版 Python 插件（check/apply + 内嵌求值器）；
+依赖 basedata 清单聚合的合同类型跳过并写入报告。
 
 用法：
     .venv\\Scripts\\python.exe scripts\\convert_old_db_to_package.py
@@ -424,7 +424,11 @@ def main():
 
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'plugins').mkdir(exist_ok=True)
-    (OUT / 'sheets').mkdir(exist_ok=True)
+    sheets_dir = OUT / 'sheets'
+    if sheets_dir.is_dir():
+        for stale in sheets_dir.glob('*'):
+            if stale.is_file():
+                stale.unlink()
 
     industries = [dict(r) for r in cur.execute('select * from industry_types order by id')]
     industry_key_by_id = {}
@@ -462,46 +466,6 @@ def main():
         supported.append((key, ct['name']))
         contract_plugins.append((plugin_file, key, ct['name']))
 
-    # ---------- 合同实例 ----------
-    companies = {r['id']: r['name'] for r in cur.execute('select id, name from companies')}
-    supported_keys = {k for k, _ in supported}
-    contract_rows = []
-    for row in cur.execute('select * from contracts order by id'):
-        ct = next((t for t in type_rows if t['id'] == row['contract_type_id']), None)
-        if ct is None:
-            continue
-        key = ct['key'] if str(ct['key']).isidentifier() else ''.join(
-            c if c.isalnum() or c == '_' else '_' for c in ct['key'])
-        if key not in supported_keys:
-            continue
-        parties = []
-        for p in parse_json(row['parties'], []):
-            company_name = companies.get(p.get('companyId')) or '主办方'
-            parties.append({'role': p.get('role'), 'companyName': company_name})
-        contract_rows.append([
-            key,
-            row['name'] or ct['name'],
-            json.dumps(parties, ensure_ascii=False),
-            json.dumps(parse_json(row['inputs'], {}), ensure_ascii=False),
-            '',
-            f'旧系统迁移（旧ID {row["id"]}，状态 {row["status"]}）',
-        ])
-
-    # ---------- xlsx ----------
-    from openpyxl import Workbook
-
-    stale_industries = OUT / 'sheets' / 'industries.xlsx'
-    if stale_industries.exists():
-        stale_industries.unlink()
-
-    wb2 = Workbook()
-    ws3 = wb2.active
-    ws3.title = 'contracts'
-    ws3.append(['contractTypeKey', 'name', 'partiesJSON', 'inputsJSON', 'fiscalYear', 'notes'])
-    for row in contract_rows:
-        ws3.append(row)
-    wb2.save(OUT / 'sheets' / 'contracts.xlsx')
-
     # ---------- manifest ----------
     plugins_meta = []
     for plugin_file, key, name in contract_plugins:
@@ -521,10 +485,6 @@ def main():
             'staffingInfo': '',
         },
         'plugins': plugins_meta,
-        'sheets': [
-            {'file': f'sheets/{p.name}', 'sha256': sha256_file(p)}
-            for p in sorted((OUT / 'sheets').glob('*.xlsx'))
-        ],
     }
     (OUT / 'manifest.yaml').write_text(
         yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding='utf-8')
@@ -536,7 +496,6 @@ def main():
                 zf.write(p, p.relative_to(OUT))
 
     # ---------- 报告 ----------
-    total_contracts = cur.execute('select count(*) from contracts').fetchone()[0]
     report = [
         '# 旧版数据 → 新版比赛包 转换报告',
         '',
@@ -544,7 +503,6 @@ def main():
         f'- 输出：`{ZIP}`（包目录 `{OUT}`）',
         f'- 产业类型：{len(industries)} 个（字段 {len(all_fields)} 个）',
         f'- 合同类型：转换 {len(supported)} 类；跳过 {len(skipped)} 类（依赖清单聚合，需移植）',
-        f'- 合同实例：转换 {len(contract_rows)} 条 / 旧库共 {total_contracts} 条',
         '',
         '## 已转换的合同类型',
         '',
@@ -561,8 +519,6 @@ def main():
         '- **数据表归属**：旧库无「实体表/财务报表」概念，统一按 `entity` 转换（如需按财年记账请手工调整 `table: finance`）；',
         '- **合同类型**：DSL 的 conditions/effects 内联为插件求值器；参与方/输入项保留中文 key；',
         '  `INDUSTRY_IS` 条件已改写为新产业 key，并依赖运行时 `ctx.company_industry()`；',
-        '- **合同实例**：参与方按旧公司名映射（公司名为空的主办方记为「主办方」）；输入项原样保留；',
-        '  实例以 `DRAFT` 草稿态导入，`notes` 记录旧 ID 与状态。',
         '',
         '## 未覆盖项',
         '',
@@ -574,7 +530,7 @@ def main():
     (OUT / 'CONVERSION_REPORT.md').write_text('\n'.join(report), encoding='utf-8')
 
     print(f'已生成比赛包：{ZIP}')
-    print(f'产业类型 {len(industries)} 个 / 合同类型 {len(supported)} 个 / 合同实例 {len(contract_rows)} 条')
+    print(f'产业类型 {len(industries)} 个 / 合同类型 {len(supported)} 个')
     print(f'跳过（聚合依赖）合同类型 {len(skipped)} 个：{", ".join(k for k, _, _ in skipped)}')
 
 

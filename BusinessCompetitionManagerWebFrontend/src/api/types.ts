@@ -288,9 +288,6 @@ export interface ImportReport {
     updated: number
     total: number
   }>
-  contractsCreated: number
-  /** 重导入去重：同类型 + 名称 + 参与方 + 输入 已存在则跳过 */
-  contractsSkipped?: number
   errors: string[]
   warnings: string[]
 }

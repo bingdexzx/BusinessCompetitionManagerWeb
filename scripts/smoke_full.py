@@ -95,7 +95,7 @@ def main():
     cid = resp.json().get('id')
     check('创建比赛（含比赛代码）', resp.status_code == 201 and resp.json().get('code') == 'SMOKE')
 
-    # 导入示例比赛包（合同/产业插件 + 产业/合同表格）
+    # 导入示例比赛包（合同/产业插件）
     zip_path = build_sample(tmp_root)
     upload = SimpleUploadedFile('sample.zip', zip_path.read_bytes(), content_type='application/zip')
     resp = client.post(f'/api/competitions/{cid}/package', {'file': upload}, **admin)

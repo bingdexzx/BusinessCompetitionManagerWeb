@@ -66,7 +66,6 @@ def build_bad_package(path: Path):
         'packageVersion': '1.0',
         'plugins': [{'file': 'plugins/contract_evil.py', 'kind': 'CONTRACT',
                      'key': 'evil', 'name': '恶意合同', 'version': '1.0.0'}],
-        'sheets': [],
     }
     with ZipFile(path, 'w', ZIP_DEFLATED) as zf:
         zf.writestr('manifest.yaml', yaml.safe_dump(manifest, allow_unicode=True))
@@ -134,8 +133,6 @@ def main():
     from apps.common import context as ctx
     from apps.competition import provisioning
     from apps.competition.basedata.models import Fuel, ProductionLine
-    from apps.competition.companies.models import Company
-    from apps.competition.contracts.models import Contract
     from apps.competition.fieldlogs.models import FieldLog
     from apps.competition.industries.models import IndustryField
     alias = provisioning.ensure_competition_db(db_name)
@@ -150,10 +147,6 @@ def main():
         check('字段日志 SCHEMA_CHANGE（3 条）',
               FieldLog.objects.filter(event='SCHEMA_CHANGE').count() == 3,
               f'count={FieldLog.objects.filter(event="SCHEMA_CHANGE").count()}')
-        contracts = list(Contract.objects.all())
-        check('合同实例导入（草稿态）', len(contracts) == 2
-              and all(c.status == 'DRAFT' for c in contracts), f'count={len(contracts)}')
-        check('合同参与方公司自动建档', Company.objects.count() == 2, f'count={Company.objects.count()}')
     finally:
         ctx.clear_request_context()
 
@@ -174,8 +167,7 @@ def main():
     ctx.set_competition_context(cid, provisioning.ensure_competition_db(db_name))
     try:
         check('失败导入不影响既有数据', Fuel.objects.count() == 0
-              and IndustryField.objects.count() == 3
-              and Contract.objects.count() == 2)
+              and IndustryField.objects.count() == 3)
     finally:
         ctx.clear_request_context()
 

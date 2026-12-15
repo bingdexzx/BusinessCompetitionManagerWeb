@@ -46,23 +46,6 @@
         },
         "additionalProperties": false
       }
-    },
-    "sheets": {
-      "type": "array",
-      "description": "附加数据表（contracts.xlsx 等）",
-      "items": {
-        "type": "object",
-        "required": ["file", "sha256"],
-        "properties": {
-          "file": {"type": "string", "description": "xlsx 在包内的相对路径"},
-          "sha256": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$",
-            "description": "文件 SHA-256"
-          }
-        },
-        "additionalProperties": false
-      }
     }
   },
   "additionalProperties": true
