@@ -50,7 +50,7 @@ class Effect:
 
     @classmethod
     def set(cls, company, field, value, region=''):
-        """``SET`` 效果：直接覆盖为 ``value``（回滚 = 恢复落账前快照）。"""
+        """``SET`` 效果：直接覆盖为 ``value``（回滚：标量/列表恢复落账前快照，字典按键级）。"""
         return cls(company=company, field=field, op=ops.SET, value=value, region=region)
 
 

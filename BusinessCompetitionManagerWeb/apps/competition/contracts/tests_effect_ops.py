@@ -1,5 +1,7 @@
 """效果算子：数值 / 字典 / 列表的 ADD/SUB/SET 与回滚语义。"""
 
+from unittest import mock
+
 from django.test import SimpleTestCase
 
 from plugins_runtime import ops
@@ -36,11 +38,33 @@ class DictOpsTests(SimpleTestCase):
         after = ops.apply({'A': 10}, ops.SUB, {'A': 3, 'B': 2})
         self.assertEqual(after, {'A': 7, 'B': -2})
 
-    def test_container_inverse_restores_snapshot(self):
+    def test_container_inverse_restores_before_value(self):
         before = {'A': 1}
         applied = ops.apply(before, ops.ADD, {'B': 2})
         self.assertEqual(ops.inverse_apply(applied, ops.ADD, {'B': 2}, before),
-                         (before, ops.SET))
+                         (before, ops.SUB))
+
+    def test_dict_add_sub_rollback_never_uses_snapshot(self):
+        """ADD/SUB 的容器回滚一律走补偿逆，即使落账后还没人改过。"""
+        cases = (
+            ({'A': 1, 'B': 2}, ops.ADD, {'B': 2}, {'A': 1}, {'A': 1, 'B': 2},
+             {'A': 1}),
+            ({'A': 7}, ops.SUB, {'A': 3}, {'A': 10}, {'A': 7}, {'A': 10}),
+        )
+        for current, op, value, before, after, expected in cases:
+            with self.subTest(op=op, value=value):
+                with mock.patch.object(
+                        ops, '_restore_snapshot',
+                        side_effect=AssertionError('容器 ADD/SUB 不应回退快照')):
+                    self.assertEqual(
+                        ops.inverse_apply(current, op, value, before, after),
+                        (expected, ops.SUB if op == ops.ADD else ops.ADD))
+
+    def test_dict_add_rollback_preserves_current_if_type_changed(self):
+        """字典字段后来被改成非字典：不做键级逆，也不恢复整字段快照。"""
+        self.assertEqual(
+            ops.inverse_apply(99, ops.ADD, {'B': 2}, {'A': 1}, {'A': 1, 'B': 2}),
+            (99, ops.SUB))
 
     def test_conflict_compensation_keeps_other_contracts_changes(self):
         """落账后又有人改了字典：只撤自己的增量，别人的键保留。"""
@@ -49,7 +73,7 @@ class DictOpsTests(SimpleTestCase):
         current = ops.apply(after, ops.ADD, {'C': 3})
         self.assertEqual(
             ops.inverse_apply(current, ops.ADD, {'B': 2}, base, after),
-            ({'A': 1, 'C': 3}, ops.SET))
+            ({'A': 1, 'C': 3}, ops.SUB))
 
     def test_conflict_compensation_subtracts_own_delta(self):
         base = {'A': 10}
@@ -57,7 +81,7 @@ class DictOpsTests(SimpleTestCase):
         current = ops.apply(after, ops.SUB, {'A': 2})
         self.assertEqual(
             ops.inverse_apply(current, ops.ADD, {'A': 5}, base, after),
-            ({'A': 8}, ops.SET))
+            ({'A': 8}, ops.SUB))
 
     def test_conflict_compensation_keeps_later_addition_on_new_key(self):
         """自己新增的键又被后面的合同加了数值：只扣自己那份，留下对方的增量。"""
@@ -66,7 +90,7 @@ class DictOpsTests(SimpleTestCase):
         current = ops.apply(after, ops.ADD, {'B': 3})
         self.assertEqual(
             ops.inverse_apply(current, ops.ADD, {'B': 2}, base, after),
-            ({'A': 1, 'B': 3}, ops.SET))
+            ({'A': 1, 'B': 3}, ops.SUB))
 
     def test_conflict_compensation_for_dict_sub(self):
         base = {'A': 10, 'B': 5}
@@ -74,7 +98,7 @@ class DictOpsTests(SimpleTestCase):
         current = ops.apply(after, ops.ADD, {'C': 3})
         self.assertEqual(
             ops.inverse_apply(current, ops.SUB, {'A': 3}, base, after),
-            ({'A': 10, 'B': 5, 'C': 3}, ops.SET))
+            ({'A': 10, 'B': 5, 'C': 3}, ops.ADD))
 
     def test_dict_set_rollback_preserves_later_added_key(self):
         """字典 SET 回滚只撤本条改动的键，后续新增的键保留。"""
@@ -131,7 +155,7 @@ class DictOpsTests(SimpleTestCase):
         """字段原本没有值（引擎用 0 表示缺失）：回滚恢复空字典，不把数字写进容器字段。"""
         self.assertEqual(
             ops.inverse_apply({'B': 2}, ops.ADD, {'B': 2}, 0, {'B': 2}),
-            ({}, ops.SET))
+            ({}, ops.SUB))
 
 
 class ListOpsTests(SimpleTestCase):
@@ -149,11 +173,26 @@ class ListOpsTests(SimpleTestCase):
         after = ops.apply([{'id': 1}, {'id': 2}], ops.SUB, [{'id': 1}])
         self.assertEqual(after, [{'id': 2}])
 
-    def test_container_inverse_restores_snapshot(self):
+    def test_list_add_inverse_restores_before_value(self):
         before = ['a']
         applied = ops.apply(before, ops.ADD, ['b'])
         self.assertEqual(ops.inverse_apply(applied, ops.ADD, ['b'], before),
-                         (before, ops.SET))
+                         (before, ops.SUB))
+
+    def test_list_add_sub_rollback_never_uses_snapshot(self):
+        cases = (
+            (['a', 'b'], ops.ADD, ['b'], ['a'], ['a', 'b'], ['a']),
+            (['a', 'c'], ops.SUB, ['b'], ['a', 'b', 'c'], ['a', 'c'],
+             ['a', 'b', 'c']),
+        )
+        for current, op, value, before, after, expected in cases:
+            with self.subTest(op=op, value=value):
+                with mock.patch.object(
+                        ops, '_restore_snapshot',
+                        side_effect=AssertionError('容器 ADD/SUB 不应回退快照')):
+                    self.assertEqual(
+                        ops.inverse_apply(current, op, value, before, after),
+                        (expected, ops.SUB if op == ops.ADD else ops.ADD))
 
     def test_conflict_compensation_removes_own_items_only(self):
         base = ['a']
@@ -161,7 +200,7 @@ class ListOpsTests(SimpleTestCase):
         current = ops.apply(after, ops.ADD, ['c'])
         self.assertEqual(
             ops.inverse_apply(current, ops.ADD, ['b'], base, after),
-            (['a', 'c'], ops.SET))
+            (['a', 'c'], ops.SUB))
 
     def test_conflict_compensation_inserts_removed_items_back(self):
         base = ['a', 'b', 'c']
@@ -169,9 +208,9 @@ class ListOpsTests(SimpleTestCase):
         current = ops.apply(after, ops.ADD, ['d'])
         self.assertEqual(
             ops.inverse_apply(current, ops.SUB, ['b'], base, after),
-            (['a', 'b', 'c', 'd'], ops.SET))
+            (['a', 'b', 'c', 'd'], ops.ADD))
 
     def test_rollback_to_empty_list_when_field_had_no_value(self):
         self.assertEqual(
             ops.inverse_apply(['b'], ops.ADD, ['b'], 0, ['b']),
-            ([], ops.SET))
+            ([], ops.SUB))

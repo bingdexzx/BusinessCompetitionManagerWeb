@@ -538,8 +538,8 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
 def rollback_round(contract: Contract, *, operator, round_no=None):
     """回滚旧落账 = 按效果审计逆序重放（修改 = 回滚 + 重做）。
 
-    算子语义在 ``plugins_runtime.ops``：数值走算术逆；容器字段落账后没被再改过时
-    恢复落账前快照，被后续合同/手工改过时只撤销本条效果自己的贡献。
+    算子语义在 ``plugins_runtime.ops``：数值走算术逆；容器字段 ``ADD``/``SUB`` 走
+    运算/补偿逆（不恢复整字段快照）；``SET`` 对字典按键级补偿，其余恢复落账前快照。
     """
     fiscal_year = contract.fiscal_year
     target_round = contract.round_no if round_no is None else round_no
@@ -550,7 +550,7 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
         from apps.competition.companies.models import Company
         company = Company.objects.filter(pk=effect.company_id).first()
         if effect.region_id:
-            # 区域字段效果：回滚区域值（SET 恢复落账前快照）
+            # 区域字段效果：回滚区域值（ADD/SUB 走运算逆；SET 字典按键级、其余恢复快照）
             region = effect.region
             if region is None:
                 continue
