@@ -44,6 +44,12 @@ class TimerFieldSchemaTests(unittest.TestCase):
         self.assertEqual(field['timerTrigger'], 'FY_END')
         self.assertEqual(field['timerOp'], 'SET')
 
+    def test_timer_value_field_auto_enables_timer(self):
+        field = industry_field(
+            'labor', '劳动力', timer_op='ADD', timer_value_field='cash')
+        self.assertTrue(field['timerEnabled'])
+        self.assertEqual(field['timerValueField'], 'cash')
+
 
 class TimerFieldValidationTests(unittest.TestCase):
     def test_valid_timer_field_passes(self):
@@ -74,6 +80,26 @@ class TimerFieldValidationTests(unittest.TestCase):
         problems = validate_source(source)
         self.assertTrue(any('公式' in problem for problem in problems), problems)
 
+    def test_timer_reference_field_options(self):
+        source = _industry_source(
+            "[{'key': 'cash', 'name': '现金', 'type': 'NUMBER', 'table': 'finance'}, "
+            "{'key': 'labor', 'name': '劳动力', 'type': 'NUMBER', 'table': 'entity', "
+            "'timerEnabled': True, 'timerTrigger': 'FY_START', 'timerOp': 'SET', "
+            "'timerValueField': 'cash'}]")
+        self.assertEqual(validate_source(source), [])
+
+        missing = source.replace("'timerValueField': 'cash'",
+                                 "'timerValueField': 'no_such_field'")
+        problems = validate_source(missing)
+        self.assertTrue(any('未定义' in problem for problem in problems), problems)
+
+        mismatch = source.replace("'timerValueField': 'cash'",
+                                  "'timerValueField': 'level'").replace(
+            "[{'key': 'cash'", "[{'key': 'level', 'name': '等级', 'type': 'TEXT', "
+            "'table': 'entity'}, {'key': 'cash'")
+        problems = validate_source(mismatch)
+        self.assertTrue(any('类型' in problem for problem in problems), problems)
+
 
 class RegionTimerFieldSchemaTests(unittest.TestCase):
     def test_region_timer_auto_enables(self):
@@ -90,6 +116,13 @@ class RegionTimerFieldSchemaTests(unittest.TestCase):
         self.assertTrue(field['timerEnabled'])
         self.assertNotIn('timerOp', field)
         self.assertEqual(field['timerValue'], '一线')
+
+    def test_region_timer_value_field_auto_enables_timer(self):
+        field = region_field(
+            'copied', '复制', 'NUMBER', timer_op='SET',
+            timer_value_field='market_capacity')
+        self.assertTrue(field['timerEnabled'])
+        self.assertEqual(field['timerValueField'], 'market_capacity')
 
 
 if __name__ == '__main__':

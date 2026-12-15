@@ -178,7 +178,7 @@ VALID_TIMER_OPS = {'SET', 'ADD', 'SUB'}
 TIMER_ADD_SUB_TYPES = {'NUMBER', 'DICT', 'LIST'}
 
 
-def _timer_field_problem(field: dict) -> str:
+def _timer_field_problem(field: dict, field_types: dict | None = None) -> str:
     """财年定时器配置问题；空字符串表示无需处理。"""
     if not field.get('timerEnabled'):
         return ''
@@ -189,11 +189,31 @@ def _timer_field_problem(field: dict) -> str:
     op = str(field.get('timerOp') or '').upper()
     if op not in VALID_TIMER_OPS:
         return '启用了财年定时器但未配置 timerOp（SET/ADD/SUB）'
-    if 'timerValue' not in field or field.get('timerValue') is None:
-        return '启用了财年定时器但未配置 timerValue'
     field_type = str(field.get('type') or 'NUMBER').upper()
     if field_type == 'BOOLEAN':
         field_type = 'BOOL'
+    value_field = field.get('timerValueField')
+    if value_field is not None and not isinstance(value_field, str):
+        return '财年定时器引用字段必须是字段键文本'
+    source_key = str(value_field or '').strip()
+    if op in ('ADD', 'SUB') and field_type not in TIMER_ADD_SUB_TYPES:
+        return f'{field_type} 字段不支持 {op} 定时操作'
+    if source_key:
+        if source_key == str(field.get('key') or '').strip():
+            return '财年定时器不能引用自身'
+        if field_types is not None:
+            source_type = field_types.get(source_key)
+            if source_type is None:
+                return f'财年定时器引用了未定义的字段：{source_key}'
+            if str(source_type or 'NUMBER').upper() == 'BOOLEAN':
+                source_type = 'BOOL'
+            else:
+                source_type = str(source_type or 'NUMBER').upper()
+            if source_type != field_type:
+                return f'财年定时器引用字段 {source_key} 的类型必须与目标字段一致'
+        return ''
+    if 'timerValue' not in field or field.get('timerValue') is None:
+        return '启用了财年定时器但未配置 timerValue'
     value = field.get('timerValue')
     if field_type == 'NUMBER':
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -214,8 +234,6 @@ def _timer_field_problem(field: dict) -> str:
         return '定时值必须是列表'
     elif field_type not in VALID_INDUSTRY_FIELD_TYPES:
         return f'字段类型 {field_type} 不支持财年定时器'
-    if op in ('ADD', 'SUB') and field_type not in TIMER_ADD_SUB_TYPES:
-        return f'{field_type} 字段不支持 {op} 定时操作'
     return ''
 
 
@@ -336,6 +354,11 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
             problems.append('FIELDS 必须是非空列表')
         else:
             keys = set()
+            field_types = {
+                str(item.get('key')): str(item.get('type') or 'NUMBER').upper()
+                for item in fields
+                if isinstance(item, dict) and item.get('key')
+            }
             for index, field in enumerate(fields):
                 if not isinstance(field, dict) or not field.get('key'):
                     problems.append(f'FIELDS[{index}] 缺少 key')
@@ -354,7 +377,7 @@ def validate_source(source: str, filename: str = '<plugin>') -> list[str]:
                         '（NUMBER/TEXT/BOOL/REF/DATE/DICT/LIST）')
                 elif field.get('formula') and field_type != 'NUMBER':
                     problems.append(f'FIELDS[{index}] 只有 NUMBER 字段可以写 formula')
-                timer_problem = _timer_field_problem(field)
+                timer_problem = _timer_field_problem(field, field_types)
                 if timer_problem:
                     problems.append(f'FIELDS[{index}]（{field["key"]}）：{timer_problem}')
     else:

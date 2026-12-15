@@ -442,10 +442,17 @@ def _import_data(competition, root: Path, plugins: dict, report: dict, user, man
                         f'{stats["industryName"]}：公式循环 {path_text}，已拒绝计算'
                         '（这些字段不会参与重算，请修正公式后重新导入）')
 
-                for spec in entry['module'].FIELDS:
+                plugin_fields = entry['module'].FIELDS
+                field_types = {
+                    str(spec.get('key')): str(spec.get('type') or 'NUMBER').upper()
+                    for spec in plugin_fields
+                    if isinstance(spec, dict) and spec.get('key')
+                }
+                for spec in plugin_fields:
                     if not isinstance(spec, dict):
                         continue
-                    problem = industry_services.timer_spec_problem(spec)
+                    problem = industry_services.timer_spec_problem(
+                        spec, field_types=field_types)
                     if problem:
                         report['warnings'].append(
                             f'{stats["industryName"]}.{spec.get("key") or "?"}：'
@@ -467,7 +474,7 @@ REGION_FIELD_TYPES = {'NUMBER', 'TEXT', 'BOOL', 'DATE'}
 def _import_region_fields(root: Path, manifest: dict, report: dict):
     """比赛包区域字段定义（默认 region-fields.json，manifest.regionFields 可改名）。
 
-    结构：``{"fields": [{"key","name","type","default","formula","visible","timerEnabled","timerTrigger","timerOp","timerValue"}]}``；
+    结构：``{"fields": [{"key","name","type","default","formula","visible","timerEnabled","timerTrigger","timerOp","timerValue","timerValueField"}]}``；
     定义是比赛级（所有区域共用），值按区域存。重导入时以包为准：更新/新增，包中移除的定义删除。
     """
     rel = str(manifest.get('regionFields') or 'region-fields.json')
@@ -495,6 +502,14 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
     from apps.competition.regions.models import RegionField, RegionFieldValue
 
     cleaned, seen, problems = [], set(), []
+    timer_field_types = {}
+    for item in specs:
+        if not isinstance(item, dict):
+            continue
+        item_key = str(item.get('key') or '').strip()
+        item_type = str(item.get('type') or item.get('fieldType') or 'NUMBER').upper()
+        if item_key:
+            timer_field_types[item_key] = item_type
     for index, spec in enumerate(specs):
         where = f'{rel} fields[{index}]'
         if not isinstance(spec, dict):
@@ -537,10 +552,21 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
         if timer_op not in industry_services.TIMER_OPS:
             timer_op = ''
         timer_value = spec.get('timerValue')
+        timer_value_field_raw = spec.get('timerValueField')
+        if timer_value_field_raw is not None and not isinstance(timer_value_field_raw, str):
+            timer_value = None
+        timer_value_field = (timer_value_field_raw.strip()
+                             if isinstance(timer_value_field_raw, str) else '')
         timer_problem = industry_services.timer_config_problem(
             field_type, enabled=timer_enabled, trigger=timer_trigger,
             op=spec.get('timerOp'), value=timer_value,
+            value_field=timer_value_field_raw,
             has_formula=bool(formula))
+        if not timer_problem:
+            timer_problem = industry_services.timer_reference_problem(
+                field_key=key, field_type=field_type,
+                value_field=timer_value_field_raw,
+                field_types=timer_field_types)
         if timer_problem:
             report['warnings'].append(f'{rel} 字段 {key}：{timer_problem}，已忽略')
         cleaned.append({
@@ -554,6 +580,7 @@ def _import_region_fields(root: Path, manifest: dict, report: dict):
             'timer_trigger': timer_trigger,
             'timer_op': timer_op,
             'timer_value': timer_value,
+            'timer_value_field': timer_value_field,
         })
 
     if cleaned:

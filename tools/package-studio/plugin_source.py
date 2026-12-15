@@ -108,7 +108,8 @@ def _helper_list_field(args, kwargs):
 
 def _helper_industry_field(args, kwargs):
     bound = _bind(('key', 'name', 'type', 'table', 'default', 'formula', 'group',
-                   'timer_enabled', 'timer_trigger', 'timer_op', 'timer_value'),
+                   'timer_enabled', 'timer_trigger', 'timer_op', 'timer_value',
+                   'timer_value_field'),
                   args, kwargs)
     field = {
         'key': bound.get('key'), 'name': bound.get('name'),
@@ -124,8 +125,9 @@ def _helper_industry_field(args, kwargs):
     group = str(bound.get('group') or '').strip()
     if group:
         field['group'] = group
+    source_field = str(bound.get('timer_value_field') or '').strip()
     timer_enabled = bool(bound.get('timer_enabled') or bound.get('timer_op')
-                         or bound.get('timer_value') is not None)
+                         or bound.get('timer_value') is not None or source_field)
     if timer_enabled:
         field['timerEnabled'] = True
         field['timerTrigger'] = str(bound.get('timer_trigger') or 'FY_START').upper()
@@ -133,12 +135,15 @@ def _helper_industry_field(args, kwargs):
             field['timerOp'] = str(bound.get('timer_op')).upper()
         if bound.get('timer_value') is not None:
             field['timerValue'] = bound.get('timer_value')
+        if source_field:
+            field['timerValueField'] = source_field
     return field
 
 
 def _helper_industry_number_field(args, kwargs):
     bound = _bind(('key', 'name', 'table', 'default', 'group', 'timer_enabled',
-                   'timer_trigger', 'timer_op', 'timer_value'), args, kwargs)
+                   'timer_trigger', 'timer_op', 'timer_value',
+                   'timer_value_field'), args, kwargs)
     return _helper_industry_field([], {
         'key': bound.get('key'), 'name': bound.get('name'), 'type': 'NUMBER',
         'table': bound.get('table') or 'entity',
@@ -146,12 +151,14 @@ def _helper_industry_number_field(args, kwargs):
         'group': bound.get('group') or '', 'timer_enabled': bound.get('timer_enabled'),
         'timer_trigger': bound.get('timer_trigger') or 'FY_START',
         'timer_op': bound.get('timer_op') or '',
-        'timer_value': bound.get('timer_value')})
+        'timer_value': bound.get('timer_value'),
+        'timer_value_field': bound.get('timer_value_field') or ''})
 
 
 def _helper_industry_text_field(args, kwargs):
     bound = _bind(('key', 'name', 'table', 'default', 'group', 'timer_enabled',
-                   'timer_trigger', 'timer_op', 'timer_value'), args, kwargs)
+                   'timer_trigger', 'timer_op', 'timer_value',
+                   'timer_value_field'), args, kwargs)
     return _helper_industry_field([], {
         'key': bound.get('key'), 'name': bound.get('name'), 'type': 'TEXT',
         'table': bound.get('table') or 'entity',
@@ -159,12 +166,14 @@ def _helper_industry_text_field(args, kwargs):
         'group': bound.get('group') or '', 'timer_enabled': bound.get('timer_enabled'),
         'timer_trigger': bound.get('timer_trigger') or 'FY_START',
         'timer_op': bound.get('timer_op') or '',
-        'timer_value': bound.get('timer_value')})
+        'timer_value': bound.get('timer_value'),
+        'timer_value_field': bound.get('timer_value_field') or ''})
 
 
 def _helper_industry_bool_field(args, kwargs):
     bound = _bind(('key', 'name', 'table', 'default', 'group', 'timer_enabled',
-                   'timer_trigger', 'timer_op', 'timer_value'), args, kwargs)
+                   'timer_trigger', 'timer_op', 'timer_value',
+                   'timer_value_field'), args, kwargs)
     return _helper_industry_field([], {
         'key': bound.get('key'), 'name': bound.get('name'), 'type': 'BOOL',
         'table': bound.get('table') or 'entity',
@@ -172,7 +181,8 @@ def _helper_industry_bool_field(args, kwargs):
         'group': bound.get('group') or '', 'timer_enabled': bound.get('timer_enabled'),
         'timer_trigger': bound.get('timer_trigger') or 'FY_START',
         'timer_op': bound.get('timer_op') or '',
-        'timer_value': bound.get('timer_value')})
+        'timer_value': bound.get('timer_value'),
+        'timer_value_field': bound.get('timer_value_field') or ''})
 
 
 HELPERS = {
@@ -363,6 +373,8 @@ def _normalize_industry(fields) -> list[dict]:
                 item['timerOp'] = str(field.get('timerOp')).upper()
             if 'timerValue' in field and field.get('timerValue') is not None:
                 item['timerValue'] = field['timerValue']
+            if str(field.get('timerValueField') or '').strip():
+                item['timerValueField'] = str(field['timerValueField']).strip()
         clean.append(item)
     return clean
 

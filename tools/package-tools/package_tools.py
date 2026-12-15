@@ -12,8 +12,8 @@
 扫描及 CONTRACT_KEY / INPUT_SCHEMA / check / apply 等符号；插件 key 与 manifest 一致、角色/输入项
 类型合法；zip 路径穿越（zip-slip）；`test` 试跑时按 `field_types` 校验
 效果增减值与目标字段类型（`DICT`/`LIST` 的 `ADD`/`SUB` 值必须分别是对象/数组，标量字段不允许增减）。
-产业插件与 `region-fields.json` 同时校验财年定时器：启用时必须有合法 `timerTrigger` / `timerOp` / `timerValue`，
-且不能与公式同字段。
+产业插件与 `region-fields.json` 同时校验财年定时器：启用时必须有合法 `timerTrigger` / `timerOp`，
+并配置 `timerValue` 或 `timerValueField`，且不能与公式同字段。
 """
 
 from __future__ import annotations
@@ -408,7 +408,7 @@ def module_functions(tree: ast.Module) -> dict[str, ast.FunctionDef]:
     return {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
 
 
-def timer_field_problem(field: dict) -> str:
+def timer_field_problem(field: dict, field_types: dict | None = None) -> str:
     """财年定时器 FIELDS 配置问题；空字符串表示有效。"""
     if not field.get('timerEnabled'):
         return ''
@@ -419,11 +419,30 @@ def timer_field_problem(field: dict) -> str:
     op = str(field.get('timerOp') or '').upper()
     if op not in ('SET', 'ADD', 'SUB'):
         return '启用了财年定时器但未配置 timerOp（SET/ADD/SUB）'
-    if 'timerValue' not in field or field.get('timerValue') is None:
-        return '启用了财年定时器但未配置 timerValue'
     field_type = str(field.get('type') or 'NUMBER').upper()
     if field_type == 'BOOLEAN':
         field_type = 'BOOL'
+    if op in ('ADD', 'SUB') and field_type not in ('NUMBER', 'DICT', 'LIST'):
+        return f'{field_type} 字段不支持 {op} 定时操作'
+    value_field = field.get('timerValueField')
+    if value_field is not None and not isinstance(value_field, str):
+        return '财年定时器引用字段必须是字段键文本'
+    source_key = str(value_field or '').strip()
+    if source_key:
+        if source_key == str(field.get('key') or '').strip():
+            return '财年定时器不能引用自身'
+        if field_types is not None:
+            source_type = field_types.get(source_key)
+            if source_type is None:
+                return f'财年定时器引用了未定义的字段：{source_key}'
+            source_type = str(source_type or 'NUMBER').upper()
+            if source_type == 'BOOLEAN':
+                source_type = 'BOOL'
+            if source_type != field_type:
+                return f'财年定时器引用字段 {source_key} 的类型必须与目标字段一致'
+        return ''
+    if 'timerValue' not in field or field.get('timerValue') is None:
+        return '启用了财年定时器但未配置 timerValue'
     value = field.get('timerValue')
     if field_type == 'NUMBER':
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -442,8 +461,6 @@ def timer_field_problem(field: dict) -> str:
         return '定时值必须是字典'
     elif field_type == 'LIST' and not isinstance(value, list):
         return '定时值必须是列表'
-    if op in ('ADD', 'SUB') and field_type not in ('NUMBER', 'DICT', 'LIST'):
-        return f'{field_type} 字段不支持 {op} 定时操作'
     return ''
 
 
@@ -550,6 +567,11 @@ def validate_plugin(path: Path, entry: dict) -> None:
             error(f'{path.name}: FIELDS 必须是非空列表')
         else:
             seen = set()
+            field_types = {
+                str(item.get('key')): str(item.get('type') or 'NUMBER').upper()
+                for item in fields
+                if isinstance(item, dict) and item.get('key')
+            }
             for field in fields:
                 if not isinstance(field, dict) or not field.get('key'):
                     error(f'{path.name}: FIELDS 每项必须含 key/name/type/table')
@@ -567,7 +589,7 @@ def validate_plugin(path: Path, entry: dict) -> None:
                           f'{field.get("type")}（NUMBER/TEXT/BOOL/REF/DATE/DICT/LIST）')
                 elif field.get('formula') and field_type != 'NUMBER':
                     error(f'{path.name}: 字段 {field["key"]} 只有 NUMBER 字段可以写 formula')
-                problem = timer_field_problem(field)
+                problem = timer_field_problem(field, field_types)
                 if problem:
                     error(f'{path.name}: 字段 {field["key"]} {problem}')
     else:
@@ -731,6 +753,12 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
     if not isinstance(specs, list):
         error(f'{rel}: fields 必须是数组')
         return
+    field_types = {
+        str(item.get('key') or '').strip(): str(
+            item.get('type') or item.get('fieldType') or 'NUMBER').upper()
+        for item in specs
+        if isinstance(item, dict) and str(item.get('key') or '').strip()
+    }
     seen = set()
     for index, spec in enumerate(specs):
         where = f'{rel} fields[{index}]'
@@ -815,7 +843,8 @@ def validate_region_fields(root: Path, manifest: dict) -> None:
                             break
                     if _cycle:
                         error(f'{rel} 区域字段公式循环引用：{" → ".join(_cycle)}')
-        timer_problem = timer_field_problem({**spec, 'type': field_type})
+        timer_problem = timer_field_problem(
+            {**spec, 'type': field_type}, field_types)
         if timer_problem:
             error(f'{where}：{timer_problem}')
     ok(f'{rel} 区域字段定义合法（{len(specs)} 个）')

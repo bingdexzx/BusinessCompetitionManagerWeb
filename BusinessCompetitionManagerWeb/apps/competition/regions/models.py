@@ -99,6 +99,7 @@ class RegionField(models.Model):
     timer_op = models.CharField(
         '定时器操作', max_length=8, choices=TimerOp.choices, blank=True)
     timer_value = models.JSONField('定时器值', null=True, blank=True)
+    timer_value_field = models.CharField('定时器引用字段', max_length=64, blank=True)
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
 

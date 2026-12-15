@@ -69,6 +69,13 @@ def _field_defaults(spec: dict, plugin_key: str, plugin_version: str) -> dict:
     timer_op = str(spec.get('timerOp') or '').strip().upper()
     if timer_op not in TIMER_OPS:
         timer_op = ''
+    timer_value_field = spec.get('timerValueField')
+    timer_value = spec.get('timerValue')
+    if timer_value_field is not None and not isinstance(timer_value_field, str):
+        # 非字符串引用字段视为非法配置，清掉固定值让运行时同样忽略
+        timer_value = None
+    timer_value_field = (timer_value_field.strip()
+                         if isinstance(timer_value_field, str) else '')
     return {
         'name': spec.get('name') or spec['key'],
         'field_type': field_type,
@@ -79,7 +86,8 @@ def _field_defaults(spec: dict, plugin_key: str, plugin_version: str) -> dict:
         'timer_enabled': bool(spec.get('timerEnabled')),
         'timer_trigger': str(spec.get('timerTrigger') or '').strip().upper(),
         'timer_op': timer_op,
-        'timer_value': spec.get('timerValue'),
+        'timer_value': timer_value,
+        'timer_value_field': timer_value_field,
         'meta': {'group': group} if group else {},
         'plugin_key': plugin_key,
         'plugin_version': plugin_version,
@@ -127,7 +135,7 @@ def _timer_value_problem(field_type, op: str, value) -> str:
 
 
 def timer_config_problem(field_type, *, enabled: bool, trigger, op, value,
-                         has_formula: bool = False) -> str:
+                         value_field=None, has_formula: bool = False) -> str:
     """财年定时器配置问题；空字符串表示配置有效。"""
     if not enabled:
         return ''
@@ -139,27 +147,65 @@ def timer_config_problem(field_type, *, enabled: bool, trigger, op, value,
     if op_text not in TIMER_OPS:
         return ('启用了财年定时器但未配置定时操作（SET/ADD/SUB）'
                 if not op_text else f'定时器操作非法：{op}')
+    value_type = _timer_type(field_type)
+    if op_text in ('ADD', 'SUB') and value_type not in TIMER_ADD_SUB_TYPES:
+        return f'{value_type} 字段不支持 {op_text} 定时操作'
+    if value_field is not None and not isinstance(value_field, str):
+        return '财年定时器引用字段必须是字段键文本'
+    if str(value_field or '').strip():
+        return ''
     return _timer_value_problem(field_type, op_text, value)
 
 
-def timer_spec_problem(spec: dict) -> str:
+def timer_reference_problem(*, field_key, field_type, value_field,
+                            field_types: dict | None = None) -> str:
+    """财年定时器引用字段的配置问题；空字符串表示无需处理或配置有效。"""
+    if value_field is None or not isinstance(value_field, str):
+        return ''
+    source_key = value_field.strip()
+    if not source_key:
+        return ''
+    if source_key == str(field_key or '').strip():
+        return '财年定时器不能引用自身'
+    if field_types is None:
+        return ''
+    source_type = field_types.get(source_key)
+    if source_type is None:
+        return f'财年定时器引用了未定义的字段：{source_key}'
+    if _timer_type(field_type) != _timer_type(source_type):
+        return f'财年定时器引用字段 {source_key} 的类型必须与目标字段一致'
+    return ''
+
+
+def timer_spec_problem(spec: dict, *, field_types: dict | None = None) -> str:
     """插件 FIELDS 项（dict）的财年定时器配置问题。"""
-    return timer_config_problem(
+    value_field = spec.get('timerValueField')
+    problem = timer_config_problem(
         spec.get('type'), enabled=bool(spec.get('timerEnabled')),
         trigger=spec.get('timerTrigger'), op=spec.get('timerOp'),
-        value=spec.get('timerValue'),
+        value=spec.get('timerValue'), value_field=value_field,
         has_formula=bool(str(spec.get('formula') or '').strip()),
     )
+    if problem or field_types is None:
+        return problem
+    return timer_reference_problem(
+        field_key=spec.get('key'), field_type=spec.get('type'),
+        value_field=value_field, field_types=field_types)
 
 
-def timer_field_problem(field: IndustryField) -> str:
+def timer_field_problem(field: IndustryField, *, field_types: dict | None = None) -> str:
     """数据库字段定义的财年定时器配置问题。"""
-    return timer_config_problem(
+    problem = timer_config_problem(
         field.field_type, enabled=bool(field.timer_enabled),
         trigger=field.timer_trigger, op=field.timer_op,
-        value=field.timer_value,
+        value=field.timer_value, value_field=field.timer_value_field,
         has_formula=bool(field.is_calculated or field.formula),
     )
+    if problem or field_types is None:
+        return problem
+    return timer_reference_problem(
+        field_key=field.field_key, field_type=field.field_type,
+        value_field=field.timer_value_field, field_types=field_types)
 
 
 # 「所在地」字段键：区域总览按「公司所在地 == 该区域下的地图节点名」把公司归入区域

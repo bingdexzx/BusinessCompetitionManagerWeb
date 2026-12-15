@@ -3,7 +3,7 @@
 提供：
 - ContractContext / IndustryContext / Effect：ctx 方法、参数说明与补全；
 - INPUT_SCHEMA / PARTY_ROLES / FIELDS 的类型与构造函数（自动补全、少写错）；
-- 产业字段与区域字段可声明财年定时器（timer_enabled / timer_trigger / timer_op / timer_value）；
+- 产业字段与区域字段可声明财年定时器（timer_enabled / timer_trigger / timer_op / timer_value / timer_value_field）；
 - TableName / FieldType：表名、输入类型的字面量约束。
 
 本地校验器、runner 和 CLI 在开发工具模块中，不属于插件运行时 API：
@@ -91,7 +91,7 @@ __all__ = [
     'validate_file',
 ]
 
-__version__ = '1.5.0'
+__version__ = '1.6.0'
 
 # 导入 ._runtime.api / .regions / .schema 时 Python 会自动把子模块挂到包属性上。
 # 插件只需使用包公开的构造函数和类型；移除这些子模块属性，避免把内部模块暴露给

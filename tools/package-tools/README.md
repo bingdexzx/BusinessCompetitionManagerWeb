@@ -64,6 +64,8 @@ python -m bcm_plugin_sdk check --all plugins/
 - 合同插件必须有 `CONTRACT_KEY / CONTRACT_NAME / PARTY_ROLES / INPUT_SCHEMA /
   check(ctx) / apply(ctx)`；
 - 产业插件必须有 `INDUSTRY_KEY / INDUSTRY_NAME / FIELDS`；
+- 产业字段财年定时器：启用时必须有合法 `timerTrigger/timerOp` 及 `timerValue` 或 `timerValueField`；
+  引用字段必须在本插件 `FIELDS` 内、类型一致且不能引用自身，不能与公式同字段；
 - 常量里的 key 必须与 manifest 一致；
 - 参与方角色不重复；输入项 key 不重复、`type` 合法（`NUMBER/TEXT/BOOLEAN/REF:* /LIST:*`）、
   清单表名合法、子字段合法。
@@ -83,8 +85,8 @@ python -m bcm_plugin_sdk check --all plugins/
 
 - `fields[]` 的 `key` 只能是字母/数字/下划线，`name` 非空，`type ∈ NUMBER/TEXT/BOOL/DATE`；
   可选 `visible`（布尔）控制是否在区域总览展示，`formula` 仅 `NUMBER` 可写；
-  可选财年定时器 `timerEnabled/timerTrigger/timerOp/timerValue`（启用时必须有合法操作和值，不能与公式同字段；
-  区域字段值不分财年，财年开始/结束都作用于每个区域的当前值）；
+  可选财年定时器 `timerEnabled/timerTrigger/timerOp/timerValue/timerValueField`（启用时必须有合法操作及固定值或引用字段，
+  引用字段必须是同文件内其它字段且类型一致，不能与公式同字段；区域字段值不分财年，财年开始/结束都作用于每个区域的当前值）；
 
 **zip**
 

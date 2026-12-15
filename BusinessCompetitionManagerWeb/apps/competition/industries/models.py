@@ -48,6 +48,7 @@ class IndustryField(models.Model):
         '定时器操作', max_length=8, choices=TimerOp.choices, blank=True,
     )
     timer_value = models.JSONField('定时器值', null=True, blank=True)
+    timer_value_field = models.CharField('定时器引用字段', max_length=64, blank=True)
     industry_key = models.CharField('产业类型', max_length=64, blank=True)
     plugin_key = models.CharField('来源插件', max_length=64, blank=True)
     plugin_version = models.CharField('插件版本', max_length=32, blank=True)

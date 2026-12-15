@@ -88,7 +88,7 @@
 | PATCH | `/competitions/{cid}/teams/{tid}/industry` | **手动调整队伍产业** `{industryFinal, industryChoice?, industryAdjustAccepted?}`（系统超管）；同步创建/更新公司并回填产业初始值 |
 | POST | `/competitions/{cid}/teams/{tid}/company` | **分配/修改队伍公司** `{industryKey, companyName}`（系统超管）→ 建/改公司（一队一公司）并按产业回填初始字段值；产业须已导入；分配后公司由**所辖管理员**管理，参赛代表只读 |
 | GET | `/competitions/{cid}/industries` | 本比赛**已导入**的产业插件 `[{key, name, version}]`（分配公司选产业用；比赛成员可见） |
-| GET | `/competitions/{cid}/industry-fields` | 本比赛产业字段元数据（默认仅启用字段，`?includeInactive=1` 含停用）：`[{id, key, name, fieldType, dataTable, pluginKey, formula, isCalculated, timerEnabled, timerTrigger, timerOp, timerValue, group, order, active}]`（比赛成员可见） |
+| GET | `/competitions/{cid}/industry-fields` | 本比赛产业字段元数据（默认仅启用字段，`?includeInactive=1` 含停用）：`[{id, key, name, fieldType, dataTable, pluginKey, formula, isCalculated, timerEnabled, timerTrigger, timerOp, timerValue, timerValueField, group, order, active}]`（比赛成员可见） |
 | PATCH | `/competitions/{cid}/industry-fields/{key}` | 字段治理 `{group?, order?, active?}`（系统超管；写 `SCHEMA_CHANGE` 字段日志） |
 | POST | `/competitions/{cid}/industry-fields/reorder` | 按 `{keys: [...]}` 顺序重排字段（系统超管）→ `{ok, count}` |
 | GET/POST | `/competitions/{cid}/invites` | 激活码列表 / 生成 `{identity?, maxUses?, validDays?, note?}`（超管） |
@@ -337,7 +337,7 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | GET/POST | `/api/competitions/{cid}/regions` | 区域列表（`?q=` 按名过滤，含 demandCount）/ 新建 `{name, description?}`（名称唯一） | 读=成员；写=系统超管 |
 | GET/PATCH/DELETE | `/api/competitions/{cid}/regions/{id}` | 区域详情 / 改名、改描述 / 删除（区域下仍有地图节点时拒绝删除） | 读=成员；写=系统超管 |
 | GET/PUT/PATCH | `/api/competitions/{cid}/regions/{id}/overview-cards` | 按区域 id 读取/整表替换卡片（与 by-name 等价，保留兼容） | 读=成员；写=系统超管 |
-| GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,formula,visible,timerEnabled,timerTrigger,timerOp,timerValue}]`（含 `visible=false` 的隐藏字段） | 读=成员 |
+| GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,formula,visible,timerEnabled,timerTrigger,timerOp,timerValue,timerValueField}]`（含 `visible=false` 的隐藏字段） | 读=成员 |
 | GET | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values` | 某区域**展示中**的区域字段值（`visible=false` 的不返回；无值时回落默认值） | 读=成员 |
 | PATCH | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values/{key}` | 手工改区域字段值 `{value}` → `{key,value,version}`（公式字段拒绝；写 REGION 字段日志） | 写=系统超管 |
 | GET/POST | `/api/competitions/{cid}/consumer-demands` | 需求列表（?regionId，含 `regionName`）/ 新建（**`region` 区域名** 或 `regionId`、productId、productName?、quantity、note） | 读=成员；写=系统超管 |

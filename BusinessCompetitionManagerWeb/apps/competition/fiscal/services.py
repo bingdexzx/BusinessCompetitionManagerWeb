@@ -97,27 +97,49 @@ def _backup_all(fy: FiscalYear):
 
 
 def _run_timers(fy: FiscalYear, *, trigger, user):
-    """按字段的 timerOp/timerValue 在财年开始/结束时设置或增减字段值。"""
+    """按字段的 timerOp 与 timerValue/timerValueField 在财年开始/结束时设置或增减字段值。"""
     from apps.competition.industries.services import (
         recompute_company_fields, timer_field_problem)
     from plugins_runtime import ops
 
+    all_fields = list(IndustryField.objects.all().order_by('id'))
+    fields_by_key = {field.field_key: field for field in all_fields}
+    field_types_by_plugin = {}
+    for field in all_fields:
+        field_types_by_plugin.setdefault(field.plugin_key, {})[field.field_key] = (
+            field.field_type)
     fields = [
         field for field in IndustryField.objects.filter(
             timer_enabled=True, timer_trigger=trigger).order_by('id')
-        if not timer_field_problem(field)
+        if not timer_field_problem(
+            field, field_types=field_types_by_plugin.get(field.plugin_key, {}))
     ]
+    source_fields = {}
+    for field in fields:
+        source_key = str(field.timer_value_field or '').strip()
+        if source_key:
+            source_fields[source_key] = fields_by_key[source_key]
     if fields:
         for company in Company.objects.all():
+            snapshot = {}
+            for field in fields:
+                snapshot[field.field_key] = _timer_base_value(
+                    company, field, fy, trigger)
+            for source_key, source_field in source_fields.items():
+                if source_key not in snapshot:
+                    snapshot[source_key] = _timer_base_value(
+                        company, source_field, fy, trigger)
             touched = False
             for field in fields:
                 target_fy = (fy if field.data_table == IndustryField.DataTable.FINANCE
                              else None)
-                before = _timer_base_value(company, field, fy, trigger)
+                before = snapshot[field.field_key]
                 op = str(field.timer_op or '').upper()
+                source_key = str(field.timer_value_field or '').strip()
+                timer_value = snapshot[source_key] if source_key else field.timer_value
                 try:
-                    after = (copy.deepcopy(field.timer_value) if op == 'SET'
-                             else ops.apply(before, op, copy.deepcopy(field.timer_value)))
+                    after = (copy.deepcopy(timer_value) if op == 'SET'
+                             else ops.apply(before, op, copy.deepcopy(timer_value)))
                 except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
                     continue
                 row = CompanyFieldValue.objects.filter(
@@ -192,33 +214,54 @@ def _timer_base_value(company, field, fy, trigger):
 
 def _run_region_timers(*, trigger, user):
     """区域字段值不按财年存：财年开始/结束都直接作用于每个区域的当前值。"""
-    from apps.competition.industries.services import timer_config_problem
+    from apps.competition.industries.services import (
+        timer_config_problem, timer_reference_problem)
     from apps.competition.regions.models import Region, RegionField, RegionFieldValue
     from apps.competition.regions.services import recompute_region_formulas
     from plugins_runtime import ops
 
-    fields = [
-        field for field in RegionField.objects.filter(
-            timer_enabled=True, timer_trigger=trigger).order_by('id')
-        if not timer_config_problem(
+    all_fields = list(RegionField.objects.all().order_by('id'))
+    fields_by_key = {field.field_key: field for field in all_fields}
+    field_types = {field.field_key: field.field_type for field in all_fields}
+    fields = []
+    for field in RegionField.objects.filter(
+            timer_enabled=True, timer_trigger=trigger).order_by('id'):
+        problem = timer_config_problem(
             field.field_type, enabled=bool(field.timer_enabled),
             trigger=field.timer_trigger, op=field.timer_op,
-            value=field.timer_value, has_formula=bool(field.formula))
-    ]
+            value=field.timer_value, value_field=field.timer_value_field,
+            has_formula=bool(field.formula))
+        if not problem:
+            problem = timer_reference_problem(
+                field_key=field.field_key, field_type=field.field_type,
+                value_field=field.timer_value_field, field_types=field_types)
+        if not problem:
+            fields.append(field)
     if not fields:
         return
+    source_fields = {}
+    for field in fields:
+        source_key = str(field.timer_value_field or '').strip()
+        if source_key:
+            source_fields[source_key] = fields_by_key[source_key]
     for region in Region.objects.all():
+        snapshot = {}
+        for field in fields:
+            snapshot[field.field_key] = _region_timer_value(region, field)
+        for source_key, source_field in source_fields.items():
+            if source_key not in snapshot:
+                snapshot[source_key] = _region_timer_value(region, source_field)
         touched = False
         for field in fields:
             row = RegionFieldValue.objects.filter(
                 region=region, field_key=field.field_key).first()
-            before = (copy.deepcopy(row.value)
-                      if row is not None and row.value is not None
-                      else _timer_default(field))
+            before = snapshot[field.field_key]
             op = str(field.timer_op or '').upper()
+            source_key = str(field.timer_value_field or '').strip()
+            timer_value = snapshot[source_key] if source_key else field.timer_value
             try:
-                after = (copy.deepcopy(field.timer_value) if op == 'SET'
-                         else ops.apply(before, op, copy.deepcopy(field.timer_value)))
+                after = (copy.deepcopy(timer_value) if op == 'SET'
+                         else ops.apply(before, op, copy.deepcopy(timer_value)))
             except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
                 continue
             if row is None:
@@ -243,3 +286,13 @@ def _run_region_timers(*, trigger, user):
                 )
         if touched:
             recompute_region_formulas(region.id)
+
+
+def _region_timer_value(region, field):
+    from apps.competition.regions.models import RegionFieldValue
+
+    row = RegionFieldValue.objects.filter(
+        region=region, field_key=field.field_key).first()
+    if row is not None and row.value is not None:
+        return copy.deepcopy(row.value)
+    return _timer_default(field)

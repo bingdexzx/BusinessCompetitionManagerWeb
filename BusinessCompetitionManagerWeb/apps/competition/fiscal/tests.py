@@ -223,6 +223,57 @@ class FiscalYearTimerTests(TestCase):
             company=self.company, field_key='cash', fiscal_year=fy0)
         self.assertEqual(row.value, 7)
 
+    def test_fy_start_set_from_other_company_field(self):
+        self._field('source', timer_enabled=False, timer_trigger='')
+        self._value('source', 42)
+        self._field(
+            'target', timer_op='SET', timer_value_field='source')
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        target = CompanyFieldValue.objects.get(
+            company=self.company, field_key='target', fiscal_year__isnull=True)
+        self.assertEqual(target.value, 42)
+
+    def test_fy_start_finance_reference_uses_previous_year_value(self):
+        self._field(
+            'cash', table='FINANCE', default_value=0,
+            timer_enabled=False, timer_trigger='')
+        self._field(
+            'target', table='FINANCE', default_value=0,
+            timer_op='SET', timer_value_field='cash')
+        fy0 = FiscalYear.objects.create(year=0, status=FiscalYear.Status.CLOSED)
+        self._value('cash', 50, fiscal_year=fy0)
+
+        fy1 = fiscal_services.open_fiscal_year(user=self.user)
+
+        target = CompanyFieldValue.objects.get(
+            company=self.company, field_key='target', fiscal_year=fy1)
+        self.assertEqual(target.value, 50)
+
+    def test_fy_timers_reference_pre_boundary_values(self):
+        self._field('source', timer_op='SET', timer_value=100)
+        self._value('source', 10)
+        self._field('target', timer_op='ADD', timer_value_field='source')
+        self._value('target', 1)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        source = CompanyFieldValue.objects.get(
+            company=self.company, field_key='source', fiscal_year__isnull=True)
+        target = CompanyFieldValue.objects.get(
+            company=self.company, field_key='target', fiscal_year__isnull=True)
+        self.assertEqual(source.value, 100)
+        self.assertEqual(target.value, 11)
+
+    def test_timer_reference_to_missing_field_is_ignored(self):
+        self._field('target', timer_op='SET', timer_value_field='missing')
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertFalse(CompanyFieldValue.objects.filter(
+            company=self.company, field_key='target').exists())
+
     def test_fy_end_sub_finance_runs_before_backup(self):
         self._field(
             'cash', table='FINANCE', default_value=0,
@@ -351,6 +402,34 @@ class FiscalYearRegionTimerTests(TestCase):
 
         self.assertEqual(RegionFieldValue.objects.get(
             region=self.region, field_key='metric').value, 9)
+
+    def test_region_timer_references_other_region_field(self):
+        self._field('source', default_value=0, timer_enabled=False, timer_trigger='')
+        self._field('target', default_value=0, timer_op='SET',
+                    timer_value_field='source')
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='source', value=30, version=1)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='target').value, 30)
+
+    def test_region_timers_reference_pre_boundary_values(self):
+        self._field('source', default_value=0, timer_op='SET', timer_value=100)
+        self._field('target', default_value=0, timer_op='ADD',
+                    timer_value_field='source')
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='source', value=10, version=1)
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='target', value=1, version=1)
+
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='source').value, 100)
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='target').value, 11)
 
     def test_fy_end_sub_uses_current_region_value(self):
         self._field(

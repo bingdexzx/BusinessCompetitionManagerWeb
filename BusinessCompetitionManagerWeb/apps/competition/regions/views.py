@@ -513,6 +513,7 @@ def _region_field_data(field, value=None) -> dict:
         'timerTrigger': field.timer_trigger,
         'timerOp': field.timer_op,
         'timerValue': field.timer_value,
+        'timerValueField': field.timer_value_field,
         'value': value,
         'updatedAt': field.updated_at.isoformat(),
     }

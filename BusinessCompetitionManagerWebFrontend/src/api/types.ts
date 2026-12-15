@@ -373,6 +373,7 @@ export interface IndustryFieldMeta {
   timerTrigger?: string
   timerOp?: 'SET' | 'ADD' | 'SUB' | ''
   timerValue?: unknown
+  timerValueField?: string
 }
 
 export type PluginKind = 'CONTRACT' | 'INDUSTRY'
@@ -545,6 +546,7 @@ export interface RegionField {
   timerTrigger?: string
   timerOp?: 'SET' | 'ADD' | 'SUB' | ''
   timerValue?: unknown
+  timerValueField?: string
   value: unknown
   updatedAt?: string
 }

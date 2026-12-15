@@ -377,7 +377,7 @@ def generate_industry_code(spec: dict) -> str:
         f'INDUSTRY_KEY = {_py(key)}',
         f'INDUSTRY_NAME = {_py(name)}',
         '',
-        '# 字段定义：table=entity（实体信息表）/ finance（财务报表）；公式实时重算，财年定时器按 timerOp/timerValue 执行',
+        '# 字段定义：table=entity（实体信息表）/ finance（财务报表）；公式实时重算，财年定时器按 timerOp 与 timerValue/timerValueField 执行',
         'FIELDS: list[IndustryFieldSpec] = [',
     ]
     for field in spec.get('fields') or []:
@@ -397,6 +397,8 @@ def generate_industry_code(spec: dict) -> str:
                 pairs.append(('timerOp', field['timerOp']))
             if field.get('timerValue') is not None:
                 pairs.append(('timerValue', field['timerValue']))
+            if field.get('timerValueField'):
+                pairs.append(('timerValueField', field['timerValueField']))
         lines.append(f'    {_dict_item(pairs)},')
     lines += [']']
     if spec.get('raw_initial'):
@@ -1461,15 +1463,25 @@ class IndustryBuilder(_Builder):
         self.var_timer_value = tk.StringVar()
         ttk.Entry(timer_action_row, textvariable=self.var_timer_value, width=24).pack(
             side='left', padx=(4, 0))
-        ttk.Label(timer_action_row, text='（未选操作/值不生效；保存前会提示）',
+        ttk.Label(timer_action_row, text='（固定值；未选操作/值不生效）',
+                  foreground='#6b7280').pack(side='left', padx=(8, 0))
+        timer_ref_row = ttk.Frame(detail)
+        timer_ref_row.grid(row=9, column=0, columnspan=4, sticky='w', pady=(4, 0))
+        ttk.Label(timer_ref_row, text='引用字段', width=14).pack(side='left')
+        self.var_timer_field = tk.StringVar()
+        self.timer_field_box = ttk.Combobox(
+            timer_ref_row, textvariable=self.var_timer_field, state='readonly',
+            width=24, values=[''])
+        self.timer_field_box.pack(side='left', padx=(4, 0))
+        ttk.Label(timer_ref_row, text='（可空；非空时优先于固定值）',
                   foreground='#6b7280').pack(side='left', padx=(8, 0))
         self.var_field_initial = tk.StringVar()
-        self._row(detail, 9, '成立初始值', lambda p: ttk.Entry(
+        self._row(detail, 10, '成立初始值', lambda p: ttk.Entry(
             p, textvariable=self.var_field_initial))
         ttk.Label(detail, text='（可空；不填用上面的默认值）', foreground='#6b7280').grid(
-            row=9, column=2, sticky='w', padx=(6, 0))
+            row=10, column=2, sticky='w', padx=(6, 0))
         initial_row = ttk.Frame(detail)
-        initial_row.grid(row=10, column=0, columnspan=4, sticky='w', pady=(6, 0))
+        initial_row.grid(row=11, column=0, columnspan=4, sticky='w', pady=(6, 0))
         self.var_emit_initial = tk.BooleanVar(value=False)
         self.emit_initial_check = ttk.Checkbutton(
             initial_row, text='生成 initial_values()（公司成立时的初始值）',
@@ -1479,7 +1491,7 @@ class IndustryBuilder(_Builder):
         self.initial_note.pack(side='left', padx=(10, 0))
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
         self._on_type_change()
-        ttk.Label(form, text='默认值写法：数字 0、文本 直接写、开关 True/False；公式只用 IF/round/min/max/abs/sqrt/pow/log/ln 与字段 key（从下拉选）；财年定时器的值按字段类型填写（开关 True/False，DICT/LIST 填 JSON）',
+        ttk.Label(form, text='默认值写法：数字 0、文本 直接写、开关 True/False；公式只用 IF/round/min/max/abs/sqrt/pow/log/ln 与字段 key（从下拉选）；财年定时器的值按字段类型填写（开关 True/False，DICT/LIST 填 JSON），也可在引用字段选本插件其他字段（非空时优先）',
                   foreground='#6b7280', wraplength=480, justify='left').grid(
             row=6, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
@@ -1487,6 +1499,7 @@ class IndustryBuilder(_Builder):
                     self.var_field_type, self.var_field_table, self.var_default,
                     self.var_formula, self.var_group, self.var_timer,
                     self.var_timer_trigger, self.var_timer_op, self.var_timer_value,
+                    self.var_timer_field,
                     self.var_field_initial):
             var.trace_add('write', lambda *a: self._schedule_preview())
         self.var_emit_initial.trace_add('write', lambda *a: self._schedule_preview())
@@ -1614,7 +1627,9 @@ class IndustryBuilder(_Builder):
         op_code = str(field.get('timerOp') or '').upper()
         self.var_timer_op.set(TIMER_OP_LABELS.get(op_code, op_code) if op_code else '')
         self.var_timer_value.set(core_text_default(field.get('timerValue')))
+        self.var_timer_field.set(str(field.get('timerValueField') or ''))
         self.var_field_initial.set(core_text_default(field.get('initial')))
+        self._refresh_timer_field_choices()
         self._on_type_change()
 
     def _clear_form(self):
@@ -1629,6 +1644,7 @@ class IndustryBuilder(_Builder):
             self.var_timer_trigger.set('财年开始')
             self.var_timer_op.set('设置为')
             self.var_timer_value.set('')
+            self.var_timer_field.set('')
             self.var_field_initial.set('')
         finally:
             self._loading_row = False
@@ -1673,6 +1689,23 @@ class IndustryBuilder(_Builder):
             self.field_tree.insert('', 'end', iid=str(index), values=(
                 field.get('key', ''), field.get('name', ''), field.get('type', ''),
                 field.get('table', ''), value, core_text_default(field.get('initial'))))
+        self._refresh_timer_field_choices()
+
+    def _refresh_timer_field_choices(self, index=None):
+        box = getattr(self, 'timer_field_box', None)
+        if box is None:
+            return
+        if index is None:
+            index = self._shown()
+        values = ['']
+        for field_index, field in enumerate(self.fields):
+            key = str(field.get('key') or '').strip()
+            if field_index != index and key:
+                values.append(key)
+        current = self.var_timer_field.get().strip()
+        if current and current not in values:
+            values.append(current)
+        box.configure(values=values)
 
 
     def _shown(self):
@@ -1722,17 +1755,24 @@ class IndustryBuilder(_Builder):
                     field['timerOp'] = op_code
                 else:
                     field.pop('timerOp', None)
-                timer_value = _parse_field_literal(
-                    field.get('type', 'NUMBER'), self.var_timer_value.get())
-                if timer_value is None:
+                source_key = self.var_timer_field.get().strip()
+                if source_key:
+                    field['timerValueField'] = source_key
                     field.pop('timerValue', None)
                 else:
-                    field['timerValue'] = timer_value
+                    field.pop('timerValueField', None)
+                    timer_value = _parse_field_literal(
+                        field.get('type', 'NUMBER'), self.var_timer_value.get())
+                    if timer_value is None:
+                        field.pop('timerValue', None)
+                    else:
+                        field['timerValue'] = timer_value
             else:
                 field.pop('timerEnabled', None)
                 field.pop('timerTrigger', None)
                 field.pop('timerOp', None)
                 field.pop('timerValue', None)
+                field.pop('timerValueField', None)
             initial_text = self.var_field_initial.get().strip()
             if initial_text:
                 field['initial'] = _parse_literal(initial_text)
@@ -1783,6 +1823,10 @@ class IndustryBuilder(_Builder):
         if not self.spec['fields']:
             problems.append('至少需要一个产业字段')
         seen = set()
+        field_types = {
+            str(field.get('key')): str(field.get('type') or 'NUMBER').upper()
+            for field in self.spec['fields'] if field.get('key')
+        }
         for field in self.spec['fields']:
             key = field.get('key')
             if not key:
@@ -1803,7 +1847,7 @@ class IndustryBuilder(_Builder):
             if field.get('formula') and field.get('type') != 'NUMBER':
                 problems.append(f'字段 {key} 只有数值字段能写公式')
             if field.get('timerEnabled'):
-                problem = _timer_problem(field)
+                problem = _timer_problem(field, field_types)
                 if problem:
                     problems.append(f'字段 {key} {problem}')
         formulas = {field['key']: str(field.get('formula') or '').strip()
@@ -1895,7 +1939,7 @@ def _parse_field_literal(field_type: str, text: str):
     return _parse_literal(raw)
 
 
-def _timer_problem(field: dict) -> str:
+def _timer_problem(field: dict, field_types: dict | None = None) -> str:
     """工坊保存前校验财年定时器配置；空字符串表示有效。"""
     if not field.get('timerEnabled'):
         return ''
@@ -1906,10 +1950,31 @@ def _timer_problem(field: dict) -> str:
     op = str(field.get('timerOp') or '').upper()
     if op not in ('SET', 'ADD', 'SUB'):
         return '请选择财年定时器的操作（设置为/增加/减少）'
+    field_type = str(field.get('type') or 'NUMBER').upper()
+    if field_type == 'BOOLEAN':
+        field_type = 'BOOL'
+    if op in ('ADD', 'SUB') and field_type not in ('NUMBER', 'DICT', 'LIST'):
+        return f'{field_type} 字段不支持增加/减少定时操作'
+    value_field = field.get('timerValueField')
+    if value_field is not None and not isinstance(value_field, str):
+        return '财年定时器引用字段必须是字段键文本'
+    source_key = str(value_field or '').strip()
+    if source_key:
+        if source_key == str(field.get('key') or '').strip():
+            return '财年定时器不能引用自身'
+        if field_types is not None:
+            source_type = field_types.get(source_key)
+            if source_type is None:
+                return f'财年定时器引用了未定义的字段：{source_key}'
+            source_type = str(source_type or 'NUMBER').upper()
+            if source_type == 'BOOLEAN':
+                source_type = 'BOOL'
+            if source_type != field_type:
+                return f'财年定时器引用字段 {source_key} 的类型必须与目标字段一致'
+        return ''
     value = field.get('timerValue')
     if value is None:
         return '请填写财年定时器的值'
-    field_type = str(field.get('type') or 'NUMBER').upper()
     if field_type == 'NUMBER':
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return '数值字段的定时值必须是有限数字'
@@ -1931,8 +1996,6 @@ def _timer_problem(field: dict) -> str:
     elif field_type == 'LIST':
         if not isinstance(value, list):
             return '列表字段的定时值必须是 JSON 数组'
-    if op in ('ADD', 'SUB') and field_type not in ('NUMBER', 'DICT', 'LIST'):
-        return f'{field_type} 字段不支持增加/减少定时操作'
     return ''
 
 

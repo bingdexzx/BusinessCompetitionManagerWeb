@@ -24,6 +24,18 @@ FIELDS = [
 ]
 """
 
+SOURCE_REF = """\
+from bcm_plugin_sdk import industry_field
+
+INDUSTRY_KEY = 'timer_studio'
+INDUSTRY_NAME = '定时器工坊'
+FIELDS = [
+    industry_field('cash', '现金', table='finance'),
+    industry_field('labor', '劳动力', timer_op='SET',
+                   timer_value_field='cash'),
+]
+"""
+
 
 class TimerStudioTests(unittest.TestCase):
     def test_parse_timer_helper_args(self):
@@ -47,6 +59,18 @@ class TimerStudioTests(unittest.TestCase):
         self.assertIn("'timerOp': 'SET'", code)
         self.assertIn("'timerValue': 0", code)
         self.assertIn("'timerEnabled': True", code)
+
+    def test_parse_and_generate_timer_reference_field(self):
+        spec = plugin_source.parse_plugin_source(SOURCE_REF, 'INDUSTRY')
+        field = spec['fields'][1]
+        self.assertTrue(field['timerEnabled'])
+        self.assertEqual(field['timerValueField'], 'cash')
+        self.assertNotIn('timerValue', field)
+
+        code = plugin_builder.generate_industry_code(spec)
+        self.assertIn("'timerValueField': 'cash'", code)
+        parsed = plugin_source.parse_plugin_source(code, 'INDUSTRY')
+        self.assertEqual(parsed['fields'][1]['timerValueField'], 'cash')
 
     def test_generated_timer_code_round_trips(self):
         code = plugin_builder.generate_industry_code({
@@ -80,6 +104,21 @@ class TimerStudioTests(unittest.TestCase):
         })
         self.assertIn('数字', problem)
 
+    def test_timer_reference_field_is_validated(self):
+        definitions = {'cash': 'NUMBER', 'labor': 'NUMBER'}
+        field = {
+            'key': 'labor', 'name': '劳动力', 'type': 'NUMBER', 'table': 'entity',
+            'timerEnabled': True, 'timerTrigger': 'FY_START',
+            'timerOp': 'ADD', 'timerValueField': 'cash',
+        }
+        self.assertEqual(plugin_builder._timer_problem(field, definitions), '')
+
+        missing = dict(field, timerValueField='no_such_field')
+        self.assertIn('未定义', plugin_builder._timer_problem(missing, definitions))
+
+        own = dict(field, timerValueField='labor')
+        self.assertIn('自身', plugin_builder._timer_problem(own, definitions))
+
 
 class RegionTimerValidationTests(unittest.TestCase):
     def test_valid_region_timer(self):
@@ -104,6 +143,19 @@ class RegionTimerValidationTests(unittest.TestCase):
             'timerOp': 'ADD', 'timerValue': '一线',
         }])
         self.assertTrue(any('不支持' in problem for problem in problems), problems)
+
+    def test_region_timer_reference_field(self):
+        fields = [
+            {'key': 'market_capacity', 'name': '市场容量', 'type': 'NUMBER'},
+            {'key': 'copied_capacity', 'name': '复制容量', 'type': 'NUMBER',
+             'timerEnabled': True, 'timerTrigger': 'FY_START',
+             'timerOp': 'SET', 'timerValueField': 'market_capacity'},
+        ]
+        self.assertEqual(editors._region_timer_problems(fields), [])
+
+        invalid = [dict(fields[0]), dict(fields[1], timerValueField='missing')]
+        problems = editors._region_timer_problems(invalid)
+        self.assertTrue(any('未定义' in problem for problem in problems), problems)
 
 
 if __name__ == '__main__':

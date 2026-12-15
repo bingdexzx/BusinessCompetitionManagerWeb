@@ -77,6 +77,7 @@ class IndustryFieldListView(APIView):
                 'timerTrigger': f.timer_trigger,
                 'timerOp': f.timer_op,
                 'timerValue': f.timer_value,
+                'timerValueField': f.timer_value_field,
                 'group': (f.meta or {}).get('group', '') if isinstance(f.meta, dict) else '',
                 'order': _order_of(f),
                 'active': _is_active(f),

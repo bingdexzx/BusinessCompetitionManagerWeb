@@ -921,6 +921,7 @@ class _RegionsVisual(ttk.Frame):
         self.var_timer_trigger = tk.StringVar(value='财年开始')
         self.var_timer_op = tk.StringVar(value='设置为')
         self.var_timer_value = tk.StringVar()
+        self.var_timer_field = tk.StringVar()
         self._auto_key = True
         key_row = ttk.Frame(form)
         key_row.pack(fill='x', pady=2)
@@ -977,8 +978,16 @@ class _RegionsVisual(ttk.Frame):
         ttk.Label(timer_action_row, text='值').pack(side='left', padx=(10, 4))
         ttk.Entry(timer_action_row, textvariable=self.var_timer_value).pack(
             side='left', fill='x', expand=True)
+        timer_ref_row = ttk.Frame(form)
+        timer_ref_row.pack(fill='x', pady=2)
+        ttk.Label(timer_ref_row, text='引用字段', width=10).pack(side='left')
+        self.timer_field_box = ttk.Combobox(
+            timer_ref_row, textvariable=self.var_timer_field, state='readonly',
+            values=[''])
+        self.timer_field_box.pack(side='left', fill='x', expand=True)
         ttk.Label(form, text='默认值写法：布尔 true/false，数字 100，文本直接写，日期 2026-01-01；'
-                             '定时器仅 NUMBER 可增加/减少，启用时操作和值必填，公式字段不能配置定时器',
+                             '定时器仅 NUMBER 可增加/减少，启用时值或引用字段必填；'
+                             '引用字段优先于固定值，公式字段不能配置定时器',
                   foreground='#6b7280', wraplength=300).pack(anchor='w', pady=(2, 6))
         self.type_box.bind('<<ComboboxSelected>>', lambda _e: self._on_type_change())
         self.default_box.configure(state='normal')
@@ -995,7 +1004,7 @@ class _RegionsVisual(ttk.Frame):
 
         for var in (self.var_key, self.var_name, self.var_type, self.var_default,
                     self.var_visible, self.var_timer, self.var_timer_trigger,
-                    self.var_timer_op, self.var_timer_value):
+                    self.var_timer_op, self.var_timer_value, self.var_timer_field):
             var.trace_add('write', lambda *a: self._commit_form())
 
     # -- 数据 -----------------------------------------------------
@@ -1069,16 +1078,34 @@ class _RegionsVisual(ttk.Frame):
             op_code = str(field.get('timerOp') or '').upper()
             self.var_timer_op.set(TIMER_OP_LABELS.get(op_code, op_code) if op_code else '')
             self.var_timer_value.set(_fmt(field.get('timerValue')))
+            self.var_timer_field.set(str(field.get('timerValueField') or ''))
+            self._refresh_timer_field_choices()
             self._on_type_change()
             self._auto_key = not str(field.get('key') or '').strip()
         finally:
             self._loading = False
 
+    def _refresh_timer_field_choices(self, index=None):
+        box = getattr(self, 'timer_field_box', None)
+        if box is None:
+            return
+        if index is None:
+            index = self.index
+        values = ['']
+        for field_index, field in enumerate(self.data.get('fields') or []):
+            key = str(field.get('key') or '').strip()
+            if field_index != index and key:
+                values.append(key)
+        current = self.var_timer_field.get().strip()
+        if current and current not in values:
+            values.append(current)
+        box.configure(values=values)
+
     def _clear_form(self):
         self._loading = True
         try:
             for var in (self.var_key, self.var_name, self.var_default,
-                        self.var_formula, self.var_timer_value):
+                        self.var_formula, self.var_timer_value, self.var_timer_field):
                 var.set('')
             self.var_timer.set(False)
             self.var_timer_trigger.set('财年开始')
@@ -1151,14 +1178,22 @@ class _RegionsVisual(ttk.Frame):
                 field['timerOp'] = op_code
             else:
                 field.pop('timerOp', None)
-            timer_value = _parse_field_literal(
-                field.get('type') or 'NUMBER', self.var_timer_value.get())
-            if timer_value is None:
+            source_key = self.var_timer_field.get().strip()
+            if source_key:
+                field['timerValueField'] = source_key
                 field.pop('timerValue', None)
             else:
-                field['timerValue'] = timer_value
+                field.pop('timerValueField', None)
+                timer_value = _parse_field_literal(
+                    field.get('type') or 'NUMBER', self.var_timer_value.get())
+                if timer_value is None:
+                    field.pop('timerValue', None)
+                else:
+                    field['timerValue'] = timer_value
         else:
-            for timer_key in ('timerEnabled', 'timerTrigger', 'timerOp', 'timerValue'):
+            for timer_key in (
+                    'timerEnabled', 'timerTrigger', 'timerOp', 'timerValue',
+                    'timerValueField'):
                 field.pop(timer_key, None)
         field.pop('condition', None)
         self._refresh_tree()
@@ -1250,9 +1285,10 @@ class _RegionsVisual(ttk.Frame):
                 trigger_label = TIMER_TRIGGER_LABELS.get(trigger_code, trigger_code)
                 op_code = str(field.get('timerOp') or '').upper()
                 op_label = TIMER_OP_LABELS.get(op_code, op_code or '未配置')
-                timer_text = (
-                    f"　定时：{trigger_label} {op_label} "
-                    f"{_fmt(field.get('timerValue')) or '—'}")
+                source_field = str(field.get('timerValueField') or '').strip()
+                timer_value = (f'引用 {source_field}' if source_field
+                               else _fmt(field.get('timerValue')) or '—')
+                timer_text = f"　定时：{trigger_label} {op_label} {timer_value}"
             lines.append(
                 f"· {field.get('name') or '(未命名)'}（{field.get('key')}）"
                 f"　{field.get('type')}　默认 {_fmt(field.get('default')) or '—'}"
@@ -1322,8 +1358,12 @@ def _region_formula_problems(fields: list[dict]) -> list[str]:
 def _region_timer_problems(fields: list[dict]) -> list[str]:
     """保存前检查区域字段财年定时器配置。"""
     problems: list[str] = []
+    field_types = {
+        str(field.get('key') or '').strip(): str(field.get('type') or 'NUMBER').upper()
+        for field in fields if str(field.get('key') or '').strip()
+    }
     for field in fields:
-        problem = _timer_problem(field)
+        problem = _timer_problem(field, field_types)
         if problem:
             key = str(field.get('key') or '(空)')
             problems.append(f'字段 {key} {problem}')

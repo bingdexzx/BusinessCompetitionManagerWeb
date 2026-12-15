@@ -34,6 +34,12 @@ FIELDS = [
      'formula': 'base * 2'},
     {'key': 'legacy_timer', 'name': '旧定时器', 'type': 'NUMBER', 'table': 'entity',
      'timerEnabled': True, 'timerTrigger': 'FY_START'},
+    {'key': 'timer_copy', 'name': '定时复制', 'type': 'NUMBER', 'table': 'entity',
+     'timerEnabled': True, 'timerTrigger': 'FY_START', 'timerOp': 'SET',
+     'timerValueField': 'base'},
+    {'key': 'timer_bad', 'name': '错误定时引用', 'type': 'NUMBER', 'table': 'entity',
+     'timerEnabled': True, 'timerTrigger': 'FY_START', 'timerOp': 'SET',
+     'timerValueField': 'no_such_company_field'},
 ]
 
 
@@ -120,6 +126,8 @@ class ImportCycleFormulaTests(TestCase):
         self.assertIn('已拒绝计算', warnings)
         self.assertIn('legacy_timer', warnings)
         self.assertIn('未配置定时操作', warnings)
+        self.assertIn('未定义的字段', warnings)
+        self.assertNotIn('timer_copy', warnings)
 
         ctx.set_competition_context(self.competition.pk, ALIAS)
         field_a = IndustryField.objects.get(field_key='a')
