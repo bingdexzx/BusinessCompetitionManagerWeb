@@ -36,7 +36,10 @@ def seed_default_schema(*, user=None, publish: bool = True) -> dict:
         'warnings': [],
     }
     dirty: set[int] = set()
-    with transaction.atomic():
+    # 种子写入经路由落比赛库：事务必须开在同一连接上，否则失败残留半套类型
+    from apps.common.context import get_competition_alias
+
+    with transaction.atomic(using=get_competition_alias() or 'default'):
         types: dict[str, DataModelType] = {}
         for spec in schema.get('types', []):
             key = spec['key']

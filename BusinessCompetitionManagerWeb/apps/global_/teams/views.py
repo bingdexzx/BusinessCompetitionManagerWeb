@@ -174,11 +174,17 @@ class TeamJoinCodeView(APIView):
                 return Response({'code': 403, 'message': message, 'details': ''}, status=403)
         alphabet = string.ascii_uppercase + string.digits
         code = ''.join(secrets.choice(alphabet) for _ in range(8))
+        try:
+            max_uses = int(request.data.get('maxUses') or 1)
+        except (TypeError, ValueError, OverflowError):
+            return Response({'code': 400, 'message': '可用次数必须是整数', 'details': ''}, status=400)
+        if max_uses < 1:
+            return Response({'code': 400, 'message': '可用次数必须大于 0', 'details': ''}, status=400)
         join_code = TeamJoinCode.objects.create(
             team=team,
             code=code,
             expires_at=timezone.now() + timezone.timedelta(days=7),
-            max_uses=int(request.data.get('maxUses') or 1),
+            max_uses=max_uses,
             created_by=request.user.id,
         )
         return Response({
@@ -240,6 +246,12 @@ class TeamIndustryAdjustView(APIView):
     def patch(self, request, cid, tid):
         team = get_object_or_404(Team, pk=tid, competition_id=cid)
         industry_final = (request.data.get('industryFinal') or '').strip()
+        if industry_final and not _industry_available(team.competition, industry_final):
+            return Response({
+                'code': 400,
+                'message': f'产业「{industry_final}」尚未在本比赛导入（请先在比赛包中导入该产业插件）',
+                'details': '',
+            }, status=400)
         team.industry_final = industry_final
         if 'industryChoice' in request.data:
             team.industry_choice = request.data.get('industryChoice') or []
@@ -315,6 +327,8 @@ def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
     competition = team.competition
     name = (company_name or '').strip() or team.name
     alias = provisioning.ensure_competition_db(competition.db_name)
+    previous_id = ctx.get_competition_id()
+    previous_alias = ctx.get_competition_alias()
     ctx.set_competition_context(competition.id, alias)
     fiscal_year = current_open_fiscal_year()
     try:
@@ -351,5 +365,10 @@ def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
             ctx.get_competition_id(), 'companies', 'updated',
             {'reason': 'team-sync'})
     finally:
-        ctx.clear_request_context()
+        # 恢复请求原有的比赛上下文（而非清空整个请求上下文，
+        # 否则同请求的网络日志丢失归属、后续比赛域访问直接 500）
+        if previous_alias:
+            ctx.set_competition_context(previous_id, previous_alias)
+        else:
+            ctx.clear_competition_context()
     return company

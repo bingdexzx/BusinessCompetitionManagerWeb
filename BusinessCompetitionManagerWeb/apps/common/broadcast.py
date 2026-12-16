@@ -73,7 +73,10 @@ def emit_resource_changed_after_commit(
 ):
     """在业务事务提交后再写广播流水，避免前端读到未提交数据/回滚后的假信号。
 
-    ``using`` 不传时取当前比赛库上下文（比赛域写操作必须落比赛库）。
+    ``using`` 不传时按「哪个连接上有未提交事务」选：先比赛库、再全局库——
+    全局库写路径（如 teams）虽设置了比赛上下文，但事务开在 default 上，
+    注册到比赛库别名会立即触发、先于提交广播。都没有事务时立即发送
+    （与 transaction.on_commit 无事务时的语义一致）。
     """
     if not competition_id:
         return
@@ -81,12 +84,19 @@ def emit_resource_changed_after_commit(
 
     from apps.common import context as ctx
 
-    alias = using or ctx.get_competition_alias() or 'default'
-    transaction.on_commit(
-        lambda: emit_resource_changed(
-            competition_id, resource, action, payload or {}),
-        using=alias,
-    )
+    def _emit():
+        emit_resource_changed(competition_id, resource, action, payload or {})
+
+    if using:
+        candidates = [using]
+    else:
+        candidates = [alias for alias in (ctx.get_competition_alias(), 'default') if alias]
+    for alias in candidates:
+        alias = alias or 'default'
+        if transaction.get_connection(alias).in_atomic_block:
+            transaction.on_commit(_emit, using=alias)
+            return
+    _emit()
 
 
 def events_since(competition_id, last_seq: int, limit: int = 200) -> list:

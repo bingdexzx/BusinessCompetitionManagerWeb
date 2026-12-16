@@ -303,31 +303,39 @@ function tableRows(comp: DashboardComponent): Array<{ company: string; industry:
     }
   })
 }
+// 请求竞态防护：切比赛/快速刷新时旧响应后到不得覆盖新数据
+let loadEpoch = 0
 async function load(): Promise<void> {
+  const epoch = ++loadEpoch
   loadError.value = ''
   try {
     const [layoutData, companyList] = await Promise.all([
       getDashboardLayout(props.cid),
       api.getCompanies(props.cid),
     ])
+    if (epoch !== loadEpoch) return
     layout.value = layoutData
     companies.value = companyList
-    // 每公司拉 entity+finance，绑定字段可能跨表
+    // 每公司拉 entity+finance，绑定字段可能跨表；表格按 (cid, companyId) 隔离，
+    // 跨比赛公司 id 可能撞号，旧比赛的残留数据不能混进新比赛
+    const cid = props.cid
     const entries = await Promise.all(
       companyList.map(async (company) => {
         const per: Record<string, CompanyTable> = {}
         for (const table of ['entity', 'finance'] as const) {
           try {
-            per[table] = await api.getCompanyTable(props.cid, company.id, table)
+            per[table] = await api.getCompanyTable(cid, company.id, table)
           } catch {
           }
         }
         return [company.id, per] as const
       }),
     )
+    if (epoch !== loadEpoch) return
     tables.value = Object.fromEntries(entries)
     loaded.value = true
   } catch (e) {
+    if (epoch !== loadEpoch) return
     const message = errorMessage(e, '仪表盘加载失败')
     loadError.value = message
     ElMessage.error(message)
@@ -339,6 +347,7 @@ watch(
   () => {
     if (props.cid) subscribeCompetition(props.cid)
     activeTab.value = '__all__'
+    tables.value = {}
     void load()
   },
   { immediate: true },

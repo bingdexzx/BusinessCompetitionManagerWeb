@@ -51,13 +51,13 @@ class InviteListCreateView(APIView):
         code = ''.join(secrets.choice(alphabet) for _ in range(10))
         try:
             days = int(request.data.get('validDays') or 30)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return Response({'code': 400, 'message': '有效天数必须是整数', 'details': ''}, status=400)
         if days < 1:
             return Response({'code': 400, 'message': '有效天数必须大于 0', 'details': ''}, status=400)
         try:
             max_uses = int(request.data.get('maxUses') or 1)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return Response({'code': 400, 'message': '可用次数必须是整数', 'details': ''}, status=400)
         if max_uses < 1:
             return Response({'code': 400, 'message': '可用次数必须大于 0', 'details': ''}, status=400)

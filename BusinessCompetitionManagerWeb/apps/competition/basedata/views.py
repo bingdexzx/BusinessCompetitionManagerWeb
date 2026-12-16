@@ -108,6 +108,36 @@ def _impact_map_nodes(pk):
              MapEdge.objects.filter(Q(from_node_id=pk) | Q(to_node_id=pk)).count(), True)]
 
 
+def _impact_map_edges(pk):
+    # 地图边不被其他主数据引用，可直接删除
+    return []
+
+
+def _emit_basedata(cid, action='updated'):
+    """地图表写入后广播 + 失效列表缓存（emit 内部会 bump 'basedata' 命名空间），
+    否则 20s 列表缓存读到旧值、其他端页面不刷新。"""
+    from apps.common.broadcast import emit_resource_changed_after_commit
+
+    emit_resource_changed_after_commit(cid, 'basedata', action, {'reason': 'basedata'})
+
+
+# 列表搜索字段（GET ?q= 按这些列 icontains）；地图边无名称列，按端点/路径类型名搜
+SEARCH_FIELDS = {
+    'map_node_types': ['name', 'description'],
+    'path_types': ['name', 'description'],
+    'map_nodes': ['name', 'region'],
+    'map_edges': ['from_node__name', 'to_node__name', 'path_type__name'],
+}
+
+# 删除影响：(kind, label, count, hard)；hard=True 表示存在外部引用（removable=False）
+IMPACTS = {
+    'map_node_types': _impact_map_node_types,
+    'path_types': _impact_path_types,
+    'map_nodes': _impact_map_nodes,
+    'map_edges': _impact_map_edges,
+}
+
+
 def _error(message, code=400, details=''):
     """统一业务错误响应（{code, message, details}，中文）。"""
     return Response({'code': code, 'message': message, 'details': details}, status=code)
@@ -229,7 +259,7 @@ def _coerce_value(fdef, value):
             if fval != ival:
                 raise ValueError
             return ival
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValueError(f"{fdef['api']} 不是整数") from None
     if kind == 'float':
         try:
@@ -491,6 +521,7 @@ class BasedataTableView(APIView):
             return _error(str(exc))
         except IntegrityError:
             return _error(_conflict_message(spec, row), 409)
+        _emit_basedata(cid, 'created')
         return Response(_serialize_many([row], table)[0], status=201)
 
 
@@ -545,6 +576,7 @@ class BasedataRowView(APIView):
             return _error(str(exc))
         except IntegrityError:
             return _error(_conflict_message(spec, row), 409)
+        _emit_basedata(cid, 'updated')
         return Response(_serialize_many([row], table)[0])
 
     def delete(self, request, cid, table, pk):
@@ -559,6 +591,7 @@ class BasedataRowView(APIView):
                 row.delete()
         except ProtectedError:
             return _error('该记录被其他数据引用，无法删除', 409)
+        _emit_basedata(cid, 'deleted')
         return Response({'ok': True})
 
 
@@ -686,4 +719,5 @@ class MapImportView(APIView):
                         report = import_qgis_project(qgs_files[0], replace=replace)
         except (GeoJSONError, zipfile.BadZipFile) as exc:
             return _error(str(exc), 400)
+        _emit_basedata(cid, 'updated')
         return Response(report, status=201)

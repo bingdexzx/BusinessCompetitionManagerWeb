@@ -77,12 +77,26 @@ def build_pe_field_options() -> list[dict]:
         if field.field_type == IndustryField.FieldType.NUMBER
     ]
     field_keys = [field.field_key for field in fields]
+    # 无财年行（历史/初始值）打底；财报字段再用进行中财年行覆盖——与现金绑定同口径
     values = {
         (row.company_id, row.field_key): row.value
         for row in CompanyFieldValue.objects.filter(
             fiscal_year__isnull=True, field_key__in=field_keys,
         )
     }
+    finance_keys = {
+        field.field_key for field in fields
+        if field.data_table == IndustryField.DataTable.FINANCE
+    }
+    if finance_keys:
+        from apps.competition.fiscal.services import current_open_fiscal_year
+
+        open_fy = current_open_fiscal_year()
+        if open_fy is not None:
+            for row in CompanyFieldValue.objects.filter(
+                fiscal_year=open_fy, field_key__in=finance_keys,
+            ):
+                values[(row.company_id, row.field_key)] = row.value
     companies = list(
         Company.objects.only('id', 'name', 'industry_key').order_by('id')
     )

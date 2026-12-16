@@ -5,12 +5,15 @@ from unittest import mock
 from django.test import TestCase
 from rest_framework.test import APIClient
 
+from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from apps.common.broadcast import emit_resource_changed, events_since
 from apps.global_.logs.models import BroadcastEvent
 
+register_competition_db('comp_unittest')
+
 
 class BroadcastTests(TestCase):
-    databases = {'default'}
+    databases = {'default', 'comp_unittest'}
 
     def test_emit_and_replay_since_seq(self):
         seq1 = emit_resource_changed(7, 'contracts', 'created', {'id': 1})
@@ -29,16 +32,47 @@ class BroadcastTests(TestCase):
         self.assertEqual(events_since(8, 0), [])
 
     def test_company_notification_commits_with_competition_db(self):
+        """比赛上下文的广播必须注册在比赛库事务上（该事务提交后才推送）。"""
         from apps.common import context as ctx
         from apps.competition.contracts import engine as contract_engine
+        from django.db import transaction
 
         ctx.set_competition_context(1, 'comp_unittest')
         try:
-            with mock.patch('django.db.transaction.on_commit') as on_commit:
-                contract_engine._notify_companies_changed(1)
+            with transaction.atomic(using='comp_unittest'):
+                with mock.patch('django.db.transaction.on_commit') as on_commit:
+                    contract_engine._notify_companies_changed(1)
             on_commit.assert_called_once()
             self.assertEqual(
                 on_commit.call_args.kwargs.get('using'), 'comp_unittest')
+        finally:
+            ctx.clear_request_context()
+
+    def test_broadcast_without_transaction_emits_immediately(self):
+        """比赛上下文但事务开在全局库（如 teams）时：比赛库连接无事务，
+        广播注册到有事务的全局库连接，而不是立即发送。"""
+        from apps.common import context as ctx
+        from apps.competition.contracts import engine as contract_engine
+        from django.db import transaction
+
+        # 补丁前保存原函数引用（patch 会替换模块属性，保存引用避免递归）
+        original_get_connection = transaction.get_connection
+
+        def fake_get_connection(alias=None):
+            if alias == 'comp_unittest':
+                # 模拟比赛库连接上没有未提交事务（TestCase 会包住所有声明的库，只能 mock）
+                return mock.Mock(in_atomic_block=False)
+            return original_get_connection(alias)
+
+        ctx.set_competition_context(1, 'comp_unittest')
+        try:
+            with mock.patch('django.db.transaction.get_connection',
+                            side_effect=fake_get_connection):
+                with mock.patch('django.db.transaction.on_commit') as on_commit:
+                    contract_engine._notify_companies_changed(1)
+            on_commit.assert_called_once()
+            self.assertEqual(
+                on_commit.call_args.kwargs.get('using'), 'default')
         finally:
             ctx.clear_request_context()
 

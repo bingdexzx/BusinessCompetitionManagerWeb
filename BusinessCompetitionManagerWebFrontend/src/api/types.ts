@@ -604,14 +604,6 @@ export interface ContractListPage {
   pageSize: number
 }
 
-export interface ContractSyncPage {
-  items: Contract[]
-  /** 下次增量游标（服务端时间，避免客户端时钟偏差） */
-  serverTime: string
-  hasMore: boolean
-  mode: 'delta'
-}
-
 export interface CreateContractPayload {
   contractTypeKey: string
   pluginVersion?: string

@@ -71,7 +71,7 @@ def _is_competition_chair(user) -> bool:
     if not (user and user.is_authenticated and competition_id):
         return False
     return CompetitionMembership.objects.filter(
-        user=user, competition_id=competition_id,
+        user=user, competition_id=competition_id, is_active=True,
         identity=CompetitionMembership.Identity.ADMIN,
     ).exists()
 

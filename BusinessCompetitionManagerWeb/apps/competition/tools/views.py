@@ -51,7 +51,7 @@ def _parse_duration(value):
     """倒计时时长（秒）：接受数字或数字字符串；非法/非正返回 None。"""
     try:
         seconds = int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if seconds <= 0 or seconds > MAX_DURATION_SECONDS:
         return None

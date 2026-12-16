@@ -64,4 +64,13 @@ class CompetitionDatabaseRouter:
         """同库对象才允许外键关系（跨库只存整数 ID，不建外键）。"""
         a1 = obj1._meta.app_label in COMPETITION_APPS
         a2 = obj2._meta.app_label in COMPETITION_APPS
-        return a1 == a2
+        if a1 != a2:
+            return False
+        if a1:
+            # 比赛域：app_label 相同不代表同库，还须落在同一场比赛的 comp_<id> 库；
+            # 传入模型类（无 _state）或未保存实例时无法判定库，保持放行
+            db1 = getattr(getattr(obj1, '_state', None), 'db', '') or ''
+            db2 = getattr(getattr(obj2, '_state', None), 'db', '') or ''
+            if db1 and db2:
+                return db1 == db2
+        return True

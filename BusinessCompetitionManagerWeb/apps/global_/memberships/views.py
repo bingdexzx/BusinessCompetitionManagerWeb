@@ -76,6 +76,11 @@ class MemberDetailView(APIView):
         if 'managedCompanies' in request.data:
             membership.managed_companies = request.data.get('managedCompanies') or []
         if 'isActive' in request.data:
-            membership.is_active = bool(request.data.get('isActive'))
+            raw = request.data.get('isActive')
+            # 表单编码提交布尔值是字符串：bool('false') 恒为 True，会把「停用」反成启用
+            if isinstance(raw, str):
+                membership.is_active = raw.strip().lower() in ('true', '1', 'yes')
+            else:
+                membership.is_active = bool(raw)
         membership.save()
         return Response(_member_data(membership))

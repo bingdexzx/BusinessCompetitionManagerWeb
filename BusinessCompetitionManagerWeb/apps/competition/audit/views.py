@@ -16,23 +16,26 @@ class AuditLogListView(APIView):
             return Response({'code': 403, 'message': '仅超级管理员可操作', 'details': ''}, status=403)
         qs = AuditLog.objects.all()
         params = request.query_params
-        if params.get('actorId'):
-            qs = qs.filter(actor_id=params['actorId'])
-        if params.get('actor'):
-            actor = params['actor'].strip()
-            if actor.isdigit():
-                qs = qs.filter(actor_id=int(actor))
-            elif actor:
-                qs = qs.filter(actor_username__icontains=actor)
-        if params.get('action'):
-            qs = qs.filter(action=params['action'])
-        if params.get('target'):
-            qs = qs.filter(target__icontains=params['target'])
-        if params.get('from'):
-            qs = qs.filter(occurred_at__gte=params['from'])
-        if params.get('to'):
-            qs = qs.filter(occurred_at__lte=params['to'])
-        limit = min(int(params.get('limit', 50) or 50), 200)
+        try:
+            if params.get('actorId'):
+                qs = qs.filter(actor_id=params['actorId'])
+            if params.get('actor'):
+                actor = params['actor'].strip()
+                if actor.isdigit():
+                    qs = qs.filter(actor_id=int(actor))
+                elif actor:
+                    qs = qs.filter(actor_username__icontains=actor)
+            if params.get('action'):
+                qs = qs.filter(action=params['action'])
+            if params.get('target'):
+                qs = qs.filter(target__icontains=params['target'])
+            if params.get('from'):
+                qs = qs.filter(occurred_at__gte=params['from'])
+            if params.get('to'):
+                qs = qs.filter(occurred_at__lte=params['to'])
+            limit = min(int(params.get('limit', 50) or 50), 200)
+        except (ValueError, TypeError, OverflowError):
+            return Response({'code': 400, 'message': '查询参数无效', 'details': ''}, status=400)
         return Response([
             {
                 'id': r.id, 'action': r.action, 'actorId': r.actor_id,

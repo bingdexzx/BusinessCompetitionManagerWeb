@@ -476,6 +476,12 @@ class OrderItemView(APIView):
         from .engine import comp_atomic
 
         with comp_atomic():
+            # 与撮合引擎互斥：撮合在轮次推进事务内按内存快照落账并覆盖订单状态，
+            # 撤单必须先拿到同一把 advisory 锁，否则推进期间提交的撤单会被引擎按旧单成交覆盖
+            from .engine import _try_acquire_advance_xact_lock
+
+            if not _try_acquire_advance_xact_lock(cid):
+                return _error('轮次推进正在进行中，请稍候', 409)
             # select_for_update 锁订单行，防止撤单与撮合引擎并发竞态
             order = StockOrder.objects.select_for_update().filter(pk=pk).first()
             if order is None:
@@ -659,7 +665,7 @@ def _serialize_account_admin(account) -> dict:
     }
 
 
-def _validate_company_bind_field(company_id, bind_field_id):
+def _validate_company_bind_field(company_id, bind_field_id, *, exclude_account_id=None):
     """公司账户的绑定字段必须是该公司所属产业的字段；返回错误消息或 None。"""
     if not bind_field_id:
         return None
@@ -682,6 +688,14 @@ def _validate_company_bind_field(company_id, bind_field_id):
         return '绑定字段必须是数值字段'
     if field.is_calculated or (field.formula or '').strip():
         return '绑定字段不能是公式/计算字段（会被公式重算覆盖）'
+    # 同一公司只允许一个账户绑定同一字段：撮合按账户独立结算后回写字段，
+    # 多账户绑定会互相覆盖现金、凭空放大可交易资金
+    others = StockFundsAccount.objects.filter(
+        owner_type='COMPANY', company_id=company_id, bind_field_id=bind_field_id)
+    if exclude_account_id:
+        others = others.exclude(pk=exclude_account_id)
+    if others.exists():
+        return '该公司已有资金账户绑定该字段（多账户绑定会互相覆盖现金）'
     return None
 
 
@@ -769,7 +783,7 @@ class AccountItemView(APIView):
             account.bind_field_id = None
         elif account.bind_field_id:
             bind_error = _validate_company_bind_field(
-                account.company_id, account.bind_field_id)
+                account.company_id, account.bind_field_id, exclude_account_id=account.id)
             if bind_error:
                 return _error(bind_error)
         account.save()

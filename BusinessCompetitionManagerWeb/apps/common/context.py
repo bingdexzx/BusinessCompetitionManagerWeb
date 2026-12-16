@@ -44,6 +44,13 @@ def get_device_snapshot():
     return _get('device_snapshot', {})
 
 
+def clear_competition_context():
+    """只清比赛上下文，保留 trace/设备/操作者（局部函数临时切换比赛库后恢复用）。"""
+    for attr in ('competition_id', 'competition_alias'):
+        if hasattr(_state, attr):
+            delattr(_state, attr)
+
+
 def clear_request_context():
     for attr in (
         'competition_id', 'competition_alias',

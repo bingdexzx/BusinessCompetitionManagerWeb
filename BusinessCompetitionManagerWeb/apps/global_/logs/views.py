@@ -22,24 +22,29 @@ class NetworkLogListView(APIView):
     def get(self, request):
         qs = NetworkLog.objects.select_related('user').all()
         params = request.query_params
-        if params.get('userId'):
-            qs = qs.filter(user_id=params['userId'])
-        if params.get('competitionId'):
-            qs = qs.filter(competition_id=params['competitionId'])
-        if params.get('deviceId'):
-            qs = qs.filter(device_id=params['deviceId'])
-        if params.get('traceId'):
-            qs = qs.filter(trace_id=params['traceId'])
-        if params.get('status'):
-            qs = qs.filter(status=int(params['status']))
-        if params.get('method'):
-            qs = qs.filter(method=params['method'].upper())
-        if params.get('path'):
-            qs = qs.filter(path__icontains=params['path'])
-        if params.get('from'):
-            qs = qs.filter(occurred_at__gte=params['from'])
-        if params.get('to'):
-            qs = qs.filter(occurred_at__lte=params['to'])
+        try:
+            if params.get('userId'):
+                qs = qs.filter(user_id=params['userId'])
+            if params.get('competitionId'):
+                qs = qs.filter(competition_id=params['competitionId'])
+            if params.get('deviceId'):
+                qs = qs.filter(device_id=params['deviceId'])
+            if params.get('traceId'):
+                qs = qs.filter(trace_id=params['traceId'])
+            if params.get('status'):
+                qs = qs.filter(status=int(params['status']))
+            if params.get('method'):
+                qs = qs.filter(method=params['method'].upper())
+            if params.get('path'):
+                qs = qs.filter(path__icontains=params['path'])
+            if params.get('from'):
+                qs = qs.filter(occurred_at__gte=params['from'])
+            if params.get('to'):
+                qs = qs.filter(occurred_at__lte=params['to'])
+        except (ValueError, TypeError, OverflowError):
+            return Response(
+                {'code': 400, 'message': '查询参数无效', 'details': ''},
+                status=400)
 
         try:
             limit = min(int(params.get('limit', 50) or 50), 200)

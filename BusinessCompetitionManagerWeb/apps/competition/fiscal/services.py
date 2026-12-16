@@ -86,10 +86,12 @@ def current_open_fiscal_year():
 
 def open_fiscal_year(*, user) -> FiscalYear:
     """开启财年（超级管理员）：触发 FY_START 财年定时器字段并生成 OPEN 字段快照。"""
-    if FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).exists():
-        raise FiscalError('已有进行中的财年')
-    last = FiscalYear.objects.order_by('-year').first()
     with comp_atomic():
+        # 行锁串行化开/关财年：检查与创建同事务，防并发开出两个进行中财年
+        list(FiscalYear.objects.select_for_update().order_by('id'))
+        if FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).exists():
+            raise FiscalError('已有进行中的财年')
+        last = FiscalYear.objects.order_by('-year').first()
         _assert_no_contract_modification()
         # 财年从 0 开始：首个财年 year=0，之后 1、2…
         fy = FiscalYear.objects.create(year=(last.year + 1) if last else 0)
@@ -110,10 +112,13 @@ def open_fiscal_year(*, user) -> FiscalYear:
 
 def close_fiscal_year(*, user) -> FiscalYear:
     """结束财年：执行 FY_END 定时器、公司字段备份和 CLOSE 字段快照。"""
-    fy = FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).first()
-    if fy is None:
-        raise FiscalError('没有进行中的财年')
     with comp_atomic():
+        # 行锁串行化开/关财年：并发关闭时第二次在这里看到已无进行中财年，
+        # FY_END 定时器/备份/快照不会被重复执行
+        list(FiscalYear.objects.select_for_update().order_by('id'))
+        fy = FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).first()
+        if fy is None:
+            raise FiscalError('没有进行中的财年')
         _assert_no_contract_modification()
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_END, user=user)
         _backup_all(fy)
@@ -154,14 +159,30 @@ def _notify_fiscal_event(fy: FiscalYear, *, event: str):
 
 
 def _backup_all(fy: FiscalYear):
+    """财年末备份：财务字段按「精确财年行 → 最新≤当年财年行 → 无财年行」取值，
+    与 _snapshot_all_fields 同口径——非定时器财务字段可能只在没有显式写的往年财年有行，
+    只看当年行会把这类字段备份成缺失（补录基准按 0 计算）。"""
     for company in Company.objects.all():
-        snapshot = {}
-        for row in CompanyFieldValue.objects.filter(
-                company=company).filter(Q(fiscal_year=fy) | Q(fiscal_year__isnull=True)):
+        exact = {}
+        latest = {}
+        legacy = {}
+        latest_years = {}
+        for row in CompanyFieldValue.objects.filter(company=company):
+            key = row.field_key
+            if row.fiscal_year_id is None:
+                legacy.setdefault(key, row.value)
+                continue
             if row.fiscal_year_id == fy.id:
-                snapshot[row.field_key] = row.value
-            else:
-                snapshot.setdefault(row.field_key, row.value)
+                exact[key] = row.value
+            if row.fiscal_year.year <= fy.year:
+                previous = latest_years.get(key)
+                if previous is None or row.fiscal_year.year > previous:
+                    latest_years[key] = row.fiscal_year.year
+                    latest[key] = row.value
+        snapshot = dict(legacy)
+        for key, value in latest.items():
+            snapshot.setdefault(key, value)
+        snapshot.update(exact)
         FiscalYearBackup.objects.update_or_create(
             fiscal_year=fy, company=company, defaults={'snapshot': snapshot},
         )

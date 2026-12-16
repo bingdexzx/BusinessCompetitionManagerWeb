@@ -599,7 +599,8 @@ def random_pe() -> float:
 
 
 def _build_pe_value_map(refs: list[dict]) -> dict[tuple[int, int], float | None]:
-    """批量构建 {(companyId, fieldId): 字段当前值}；缺值回退字段默认值，消除 N+1。"""
+    """批量构建 {(companyId, fieldId): 字段当前值}；财报字段优先取进行中财年行，
+    缺行回退无财年行/字段默认值——与现金绑定 resolve_field_value_or_default 同口径。"""
     pairs = {(r["companyId"], r["fieldId"]) for r in refs}
     if not pairs:
         return {}
@@ -609,7 +610,10 @@ def _build_pe_value_map(refs: list[dict]) -> dict[tuple[int, int], float | None]
     company_ids = {company_id for company_id, _field_id in pairs}
     key_of = {fid: _field_key_of(fid) for fid in field_ids}
     default_by_id: dict[int, float] = {}
+    finance_keys: set[str] = set()
     for field in IndustryField.objects.filter(pk__in=field_ids):
+        if field.data_table == IndustryField.DataTable.FINANCE and key_of.get(field.id):
+            finance_keys.add(key_of[field.id])
         if field.default_value is None:
             continue
         n = _finite_positive(field.default_value)
@@ -623,6 +627,19 @@ def _build_pe_value_map(refs: list[dict]) -> dict[tuple[int, int], float | None]
         n = _finite_positive(fv.value)
         if n is not None:
             val_map[(fv.company_id, fv.field_key)] = n
+    if finance_keys:
+        from apps.competition.fiscal.services import current_open_fiscal_year
+
+        open_fy = current_open_fiscal_year()
+        if open_fy is not None:
+            # 财报字段的当前财年行覆盖无财年历史行（否则 PE 永远用建档初始值定价）
+            for fv in CompanyFieldValue.objects.filter(
+                company_id__in=company_ids, field_key__in=finance_keys,
+                fiscal_year=open_fy,
+            ):
+                n = _finite_positive(fv.value)
+                if n is not None:
+                    val_map[(fv.company_id, fv.field_key)] = n
     result: dict[tuple[int, int], float | None] = {}
     for company_id, field_id in pairs:
         field_key = key_of.get(field_id)
@@ -1661,10 +1678,11 @@ def advance_one_stock(
             if f > EPS:
                 remaining = Decimal(str(o.quantity)) - f
                 if remaining <= EPS:
-                    StockOrder.objects.filter(pk=o.id).update(
+                    # status 条件兜底：撤单若在本事务读取后落库，不允许被覆盖成已成交
+                    StockOrder.objects.filter(pk=o.id, status="PENDING").update(
                         status="FILLED", updated_at=timezone.now())
                 else:
-                    StockOrder.objects.filter(pk=o.id).update(
+                    StockOrder.objects.filter(pk=o.id, status="PENDING").update(
                         quantity=round2(remaining),
                         amount=round2(Decimal(str(o.price)) * remaining),
                         updated_at=timezone.now(),

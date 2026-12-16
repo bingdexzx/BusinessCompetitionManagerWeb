@@ -21,7 +21,6 @@ import type {
   CompetitionMetaPayload,
   Contract,
   ContractEffect,
-  ContractSyncPage,
   ContractListPage,
   ContractLedger,
   ContractType,
@@ -431,17 +430,6 @@ export function getContracts(
   })
 }
 
-// 只拉 updatedAfter 之后变更的合同；游标用上次响应的 serverTime
-export function syncContracts(
-  cid: number | string,
-  updatedAfter: string,
-  limit = 500,
-): Promise<ContractSyncPage> {
-  return http.get<ContractSyncPage>(`/competitions/${cid}/contracts`, {
-    query: { updatedAfter, limit },
-  })
-}
-
 export function createContract(
   cid: number | string,
   payload: CreateContractPayload,
@@ -677,7 +665,17 @@ export function getJob(cid: number | string, id: number): Promise<BackgroundJob>
   return http.get<BackgroundJob>(`/competitions/${cid}/jobs/${id}`)
 }
 
-/** 轮询直到任务结束（成功/失败），返回最终状态 */
+/** 轮询超时：任务可能仍在后台执行，调用方不能当成成功 */
+export class JobTimeoutError extends Error {
+  job: BackgroundJob
+  constructor(job: BackgroundJob) {
+    super('后台任务仍在执行（等待超时），请稍后刷新查看结果')
+    this.name = 'JobTimeoutError'
+    this.job = job
+  }
+}
+
+/** 轮询直到任务结束（成功/失败），返回最终状态；超时抛 JobTimeoutError */
 export async function waitJob(
   cid: number | string,
   id: number,
@@ -690,7 +688,7 @@ export async function waitJob(
     const job = await getJob(cid, id)
     onProgress?.(job)
     if (job.status === 'SUCCESS' || job.status === 'FAILED') return job
-    if (Date.now() > deadline) return job
+    if (Date.now() > deadline) throw new JobTimeoutError(job)
     await new Promise((resolve) => setTimeout(resolve, interval))
   }
 }

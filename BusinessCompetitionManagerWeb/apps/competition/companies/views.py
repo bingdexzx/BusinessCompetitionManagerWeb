@@ -164,6 +164,11 @@ def _coerce_field_value(definition, raw):
         return None, f'「{label}」的值格式不正确（{field_type}）'
 
     if field_type == IndustryField.FieldType.NUMBER:
+        import math
+
+        if not math.isfinite(value):
+            # NaN 会绕过 min/max 比较，inf/nan 落 jsonb 直接 500
+            return None, f'「{definition.name or definition.field_key}」的值必须是有限数值'
         for bound, label, flag in ((meta.get('min'), '最小值', False),
                                    (meta.get('max'), '最大值', True)):
             if bound is None:
@@ -346,6 +351,10 @@ class CompanyFieldUpdateView(APIView):
             return Response(
                 {'code': 409, 'message': '该字段已被他人修改，请刷新后重试',
                  'details': ''}, status=409)
+        # 字段值变了要失效 company-list 缓存并让其他端实时刷新（emit 内部会 bump 命名空间）
+        from apps.common.broadcast import emit_resource_changed_after_commit
+
+        emit_resource_changed_after_commit(cid, 'companies', 'updated', {'companyId': pk})
         return Response({'fieldKey': field_key, 'value': value, 'version': row.version})
 
 
@@ -408,4 +417,7 @@ class CompanyRegionView(APIView):
                 return Response({'code': 400, 'message': '区域不存在', 'details': ''}, status=400)
             company.region = region
         company.save(update_fields=['region'])
+        from apps.common.broadcast import emit_resource_changed_after_commit
+
+        emit_resource_changed_after_commit(cid, 'companies', 'updated', {'companyId': pk})
         return Response(_company_data(company))

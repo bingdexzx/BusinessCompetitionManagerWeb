@@ -45,8 +45,11 @@ def register_device(user, request) -> Device:
     if device.ip != (snap['ip'] or None):
         device.ip = snap['ip'] or None
         changed = True
+    # last_login_at 是 auto_now，只在 save 时刷新：IP 未变也要 save，否则「最近登录」停在首次登录
     if changed:
-        device.save(update_fields=['ip'])
+        device.save(update_fields=['ip', 'last_login_at'])
+    else:
+        device.save(update_fields=['last_login_at'])
     ctx.set_device_snapshot(snap)
     return device
 

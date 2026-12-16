@@ -118,6 +118,7 @@ function switchCid(next: string): void {
   cursor = ''
   lastSyncAt.value = ''
   lastError.value = ''
+  missing.value = false
   round.value = 0
   clearLocal()
 }
@@ -160,7 +161,7 @@ async function runSync(full: boolean): Promise<void> {
     if (e instanceof ApiError && e.status === 404) {
       missing.value = true
       lastError.value = errorMessage(e, '比赛不存在或已删除')
-      stop()
+      stopChannel()
       throw e
     }
     lastError.value = errorMessage(e, '同步失败')

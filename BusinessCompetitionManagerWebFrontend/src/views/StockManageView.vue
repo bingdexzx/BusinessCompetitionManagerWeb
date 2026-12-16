@@ -32,7 +32,7 @@ const {
 } = useStockSync(() => props.cid)
 
 // 轮次 0 是合法值（未推进过），只有「还没同步成功」才算未知——否则 0 会被显示成「—」
-const roundReady = computed(() => round.value > 0 || lastSyncAt.value !== null)
+const roundReady = computed(() => round.value > 0 || lastSyncAt.value !== '')
 
 // WS 信号只当触发器，去抖合并成一次增量同步，防请求风暴
 useNotifications((message) => {

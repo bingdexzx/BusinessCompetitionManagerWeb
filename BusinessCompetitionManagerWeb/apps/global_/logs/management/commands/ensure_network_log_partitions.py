@@ -11,7 +11,7 @@
 from datetime import date
 
 from django.core.management.base import BaseCommand
-from django.db import connection
+from django.db import connection, transaction
 from psycopg2 import sql as psql
 
 
@@ -69,21 +69,25 @@ class Command(BaseCommand):
                 cur.execute(psql.SQL('DROP TABLE IF EXISTS {}').format(temp))
                 cur.execute(psql.SQL(
                     'CREATE TABLE {} (LIKE logs_networklog INCLUDING DEFAULTS)').format(temp))
-                # 把 DEFAULT 分区里落在该月的行先搬出来（否则 ATTACH 会因约束重叠失败）
-                cur.execute(
-                    psql.SQL('INSERT INTO {} SELECT * FROM logs_networklog_default '
-                             'WHERE occurred_at >= %s AND occurred_at < %s').format(temp),
-                    [month_start, month_end])
-                cur.execute(
-                    'DELETE FROM logs_networklog_default '
-                    'WHERE occurred_at >= %s AND occurred_at < %s',
-                    [month_start, month_end])
-                cur.execute(
-                    psql.SQL('ALTER TABLE logs_networklog ATTACH PARTITION {} '
-                             'FOR VALUES FROM (%s) TO (%s)').format(temp),
-                    [month_start, month_end])
-                cur.execute(psql.SQL('ALTER TABLE {} RENAME TO {}').format(
-                    temp, psql.Identifier(name)))
+                # 把 DEFAULT 分区里落在该月的行先搬出来（否则 ATTACH 会因约束重叠失败）。
+                # 搬迁必须独占 DEFAULT 分区：INSERT 与 DELETE 之间若并发写入，行会被删且未进临时表；
+                # DELETE 与 ATTACH 之间新写入的行也会让 ATTACH 因约束重叠失败。
+                with transaction.atomic():
+                    cur.execute('LOCK TABLE logs_networklog_default IN EXCLUSIVE MODE')
+                    cur.execute(
+                        psql.SQL('INSERT INTO {} SELECT * FROM logs_networklog_default '
+                                 'WHERE occurred_at >= %s AND occurred_at < %s').format(temp),
+                        [month_start, month_end])
+                    cur.execute(
+                        'DELETE FROM logs_networklog_default '
+                        'WHERE occurred_at >= %s AND occurred_at < %s',
+                        [month_start, month_end])
+                    cur.execute(
+                        psql.SQL('ALTER TABLE logs_networklog ATTACH PARTITION {} '
+                                 'FOR VALUES FROM (%s) TO (%s)').format(temp),
+                        [month_start, month_end])
+                    cur.execute(psql.SQL('ALTER TABLE {} RENAME TO {}').format(
+                        temp, psql.Identifier(name)))
             created += 1
 
         self.stdout.write(self.style.SUCCESS(

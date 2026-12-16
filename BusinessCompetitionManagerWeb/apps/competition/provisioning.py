@@ -51,7 +51,11 @@ def raw_create_database(db_name: str):
     try:
         conn.autocommit = True
         with conn.cursor() as cur:
-            cur.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db_name)))
+            try:
+                cur.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(db_name)))
+            except psycopg2.errors.DuplicateDatabase:
+                # 并发建库（双击/多 worker）：库已被对方建出，视为成功
+                pass
     finally:
         conn.close()
 

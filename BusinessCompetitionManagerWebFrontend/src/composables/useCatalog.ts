@@ -11,6 +11,8 @@ interface CatalogEntry {
   contractTypes: Ref<ContractType[]>
   loading: Ref<boolean>
   ready: Ref<boolean>
+  /** 最近一次 load 是否成功；失败后再次挂载/切页时自动重试 */
+  ok: boolean
   load: () => Promise<void>
 }
 
@@ -23,6 +25,7 @@ function createEntry(cid: Ref<string>): CatalogEntry {
   const contractTypes = ref<ContractType[]>([])
   const loading = ref(false)
   const ready = ref(false)
+  let ok = false
   let pending: Promise<void> | null = null
 
   async function load(): Promise<void> {
@@ -32,14 +35,18 @@ function createEntry(cid: Ref<string>): CatalogEntry {
     pending = (async () => {
       try {
         const [industryRows, fieldRows, typeRows] = await Promise.all([
-          getIndustries(cid.value).catch(() => [] as IndustryOption[]),
-          getIndustryFields(cid.value).catch(() => [] as IndustryFieldMeta[]),
-          getContractTypes(cid.value).catch(() => [] as ContractType[]),
+          getIndustries(cid.value),
+          getIndustryFields(cid.value),
+          getContractTypes(cid.value),
         ])
         industries.value = industryRows
         fields.value = fieldRows
         contractTypes.value = typeRows
+        ok = true
         ready.value = true
+      } catch {
+        // 失败不清空旧值（保留上次成功数据展示），只置失败标记等待重试
+        ok = false
       } finally {
         loading.value = false
         pending = null
@@ -49,7 +56,7 @@ function createEntry(cid: Ref<string>): CatalogEntry {
   }
 
   void load()
-  return { industries, fields, contractTypes, loading, ready, load }
+  return { industries, fields, contractTypes, loading, ready, ok, load }
 }
 
 /** 取某比赛的展示目录（传入 cid getter）；同一比赛的各页面共用同一组缓存 ref。 */
@@ -77,6 +84,11 @@ export function useCatalog(cidSource: () => string) {
     },
     { immediate: false },
   )
+
+  // 同比赛重新挂载（缓存命中，watch 不触发）：上次失败过则重试，成功过则直接用缓存
+  if (!current.ok) {
+    void current.load()
+  }
 
   // 比赛包导入/基础数据变更可能新增产业或字段
   useResourceRefresh(['packages', 'basedata'], () => {

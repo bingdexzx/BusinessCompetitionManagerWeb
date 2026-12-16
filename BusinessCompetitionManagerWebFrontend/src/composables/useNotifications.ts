@@ -45,6 +45,11 @@ const pendingResourceEvents: ResourceChangeEvent[] = []
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 /** 单次连接内最多续拉多少页重放（每页 200 条），防服务端异常时无限请求 */
 let replayPages = 0
+/** 最近一次请求重放的作用域：续拉按它走，避免响应不回显 competitionId 时错拿全局游标 */
+let lastReplayScope: string | number | null = null
+/** 心跳：半开连接（NAT/代理静默断开）期间事件全丢，靠 ping/pong 探活强制重连 */
+let pingTimer: ReturnType<typeof setInterval> | null = null
+let lastActivityAt = 0
 
 const REPLAY_SEQ_PREFIX = 'gipfel:resource-seq:'
 const ANON_USER_KEY = 'gipfel:anon-user:'
@@ -178,6 +183,7 @@ function sendSubscribeGlobal(): void {
 /** 请求某一作用域的重放；hasMore 时由调用方带最后一条 seq 续拉 */
 function requestReplay(scope: string | number, lastSeq: number): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return
+  lastReplayScope = scope
   if (scope === GLOBAL_SCOPE) {
     socket.send(JSON.stringify({ type: 'replay', scope: GLOBAL_SCOPE, lastSeq }))
   } else {
@@ -222,13 +228,16 @@ async function connect(): Promise<void> {
 
   socket.onopen = () => {
     openedAt = Date.now()
+    lastActivityAt = openedAt
     connected.value = true
     retryDelay = 1000
     replayPages = 0
     if (globalSubscribed) sendSubscribeGlobal()
     subscriptions.forEach((_seq, cid) => sendSubscribe(cid))
+    startPing()
   }
   socket.onmessage = (event: MessageEvent) => {
+    lastActivityAt = Date.now()
     try {
       const data = JSON.parse(String(event.data)) as NotificationPayload & {
         events?: ResourceChangeEvent[]
@@ -243,15 +252,18 @@ async function connect(): Promise<void> {
         const events = Array.isArray(data.events) ? data.events : []
         if (events.length) queueResourceEvents(events)
         const lastSeq = Number(events[events.length - 1]?.seq ?? 0)
-        const cid = Number(data.competitionId || 0)
+        // 续拉作用域用「我们请求时声明的作用域」：响应可能不回显 competitionId，
+        // 回退到响应值仅作兜底（避免拿比赛域 seq 当全局游标续拉）
+        const scope = lastReplayScope ?? (Number(data.competitionId || 0) || GLOBAL_SCOPE)
         if (data.hasMore && lastSeq > 0) {
           // 服务端每次最多回 200 条：带最后一条 seq 继续拉，直到 hasMore=false
           if (replayPages < MAX_REPLAY_PAGES) {
             replayPages += 1
-            requestReplay(cid || GLOBAL_SCOPE, lastSeq)
+            requestReplay(scope, lastSeq)
           }
         } else {
           replayPages = 0
+          lastReplayScope = null
         }
         return
       }
@@ -264,6 +276,7 @@ async function connect(): Promise<void> {
   }
   socket.onclose = () => {
     connected.value = false
+    stopPing()
     const lived = openedAt ? Date.now() - openedAt : 0
     openedAt = 0
     if (lived < 1000) forceRefreshNext = true
@@ -282,6 +295,30 @@ function scheduleReconnect(): void {
     retryDelay = Math.min(retryDelay * 2, 30_000)
     void connect()
   }, retryDelay)
+}
+
+const PING_INTERVAL_MS = 30_000
+/** 超过该时长没收到任何帧（含 pong）就视为半开连接，主动断开触发重连 */
+const STALE_AFTER_MS = 70_000
+
+function startPing(): void {
+  stopPing()
+  pingTimer = setInterval(() => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return
+    if (Date.now() - lastActivityAt > STALE_AFTER_MS) {
+      // 静默半开连接：服务端/中间设备已丢状态，主动断开走重连+seq 重放
+      socket.close()
+      return
+    }
+    socket.send(JSON.stringify({ type: 'ping' }))
+  }, PING_INTERVAL_MS)
+}
+
+function stopPing(): void {
+  if (pingTimer) {
+    clearInterval(pingTimer)
+    pingTimer = null
+  }
 }
 
 export function startNotifications(): void {
@@ -310,6 +347,7 @@ export function stopNotifications(): void {
     clearInterval(replayTimer)
     replayTimer = null
   }
+  stopPing()
   socket?.close()
   socket = null
   connected.value = false

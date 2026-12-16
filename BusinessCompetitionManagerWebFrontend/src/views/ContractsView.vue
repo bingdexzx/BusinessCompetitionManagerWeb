@@ -11,7 +11,6 @@ import {
   getContractTypes,
   getContracts,
   getFiscalYears,
-  syncContracts,
 } from '@/api'
 import { subscribeCompetition, useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import type { Company, Contract, ContractType, FiscalYear } from '@/api/types'
@@ -77,9 +76,6 @@ const keyword = ref('')
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(50)
-// 增量游标用服务端时间，规避客户端时钟偏差
-const lastSyncAt = ref('1970-01-01T00:00:00Z')
-const syncing = ref(false)
 
 function partiesSummary(row: Contract): string {
   if (!row.parties || row.parties.length === 0) return '—'
@@ -111,7 +107,6 @@ async function loadPage(nextPage = page.value): Promise<void> {
     contracts.value = result.items
     total.value = result.total
     page.value = result.page
-    lastSyncAt.value = new Date().toISOString()
   } catch (e) {
     loadError.value = errorMessage(e, '加载失败')
     ElMessage.error(errorMessage(e, '加载失败'))
@@ -121,34 +116,10 @@ async function loadPage(nextPage = page.value): Promise<void> {
   }
 }
 
-// 按 updatedAfter 只拉变更，按 id 幂等合并进当前页
-async function loadContracts(full = false): Promise<void> {
-  if (full) {
-    await loadPage(1)
-    return
-  }
-  syncing.value = true
-  try {
-    const result = await syncContracts(props.cid, lastSyncAt.value)
-    const map = new Map<number, Contract>()
-    for (const c of contracts.value) map.set(c.id, c)
-    for (const item of result.items) map.set(item.id, item)
-    contracts.value = [...map.values()].sort((a, b) =>
-      (b.createdAt ?? '').localeCompare(a.createdAt ?? ''),
-    )
-    lastSyncAt.value = result.serverTime
-    if (result.hasMore) await loadContracts()
-  } catch (e) {
-    try {
-      await loadPage(page.value)
-      lastSyncAt.value = new Date().toISOString()
-    } catch {
-      ElMessage.error(errorMessage(e, '同步失败'))
-    }
-  } finally {
-    syncing.value = false
-    loading.value = false
-  }
+// 「同步」= 重拉当前页：列表带筛选/分页，增量 upsert 无法删除行、也拼不回分页视图；
+// 删除/状态变化已有 resource:changed 触发整页重拉兜底
+async function loadContracts(): Promise<void> {
+  await loadPage(page.value)
 }
 
 // 筛选变化回第 1 页，关键字防抖 300ms
@@ -464,8 +435,7 @@ async function loadBaseData(): Promise<void> {
 onMounted(() => {
   // 订阅资源广播；重连自动恢复，断线按 seq 重放
   subscribeCompetition(props.cid)
-  // 首次全量，此后增量
-  void loadContracts(true)
+  void loadContracts()
   void loadBaseData()
 })
 
@@ -473,9 +443,8 @@ watch(
   () => props.cid,
   () => {
     contracts.value = []
-    lastSyncAt.value = '1970-01-01T00:00:00Z'
     subscribeCompetition(props.cid)
-    void loadContracts(true)
+    void loadContracts()
     void loadBaseData()
   },
 )
@@ -507,7 +476,7 @@ watch(
           />
         </el-select>
         <span class="filters-divider" aria-hidden="true" />
-        <el-button :loading="syncing" @click="loadContracts(false)">同步</el-button>
+        <el-button :loading="loading" @click="loadContracts()">同步</el-button>
         <el-button v-if="canCreateContract" type="primary" @click="openCreate">
         创建合同
       </el-button>
