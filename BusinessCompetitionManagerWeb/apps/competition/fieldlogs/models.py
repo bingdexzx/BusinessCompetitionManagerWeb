@@ -63,7 +63,7 @@ class FieldLog(models.Model):
         ordering = ['-occurred_at']
         indexes = [
             models.Index(fields=['company', 'field_key', 'occurred_at']),
-            models.Index(fields=['contract']),
+            # contract 单列索引由 ForeignKey 自动生成（contract_id），无需重复声明
             models.Index(fields=['operator_id', 'occurred_at']),
         ]
 

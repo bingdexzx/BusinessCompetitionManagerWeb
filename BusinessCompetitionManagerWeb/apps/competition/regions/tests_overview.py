@@ -81,6 +81,28 @@ class RegionOverviewTests(TestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         return {row['region']: row for row in resp.json()}
 
+    def test_map_overview_query_count_is_bounded(self):
+        """跨区域批量预载：SQL 条数不随区域数线性增长（曾为每区 5 条 + 卡片 3 条）。"""
+        from django.db import connections
+        from django.test.utils import CaptureQueriesContext
+
+        from apps.competition.regions.views import _map_overview
+
+        node_type = MapNodeType.objects.get(name='城市')
+        for name in ('华南', '西南', '西北'):
+            MapNode.objects.create(name=f'{name}节点', region=name, node_type=node_type)
+        self.client.put(
+            self._url('/regions/by-name/华北/overview-cards'),
+            {'cards': [{'id': 'c1', 'displayName': '产量', 'companyId': self.company.id,
+                        'industryFieldId': self.output_field.id}]}, format='json')
+        ctx.set_competition_context(self.cid, ALIAS)
+        with CaptureQueriesContext(connections[ALIAS]) as queries:
+            rows = _map_overview()
+        self.assertEqual(len({row['region'] for row in rows}), 5)
+        # 5 个区域仍为常数级（约 13 条：含首次建默认 MapSettings 的 get_or_create），
+        # 旧实现按区 N+1 会到 24+ 条。
+        self.assertLessEqual(len(queries.captured_queries), 16)
+
     # ------------------------------------------------------------ 区域来自地图
 
     def test_regions_come_from_map_nodes(self):

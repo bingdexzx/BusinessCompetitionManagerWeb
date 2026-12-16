@@ -1,7 +1,10 @@
 """地图配置接口：map-settings 只下发图层元信息，面几何按图层懒加载。"""
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.db import connections
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -77,3 +80,32 @@ class MapSettingsPayloadTests(TestCase):
         response = self.client.get(
             f'{self.base}/basedata/map-layer', {'name': '不存在的图层'})
         self.assertEqual(response.status_code, 404)
+
+    def test_map_settings_reads_lightweight_meta_not_layers_geometry(self):
+        """map-settings 只读 layers_meta/region_names 轻量列，不加载几 MB 的 layers 几何。"""
+        cache.clear()
+        with CaptureQueriesContext(connections[ALIAS]) as queries:
+            response = self.client.get(f'{self.base}/basedata/map-settings')
+        self.assertEqual(response.status_code, 200)
+        sql = '\n'.join(query['sql'] for query in queries.captured_queries)
+        self.assertIn('"map_settings"."layers_meta"', sql)
+        self.assertNotIn('"map_settings"."layers"', sql)
+        self.assertNotIn('"map_settings"."regions"', sql)
+
+    def test_save_syncs_lightweight_meta_columns(self):
+        """保存 MapSettings 时自动派生 layers_meta / region_names（含存量迁移口径）。"""
+        ctx.set_competition_context(self.competition.id, ALIAS)
+        settings = MapSettings.objects.get(pk=1)
+        layers = {layer['name']: layer for layer in settings.layers_meta}
+        self.assertEqual(layers['省份平面图']['featureCount'], len(PLANE_FEATURES))
+        self.assertEqual(layers['省份平面图']['role'], 'DECORATION')
+        self.assertEqual(layers['城市点位']['nodeTypeId'], 3)
+        self.assertNotIn('features', layers['省份平面图'])
+        self.assertEqual(settings.region_names, ['区域'])
+
+    def test_map_layer_geometry_still_works_from_layers(self):
+        """面几何懒加载仍从 layers 原始列取（不受摘要化影响）。"""
+        response = self.client.get(
+            f'{self.base}/basedata/map-layer', {'name': '省份平面图'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['features'], PLANE_FEATURES)

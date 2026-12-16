@@ -16,6 +16,8 @@ from pathlib import Path
 from django.conf import settings
 from django.core.files.base import File
 from django.core.files.storage import default_storage
+from django.db import transaction
+from django.utils import timezone
 
 from apps.common import context as ctx
 from apps.common.tempdirs import make_temp_dir
@@ -278,8 +280,11 @@ def _snap_edges_to_points(bounds: list[float]) -> None:
 
     QGIS 线图层的端点与点位图层常有 0.5~3 个地图单位的偏差；不吸附时
     每条线都是独立小组件，导航会显示“无路径”。
+
+    性能：批量读入内存判定 + bulk_update/bulk_delete，避免逐边 EXISTS / 逐行 UPDATE。
     """
     import math
+    from collections import defaultdict
 
     from .models import MapEdge, MapNode
 
@@ -308,8 +313,16 @@ def _snap_edges_to_points(bounds: list[float]) -> None:
                 best_distance = distance
         return best
 
+    edges = list(MapEdge.objects.select_related('from_node', 'to_node'))
+    pairs: dict[tuple[int, int], set[int]] = defaultdict(set)
+    for edge in edges:
+        pairs[(edge.from_node_id, edge.to_node_id)].add(edge.pk)
+
     touched = set()
-    for edge in list(MapEdge.objects.select_related('from_node', 'to_node')):
+    to_update = []
+    to_delete = set()
+    changed_at = timezone.now()
+    for edge in edges:
         from_node = edge.from_node
         to_node = edge.to_node
         new_from = from_node
@@ -325,40 +338,48 @@ def _snap_edges_to_points(bounds: list[float]) -> None:
                 new_to = snapped
                 touched.add(to_node.id)
         if new_from.id == new_to.id:
-            edge.delete()
+            to_delete.add(edge.pk)
             continue
         if new_from.id == from_node.id and new_to.id == to_node.id:
             continue
-        duplicate = (
-            MapEdge.objects
-            .filter(from_node=new_from, to_node=new_to)
-            .exclude(pk=edge.pk)
-            .exists()
-            or MapEdge.objects
-            .filter(from_node=new_to, to_node=new_from)
-            .exclude(pk=edge.pk)
-            .exists()
-        )
+
+        def _others(a_id, b_id):
+            return pairs.get((a_id, b_id), set()) - to_delete - {edge.pk}
+
+        duplicate = bool(_others(new_from.id, new_to.id)
+                         or _others(new_to.id, new_from.id))
         if duplicate:
-            edge.delete()
+            to_delete.add(edge.pk)
             continue
         path = edge.path or []
         if path and new_from.id != from_node.id:
             path[0] = [new_from.x, new_from.y]
         if path and new_to.id != to_node.id:
             path[-1] = [new_to.x, new_to.y]
+        # 更新内存端点索引：后续边按更新后的端点判重（与逐条落库语义一致）
+        pairs[(from_node.id, to_node.id)].discard(edge.pk)
+        pairs[(new_from.id, new_to.id)].add(edge.pk)
         edge.from_node = new_from
         edge.to_node = new_to
         edge.path = path
-        edge.save(update_fields=['from_node', 'to_node', 'path', 'updated_at'])
+        edge.updated_at = changed_at
+        to_update.append(edge)
+
+    if to_update:
+        MapEdge.objects.bulk_update(
+            to_update, ['from_node', 'to_node', 'path', 'updated_at'])
+    if to_delete:
+        MapEdge.objects.filter(pk__in=to_delete).delete()
 
     # 吸附后端点节点可能已没有边，清理掉，避免左/图例出现孤立点
-    for node_id in touched:
-        node = MapNode.objects.filter(pk=node_id).first()
-        if node is not None and not MapEdge.objects.filter(
-            from_node=node
-        ).exists() and not MapEdge.objects.filter(to_node=node).exists():
-            node.delete()
+    used_nodes = set()
+    for (from_id, to_id), edge_ids in pairs.items():
+        if edge_ids - to_delete:
+            used_nodes.add(from_id)
+            used_nodes.add(to_id)
+    stale = [node_id for node_id in touched if node_id not in used_nodes]
+    if stale:
+        MapNode.objects.filter(pk__in=stale).delete()
 
 
 def _resolve_raster_source(source: str, project_dir: Path, original_dir: Path | None):
@@ -501,6 +522,13 @@ def _check_archive_limits(archive: zipfile.ZipFile) -> None:
 
 
 def _import_layers(layers: list[dict], *, replace: bool) -> dict:
+    """导入入口：整段包事务（失败整体回滚），避免上千条逐行写各自自动提交。"""
+    alias = ctx.get_competition_alias() or 'default'
+    with transaction.atomic(using=alias):
+        return _import_layers_inner(layers, replace=replace)
+
+
+def _import_layers_inner(layers: list[dict], *, replace: bool) -> dict:
     if replace:
         MapEdge.objects.all().delete()
         MapNode.objects.all().delete()
@@ -613,12 +641,18 @@ def _import_layers(layers: list[dict], *, replace: bool) -> dict:
         from apps.competition.regions.models import Region
         for name in sorted(region_layers):
             Region.objects.get_or_create(name=name)
+        pending_nodes = []
         for node in MapNode.objects.filter(region=''):
             for polygon in region_polygons:
                 if point_in_ring(node.x, node.y, polygon['rings']):
                     node.region = polygon['name']
-                    node.save(update_fields=['region', 'updated_at'])
+                    pending_nodes.append(node)
                     break
+        if pending_nodes:
+            pending_at = timezone.now()
+            for node in pending_nodes:
+                node.updated_at = pending_at
+            MapNode.objects.bulk_update(pending_nodes, ['region', 'updated_at'])
 
     if not all_points:
         raise GeoJSONError('工程图层中没有可识别的坐标')
@@ -633,7 +667,6 @@ def _import_layers(layers: list[dict], *, replace: bool) -> dict:
     settings.regions = region_polygons
     settings.layers = layer_meta
     settings.source = 'qgz'
-    from django.utils import timezone
     settings.imported_at = timezone.now()
     settings.save()
 

@@ -126,41 +126,28 @@ def _demand_data(demand: ConsumerDemand) -> dict:
     }
 
 
-def _local_companies(region_name: str, region=None) -> list:
-    """该区域内的公司（统一口径，拷问决策⑥）：Company.region FK ∪ location 匹配（含多值）。"""
-    from apps.competition.companies.models import Company
-    from apps.competition.regions.services import location_matched_company_ids
-
-    matched = set(location_matched_company_ids(region_name))
-    out, seen = [], set()
-
-    def _add(company):
-        if company is None or company.id in seen:
-            return
-        seen.add(company.id)
-        out.append({'id': company.id, 'name': company.name,
-                    'industryKey': company.industry_key})
-
-    if region is not None:
-        for company in Company.objects.filter(region_id=region.id).order_by('id'):
-            _add(company)
-    for company in Company.objects.filter(id__in=matched).order_by('id'):
-        _add(company)
-    return out
-
-
-def _resolve_cards(cards: list) -> list:
-    """补全卡片并算好当前值（公司/字段缺失 → valid=False）。
+def _resolve_cards_batch(cards_by_region: list[list]) -> list[list]:
+    """批量补全卡片并算好当前值（公司/字段缺失 → valid=False）。
 
     取值优先最新财年行，其次无财年行，无行时用字段初始值。
+    跨区域一次性预载公司/字段/字段值，避免每个区域各 3 条 SQL。
     """
     from apps.competition.companies.models import Company
     from apps.competition.industries.models import CompanyFieldValue, IndustryField
 
-    cards = [c for c in (cards or []) if isinstance(c, dict)]
-    company_ids = {c.get('companyId') for c in cards if c.get('companyId')}
-    field_ids = {c.get('industryFieldId') for c in cards if c.get('industryFieldId')}
-    companies = {c.id: c for c in Company.objects.filter(pk__in=company_ids)}
+    cleaned_lists = [
+        [c for c in (cards or []) if isinstance(c, dict)]
+        for cards in cards_by_region
+    ]
+    company_ids = {
+        c.get('companyId')
+        for cards in cleaned_lists for c in cards if c.get('companyId')
+    }
+    field_ids = {
+        c.get('industryFieldId')
+        for cards in cleaned_lists for c in cards if c.get('industryFieldId')
+    }
+    company_exists = {c.id: True for c in Company.objects.filter(pk__in=company_ids)}
     fields = {f.id: f for f in IndustryField.objects.filter(pk__in=field_ids)}
 
     field_keys = {f.field_key for f in fields.values()}
@@ -178,44 +165,67 @@ def _resolve_cards(cards: list) -> list:
             if row_year is not None and (current_year is None or row_year > current_year):
                 best[key] = row
 
-    out = []
-    for card in cards:
-        company = companies.get(card.get('companyId'))
-        field = fields.get(card.get('industryFieldId'))
-        valid = bool(company and field)
-        value = None
-        if valid:
-            row = best.get((company.id, field.field_key))
-            value = row.value if row is not None else field.default_value
-        out.append({
-            'id': card.get('id'),
-            'displayName': card.get('displayName'),
-            'companyId': card.get('companyId'),
-            'industryFieldId': card.get('industryFieldId'),
-            'zone': card.get('zone') or 'bottom',
-            'value': value,
-            'valid': valid,
-            'fieldType': field.field_type if field else '',
-        })
+    resolved: list[list] = []
+    for cards in cleaned_lists:
+        out = []
+        for card in cards:
+            field = fields.get(card.get('industryFieldId'))
+            valid = bool(card.get('companyId') in company_exists and field)
+            value = None
+            if valid:
+                row = best.get((card.get('companyId'), field.field_key))
+                value = row.value if row is not None else field.default_value
+            out.append({
+                'id': card.get('id'),
+                'displayName': card.get('displayName'),
+                'companyId': card.get('companyId'),
+                'industryFieldId': card.get('industryFieldId'),
+                'zone': card.get('zone') or 'bottom',
+                'value': value,
+                'valid': valid,
+                'fieldType': field.field_type if field else '',
+            })
+        resolved.append(out)
+    return resolved
+
+
+def _batched_local_companies(region, companies_by_region: dict, company_by_id: dict,
+                             matched_ids: list) -> list:
+    """区域内公司（内存聚合版）：Company.region FK ∪ location 匹配（含多值），按 id 去重。"""
+    out, seen = [], set()
+
+    def _add(company):
+        if company is None or company['id'] in seen:
+            return
+        seen.add(company['id'])
+        out.append(dict(company))
+
+    if region is not None:
+        for company in companies_by_region.get(region.id, ()):
+            _add(company)
+    for company_id in matched_ids:
+        _add(company_by_id.get(company_id))
     return out
 
 
 def _province_polygon_names() -> set[str]:
-    """地图配置里的省级面名称（QGIS 导入的「省」图层）；空集 = 该地图没有省份面数据。"""
+    """地图配置里的省级面名称（QGIS 导入的「省」图层）；空集 = 该地图没有省份面数据。
+
+    只读 MapSettings.region_names 轻量列（导入时派生的区域名列表），
+    不加载 regions 里的面几何 JSONB。
+    """
     try:
         from apps.competition.basedata.models import MapSettings
 
-        settings = MapSettings.load()
+        names = (MapSettings.objects.filter(pk=1)
+                 .values_list('region_names', flat=True).first())
+        if names is None:
+            MapSettings.load()  # 首次访问建默认行（空区域列表）
+            names = []
     except Exception:  # noqa: BLE001 —— 地图配置缺失时退回旧行为
         return set()
-    names: set[str] = set()
-    for item in settings.regions or []:
-        if not isinstance(item, dict):
-            continue
-        name = item.get('name')
-        if isinstance(name, str) and name.strip():
-            names.add(name.strip())
-    return names
+    return {str(name).strip() for name in (names or [])
+            if isinstance(name, str) and name.strip()}
 
 
 def _map_overview() -> list:
@@ -223,17 +233,28 @@ def _map_overview() -> list:
 
     有省份面数据时，地图节点自动收集的区域只保留省份（避免矿点等节点的城市文本被当成
     区域）；显式建过的 Region 实体（区域管理里新建）仍全部展示。
+
+    性能：所有区域共用一次预载（节点 / 公司 / location 字段值 / 卡片资源），
+    按区域只做内存聚合，不再每区重复扫表。
     """
     from apps.competition.basedata.models import MapNode
+    from apps.competition.companies.models import Company
+    from apps.competition.industries.models import CompanyFieldValue, IndustryField
 
     province_names = _province_polygon_names()
+
+    # 1) 节点一次读出：既决定区域顺序，也收集各区域节点名集合（location 匹配用）
     names, seen = [], set()
-    for name in (
-        MapNode.objects.exclude(region='').order_by('id').values_list('region', flat=True)
-    ):
-        if name and name not in seen and (not province_names or name in province_names):
-            seen.add(name)
-            names.append(name)
+    node_names_by_region: dict[str, set[str]] = {}
+    for _node_id, region_name, node_name in (
+            MapNode.objects.order_by('id').values_list('id', 'region', 'name')):
+        if not region_name:
+            continue
+        if region_name not in seen and (not province_names or region_name in province_names):
+            seen.add(region_name)
+            names.append(region_name)
+        if node_name:
+            node_names_by_region.setdefault(region_name, set()).add(node_name)
 
     region_by_name = {}
     for region in Region.objects.all().order_by('id'):
@@ -242,14 +263,48 @@ def _map_overview() -> list:
             seen.add(region.name)
             names.append(region.name)
 
+    # 2) 公司一次读出（按 region FK 分组 + 按 id 索引）
+    companies_by_region: dict[int, list] = {}
+    company_by_id: dict[int, dict] = {}
+    for cid_, cname, industry_key, region_id in (
+            Company.objects.order_by('id')
+            .values_list('id', 'name', 'industry_key', 'region_id')):
+        item = {'id': cid_, 'name': cname, 'industryKey': industry_key}
+        company_by_id[cid_] = item
+        if region_id is not None:
+            companies_by_region.setdefault(region_id, []).append(item)
+
+    # 3) location 字段值一次读出，内存里按区域节点名匹配
+    matched_by_region: dict[str, list[int]] = {}
+    if node_names_by_region and IndustryField.objects.filter(
+            field_key=LOCATION_FIELD_KEY).exists():
+        location_rows = list(
+            CompanyFieldValue.objects.filter(field_key=LOCATION_FIELD_KEY)
+            .values_list('company_id', 'value'))
+        for region_name, node_names in node_names_by_region.items():
+            matched = {
+                company_id for company_id, value in location_rows
+                if company_id and (region_services._location_tokens(value) & node_names)
+            }
+            if matched:
+                matched_by_region[region_name] = sorted(matched)
+
+    # 4) 卡片资源跨区域一次预载
+    cards_by_region = _resolve_cards_batch([
+        region_by_name[name].overview_cards if name in region_by_name else []
+        for name in names
+    ])
+
     out = []
-    for name in names:
+    for index, name in enumerate(names):
         region = region_by_name.get(name)
         out.append({
             'id': region.id if region else None,
             'region': name,
-            'companies': _local_companies(name, region=region),
-            'cards': _resolve_cards(region.overview_cards if region else []),
+            'companies': _batched_local_companies(
+                region, companies_by_region, company_by_id,
+                matched_by_region.get(name, [])),
+            'cards': cards_by_region[index],
         })
     return out
 

@@ -174,3 +174,20 @@ class MineLayerNamingTests(TestCase):
         # 价格挂在地理节点（城市）上，不能挂到同名的矿点自己身上
         self.assertEqual(json.loads(iron.data['node_prices']), {str(city.id): 0})
         self.assertEqual(report['materials']['pruned'], [])
+
+    def test_import_layers_rolls_back_when_later_step_fails(self):
+        """整段导入包在事务里：后续步骤失败时已写入的节点/边全部回滚。"""
+        with temporary_dir('map_rollback_') as tmp:
+            cities = Path(tmp) / 'cities.shp'
+            self._write_points(
+                cities, ['id', 'city_name', 'province'],
+                [{'id': 1, 'city_name': '白沙', 'province': '北安省'}])
+            with mock.patch(
+                    'apps.competition.basedata.map_rebuild.rebuild_topology',
+                    side_effect=RuntimeError('boom')):
+                with self.assertRaises(RuntimeError):
+                    _import_layers([
+                        {'name': '城市点位', 'path': str(cities),
+                         'visible': True, 'source': ''},
+                    ], replace=True)
+        self.assertFalse(MapNode.objects.exists())

@@ -74,6 +74,8 @@ class MapNode(models.Model):
         db_table = 'map_nodes'
         indexes = [
             models.Index(fields=['updated_at'], name='idx_map_nodes_updated'),
+            # 按区域查节点名（区域总览 location 匹配）
+            models.Index(fields=['region'], name='idx_map_nodes_region'),
         ]
 
     def __str__(self):
@@ -126,6 +128,9 @@ class MapSettings(models.Model):
     """比赛地图配置（单例）：坐标模式 + 地理范围（QGIS 导入时写入）。
 
     PIXEL：map_nodes.x/y 为画布像素坐标；GEO：为经纬度（WGS84），前端按 bounds 等比投影渲染。
+
+    ``layers_meta`` / ``region_names`` 是 ``layers`` / ``regions`` 的轻量派生摘要（KB 级）：
+    地图页首屏与区域总览只读这两列，不把几 MB 的面几何 JSONB 整行读出解析。
     """
 
     MODE_PIXEL = 'PIXEL'
@@ -148,6 +153,12 @@ class MapSettings(models.Model):
         # [{"name": "北安省", "kind": "POLYGON", "role": "REGION",
         #   "color": "#...", "visible": true, "features": [...]}, ...]
     )
+    layers_meta = models.JSONField(
+        '图层元信息摘要（无 features）', default=list, blank=True,
+    )
+    region_names = models.JSONField(
+        '区域名去重列表（来自 regions）', default=list, blank=True,
+    )
     source = models.CharField('来源', max_length=32, blank=True, default='')
     imported_at = models.DateTimeField('导入时间', null=True, blank=True)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
@@ -160,11 +171,47 @@ class MapSettings(models.Model):
     def __str__(self):
         return f'地图配置 [{self.mode}]'
 
+    def save(self, *args, **kwargs):
+        self.layers_meta = [map_layer_meta(layer) for layer in (self.layers or [])]
+        self.region_names = map_region_names(self.regions)
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | {'layers_meta', 'region_names'}
+        return super().save(*args, **kwargs)
+
     @classmethod
     def load(cls):
         """单例（pk=1）：不存在则创建默认 PIXEL 配置。"""
         instance, _created = cls.objects.get_or_create(pk=1)
         return instance
+
+
+def map_layer_meta(layer: dict) -> dict:
+    """单个图层的轻量元信息（与 map-settings 接口口径一致，不含 features 几何）。"""
+    if not isinstance(layer, dict):
+        layer = {}
+    return {
+        'name': layer.get('name') or '',
+        'kind': layer.get('kind') or 'POLYGON',
+        'role': layer.get('role') or 'DECORATION',
+        'color': layer.get('color') or '',
+        'visible': bool(layer.get('visible', True)),
+        'nodeTypeId': layer.get('nodeTypeId'),
+        'pathTypeId': layer.get('pathTypeId'),
+        'featureCount': len(layer.get('features') or []),
+    }
+
+
+def map_region_names(regions) -> list[str]:
+    """regions 里出现过的区域名（去重、保持首次顺序、去空白）。"""
+    names: list[str] = []
+    for item in regions or []:
+        if not isinstance(item, dict):
+            continue
+        name = item.get('name')
+        if isinstance(name, str) and name.strip() and name.strip() not in names:
+            names.append(name.strip())
+    return names
 
 
 # ---------------------------------------------------------------- 动态数据建模

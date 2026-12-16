@@ -273,6 +273,7 @@ class Config:
     pg_work_mem_mb: int = 8
     pg_maintenance_mem_mb: int = 128
     pg_wal_buffers_mb: int = 16
+    pg_max_wal_mb: int = 2048
     pgb_max_client: int = 200
     pgb_pool_size: int = 30
     pgb_reserve_pool: int = 5
@@ -313,6 +314,7 @@ def _set_capacity(cfg: Config, workers: int, threads: int) -> None:
     maintenance = _clamp(mem * 1024 * 0.05, 64, 1024)
     work = _clamp(mem * 1024 * 0.02 / max(8, total_threads // 2), 4, 32)
     wal = _clamp(shared / 32, 8, 64)
+    max_wal = _clamp(mem * 1024 * 0.25, 1024, 8192)  # 2–8GB 降低 checkpoint 频率
 
     # PgBouncer：客户端连接要覆盖应用线程，服务端池可小于客户端
     max_client = _clamp(total_threads * 2 + 50, 100, 2000)
@@ -328,6 +330,7 @@ def _set_capacity(cfg: Config, workers: int, threads: int) -> None:
     cfg.pg_work_mem_mb = work
     cfg.pg_maintenance_mem_mb = maintenance
     cfg.pg_wal_buffers_mb = wal
+    cfg.pg_max_wal_mb = max_wal
     cfg.pgb_max_client = max_client
     cfg.pgb_pool_size = pool
     cfg.pgb_reserve_pool = reserve
@@ -590,6 +593,8 @@ PG_MAX_CONNECTIONS = '{cfg.db_max_connections}'
 PG_SHARED_BUFFERS_MB = '{cfg.pg_shared_buffers_mb}'
 PG_EFFECTIVE_CACHE_MB = '{cfg.pg_effective_cache_mb}'
 PG_WORK_MEM_MB = '{cfg.pg_work_mem_mb}'
+PG_MAX_WAL_MB = '{cfg.pg_max_wal_mb}'
+PG_MANAGED = '{'true' if (cfg.db_mode == 'local' and cfg.db_tune) else 'false'}'
 DB_BACKPRESSURE_TIMEOUT = '10'
 
 CHANNEL_LAYER_BACKEND = 'postgres'
@@ -754,6 +759,19 @@ def install_python(runner: Runner, cfg: Config) -> None:
 
 
 # ---------------------------------------------------------------- 数据库
+def _create_pg_extensions(runner: Runner, cfg: Config) -> None:
+    """在应用库创建 pg_stat_statements（慢 SQL 统计）与 pg_trgm（path 模糊搜索索引）。"""
+    result = runner.run(
+        ['sudo', '-u', 'postgres', 'psql', '-d', cfg.db_name, '-v', 'ON_ERROR_STOP=1',
+         '-c', 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements; '
+               'CREATE EXTENSION IF NOT EXISTS pg_trgm;'],
+        check=False)
+    if result.returncode == 0:
+        UI.ok('PostgreSQL 扩展就绪（pg_stat_statements / pg_trgm）')
+    else:
+        UI.warn('PostgreSQL 扩展创建失败（迁移中的 pg_trgm 索引可能也失败，请检查权限）')
+
+
 def apply_postgres_tuning(runner: Runner, cfg: Config) -> None:
     """仅 local 模式：按硬件写 ALTER SYSTEM；新装库会重启使内存参数生效。"""
     if not cfg.db_tune or cfg.db_mode != 'local':
@@ -768,7 +786,10 @@ def apply_postgres_tuning(runner: Runner, cfg: Config) -> None:
         'work_mem': f'{cfg.pg_work_mem_mb}MB',
         'maintenance_work_mem': f'{cfg.pg_maintenance_mem_mb}MB',
         'wal_buffers': f'{cfg.pg_wal_buffers_mb}MB',
+        'max_wal_size': f'{cfg.pg_max_wal_mb}MB',
         'random_page_cost': '1.1',
+        'log_min_duration_statement': '500ms',
+        'shared_preload_libraries': 'pg_stat_statements',
     }
     if runner.dry_run:
         UI.info('[dry-run] PostgreSQL 自动参数：'
@@ -778,6 +799,13 @@ def apply_postgres_tuning(runner: Runner, cfg: Config) -> None:
     if check.returncode != 0:
         UI.warn('无法用 postgres 用户执行 ALTER SYSTEM，跳过 PostgreSQL 内存参数')
         return
+    # shared_preload_libraries 追加而非覆盖（可能已有其它扩展预加载项）
+    current = runner.capture(['sudo', '-u', 'postgres', 'psql', '-tAc',
+                              'SHOW shared_preload_libraries'])
+    libs = [item.strip() for item in (current.stdout or '').split(',') if item.strip()]
+    if 'pg_stat_statements' not in libs:
+        libs.append('pg_stat_statements')
+    settings['shared_preload_libraries'] = ','.join(libs)
     sql = '; '.join(
         f"ALTER SYSTEM SET {key} = '{value}'" for key, value in settings.items()) + ';'
     result = runner.run(
@@ -790,7 +818,61 @@ def apply_postgres_tuning(runner: Runner, cfg: Config) -> None:
                check=False)
     # 本次是新装/启动的 PostgreSQL，重启使 shared_buffers/max_connections 生效
     runner.run(['systemctl', 'restart', 'postgresql'], check=False)
+    _create_pg_extensions(runner, cfg)
     UI.ok('PostgreSQL 自动参数已写入并重启生效')
+
+
+def upgrade_postgres_tuning(runner: Runner, cfg: Config) -> None:
+    """升级时补齐 PostgreSQL 运行参数（仅本脚本调过参的本机库，不重写内存参数）。
+
+    内存类参数（shared_buffers 等）只在初装时按硬件写入；升级只写 reload 即可生效的
+    ``max_wal_size`` / ``log_min_duration_statement=500ms``，并确保
+    ``pg_stat_statements`` 已在 ``shared_preload_libraries``（仅当它尚未加载时才重启 PG）。
+    """
+    if not cfg.db_tune:
+        return
+    env = read_env(Path(cfg.app_dir) / '.env')
+    marker = env.get('PG_MANAGED')
+    # 旧版 .env 没有 PG_MANAGED：有 PG_SHARED_BUFFERS_MB 说明是本脚本生成的部署
+    managed = (marker == 'true') if marker is not None else bool(env.get('PG_SHARED_BUFFERS_MB'))
+    if not managed or cfg.db_host not in ('127.0.0.1', 'localhost', ''):
+        return
+    UI.step('PostgreSQL 运行参数（升级补齐）')
+    settings = {
+        'max_wal_size': f'{cfg.pg_max_wal_mb}MB',
+        'log_min_duration_statement': '500ms',
+    }
+    if runner.dry_run:
+        UI.info('[dry-run] PostgreSQL 升级参数：'
+                + '，'.join(f'{k}={v}' for k, v in settings.items())
+                + '，shared_preload_libraries += pg_stat_statements（按需），'
+                  '并创建 pg_stat_statements / pg_trgm 扩展')
+        return
+    check = runner.capture(['sudo', '-u', 'postgres', 'psql', '-tAc', 'SELECT 1'])
+    if check.returncode != 0:
+        UI.warn('无法用 postgres 用户执行 ALTER SYSTEM，跳过 PostgreSQL 参数补齐')
+        return
+    current = runner.capture(['sudo', '-u', 'postgres', 'psql', '-tAc',
+                              'SHOW shared_preload_libraries'])
+    libs = [item.strip() for item in (current.stdout or '').split(',') if item.strip()]
+    need_restart = 'pg_stat_statements' not in libs
+    if need_restart:
+        libs.append('pg_stat_statements')
+        settings['shared_preload_libraries'] = ','.join(libs)
+    sql = '; '.join(
+        f"ALTER SYSTEM SET {key} = '{value}'" for key, value in settings.items()) + ';'
+    result = runner.run(
+        ['sudo', '-u', 'postgres', 'psql', '-v', 'ON_ERROR_STOP=1', '-c', sql],
+        check=False)
+    if result.returncode != 0:
+        UI.warn('PostgreSQL 参数写入失败，保留原配置')
+        return
+    runner.run(['sudo', '-u', 'postgres', 'psql', '-c', 'SELECT pg_reload_conf()'],
+               check=False)
+    if need_restart:
+        runner.run(['systemctl', 'restart', 'postgresql'], check=False)
+    _create_pg_extensions(runner, cfg)
+    UI.ok('PostgreSQL 运行参数已补齐（max_wal_size / 慢查询日志 / pg_stat_statements）')
 
 
 def setup_database(runner: Runner, cfg: Config) -> None:
@@ -1573,6 +1655,7 @@ def run_upgrade(runner: Runner, cfg: Config) -> None:
     install_python(runner, cfg)
     setup_pgbouncer(runner, cfg)
     verify_database(runner, cfg)
+    upgrade_postgres_tuning(runner, cfg)
     migrate(runner, cfg)
     build_frontend(runner, cfg)
     fix_permissions(runner, cfg)

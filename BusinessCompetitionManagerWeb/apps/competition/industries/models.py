@@ -98,4 +98,8 @@ class CompanyFieldValue(models.Model):
                 nulls_distinct=False,
             ),
         ]
-        indexes = [models.Index(fields=['company', 'field_key'])]
+        indexes = [
+            models.Index(fields=['company', 'field_key']),
+            # 按字段键查全量值（如 location 归区匹配）不再全表扫
+            models.Index(fields=['field_key'], name='idx_cfv_field_key'),
+        ]

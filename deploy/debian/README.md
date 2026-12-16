@@ -84,6 +84,9 @@ python3 deploy/debian/deploy.py status
 | `effective_cache_size` | 内存的 60%，限制 256MB–16GB |
 | `work_mem` | 按内存和并发推导，4–32MB |
 | `maintenance_work_mem` | 内存的 5%，64MB–1GB |
+| `max_wal_size` | 内存的 25%，限制 1GB–8GB（减少 checkpoint 频率） |
+| `random_page_cost` | 1.1（SSD 口径） |
+| 慢查询/统计 | `log_min_duration_statement=500ms`；`shared_preload_libraries` 追加 `pg_stat_statements`，并创建 `pg_stat_statements` / `pg_trgm` 扩展 |
 | PgBouncer `max_client_conn` | 应用线程 × 2 + 50，100–2000 |
 | PgBouncer `default_pool_size` | 应用线程 ÷ 2，10–100 |
 
@@ -102,9 +105,12 @@ python3 deploy/debian/deploy.py status
 - **已有外部库（1Panel/Docker/远程）**：不改数据库参数，只调整应用线程与 PgBouncer；
 - 想完全关闭：加 `--no-db-tune`。
 
-`upgrade` 会按 `.env` 里的 `WEB_CONCURRENCY` 重新计算 PgBouncer 参数，不会改 PostgreSQL
-内存参数（避免升级时重启数据库）；需要重调 PostgreSQL 请重新执行 install 或手工
-`ALTER SYSTEM`。
+`upgrade` 会按 `.env` 里的 `WEB_CONCURRENCY` 重新计算 PgBouncer 参数，**不会改 PostgreSQL
+内存参数**（避免升级时重启数据库）；但对本脚本调过参的本机库（`.env` 里 `PG_MANAGED=true`，
+旧版 `.env` 以 `PG_SHARED_BUFFERS_MB` 识别）会补齐 reload 生效的 `max_wal_size`、
+`log_min_duration_statement=500ms`，并把 `pg_stat_statements` 加入
+`shared_preload_libraries`（仅在尚未加载时才重启 PostgreSQL），同时创建
+`pg_stat_statements` / `pg_trgm` 扩展。需要重调内存参数请重新执行 install 或手工 `ALTER SYSTEM`。
 
 ## 安装流程
 
@@ -122,6 +128,8 @@ python3 deploy/debian/deploy.py status
    - 内存低于 3GB 默认跳过服务器端类型检查；`vue-tsc` 有 600s 超时，超时则提示并继续 vite 构建；
      `npm ci` / `vite build` 均有 900s 超时，卡住会失败退出而不是无限等待；
 10. 写 systemd 服务并启动（waitress :8000 + daphne :8001，仅监听 127.0.0.1）；
+    同时启用每日 04:30 的 `bcm-maintenance.timer`（`run_maintenance`：建未来日志分区、
+    DROP 整月过期日志分区、账本/跨库巡检、慢请求报表）；
 11. 写 nginx 站点（SPA 回退、`/api`、`/ws`、上传上限、安全头）；
 12. **自动申请 HTTPS 证书**（域名模式默认开启：certbot + 自动续期 timer，失败回退 HTTP）
     与可选 ufw；
@@ -132,10 +140,17 @@ python3 deploy/debian/deploy.py status
 `upgrade` 假定 `.env` 已存在且可用：
 
 ```
-同步代码 → 依赖 → 校验数据库 → 迁移 → 构建前端（+ site-dir 同步）→ 重启服务 → 健康检查
+同步代码 → 依赖 → 校验数据库 → PostgreSQL 运行参数补齐 → 迁移 → 构建前端（+ site-dir 同步）→ 重启服务 → 健康检查
 ```
 
 不会重新生成密码/密钥，也不会覆盖 `.env`。
+
+升级时 `migrate`（含 `scripts/migrate_competition_dbs.py` 为存量比赛库补迁移）自动落库的性能优化：
+
+- `logs_networklog` 建 `pg_trgm` 路径搜索表达式索引，并删除未命中/被复合索引覆盖的冗余索引；
+- 地图配置 `layers_meta` / `region_names` 轻量摘要列新增并回填（`map-settings` / `map-overview` 不再读 MB 级几何 JSONB）；
+- 补建 `companies.region`、`map_nodes.region`、`industries_companyfieldvalue.field_key` 缺失索引，清理其余被复合索引覆盖的单列冗余索引；
+- 每日维护任务会把整月过期日志分区直接 `DROP TABLE`（瞬时释放磁盘，不再逐行 DELETE）。
 
 ## 体检（doctor）
 

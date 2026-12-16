@@ -233,6 +233,12 @@ class _Importer:
             self.by_coord[self._coord_key(node.x, node.y)] = node
         self.node_types = {t.name: t for t in MapNodeType.objects.all()}
         self.path_types = {t.name: t for t in PathType.objects.all()}
+        # 已有边按 (from, to, path_type) 预载距离表：重复边判定走内存，避免每条线 2 次 EXISTS
+        self._edge_dists: dict[tuple[int, int, int], list[float]] = {}
+        for from_id, to_id, path_type_id, distance in MapEdge.objects.values_list(
+                'from_node_id', 'to_node_id', 'path_type_id', 'distance'):
+            self._edge_dists.setdefault(
+                (from_id, to_id, path_type_id), []).append(float(distance or 0))
         self.explicit_regions = set()
         self.report = {
             'nodesCreated': 0, 'nodesReused': 0,
@@ -318,8 +324,9 @@ class _Importer:
         rounded = round(distance, 3)
         duplicated = False
         for a, b in ((node_a, node_b), (node_b, node_a)):
-            if MapEdge.objects.filter(from_node=a, to_node=b, path_type=path_type,
-                                      distance__range=(rounded - 0.001, rounded + 0.001)).exists():
+            key = (a.id, b.id, path_type.id)
+            if any(abs(existing - rounded) <= 0.001 + 1e-9
+                   for existing in self._edge_dists.get(key, ())):
                 duplicated = True
                 break
         if duplicated:
@@ -327,9 +334,11 @@ class _Importer:
             return node_a, node_b
         MapEdge.objects.create(
             from_node=node_a, to_node=node_b,
-            distance=round(distance, 3), path_type=path_type,
+            distance=rounded, path_type=path_type,
             path=path or [start, end],
         )
+        self._edge_dists.setdefault(
+            (node_a.id, node_b.id, path_type.id), []).append(rounded)
         self.report['edgesCreated'] += 1
         return node_a, node_b
 
@@ -385,16 +394,27 @@ def import_geojson(payload, *, replace=False):
         for start, end, props, path in lines:
             importer.edge(start, end, props, path)
 
-        # 面 → 区域：给面内且未显式指定区域的节点归区
+        # 面 → 区域：给面内且未显式指定区域的节点归区（一次查询 + 批量更新，避免逐节点 UPDATE）
+        pending = list(MapNode.objects.filter(region=''))
+        changed_nodes = []
         for index, polygon in enumerate(polygons):
             name = (polygon.get('name') or '').strip() or f'区域{index + 1}'
             polygon['name'] = name
             importer.report['regions'] += 1
-            for node in MapNode.objects.filter(region=''):
+            remaining = []
+            for node in pending:
                 if any(point_in_ring(float(node.x), float(node.y), ring)
                        for ring in polygon['rings']):
                     node.region = name
-                    node.save(update_fields=['region', 'updated_at'])
+                    changed_nodes.append(node)
+                else:
+                    remaining.append(node)
+            pending = remaining
+        if changed_nodes:
+            changed_at = timezone.now()
+            for node in changed_nodes:
+                node.updated_at = changed_at
+            MapNode.objects.bulk_update(changed_nodes, ['region', 'updated_at'])
 
         settings = MapSettings.load()
         settings.mode = MapSettings.MODE_GEO

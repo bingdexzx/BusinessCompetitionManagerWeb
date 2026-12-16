@@ -33,6 +33,10 @@ class Company(models.Model):
                 name='uniq_company_team',
             ),
         ]
+        indexes = [
+            # 0002 用裸 SQL 把 region_id 改成外键时没建索引：按区域筛公司（总览/重算）走全表扫
+            models.Index(fields=['region'], name='idx_companies_region'),
+        ]
 
     def __str__(self):
         return self.name
