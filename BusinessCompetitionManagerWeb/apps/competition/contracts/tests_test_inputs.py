@@ -24,8 +24,8 @@ def _generate(root: Path) -> list[Path]:
     spec.loader.exec_module(generator)
 
     entries = []
-    for slug, label, kind, item_label, with_quantity in generator.LIST_ITEMS:
-        entries.append(generator.render(slug, label, kind, item_label, with_quantity))
+    for slug, label, kind, item_label in generator.LIST_ITEMS:
+        entries.append(generator.render(slug, label, kind, item_label))
     for slug, label, kind in generator.REF_ITEMS:
         entries.append(generator.render(slug, label, kind))
     for slug, label, kind in generator.SCALAR_ITEMS:

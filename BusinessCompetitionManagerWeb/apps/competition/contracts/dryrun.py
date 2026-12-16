@@ -25,14 +25,10 @@ def _synthesize_inputs(schema, provided: dict | None) -> dict:
             continue
         field_type = str(item.get('type') or 'TEXT').upper()
         if field_type.startswith('LIST'):
-            sample_row = {'item': _sample_ref(item.get('itemType'))}
-            for field in (item.get('fields') or []):
-                if str(field.get('type') or '').upper().startswith('NUMBER'):
-                    minimum = field.get('min')
-                    sample_row[field['key']] = (
-                        minimum if isinstance(minimum, (int, float)) else 1)
-                else:
-                    sample_row[field['key']] = '试跑'
+            sample = _sample_selection(item.get('type')) or {
+                'id': 0, 'name': '试跑',
+            }
+            sample_row = {**sample, 'quantity': 1}
             values[key] = [sample_row]
             continue
         if field_type.startswith('NUMBER'):
@@ -41,66 +37,49 @@ def _synthesize_inputs(schema, provided: dict | None) -> dict:
         elif field_type.startswith('BOOL'):
             values[key] = True
         elif field_type.startswith('REF'):
-            values[key] = ''
+            values[key] = _sample_selection(item.get('type')) or {
+                'id': 0, 'name': '试跑',
+            }
         else:
             values[key] = '试跑'
     return values
 
 
-def _sample_ref(item_type) -> str:
-    """给 LIST 输入挑一个真实存在的引用值（原料/产品/零件/节点）。"""
-    table = str(item_type or '').split(':', 1)[-1].strip().lower()
+def _sample_selection(raw_type) -> dict | None:
+    """给 REF/LIST 输入挑一个真实存在的条目 ``{id, name}``。"""
+    table = str(raw_type or '').split(':', 1)[-1].strip().lower()
     if not table:
         table = 'materials'
     try:
-        if table == 'materials':
-            from apps.competition.basedata.models import Material
-
-            name = Material.objects.values_list('name', flat=True).first()
-            return name or '试跑原料'
-        if table == 'products':
-            from apps.competition.basedata.models import Product
-
-            name = Product.objects.values_list('name', flat=True).first()
-            return name or '试跑产品'
-        if table == 'parts':
-            from apps.competition.basedata.models import Part
-
-            name = Part.objects.values_list('name', flat=True).first()
-            return name or '试跑零件'
-        if table == 'map_nodes':
+        if table in ('map_nodes', 'cities'):
             from apps.competition.basedata.models import MapNode
 
-            name = MapNode.objects.values_list('name', flat=True).first()
-            return name or '试跑节点'
-        if table == 'fuels':
-            from apps.competition.basedata.models import Fuel
+            qs = MapNode.objects.order_by('id')
+            if table == 'cities':
+                qs = qs.filter(node_type__name='城市点位')
+            node = qs.first()
+            return {'id': node.pk, 'name': node.name} if node else None
+        if table == 'companies':
+            from apps.competition.companies.models import Company
 
-            name = Fuel.objects.values_list('name', flat=True).first()
-            return name or '试跑燃料'
-        if table == 'tech_nodes':
-            from apps.competition.basedata.models import TechNode
+            company = Company.objects.order_by('id').first()
+            return {'id': company.pk, 'name': company.name} if company else None
+        if table == 'regions':
+            from apps.competition.regions.models import Region
 
-            name = TechNode.objects.values_list('name', flat=True).first()
-            return name or '试跑科技'
-        if table == 'infrastructures':
-            from apps.competition.basedata.models import Infrastructure
+            region = Region.objects.order_by('id').first()
+            return {'id': region.pk, 'name': region.name} if region else None
+        from apps.competition.basedata.models import DataModelType
 
-            name = Infrastructure.objects.values_list('name', flat=True).first()
-            return name or '试跑基建'
-        if table == 'warehouses':
-            from apps.competition.basedata.models import Warehouse
+        if DataModelType.objects.filter(key=table).exists():
+            from apps.competition.basedata import dataschema
 
-            name = Warehouse.objects.values_list('name', flat=True).first()
-            return name or '试跑仓库'
-        if table == 'production_lines':
-            from apps.competition.basedata.models import ProductionLine
-
-            name = ProductionLine.objects.values_list('name', flat=True).first()
-            return name or '试跑生产线'
+            record = dataschema.records_by_type_key(table).first()
+            return {'id': record.pk, 'name': record.name} if record else None
+        return None
     except Exception:
         logger.debug('试跑样例值获取失败', exc_info=True)
-    return '试跑'
+        return None
 
 
 def _company_field_values(companies) -> dict:
@@ -170,10 +149,15 @@ def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
     from apps.competition.contracts.engine import node_maps
 
     node_maps = node_maps()
-    context = ContractContext(parties=parties, inputs=run_inputs,
+    context_inputs = engine.enrich_context_inputs(module, run_inputs)
+    context = ContractContext(parties=parties, inputs=context_inputs,
                               fields=party_fields, industries=industries,
                               node_regions=node_maps['region'],
-                              node_cities=node_maps['city'])
+                              node_cities=node_maps['city'],
+                              material_prices=engine.material_region_prices(
+                                  node_maps['region']),
+                              item_detail_provider=engine.basedata_item_details,
+                              links_provider=engine.basedata_links)
 
     problems, error = [], ''
     try:

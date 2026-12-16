@@ -1,4 +1,4 @@
-"""PARTY_ROLES[].optional 与 INPUT_SCHEMA.max / LIST 行字段 max 的校验。"""
+"""PARTY_ROLES[].optional、普通输入 min/max 与 LIST 数量校验。"""
 
 from unittest import mock
 
@@ -53,23 +53,28 @@ class OptionalPartyTests(SimpleTestCase):
         self.assertEqual(problems, [])
 
 
-class ListSubFieldMaxTests(SimpleTestCase):
-    def test_list_row_field_max(self):
-        schema = {
-            'key': 'materials', 'label': '原料清单', 'type': 'LIST:materials',
-            'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER',
-                        'min': 1, 'max': 5}],
-        }
-        rows = [{'item': '铁', 'quantity': 9}]
-        problems = engine._validate_list_input(schema, rows)
-        self.assertTrue(any('大于最大值 5' in p for p in problems), problems)
+class ListQuantityTests(SimpleTestCase):
+    schema = {
+        'key': 'materials', 'label': '原料清单', 'type': 'LIST:materials',
+        'itemLabel': '原料',
+    }
 
-    @mock.patch.object(engine, '_ref_exists', return_value=True)
-    def test_list_row_field_within_max(self, _ref_exists):
-        schema = {
-            'key': 'materials', 'label': '原料清单', 'type': 'LIST:materials',
-            'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER',
-                        'min': 1, 'max': 5}],
-        }
-        rows = [{'item': '铁', 'quantity': 3}]
-        self.assertEqual(engine._validate_list_input(schema, rows), [])
+    @mock.patch.object(
+        engine, '_selection_item',
+        return_value={'id': 1, 'name': '铁', 'data': {}})
+    def test_positive_quantity_passes(self, _selection_item):
+        rows = [{'id': 1, 'name': '铁', 'quantity': 3}]
+        self.assertEqual(engine._validate_list_input(self.schema, rows), [])
+
+    @mock.patch.object(
+        engine, '_selection_item',
+        return_value={'id': 1, 'name': '铁', 'data': {}})
+    def test_non_positive_quantity_rejected(self, _selection_item):
+        rows = [{'id': 1, 'name': '铁', 'quantity': 0}]
+        problems = engine._validate_list_input(self.schema, rows)
+        self.assertTrue(any('数量必须大于 0' in p for p in problems), problems)
+
+    def test_quantity_is_required(self):
+        rows = [{'id': 1, 'name': '铁'}]
+        problems = engine._validate_list_input(self.schema, rows)
+        self.assertTrue(any('数量' in p for p in problems), problems)

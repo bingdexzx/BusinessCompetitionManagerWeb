@@ -132,14 +132,16 @@ tools/package-studio/
 3. 「参与方模拟数据」页签：左边列出插件 `PARTY_ROLES` 的角色，选中后填公司名，再逐条添加字段初值。
    字段 key 下拉会列出插件里 `ctx.company_field(...)` 直接读取的字段和产业字段；类型可选
    `NUMBER/TEXT/BOOL/DATE/DICT/LIST`，DICT/LIST 的值写 JSON；
-4. 「输入项」页签：按选中合同的 `INPUT_SCHEMA` 自动生成表单，`LIST:*` 输入项用行编辑对话框逐行添加；
+4. 「输入项」页签：按选中合同的 `INPUT_SCHEMA` 自动生成表单；`REF:*` / `LIST:*` 输入用 JSON 编辑
+   （单选 `{id,name,data}`、多选 `[{id,name,quantity,data}]`，`data` 可由高级 JSON 的 `items` 自动补）；
    可选输入项可留空，必填输入项在保存/运行前会检查；
 5. 「高级 JSON」页签：编辑 `parties/inputs/field_types` 以外的字段，例如 `items`、`basedata`、
    `material_prices`、`node_regions`、`node_cities`、`region_fields`；
 6. 工具栏：`保存测试`、`运行当前用例`、`运行全部用例`、`重新读取`；
 7. 结果区显示与命令行相同的试跑输出：每个参与方的字段初值和终值、`check` 问题、`apply` 效果、
    落账前后预览、警告和错误。
-   运行前会先做「提交前校验」：参与方角色/公司、必填输入项、数值上下限和清单行；`REF`/`LIST` 的基础数据存在性本地无法校验。
+   运行前会先做「提交前校验」：参与方角色/公司、必填输入项、数值上下限和 REF/LIST 输入结构；
+   `REF`/`LIST` 的基础数据存在性本地无法校验。
    试跑还会按 `field_types` 校验效果增减值与目标字段类型：`DICT`/`LIST` 的 `ADD`/`SUB` 必须分别是对象/数组，
    其他标量字段不允许 `ADD`/`SUB`；未声明目标字段类型时会警告。
 
@@ -158,7 +160,7 @@ python tools/package-tools/package_tools.py test my_package --case tests/cases.j
 「插件」页签左上角：**新建合同插件…** / **新建产业插件…** 打开创建器（右侧实时预览生成的代码）；
 选中已有插件后点 **可视化编辑…**（或双击列表）用同一个界面回填修改，保存时**覆盖原文件**（key 保持不变）。
 保存只替换插件里的定义块（`CONTRACT_KEY/NAME`、`PARTY_ROLES`、`INPUT_SCHEMA` / `INDUSTRY_KEY/NAME`、`FIELDS`、
-`initial_values`、生成版 `input_outputs`），**作者手写的 import、常量、check/apply 等代码原样保留**。
+`initial_values`），**作者手写的 import、常量、check/apply 等代码原样保留**。
 
 **合同插件**
 
@@ -166,8 +168,9 @@ python tools/package-tools/package_tools.py test my_package --case tests/cases.j
 2. 「参与方角色」列表：`新增角色` / `删除角色`，每个角色填 `role`（代码里 `ctx.party(role)` 的键）、
    显示名、是否可选；
 3. 「输入项 INPUT_SCHEMA」列表：`新增输入项`，选类型——
-   `数值 / 文本 / 开关 / 下拉引用 REF:<表> / 清单 LIST:<表>`；
-   数值可填上下限，`REF/LIST` 选基础表，`LIST` 还要填「清单条目名」并加行内字段（仅数值）；
+   `数值 / 文本 / 开关 / 单选引用 REF:<表> / 多选 LIST:<表>（每行带数量）`；
+   数值可填上下限；`REF/LIST` 在「基础表」填内置数据源或数据建模中的任意动态类型键，
+   `LIST` 还要填「清单条目名」；`REF/LIST` 都可选填。列表不再有自定义行字段。
 4. 生成 `check(ctx)` / `apply(ctx)` 骨架，落账逻辑在「插件」页签里继续写。
 
 **产业插件**
@@ -192,30 +195,18 @@ key 与已有插件（含另一类）重复会直接拒绝。
   `ctx.company_field('role', 'key', 0)`（「复制数值版」是 `ctx.number(...)`），点按钮复制到剪贴板，
   粘到 `check(ctx)` / `apply(ctx)` 里即可。只能读本合同的参与方；取值优先级是
   合同所属财年 → 最新财年 → 无财年行 → 默认值。
-- **输入项预设输出字段**（按旧引擎合同编辑器的输入节点做的）：合同创建器里选中一个输入项，
-  下方会列出该类型的固定输出字段（旧引擎同名常量），并写进生成的插件代码：
-  - 数值/文本/开关 → 本身的值；
-  - 下拉 `REF:map_nodes` → 节点名、所在区域、所在城市；`REF:tech_nodes` → 名称、研究成本、前置科技；
-    其它下拉 → 条目名 + `ctx.item()` 条目信息；
-  - 清单 `materials/parts/products/fuels/vehicles/warehouses/production_lines/infrastructures/tech_nodes` →
-    条目列表、数量合计（`MATERIAL_TOTAL_QTY` / `PART_TOTAL_QTY` / …）、以及能直接算的总价/容量/用工/研发成本；
-  - **原料清单总价 `MATERIAL_PRICE`**：`Σ数量 × 区域单价`，区域来源按优先级：
-    1. 构建器里「**原料清单总价 · 区域来源**」选的**参与方 + 字段**（生成代码里是
-       `MATERIAL_REGION = {'party', 'field'}`）：`ctx.company_field(参与方, 字段)` 取该公司的字段值，
-       值可以是区域名、城市节点名、列表或逗号分隔（取第一个），再用 `ctx.node_region()` 换成区域，
-       空值/映射不到时自动退回全国均价；
-    2. 没选参与方字段时，用合同里的地点输入项（`REF:map_nodes` / `REF:cities`，
-       或名称带「地点/城市/交货/选址」的下拉、清单取第一行）；
-    3. 都没有 → 全国均价（`ctx.price(原料)` = 各区域价算术平均）。
-    价格数据来自数据管理的原料表「按地点价格」，没填价的原料按 0 算；
-  - 旧引擎有、当前语义还没定的（如原料碳排 `MATERIAL_CARBON`、载具载货上限）先留 `# TODO` 注释；
-  - 生成代码里带 `def input_outputs(ctx)`，`apply(ctx)` 里写 `outputs = input_outputs(ctx)` 即可用这些值。
+- **输入项直接读取**：不再生成 `input_outputs()` 或任何自动聚合常量。`REF:<表>` 用
+  `ctx.input(key)` 取 `{id, name, data}`；`LIST:<表>` 用 `ctx.input_list(key)` 按录入顺序取
+  `{id, name, quantity, data}`，由插件自己遍历、计算数量/价格/区域等聚合。`data` 是运行时按
+  当前数据模型解析的条目字段，不随合同保存。
+  旧版的 LIST 行内字段（`fields`）和预设输出已移除，旧插件源码需重新生成。
 
 - **插入模板**：合同创建器可插角色包（买卖双方 / 借贷三方 / 甲乙丙…）和输入项包（数量+单价、
   贷款条件、原料清单、地点…）；产业创建器可插字段模板包（基础财务 / 实体经营 / 制造业 / 零售 /
   农业 / 服务 / 金融 / 科技研发，自带公式与分组）。
 - **从 Excel 粘贴**：从 Excel 复制多行（Tab 分隔）直接导入——产业字段列是
   名称/类型/数据表/公式/分组/默认值（字典/列表默认值填 JSON），合同输入项列是 名称/类型/基础表/下限/上限；
+  类型可写 数值/文本/开关/单选/多选（也兼容旧叫法 下拉/清单）；单选/多选在「基础表」写数据表名；
   公式里可以直接写中文显示名（如 `收入 - 成本`），会自动换成字段 key。
 - **公式编辑器**：字段按分组显示、可搜索；「取整 / 四舍五入2位 / 不小于0 / 绝对值」一键包一层；
   保存前校验公式引用的字段是否存在、是否成环。

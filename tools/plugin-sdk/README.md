@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from bcm_plugin_sdk import (
-    InputSchema, PartyRoles, number_field, list_field, list_sub_field, party_role,
+    InputSchema, PartyRoles, number_field, list_field, party_role,
 )
 
 if TYPE_CHECKING:
@@ -42,7 +42,6 @@ INPUT_SCHEMA: InputSchema = [
     number_field("unitPrice", "单价", min=0),
     list_field(
         "materials", "原料清单", table="materials", item_label="原料", optional=True,
-        fields=[list_sub_field("quantity", "数量", min=1)],
     ),
 ]
 
@@ -70,9 +69,8 @@ def apply(ctx: ContractContext) -> list[Effect]:
 | `number_field(key, label, min=None, max=None, optional=False)` | 数值输入（NUMBER） | `min/max` |
 | `text_field(key, label, optional=False)` | 文本输入（TEXT） | — |
 | `bool_field(key, label, optional=False)` | 开关（BOOLEAN） | — |
-| `ref_field(key, label, table, optional=False)` | 可搜索下拉（REF:\<表\>） | `table` 只能是合法表名 |
-| `list_field(key, label, table, item_label, fields=None, optional=False)` | 清单（LIST:\<表\>） | `fields=[]` 表示只登记条目 |
-| `list_sub_field(key, label, min=0, max=None)` | 清单行内数量 | — |
+| `ref_field(key, label, table, optional=False)` | 单选下拉（REF:\<表\>） | 合同存 `{id, name}`；插件收到 `{id, name, data}` |
+| `list_field(key, label, table, item_label, optional=False)` | 多选（LIST:\<表\>，每行固定带数量） | 插件收到有序的 `{id, name, quantity, data}` 行列表 |
 | `party_role(role, label, optional=False)` | 参与方角色 | `role` 是 `ctx.party()` / `Effect` 的键 |
 | `industry_number_field(key, name, table='entity', default=0, group='', timer_enabled=False, timer_trigger='FY_START', timer_op='', timer_value=None, timer_value_field='')` | **产业**数值字段 | 写 `FIELDS` 用，等价 `industry_field(..., 'NUMBER', ...)` |
 | `industry_text_field(key, name, table='entity', default='', …)` | **产业**文本字段 | 写 `FIELDS` 用 |
@@ -93,6 +91,18 @@ def apply(ctx: ContractContext) -> list[Effect]:
 > - 产业的 `industry_*_field` / `industry_field` 返回 `IndustryFieldSpec`，只能放 `FIELDS`；
 > - 把 `bool_field(...)` 塞进 `FIELDS`，Pylance 会报
 >   `list[IndustryFieldSpec | InputField] 不可分配给 list[IndustryFieldSpec]`。
+
+### 数据模型输入（REF/LIST）
+
+- `REF:<表>`：单选、不带数量。合同保存 `{id, name}`；插件里 `ctx.input(key)` 得到
+  `{id, name, data}`（`data` 是当前条目的原始字段）。
+- `LIST:<表>`：多选、每行固定带数量。合同按录入顺序保存 `[{id, name, quantity}]`；
+  插件里 `ctx.input_list(key)` 按同一顺序得到 `{id, name, quantity, data}` 列表，自行遍历聚合。
+  不再有行内自定义字段，也没有自动汇总常量。
+- 表键可以是数据建模中的任意动态类型，或内置数据源（`cities` / `companies` / `regions` / `map_nodes`）。
+  数据不随合同保存，每次 check/apply 按当前数据模型补齐 `data`。
+
+> 旧版的 `fields` / `list_sub_field` / 名称字符串输入形状已移除，不保留兼容层；旧合同数据需按新结构重新提交。
 
 ### 区域字段定义（`region-fields.json`）
 
@@ -125,12 +135,15 @@ doc = region_fields_document([
   同一财年边界内读取执行前的区域值快照。
 - 合同修改该区域字段时，只校验公司「所在区域」是否包含该区域名。
 
-`table` 的合法值（`TableName` 字面量，编辑器会提示/拦截）：
+`table` 可以使用默认类型键，也可以使用「数据建模」中创建的任意动态类型键
+（小写字母/数字/下划线，如 `materials`、`parts` 或 `custom_ore`）：
 
 ```
 materials parts products map_nodes cities vehicles companies regions
 fuels tech_nodes infrastructures warehouses production_lines
 ```
+
+动态类型键由比赛的数据建模定义决定，静态校验只检查格式，运行时按当前比赛校验。
 
 ## 2. 静态校验插件源码
 
@@ -147,7 +160,7 @@ python -m bcm_plugin_sdk check --all plugins/
   等调用/属性访问；
 - 合同插件必须有的常量/函数：`CONTRACT_KEY/NAME/PARTY_ROLES/INPUT_SCHEMA` + `check(ctx)/apply(ctx)`；
 - 产业插件必须有的 `INDUSTRY_KEY/NAME/FIELDS`；
-- 角色重复、输入项 key 重复、`type` 是否合法、清单表名/子字段是否合法；
+- 角色重复、输入项 key 重复、`type` 是否合法、REF/LIST 数据表键格式是否合法；
 - `check/apply` 必须只有一个 `ctx` 参数。
 
 也可以在代码里调用：
@@ -178,10 +191,16 @@ python -m bcm_plugin_sdk run plugins/contract_x.py --strict
     "buyer": {"company": "买方公司", "fields": {"cash": 1000}},
     "seller": {"company": "卖方公司", "fields": {"原料库存": {"铁": 10}}}
   },
-  "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
+  "inputs": {
+    "原料清单": [{"id": 1, "name": "铁", "quantity": 5}],
+    "地点": {"id": 2, "name": "松平"}
+  },
   "field_types": {"原料库存": "DICT", "cash": "NUMBER"},
   "industries": {"seller": "manufacturer"},
-  "items": {"materials": {"铁": {"price": 10}}}
+  "items": {"materials": {"铁": {"price": 10}}},
+  "links": {"parts": {"齿轮": [{"relation": "parts.materials", "direction": "out",
+    "attrs": {"ratio": 2}, "type": "materials", "name": "铁",
+    "data": {"price": 10}}]}}
 }
 ```
 
@@ -189,9 +208,12 @@ python -m bcm_plugin_sdk run plugins/contract_x.py --strict
 - 输出按参与方列出字段初值和字段终值，再列 `check` 问题、`apply` 效果与 `before → after`；会按 `field_types` 校验效果值与目标字段类型：
   `NUMBER` 字段按服务端口径校验写入类型，`DICT`/`LIST` 字段的 `ADD`/`SUB` 增减值必须分别是对象/数组，
   其他标量字段不允许 `ADD`/`SUB`；没有声明字段类型的 `ADD`/`SUB` 会给出警告；
-- 试跑前会做「提交前校验」：参与方角色/公司、必填输入项、数值上下限、清单行字段；与正式提交一样，缺必选参与方或必填输入会报错；
+- REF/LIST 输入使用合同保存形状；本地没有比赛数据库，插件读到的 `data` 可由输入显式提供，
+  也可由 `items[表键][name]` 自动补入（都没有时为空字典）；
+- 试跑前会做「提交前校验」：参与方角色/公司、必填输入项、数值上下限、REF/LIST 输入结构
+  （id/quantity 等）；与正式提交一样，缺必选参与方或必填输入会报错；
 - 依赖基础数据的 `REF`/`LIST` 引用存在性本地无法校验，结果里会用「说明」标出，正式提交时仍会检查；
-- `items` / `basedata` / `material_prices` / `node_regions` / `node_cities` / `region_fields` 分别对应 `ctx.item(s)`、`ctx.basedata`、`ctx.price`、`ctx.node_region`、`ctx.node_city` 和区域字段效果；
+- `items` / `links` / `basedata` / `material_prices` / `node_regions` / `node_cities` / `region_fields` 分别对应 `ctx.item(s)`、`ctx.links`、`ctx.basedata`、`ctx.price`、`ctx.node_region`、`ctx.node_city` 和区域字段效果；
 - 落账模拟不写库、不跑公式；
 - 试跑会执行插件里的 Python 代码，请只对可信插件运行；`--strict`：check 未通过或出现警告时返回非 0，插件执行错误/提交前校验失败始终返回非 0；不传 `--case` 时按 `INPUT_SCHEMA` 自动造占位输入，只适合冒烟；
 - 产业插件仍是静态校验（`check`）；本地跑只支持合同插件的 `check/apply`。

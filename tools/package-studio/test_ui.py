@@ -247,93 +247,6 @@ class _ScrollFrame(ttk.Frame):
             child.destroy()
 
 
-class _ListRowDialog(tk.Toplevel):
-    """清单输入项的一行编辑对话框。"""
-
-    def __init__(self, master, schema: dict, row: dict | None = None):
-        super().__init__(master)
-        self.schema = schema
-        self.result: dict | None = None
-        editing = row is not None
-        self.title('编辑清单行' if editing else '添加清单行')
-        self.transient(master.winfo_toplevel())
-        self.resizable(False, False)
-        row = row or {}
-        self.fields = [{
-            'key': 'item',
-            'label': str(schema.get('itemLabel') or '条目'),
-            'type': 'TEXT',
-            'isItem': True,
-        }]
-        for sub in schema.get('fields') or []:
-            if isinstance(sub, dict) and sub.get('key'):
-                self.fields.append({
-                    'key': str(sub['key']),
-                    'label': str(sub.get('label') or sub['key']),
-                    'type': str(sub.get('type') or 'NUMBER').upper(),
-                    'min': sub.get('min'),
-                    'max': sub.get('max'),
-                })
-        body = ttk.Frame(self, padding=12)
-        body.pack(fill='both', expand=True)
-        body.columnconfigure(1, weight=1)
-        self.vars: dict[str, tk.StringVar] = {}
-        for index, field in enumerate(self.fields):
-            ttk.Label(body, text=f'{field["label"]}  [{field["key"]}]').grid(
-                row=index, column=0, sticky='w', padx=(0, 8), pady=4)
-            var = tk.StringVar()
-            value = row.get(field['key'])
-            var.set('' if value is None else str(value))
-            entry = ttk.Entry(body, textvariable=var, width=32)
-            entry.grid(row=index, column=1, sticky='we', pady=4)
-            self.vars[field['key']] = var
-            if index == 0:
-                entry.focus_set()
-        buttons = ttk.Frame(body)
-        buttons.grid(row=len(self.fields), column=0, columnspan=2, sticky='e', pady=(10, 0))
-        ttk.Button(buttons, text='确定', command=self._ok).pack(side='left')
-        ttk.Button(buttons, text='取消', command=self._cancel).pack(side='left', padx=(6, 0))
-        self.geometry(f'480x{110 + 38 * len(self.fields)}')
-        self.bind('<Return>', lambda _e: self._ok())
-        self.bind('<Escape>', lambda _e: self._cancel())
-        self.grab_set()
-
-    def _ok(self):
-        row: dict = {}
-        errors: list[str] = []
-        for field in self.fields:
-            text = self.vars[field['key']].get().strip()
-            label = field['label']
-            if field.get('isItem'):
-                if not text:
-                    errors.append(f'{label}不能为空')
-                else:
-                    row[field['key']] = text
-                continue
-            if str(field.get('type') or 'NUMBER').upper() in ('NUMBER', 'BOOL', 'BOOLEAN'):
-                try:
-                    value = _parse_number(text, label)
-                except ValueError as exc:
-                    errors.append(str(exc))
-                    continue
-                problem = _bound_error(value, field, label)
-                if problem:
-                    errors.append(problem)
-                    continue
-            else:
-                value = text
-            row[field['key']] = value
-        if errors:
-            messagebox.showerror(APP_TITLE, '\n'.join(errors), parent=self)
-            return
-        self.result = row
-        self.destroy()
-
-    def _cancel(self):
-        self.result = None
-        self.destroy()
-
-
 class TestTab(ttk.Notebook):
     """测试页签：可视化编辑 + 测试文件 JSON 源码。"""
 
@@ -1129,7 +1042,9 @@ class _TestVisual(ttk.Frame):
             notices.append('该合同没有输入项' if spec else '没有合同插件信息')
         if any(str(item.get('type') or '').upper().startswith(('REF', 'LIST'))
                for item in schema):
-            notices.append('本地试跑不校验 REF/LIST 引用的基础数据是否存在')
+            notices.append(
+                'REF/LIST 输入用 JSON 编辑：单选 {id,name,data}，多选 [{id,name,quantity,data}]；'
+                'data 可用高级 JSON 的 items[表][name] 自动补，本地不校验引用是否存在')
         self.var_inputs_notice.set('；'.join(notices))
         for field in schema:
             if not isinstance(field, dict) or not field.get('key'):
@@ -1137,12 +1052,32 @@ class _TestVisual(ttk.Frame):
             key = str(field['key'])
             label = str(field.get('label') or key)
             field_type = str(field.get('type') or 'TEXT').upper()
-            optional = bool(field.get('optional')) and field_type.startswith('LIST')
+            optional = bool(field.get('optional')) and field_type.startswith(('REF', 'LIST'))
             title = f'{label}  [{key}]  {field_type}  ' + ('可选' if optional else '必填')
             frame = ttk.LabelFrame(self.inputs_scroll.body, text=title, padding=6)
             frame.pack(fill='x', pady=(0, 6))
-            if field_type.startswith('LIST'):
-                self.input_states[key] = self._build_list_input(frame, field, case_inputs.get(key))
+            if field_type.startswith(('REF', 'LIST')):
+                text = tk.Text(frame, height=3 if field_type.startswith('LIST') else 2,
+                               width=64, wrap='none')
+                raw = case_inputs.get(key)
+                if raw is not None:
+                    try:
+                        text.insert('1.0', json.dumps(raw, ensure_ascii=False))
+                    except (TypeError, ValueError):
+                        text.insert('1.0', str(raw))
+                text.bind('<KeyRelease>', self._on_form_edit)
+                text.pack(side='left', fill='x', expand=True)
+                hint = ('[{"id": 1, "name": "条目", "quantity": 1}]'
+                        if field_type.startswith('LIST')
+                        else '{"id": 1, "name": "条目"}')
+                ttk.Label(
+                    frame,
+                    text=f'JSON 示例：{hint}（data 可由高级 JSON items 自动补）',
+                    foreground='#6b7280',
+                ).pack(side='left', padx=(8, 0))
+                self.input_states[key] = {
+                    'kind': 'SELECTION_JSON', 'schema': field, 'text': text,
+                }
             elif field_type in ('BOOL', 'BOOLEAN'):
                 var = tk.StringVar(value=self._bool_display(case_inputs, key))
                 var.trace_add('write', self._on_form_edit)
@@ -1194,94 +1129,6 @@ class _TestVisual(ttk.Frame):
             parts.append(f'最大 {field["max"]}')
         return '，'.join(parts)
 
-    def _build_list_input(self, frame, field: dict, initial) -> dict:
-        subs = [sub for sub in (field.get('fields') or [])
-                if isinstance(sub, dict) and sub.get('key')]
-        keys = ['item'] + [str(sub['key']) for sub in subs]
-        headings = [str(field.get('itemLabel') or '条目')] + [
-            str(sub.get('label') or sub['key']) for sub in subs
-        ]
-        tree_frame = ttk.Frame(frame)
-        tree_frame.pack(fill='x')
-        tree = ttk.Treeview(tree_frame, columns=keys, show='headings', height=3,
-                            selectmode='browse')
-        for key, title in zip(keys, headings, strict=False):
-            tree.heading(key, text=title)
-            tree.column(key, width=140 if key == 'item' else 100, anchor='w')
-        scroll = ttk.Scrollbar(tree_frame, orient='vertical', command=tree.yview)
-        tree.configure(yscrollcommand=scroll.set)
-        tree.pack(side='left', fill='x', expand=True)
-        scroll.pack(side='right', fill='y')
-        rows = [dict(row) for row in initial if isinstance(row, dict)] if isinstance(initial, list) else []
-        row_buttons = ttk.Frame(frame)
-        row_buttons.pack(fill='x', pady=(4, 0))
-        state = {'kind': 'LIST', 'schema': field, 'rows': rows, 'tree': tree, 'keys': keys}
-        ttk.Button(row_buttons, text='添加行',
-                   command=lambda: self._add_list_row(state)).pack(side='left')
-        ttk.Button(row_buttons, text='编辑行',
-                   command=lambda: self._edit_list_row(state)).pack(side='left', padx=(6, 0))
-        ttk.Button(row_buttons, text='删除行',
-                   command=lambda: self._delete_list_row(state)).pack(side='left', padx=(6, 0))
-        self._refresh_list_tree(state)
-        tree.bind('<Double-1>', lambda _e: self._edit_list_row(state))
-        return state
-
-    def _refresh_list_tree(self, state):
-        tree = state['tree']
-        keys = state['keys']
-        previous = self.suppress
-        self.suppress = True
-        try:
-            tree.delete(*tree.get_children())
-            for index, row in enumerate(state['rows']):
-                tree.insert('', 'end', iid=str(index), values=tuple(
-                    '' if row.get(key) is None else row.get(key) for key in keys))
-        finally:
-            self.suppress = previous
-
-    def _selected_list_row(self, state):
-        selection = state['tree'].selection()
-        if not selection:
-            return None
-        try:
-            index = int(selection[0])
-        except ValueError:
-            return None
-        if 0 <= index < len(state['rows']):
-            return index
-        return None
-
-    def _add_list_row(self, state):
-        dialog = _ListRowDialog(self, state['schema'])
-        self.wait_window(dialog)
-        if dialog.result is None:
-            return
-        state['rows'].append(dialog.result)
-        self._refresh_list_tree(state)
-        self._mark_dirty()
-
-    def _edit_list_row(self, state):
-        index = self._selected_list_row(state)
-        if index is None:
-            messagebox.showinfo(APP_TITLE, '先在清单里选择一行', parent=self)
-            return
-        dialog = _ListRowDialog(self, state['schema'], state['rows'][index])
-        self.wait_window(dialog)
-        if dialog.result is None:
-            return
-        state['rows'][index] = dialog.result
-        self._refresh_list_tree(state)
-        self._mark_dirty()
-
-    def _delete_list_row(self, state):
-        index = self._selected_list_row(state)
-        if index is None:
-            messagebox.showinfo(APP_TITLE, '先在清单里选择一行', parent=self)
-            return
-        del state['rows'][index]
-        self._refresh_list_tree(state)
-        self._mark_dirty()
-
     def _collect_inputs(self, validate_required: bool) -> tuple[dict, list[str]]:
         errors: list[str] = []
         values: dict = dict(self.extra_inputs)
@@ -1289,46 +1136,18 @@ class _TestVisual(ttk.Frame):
             field = state.get('schema') or {}
             label = str(field.get('label') or key)
             kind = state['kind']
-            optional = bool(field.get('optional')) and kind == 'LIST'
-            if kind == 'LIST':
-                rows = []
-                for row in state['rows']:
-                    item = str(row.get('item') or '').strip()
-                    if not item:
-                        if not optional or validate_required:
-                            errors.append(f'输入项 {label} 的清单行缺少条目')
-                        continue
-                    clean = {'item': item}
-                    bad = False
-                    for sub in field.get('fields') or []:
-                        if not isinstance(sub, dict) or not sub.get('key'):
-                            continue
-                        sub_key = str(sub['key'])
-                        sub_label = f'{label}.{sub.get("label") or sub_key}'
-                        raw = row.get(sub_key)
-                        if raw is None or str(raw).strip() == '':
-                            errors.append(f'{sub_label} 不能为空')
-                            bad = True
-                            continue
-                        try:
-                            number = _parse_number(raw, sub_label)
-                        except ValueError as exc:
-                            errors.append(str(exc))
-                            bad = True
-                            continue
-                        problem = _bound_error(number, sub, sub_label)
-                        if problem:
-                            errors.append(problem)
-                            bad = True
-                            continue
-                        clean[sub_key] = number
-                    if not bad:
-                        rows.append(clean)
-                if not rows:
+            field_type = str(field.get('type') or '').upper()
+            optional = bool(field.get('optional')) and field_type.startswith(('REF', 'LIST'))
+            if kind == 'SELECTION_JSON':
+                raw = state['text'].get('1.0', 'end-1c').strip()
+                if not raw:
                     if not optional and validate_required:
                         errors.append(f'输入项 {label} 必填')
-                else:
-                    values[key] = rows
+                    continue
+                try:
+                    values[key] = json.loads(raw)
+                except ValueError as exc:
+                    errors.append(f'输入项 {label} 的 JSON 不合法：{exc}')
                 continue
             text = state['var'].get()
             if kind == 'BOOL':

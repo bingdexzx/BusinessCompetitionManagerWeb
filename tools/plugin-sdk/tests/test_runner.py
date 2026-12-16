@@ -23,14 +23,13 @@ INPUT_SCHEMA = [{
     'label': '材料清单',
     'type': 'LIST:materials',
     'itemLabel': '原料',
-    'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER'}],
 }]
 
 
 def _need(ctx):
     need = {}
     for row in ctx.input_list('materials'):
-        name = str(row.get('item') or '').strip()
+        name = str(row.get('name') or '').strip()
         if name:
             need[name] = need.get(name, 0.0) + ctx.number(row.get('quantity'))
     return need
@@ -57,7 +56,8 @@ def _case(quantity: int, stock: int) -> dict:
     return {
         'name': f'需要 {quantity}，库存 {stock}',
         'parties': {'buyer': '买方公司', 'seller': '卖方公司'},
-        'inputs': {'materials': [{'item': '铁', 'quantity': quantity}]},
+        'inputs': {'materials': [{
+            'id': 1, 'name': '铁', 'quantity': quantity}]},
         'fields': {'seller': {'raw_stock': {'铁': stock}}},
         'field_types': {'raw_stock': 'DICT'},
     }
@@ -185,7 +185,7 @@ class LocalRunnerTests(unittest.TestCase):
                 'buyer': {'company': '买方公司', 'fields': {'cash': 100}},
                 'seller': {'company': '卖方公司', 'fields': {'raw_stock': {'铁': 10}}},
             },
-            'inputs': {'materials': [{'item': '铁', 'quantity': 5}]},
+            'inputs': {'materials': [{'id': 1, 'name': '铁', 'quantity': 5}]},
             'field_types': {'raw_stock': 'DICT', 'cash': 'NUMBER'},
         }
         result = self._run(case)[0]
@@ -210,7 +210,7 @@ class LocalRunnerTests(unittest.TestCase):
                 {'role': 'buyer', 'company': '买方公司', 'fields': {'cash': 10}},
                 {'role': 'seller', 'company': '卖方公司', 'fields': {'raw_stock': {'铁': 10}}},
             ],
-            'inputs': {'materials': [{'item': '铁', 'quantity': 5}]},
+            'inputs': {'materials': [{'id': 1, 'name': '铁', 'quantity': 5}]},
         }
         result = self._run(case)[0]
         self.assertEqual(result['errors'], [])
@@ -252,17 +252,23 @@ class LocalRunnerTests(unittest.TestCase):
         module = SimpleNamespace(
             PARTY_ROLES=[{'role': 'buyer', 'label': '买方'}],
             INPUT_SCHEMA=[{
-                'key': 'materials', 'label': '材料清单', 'type': 'LIST',
-                'itemType': 'materials', 'minItems': 2,
-                'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER'}],
+                'key': 'materials', 'label': '材料清单', 'type': 'LIST:materials',
+                'minItems': 2,
             }],
         )
         problems, notes = runner._precheck_case(module, {
             'parties': {'buyer': '买方公司'},
-            'inputs': {'materials': [{'item': '铁', 'quantity': 1}]},
+            'inputs': {'materials': [{
+                'id': 1, 'name': '铁', 'quantity': 1}]},
         })
         self.assertTrue(any('至少需要 2 行' in item for item in problems))
         self.assertTrue(any('REF/LIST' in item for item in notes))
+
+    def test_selection_data_filled_from_items(self):
+        case = _case(5, 10)
+        case['items'] = {'materials': {'铁': {'price': 10}}}
+        result = self._run(case)[0]
+        self.assertEqual(result['inputs']['materials'][0]['data'], {'price': 10})
 
 
 if __name__ == '__main__':

@@ -13,21 +13,21 @@ BACKEND = os.path.join(ROOT, 'BusinessCompetitionManagerWeb')
 sys.path.insert(0, BACKEND)
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'BusinessCompetitionManagerWeb.settings')
 
-# (slug, 中文名, 输入 type, itemLabel, 是否有数量字段)
+# (slug, 中文名, 输入 type, itemLabel)
 LIST_ITEMS = [
-    ('yuanliao', '原料清单', 'LIST:materials', '原料', True),
-    ('lingjian', '零件清单', 'LIST:parts', '零件', True),
-    ('chanpin', '产品清单', 'LIST:products', '产品', True),
-    ('didian', '地点清单', 'LIST:map_nodes', '地点', False),
-    ('chengshi', '城市清单', 'LIST:cities', '城市', False),
-    ('zaiju', '载具清单', 'LIST:vehicles', '载具', True),
-    ('gongsi', '公司清单', 'LIST:companies', '公司', False),
-    ('quyu', '区域清单', 'LIST:regions', '区域', False),
-    ('ranliao', '燃料清单', 'LIST:fuels', '燃料', True),
-    ('kejishu', '科技树清单', 'LIST:tech_nodes', '科技树', False),
-    ('jijian', '基建清单', 'LIST:infrastructures', '基建', True),
-    ('cangku', '仓库清单', 'LIST:warehouses', '仓库', True),
-    ('shengchanxian', '生产线清单', 'LIST:production_lines', '生产线', True),
+    ('yuanliao', '原料清单', 'LIST:materials', '原料'),
+    ('lingjian', '零件清单', 'LIST:parts', '零件'),
+    ('chanpin', '产品清单', 'LIST:products', '产品'),
+    ('didian', '地点清单', 'LIST:map_nodes', '地点'),
+    ('chengshi', '城市清单', 'LIST:cities', '城市'),
+    ('zaiju', '载具清单', 'LIST:vehicles', '载具'),
+    ('gongsi', '公司清单', 'LIST:companies', '公司'),
+    ('quyu', '区域清单', 'LIST:regions', '区域'),
+    ('ranliao', '燃料清单', 'LIST:fuels', '燃料'),
+    ('kejishu', '科技树清单', 'LIST:tech_nodes', '科技树'),
+    ('jijian', '基建清单', 'LIST:infrastructures', '基建'),
+    ('cangku', '仓库清单', 'LIST:warehouses', '仓库'),
+    ('shengchanxian', '生产线清单', 'LIST:production_lines', '生产线'),
 ]
 
 REF_ITEMS = [
@@ -53,20 +53,15 @@ SCALAR_ITEMS = [
 ]
 
 
-def schema_for(kind, label, item_label=None, with_quantity=False):
+def schema_for(kind, label, item_label=None):
     if kind.startswith('LIST:'):
-        entry = {
+        return [{
             'key': label,
             'label': label,
             'type': kind,
             'itemLabel': item_label or '条目',
             'optional': False,
-        }
-        entry['fields'] = (
-            [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER', 'min': 1}]
-            if with_quantity else []
-        )
-        return [entry]
+        }]
     if kind.startswith('REF:'):
         return [{'key': label, 'label': label, 'type': kind}]
     if kind == 'NUMBER':
@@ -107,9 +102,9 @@ def apply(ctx):
     return []
 '''
 
-def render(slug, label, kind, item_label=None, with_quantity=False):
+def render(slug, label, kind, item_label=None):
     key = f'testinput_{slug}'
-    schema = schema_for(kind, label, item_label, with_quantity)
+    schema = schema_for(kind, label, item_label)
     import pprint
 
     schema_text = pprint.pformat(schema, width=100, sort_dicts=False)
@@ -122,8 +117,8 @@ def main():
     args = parser.parse_args()
 
     generated = []
-    for slug, label, kind, item_label, with_quantity in LIST_ITEMS:
-        key, source = render(slug, label, kind, item_label, with_quantity)
+    for slug, label, kind, item_label in LIST_ITEMS:
+        key, source = render(slug, label, kind, item_label)
         generated.append((key, source, label))
     for slug, label, kind in REF_ITEMS:
         key, source = render(slug, label, kind)

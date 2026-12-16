@@ -13,17 +13,33 @@
         "buyer": {"company": "买方公司", "fields": {"cash": 1000}},
         "seller": {"company": "卖方公司", "fields": {"原料库存": {"铁": 10}}}
       },
-      "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
+      "inputs": {
+        "原料清单": [{"id": 1, "name": "铁", "quantity": 5}],
+        "交货城市": {"id": 2, "name": "松平"}
+      },
       "field_types": {"原料库存": "DICT", "cash": "NUMBER"},
       "industries": {"seller": "manufacturer"},
-      "items": {"materials": {"铁": {"price": 10}}},
+      "items": {"materials": {"铁": {"price": 10, "capacity": 100}}},
+      "links": {
+        "parts": {
+          "齿轮": [
+            {"relation": "parts.materials", "direction": "out",
+             "attrs": {"ratio": 2}, "type": "materials", "name": "铁",
+             "data": {"price": 10}}
+          ]
+        }
+      },
       "region_fields": {"长平省": {"capacity": 100}}
     }
 
 - ``parties`` 每个参与方可以直接带 ``fields`` 作为该参与方的模拟数据；
   也支持数组写法 ``[{"role": "buyer", "company": "...", "fields": {...}}]``；
 - 兼容旧的顶层 ``fields`` 写法；同一字段两处都写时顶层 ``fields`` 覆盖参与方内的值；
-- ``items`` 对应 ``ctx.item/items``；``basedata`` 对应 ``ctx.basedata``；
+- REF/LIST 用例输入使用合同保存形状 ``{id, name}`` / ``[{id, name, quantity}]``；
+  本地没有比赛库，插件读到的 ``data`` 由输入里的 ``data`` 显式提供，或由
+  ``items[表键][name]`` 自动补入（没有则空字典）。``items`` 同时对应 ``ctx.item/items``；
+  ``basedata`` 对应 ``ctx.basedata``；
+- ``links`` 对应 ``ctx.links``：按「表名 → {记录名: [关系对象]}」注入，可按 relation/direction 过滤；
 - 必选参与方需要在 ``parties`` 中给出；缺失时仍会用角色名占位跑 check/apply，
   但「提交前校验」会报缺少参与方或缺少公司；
 - 不写 ``--case`` 时按 INPUT_SCHEMA 自动生成一份占位输入，用于冒烟。
@@ -115,26 +131,81 @@ def _synthesize_inputs(schema) -> dict:
         key = item['key']
         field_type = str(item.get('type') or 'TEXT').upper()
         if field_type.startswith('LIST'):
-            row = {'item': '示例'}
-            for sub in item.get('fields') or []:
-                if not isinstance(sub, dict) or not sub.get('key'):
-                    continue
-                if str(sub.get('type') or 'NUMBER').upper().startswith('NUMBER'):
-                    minimum = sub.get('min')
-                    row[sub['key']] = minimum if isinstance(minimum, (int, float)) else 1
-                else:
-                    row[sub['key']] = '示例'
-            values[key] = [row]
+            values[key] = [{'id': 1, 'name': '示例', 'quantity': 1, 'data': {}}]
         elif field_type.startswith('NUMBER'):
             minimum = item.get('min')
             values[key] = minimum if isinstance(minimum, (int, float)) else 1
         elif field_type.startswith('BOOL'):
             values[key] = True
         elif field_type.startswith('REF'):
-            values[key] = '示例'
+            values[key] = {'id': 1, 'name': '示例', 'data': {}}
         else:
             values[key] = '示例'
     return values
+
+
+def _enrich_live_inputs(module, inputs, items) -> dict:
+    """本地模拟服务端：按 schema 把 REF/LIST 输入补成带 data 的插件视图。
+
+    本地没有比赛数据库，因此 data 只能来自用例 inputs 里显式写出的 ``data``，
+    或 ``items[表名][名称]``；两者都没有时给空字典。
+    """
+    if not isinstance(inputs, dict):
+        return {}
+    schemas = {
+        str(item.get('key')): item
+        for item in (getattr(module, 'INPUT_SCHEMA', []) or [])
+        if isinstance(item, dict) and item.get('key')
+    }
+    result = {}
+    for key, value in inputs.items():
+        schema = schemas.get(str(key)) or {}
+        raw_type = str(schema.get('type') or '').upper()
+        table = raw_type.split(':', 1)[1].strip().lower() if ':' in raw_type else ''
+        table_items = (
+            items.get(table) if isinstance(items, dict) and table else {}
+        )
+
+        def data_of(row):
+            if not isinstance(row, dict):
+                return {}
+            provided = row.get('data')
+            if isinstance(provided, dict):
+                return dict(provided)
+            name = str(row.get('name') or '').strip()
+            if name and isinstance(table_items, dict):
+                record = table_items.get(name)
+                if isinstance(record, dict):
+                    return dict(record)
+            return {}
+
+        if raw_type.startswith('LIST') and isinstance(value, list):
+            rows = []
+            for row in value:
+                if not isinstance(row, dict):
+                    rows.append(row)
+                    continue
+                quantity = row.get('quantity')
+                try:
+                    quantity = float(quantity)
+                except (TypeError, ValueError):
+                    pass
+                rows.append({
+                    'id': row.get('id'),
+                    'name': str(row.get('name') or ''),
+                    'quantity': quantity,
+                    'data': data_of(row),
+                })
+            result[key] = rows
+        elif raw_type.startswith('REF') and isinstance(value, dict):
+            result[key] = {
+                'id': value.get('id'),
+                'name': str(value.get('name') or ''),
+                'data': data_of(value),
+            }
+        else:
+            result[key] = value
+    return result
 
 
 def _default_case(module) -> dict:
@@ -281,10 +352,7 @@ def _precheck_case(module, case: dict) -> tuple[list[str], list[str]]:
         raw_type = str(schema.get('type') or '').upper()
         value = inputs.get(key)
         if raw_type.startswith('LIST'):
-            item_type = str(schema.get('itemType') or '').strip().upper()
-            if not item_type and ':' in raw_type:
-                item_type = raw_type.split(':', 1)[1].strip().upper()
-            table = item_type.split(':', 1)[-1].strip().lower() if item_type else ''
+            table = raw_type.split(':', 1)[1].strip().lower() if ':' in raw_type else ''
             if table:
                 unresolved_refs.append(label)
             rows = value if isinstance(value, list) else None
@@ -300,33 +368,32 @@ def _precheck_case(module, case: dict) -> tuple[list[str], list[str]]:
                 if not isinstance(row, dict):
                     problems.append(f'{label} 第 {index} 行格式不正确')
                     continue
-                if not str(row.get('item') or '').strip():
-                    problems.append(f'{label} 第 {index} 行缺少{item_label}')
+                rid = row.get('id')
+                if rid is None or isinstance(rid, bool):
+                    problems.append(f'{label} 第 {index} 行缺少{item_label} ID')
                     continue
-                for sub in schema.get('fields') or []:
-                    if not isinstance(sub, dict) or not sub.get('key'):
-                        continue
-                    sub_key = str(sub['key'])
-                    sub_label = str(sub.get('label') or sub_key)
-                    cell = row.get(sub_key)
-                    if cell is None or str(cell).strip() == '':
-                        problems.append(f'{label} 第 {index} 行缺少{sub_label}')
-                        continue
-                    if str(sub.get('type') or 'NUMBER').upper().startswith('NUMBER'):
-                        try:
-                            number = float(cell)
-                        except (TypeError, ValueError):
-                            problems.append(f'{label} 第 {index} 行的{sub_label}不是数字')
-                            continue
-                        if sub.get('min') is not None and number < float(sub['min']):
-                            problems.append(
-                                f'{label} 第 {index} 行的{sub_label}小于最小值 {sub["min"]}')
-                        if sub.get('max') is not None and number > float(sub['max']):
-                            problems.append(
-                                f'{label} 第 {index} 行的{sub_label}大于最大值 {sub["max"]}')
+                try:
+                    quantity = float(row.get('quantity'))
+                except (TypeError, ValueError):
+                    problems.append(f'{label} 第 {index} 行缺少或填写了错误的数量')
+                    continue
+                if not (quantity > 0):
+                    problems.append(f'{label} 第 {index} 行的数量必须大于 0')
             continue
-        if raw_type.startswith('REF') or raw_type.startswith('LIST'):
-            unresolved_refs.append(label)
+        if raw_type.startswith('REF'):
+            table = raw_type.split(':', 1)[1].strip().lower() if ':' in raw_type else ''
+            if table:
+                unresolved_refs.append(label)
+            if value is None or value == '' or value == {}:
+                if not schema.get('optional'):
+                    problems.append(f'缺少输入项 {label}')
+                continue
+            if not isinstance(value, dict):
+                problems.append(f'输入项「{label}」格式不正确')
+                continue
+            if value.get('id') is None or isinstance(value.get('id'), bool):
+                problems.append(f'输入项「{label}」缺少有效的条目 ID')
+            continue
         if raw_type == 'BOOLEAN':
             if value is None:
                 problems.append(f'缺少输入项 {label}')
@@ -414,6 +481,30 @@ def _build_context(module, case):
         data = items.get(table)
         return data if isinstance(data, dict) else {}
 
+    inputs = _enrich_live_inputs(module, inputs, items)
+
+    raw_links = case.get('links') or {}
+    if not isinstance(raw_links, dict):
+        raise LocalRunError(
+            'links 必须是对象，格式为 表名 → {记录名: [关系对象, ...]}')
+
+    def links_provider(table, name, relation_key=None, direction='both'):
+        grouped = raw_links.get(table) or {}
+        entries = grouped.get(name) if isinstance(grouped, dict) else None
+        if not isinstance(entries, list):
+            return []
+        out = []
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            if relation_key and item.get('relation') != relation_key:
+                continue
+            link_direction = str(item.get('direction') or 'out')
+            if direction in ('out', 'in') and link_direction != direction:
+                continue
+            out.append(dict(item))
+        return out
+
     context = ContractContext(
         parties=parties,
         inputs=inputs,
@@ -424,6 +515,7 @@ def _build_context(module, case):
         node_cities=case.get('node_cities') or {},
         material_prices=case.get('material_prices') or {},
         item_detail_provider=item_provider,
+        links_provider=links_provider,
     )
     return context, parties, raw_fields, name_to_role
 

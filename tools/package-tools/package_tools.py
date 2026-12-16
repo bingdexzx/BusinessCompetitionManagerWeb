@@ -86,10 +86,8 @@ INDUSTRY_FIELD_TYPES = {
 }
 
 INPUT_TYPES = re.compile(
-    r'^(NUMBER|TEXT|BOOLEAN|BOOL|REF:[a-z_]+|LIST:[a-z_]+)$', re.IGNORECASE)
-LIST_TABLES = {'materials', 'parts', 'products', 'map_nodes', 'cities',
-               'vehicles', 'companies', 'regions', 'fuels', 'tech_nodes',
-               'infrastructures', 'warehouses', 'production_lines'}
+    r'^(NUMBER|TEXT|BOOLEAN|BOOL|REF:[a-z][a-z0-9_]*|LIST:[a-z][a-z0-9_]*)$',
+    re.IGNORECASE)
 
 ERRORS: list[str] = []
 WARNINGS: list[str] = []
@@ -344,7 +342,7 @@ try:
     from bcm_plugin_sdk import (
         bool_field, industry_bool_field, industry_dict_field, industry_field,
         industry_list_field, industry_number_field, industry_text_field,
-        list_field, list_sub_field, number_field, party_role, ref_field, text_field,
+        list_field, number_field, party_role, ref_field, text_field,
     )
 except ImportError:  # 允许在没装 SDK 的环境里校验纯 dict 写法的插件
     BUILDERS: dict = {}
@@ -352,7 +350,7 @@ else:
     BUILDERS = {
         'number_field': number_field, 'text_field': text_field,
         'bool_field': bool_field, 'ref_field': ref_field,
-        'list_field': list_field, 'list_sub_field': list_sub_field,
+        'list_field': list_field,
         'party_role': party_role, 'industry_field': industry_field,
         'industry_number_field': industry_number_field,
         'industry_text_field': industry_text_field,
@@ -378,7 +376,10 @@ def _safe_eval(node):
         if builder is not None:
             args = [_safe_eval(arg) for arg in node.args]
             kwargs = {kw.arg: _safe_eval(kw.value) for kw in node.keywords if kw.arg}
-            return builder(*args, **kwargs)
+            try:
+                return builder(*args, **kwargs)
+            except TypeError as exc:
+                raise ValueError(f'{node.func.id} 参数错误：{exc}') from exc
     raise ValueError('unsupported expression')
 
 
@@ -534,19 +535,16 @@ def validate_plugin(path: Path, entry: dict) -> None:
             field_type_upper = field_type.upper()
             if field_type_upper.startswith('REF:'):
                 table = field_type.split(':', 1)[1].lower()
-                if table not in LIST_TABLES:
-                    error(f'{path.name}: 引用 {key} 引用了未知表 {table}')
+                if not table:
+                    error(f'{path.name}: 引用 {key} 缺少表名')
             if field_type.upper().startswith('LIST:'):
                 table = field_type.split(':', 1)[1].lower()
-                if table not in LIST_TABLES:
-                    error(f'{path.name}: 清单 {key} 引用了未知表 {table}')
                 if not field.get('itemLabel'):
                     warn(f'{path.name}: 清单 {key} 建议提供 itemLabel')
-                for sub in field.get('fields') or []:
-                    if not isinstance(sub, dict) or not sub.get('key'):
-                        error(f'{path.name}: 清单 {key} 子字段缺少 key')
-                    elif str(sub.get('type', '')).upper() != 'NUMBER':
-                        warn(f'{path.name}: 清单 {key} 子字段 {sub.get("key")} 目前只支持 NUMBER')
+            if 'fields' in field:
+                error(f'{path.name}: 输入项 {key} 的 fields 已移除；LIST 行固定带数量，请从 data 自行计算')
+            if 'itemType' in field:
+                error(f'{path.name}: 输入项 {key} 的 itemType 已移除；数据表请写在 type 中')
     elif kind == 'INDUSTRY':
         for name in ('INDUSTRY_KEY', 'INDUSTRY_NAME', 'FIELDS'):
             if name not in constants or constants[name] in (None, ''):

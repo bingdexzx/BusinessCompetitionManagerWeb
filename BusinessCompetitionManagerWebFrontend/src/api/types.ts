@@ -342,13 +342,11 @@ export interface ContractType {
     type: string
     min?: number
     required?: boolean
-    /** 选填输入项（多清单任选时用）：留空不算缺失 */
+    /** 选填输入项：留空不算缺失（REF/LIST 均支持） */
     optional?: boolean
-    /** LIST 类型：每条记录的主引用（原料/产品…）与附加字段 */
-    itemType?: string
+    /** LIST 类型：行项目（原料/产品…）的中文名称 */
     itemLabel?: string
     minItems?: number
-    fields?: Array<{ key: string; label: string; type: string; min?: number }>
   }>
   errors?: string[]
 }

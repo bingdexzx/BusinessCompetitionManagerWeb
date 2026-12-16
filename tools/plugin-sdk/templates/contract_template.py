@@ -22,14 +22,13 @@ PARTY_ROLES: PartyRoles = [
 
 # 输入项：type 决定界面控件
 #   NUMBER / TEXT / BOOLEAN
-#   REF:<表>   可搜索下拉（存条目名称）
-#   LIST:<表>  清单（多行；fields 决定行内字段，fields=[] 表示只登记条目）
+#   REF:<表>   单选下拉（合同存 {id, name}，插件收到 {id, name, data}）
+#   LIST:<表>  多选（每行固定带 quantity；插件收到有序的 {id, name, quantity, data}）
 INPUT_SCHEMA: InputSchema = [
     {'key': '数量', 'label': '数量', 'type': 'NUMBER', 'min': 1},
     {
         'key': '原料清单', 'label': '原料清单', 'type': 'LIST:materials',
         'itemLabel': '原料', 'optional': True,
-        'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER', 'min': 1}],
     },
 ]
 
@@ -49,9 +48,10 @@ def check(ctx: ContractContext) -> list[str]:
     if quantity <= 0:
         problems.append('数量必须大于 0')
     for row in ctx.input_list('原料清单'):
-        # ctx.item 返回该条目的全部字段（价格/容量/配比/坐标…），查不到返回 None
-        if ctx.item('materials', row.get('item', '')) is None:
-            problems.append(f'原料不存在：{row.get("item", "")}')
+        # row['data'] 是该原料当前的完整字段（价格/容量/配比/坐标…），可自行遍历聚合
+        name = str(row.get('name') or '')
+        if name and ctx.item('materials', name) is None:
+            problems.append(f'原料不存在：{name}')
     return problems
 
 

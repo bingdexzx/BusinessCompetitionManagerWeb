@@ -14,9 +14,9 @@ from bcm_plugin_sdk import (
     InputSchema,
     PartyRoles,
     list_field,
-    list_sub_field,
     number_field,
     party_role,
+    ref_field,
 )
 
 CONTRACT_KEY = 'purchase_demo'
@@ -33,8 +33,8 @@ INPUT_SCHEMA: InputSchema = [
     number_field('unitPrice', '单价', min=0),
     list_field(
         'materials', '原料清单', table='materials', item_label='原料', optional=True,
-        fields=[list_sub_field('quantity', '数量', min=0)],
     ),
+    ref_field('city', '交货城市', table='cities', optional=True),
 ]
 
 
@@ -45,9 +45,12 @@ def check(ctx: ContractContext) -> list[str]:
     if ctx.company_field('buyer', 'cash', 0) < total:
         problems.append('买方资金不足')
     for row in ctx.input_list('materials'):
-        name = str(row.get('item') or '')
+        name = str(row.get('name') or '')
         if name and ctx.item('materials', name) is None:
             problems.append(f'原料不存在：{name}')
+    city = ctx.input('city')
+    if city and not (city.get('data') or {}).get('region'):
+        problems.append('交货城市缺少区域信息')
     return problems
 
 

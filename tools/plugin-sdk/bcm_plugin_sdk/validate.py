@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -70,17 +71,13 @@ VALID_FIELD_TYPES = {
 VALID_INDUSTRY_FIELD_TYPES = {
     'NUMBER', 'TEXT', 'BOOL', 'BOOLEAN', 'REF', 'DATE', 'DICT', 'LIST',
 }
-VALID_TABLES = {
-    'materials', 'parts', 'products', 'map_nodes', 'cities', 'vehicles',
-    'companies', 'regions', 'fuels', 'tech_nodes', 'infrastructures',
-    'warehouses', 'production_lines',
-}
+TABLE_KEY_RE = re.compile(r'[a-z][a-z0-9_]*')
 
 
 _BUILDERS = {
     name: getattr(_schema, name)
     for name in ('number_field', 'text_field', 'bool_field', 'ref_field',
-                 'list_field', 'list_sub_field', 'party_role', 'industry_field',
+                 'list_field', 'party_role', 'industry_field',
                  'industry_number_field', 'industry_text_field', 'industry_bool_field',
                  'industry_dict_field', 'industry_list_field')
 }
@@ -107,7 +104,10 @@ def _safe_eval(node):
         if builder is not None:
             args = [_safe_eval(arg) for arg in node.args]
             kwargs = {kw.arg: _safe_eval(kw.value) for kw in node.keywords if kw.arg}
-            return builder(*args, **kwargs)
+            try:
+                return builder(*args, **kwargs)
+            except TypeError as exc:
+                raise ValueError(f'{node.func.id} 参数错误：{exc}') from exc
     raise ValueError('unsupported expression')
 
 
@@ -160,17 +160,18 @@ def _check_field(problems: list[str], where: str, field) -> None:
     if field_type.upper() in VALID_FIELD_TYPES:
         return
     prefix, _, table = field_type.partition(':')
-    if prefix.upper() not in ('REF', 'LIST') or table not in VALID_TABLES:
+    if (prefix.upper() not in ('REF', 'LIST')
+            or not TABLE_KEY_RE.fullmatch(table or '')):
         problems.append(f'{where}.type 非法：{field_type!r}（NUMBER/TEXT/BOOLEAN/REF:<表>/LIST:<表>）')
         return
+    if 'fields' in field:
+        problems.append(
+            f'{where}.fields 已移除：LIST 行固定带 quantity，条目字段请从 ctx.input_list() 的 data 读取')
+    if 'itemType' in field:
+        problems.append(f'{where}.itemType 已移除：数据表请直接写在 type 的 LIST:<表> 中')
     if prefix.upper() == 'LIST':
         if not field.get('itemLabel'):
             problems.append(f'{where}.itemLabel 建议填写（清单条目的中文名）')
-        for index, sub in enumerate(field.get('fields') or []):
-            if not isinstance(sub, dict) or not sub.get('key'):
-                problems.append(f'{where}.fields[{index}] 缺少 key')
-            elif str(sub.get('type', 'NUMBER')).upper() != 'NUMBER':
-                problems.append(f'{where}.fields[{index}].type 目前只支持 NUMBER')
 
 
 VALID_TIMER_TRIGGERS = {'FY_START', 'FY_END'}

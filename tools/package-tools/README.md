@@ -68,7 +68,7 @@ python -m bcm_plugin_sdk check --all plugins/
   引用字段必须在本插件 `FIELDS` 内、类型一致且不能引用自身，不能与公式同字段；
 - 常量里的 key 必须与 manifest 一致；
 - 参与方角色不重复；输入项 key 不重复、`type` 合法（`NUMBER/TEXT/BOOLEAN/REF:* /LIST:*`）、
-  清单表名合法、子字段合法。
+  REF/LIST 表键格式合法；LIST 不再有自定义行字段。
 
 **已移除的表格**
 
@@ -117,7 +117,7 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
         "buyer": {"company": "买方公司", "fields": {"cash": 1000}},
         "seller": {"company": "卖方公司", "fields": {"原料库存": {"铁": 10}}}
       },
-      "inputs": {"原料清单": [{"item": "铁", "quantity": 5}]},
+      "inputs": {"原料清单": [{"id": 1, "name": "铁", "quantity": 5}]},
       "field_types": {"原料库存": "DICT"}
     }
   ]
@@ -126,10 +126,11 @@ python tools/package-tools/package_tools.py test my_package.zip --case cases.jso
 
 - `contract` = manifest 里合同插件的 `key`；也可以写成 `{"inventory_check_demo": [用例...]}` 的分组对象；
 - 每个参与方在 `parties.<role>.fields` 里给模拟数据初值；也支持 `parties` 数组和顶层 `fields`；字段含义与 `python -m bcm_plugin_sdk run <plugin.py> --case ...` 相同；
+  REF/LIST 输入的 `data` 可由输入显式提供，或由 `items[表键][name]` 自动补入；
 - 输出按参与方列出字段初值与终值，并给出 `check`、`apply`、落账预览和各插件汇总；
 - 试跑按 `field_types` 校验效果值与目标字段类型：`NUMBER` 字段禁止非数值写入，`DICT`/`LIST` 字段的
   `ADD`/`SUB` 值必须分别是对象/数组，其他标量字段不允许 `ADD`/`SUB`；未声明 `field_types` 的增减效果会给出警告；
-- 每个用例先做「提交前校验」：参与方角色/公司、必填输入项、数值上下限、清单行；缺必选参与方或必填输入会直接失败；
+- 每个用例先做「提交前校验」：参与方角色/公司、必填输入项、数值上下限、REF/LIST 输入结构；缺必选参与方或必填输入会直接失败；
   `REF`/`LIST` 的基础数据存在性本地无法校验，结果中会注明；
 - 没有对应用例的合同插件会提示并跳过，`--strict` 下视为警告；
 - 不传 `--case` 时只做结构/静态校验，不执行 check/apply；

@@ -4,7 +4,7 @@
 - ContractContext / IndustryContext / Effect：ctx 方法、参数说明与补全；
 - INPUT_SCHEMA / PARTY_ROLES / FIELDS 的类型与构造函数（自动补全、少写错）；
 - 产业字段与区域字段可声明财年定时器（timer_enabled / timer_trigger / timer_op / timer_value / timer_value_field）；
-- TableName / FieldType：表名、输入类型的字面量约束。
+- TableName / FieldType：表名、输入类型（静态校验只限制表键格式，运行时按比赛动态类型校验）。
 
 本地校验器、runner 和 CLI 在开发工具模块中，不属于插件运行时 API：
 ``bcm_plugin_sdk.validate``、``bcm_plugin_sdk.runner``、``python -m bcm_plugin_sdk``。
@@ -36,7 +36,6 @@ from .schema import (
     IndustryFieldType,
     InputField,
     InputSchema,
-    ListSubField,
     PartyRole,
     PartyRoles,
     TableName,
@@ -48,7 +47,6 @@ from .schema import (
     industry_number_field,
     industry_text_field,
     list_field,
-    list_sub_field,
     number_field,
     party_role,
     ref_field,
@@ -62,7 +60,6 @@ __all__ = [
     'IndustryContext',
     'InputField',
     'InputSchema',
-    'ListSubField',
     'PartyRole',
     'PartyRoles',
     'IndustryFieldSpec',
@@ -74,7 +71,6 @@ __all__ = [
     'bool_field',
     'ref_field',
     'list_field',
-    'list_sub_field',
     'party_role',
     'industry_field',
     'industry_number_field',

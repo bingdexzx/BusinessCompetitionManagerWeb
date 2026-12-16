@@ -15,14 +15,15 @@ import {
   warehousesApi,
 } from '@/api/basedataApi'
 import { http } from '@/api/client'
+import { dataModelApi } from '@/api/dataModelApi'
 
 /**
- * 合同 LIST 输入的行选项（按 `LIST:<table>` 的引用表取基础数据）。
- * 支持 materials / parts / products / map_nodes（引擎 `_ref_exists` 同口径），同页同表只拉一次。
+ * 合同 REF/LIST 数据模型输入的条目选项（按 `REF:<table>` / `LIST:<table>` 的引用表取数据）。
+ * 支持内置数据源与数据建模中的任意动态类型，同页同表只拉一次。
  */
 export interface ListOption {
   id: number
-  /** 存进合同的值（基础数据的名称） */
+  /** 合同输入里记录的展示名；插件收到的 name/data 由后端按 ID 实时解析 */
   name: string
   /** 下拉里显示的文字（缺省用 name；地图节点会补上所属区域） */
   label?: string
@@ -108,14 +109,14 @@ const LOADERS: Record<string, (cid: number) => Promise<ListOption[]>> = {
   },
 }
 
-/** `LIST:parts` → `parts`；不是清单类型返回空串。 */
+/** `LIST:parts` → `parts`；不是多选类型返回空串。 */
 export function listTableOf(type: string | undefined): string {
   const raw = String(type ?? '')
   if (!raw.toUpperCase().startsWith('LIST')) return ''
   return raw.split(':')[1]?.trim().toLowerCase() || 'materials'
 }
 
-/** `REF:companies` → `companies`；不是 REF 类型返回空串。 */
+/** `REF:companies` → `companies`；不是单选类型返回空串。 */
 export function refTableOf(type: string | undefined): string {
   const raw = String(type ?? '')
   if (!raw.toUpperCase().startsWith('REF')) return ''
@@ -125,6 +126,21 @@ export function refTableOf(type: string | undefined): string {
 export function useListOptions(cid: number) {
   const options = ref<Record<string, ListOption[]>>({})
   const loading = ref<Record<string, boolean>>({})
+  let typesCache: Promise<{ key: string; id: number }[]> | null = null
+
+  /** 任意动态类型：按类型键加载动态记录作为多选/单选选项。 */
+  async function loadDynamicType(table: string): Promise<ListOption[]> {
+    if (!typesCache) {
+      typesCache = dataModelApi.listTypes(cid, { activeOnly: true }).then((res) =>
+        res.items.map((item) => ({ key: item.key, id: item.id })),
+      )
+    }
+    const types = await typesCache
+    const type = types.find((item) => item.key === table)
+    if (!type) return []
+    const page = await dataModelApi.listRecords(cid, type.id, { page: 1, pageSize: 500 })
+    return (page.items ?? []).map((row) => ({ id: row.id, name: row.name || `#${row.id}` }))
+  }
 
   /** 按引用表懒加载选项（失败按空列表处理，不影响表单其余部分）。 */
   async function ensure(table: string): Promise<ListOption[]> {
@@ -132,8 +148,7 @@ export function useListOptions(cid: number) {
     const existing = options.value[table]
     if (existing) return existing
     if (loading.value[table]) return []
-    const loader = LOADERS[table]
-    if (!loader) return []
+    const loader = LOADERS[table] ?? (() => loadDynamicType(table))
     loading.value[table] = true
     try {
       const items = await loader(cid)
@@ -154,5 +169,13 @@ export function useListOptions(cid: number) {
     return options.value[table] ?? []
   }
 
-  return { optionsFor, ensure, listTableOf, refTableOf }
+  /** 按条目 ID 取展示名；选项未加载/已删除时退回表单保存的 name。 */
+  function nameFor(type: string | undefined, id: number | null | undefined,
+                   fallback = ''): string {
+    const table = listTableOf(type) || refTableOf(type)
+    if (id == null || !table) return fallback
+    return options.value[table]?.find((option) => option.id === id)?.name ?? fallback
+  }
+
+  return { optionsFor, ensure, listTableOf, refTableOf, nameFor }
 }

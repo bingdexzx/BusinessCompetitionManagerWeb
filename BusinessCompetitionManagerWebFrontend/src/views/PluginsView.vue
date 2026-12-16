@@ -200,7 +200,7 @@ onMounted(() => void load())
         <div class="dryrun-block">
           <b>输入项</b>
           <span v-for="(value, key) in dryRunResult.inputs" :key="key" class="dryrun-item">
-            {{ key }}={{ value }}
+            {{ key }}={{ toDisplay(value) }}
           </span>
         </div>
         <el-alert
@@ -359,4 +359,4 @@ onMounted(() => void load())
   max-height: 180px;
   overflow: auto;
 }
-</style>
+</style>

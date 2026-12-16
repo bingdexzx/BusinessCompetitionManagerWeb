@@ -25,7 +25,7 @@ import { formatDateTime, toDisplay } from '@/utils/format'
 import { opLabel } from '@/utils/fieldOps'
 import { useAuthStore } from '@/stores/auth'
 import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
-import { listTableOf, useListOptions } from '@/composables/useListOptions'
+import { listTableOf, refTableOf, useListOptions } from '@/composables/useListOptions'
 import { useCatalog } from '@/composables/useCatalog'
 import { errorMessage } from '@/utils/errors'
 const props = defineProps<{ cid: string; id: string }>()
@@ -167,64 +167,55 @@ function inputSchemaOf(key: string) {
     contractTypes.value.find((t) => t.key === contract.value?.contractTypeKey)?.inputSchema ?? []
   ).find((s) => s.key === key)
 }
-/** LIST 类型输入（如原料清单）在详情页用表格展示 */
+/** LIST 类型输入（多选 + 数量）在详情页用表格展示 */
 function isListKey(key: string): boolean {
   return String(inputSchemaOf(key)?.type ?? '').toUpperCase().startsWith('LIST')
 }
 function listRows(key: string, value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value)) return []
-  return value.map((row) => (row && typeof row === 'object' ? (row as Record<string, unknown>) : { item: String(row) }))
+  return value.map((row) => (
+    row && typeof row === 'object'
+      ? (row as Record<string, unknown>)
+      : { name: String(row) }
+  ))
 }
 function listItemLabel(key: string): string {
-  return inputSchemaOf(key)?.itemLabel || '原料'
+  return inputSchemaOf(key)?.itemLabel || '条目'
 }
-function listSubFields(key: string): Array<{ key: string; label?: string }> {
-  const fields = inputSchemaOf(key)?.fields
-  return fields && fields.length ? fields : [{ key: 'quantity', label: '数量' }]
-}
-/** 清单合计（数量 × 单价），没有单价列时不显示 */
-function listTotal(key: string, value: unknown): number | null {
-  const fields = listSubFields(key).map((f) => f.key)
-  if (!fields.includes('quantity') || !fields.includes('unitPrice')) return null
-  return listRows(key, value).reduce((sum, row) => {
-    const quantity = Number(row.quantity)
-    const price = Number(row.unitPrice)
-    if (!Number.isFinite(quantity) || !Number.isFinite(price)) return sum
-    return sum + quantity * price
-  }, 0)
-}
-/** 输入项展示：REF:companies 类公司引用显示公司名，其余按原值展示 */
+/** 输入项展示：REF 对象显示名称，LIST 行显示名称与数量 */
 function formatInputValue(value: unknown): string {
   if (Array.isArray(value)) {
     return value
       .map((row) => {
         if (row && typeof row === 'object') {
           const record = row as Record<string, unknown>
-          const item = String(record.item ?? '')
-          const extras = Object.entries(record)
-            .filter(([key, cell]) => key !== 'item' && cell !== undefined && cell !== null)
-            .map(([, cell]) => String(cell))
-          return extras.length ? `${item}（${extras.join('，')}）` : item
+          const name = String(record.name ?? record.id ?? '')
+          const quantity = record.quantity
+          return quantity === undefined || quantity === null
+            ? name
+            : `${name} × ${quantity}`
         }
         return String(row)
       })
       .filter(Boolean)
       .join('；')
   }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    if (typeof record.name === 'string') return record.name
+    return JSON.stringify(value)
+  }
   return toDisplay(value)
 }
 function inputDisplay(key: string, value: unknown): string {
-  const schema = (
-    contractTypes.value.find((t) => t.key === contract.value?.contractTypeKey)?.inputSchema ?? []
-  ).find((s) => s.key === key)
-  const type = String(schema?.type ?? '').toUpperCase()
+  const type = String(inputSchemaOf(key)?.type ?? '').toUpperCase()
   if (type.startsWith('LIST')) return formatInputValue(value)
-  if (type.startsWith('REF') && type.includes('COMPAN')) {
-    const id = Number(value)
-    const name = Number.isFinite(id) ? companyNameById.value.get(id) : undefined
-    if (name) return name
+  if (type.startsWith('REF') && value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    if (typeof record.name === 'string') return record.name
+    if (record.id !== undefined && record.id !== null) return String(record.id)
   }
-  return formatInputValue(value)
+  return toDisplay(value)
 }
 // 本合同被他人确认/修改后刷新；1s 内多条信号合并为一次
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -497,24 +488,23 @@ function submitReview(): void {
 interface EditField {
   key: string
   label?: string
-  kind: 'number' | 'boolean' | 'json' | 'text' | 'list'
-  /** 原始输入类型（LIST:parts / REF:companies 之类，用来选下拉选项表） */
+  kind: 'number' | 'boolean' | 'json' | 'text' | 'list' | 'ref'
+  /** 原始输入类型（LIST:parts / REF:companies 之类，用来选选项表） */
   type?: string
-  /** 选填清单：留空允许 */
+  /** 选填输入项：留空允许 */
   optional?: boolean
   itemLabel?: string
-  fields?: Array<{ key: string; label: string; type: string; min?: number }>
 }
 interface ListRow {
-  item: string
-  [key: string]: unknown
+  id?: number
+  name?: string
+  quantity?: number
 }
-function listRowNumber(row: ListRow, key: string): number | undefined {
-  const value = row[key]
-  return typeof value === 'number' ? value : undefined
+function setListRowNumber(row: ListRow, value: unknown): void {
+  row.quantity = typeof value === 'number' ? value : undefined
 }
-function setListRowNumber(row: ListRow, key: string, value: unknown): void {
-  row[key] = typeof value === 'number' ? value : undefined
+function isValidSelectionId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
 const showChangesDialog = ref(false)
 const editFields = ref<EditField[]>([])
@@ -522,18 +512,16 @@ const editNumbers = ref<Record<string, number | undefined>>({})
 const editBools = ref<Record<string, boolean>>({})
 const editJsons = ref<Record<string, string>>({})
 const editTexts = ref<Record<string, string>>({})
+const editRefs = ref<Record<string, number | undefined>>({})
+const editRefNames = ref<Record<string, string>>({})
 const editLists = ref<Record<string, ListRow[]>>({})
-// 清单行选项按引用表取（原料/零件/产品/地图节点）
-const { optionsFor, ensure: ensureListOptions } = useListOptions(Number(props.cid))
+// 多选/单选条目选项按引用表取（内置数据源或动态类型）
+const { optionsFor, nameFor, ensure: ensureListOptions } = useListOptions(Number(props.cid))
 const listTable = listTableOf
 
-/** REF:<表> 输入项 → 下拉选条目 */
-function isRefType(type: string | undefined): boolean {
-  return String(type ?? '').toUpperCase().startsWith('REF')
-}
 function addEditListRow(key: string): void {
   const rows = editLists.value[key] ?? []
-  rows.push({ item: '' })
+  rows.push({})
   editLists.value = { ...editLists.value, [key]: rows }
 }
 function removeEditListRow(key: string, index: number): void {
@@ -550,6 +538,7 @@ function kindOfInputType(type: string): EditField['kind'] {
   if (t.includes('NUMBER') || t === 'INT' || t === 'FLOAT') return 'number'
   if (t.includes('BOOL')) return 'boolean'
   if (t.startsWith('LIST')) return 'list'
+  if (t.startsWith('REF')) return 'ref'
   if (t.includes('JSON') || t.includes('OBJECT') || t.includes('ARRAY')) return 'json'
   return 'text'
 }
@@ -567,6 +556,8 @@ function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
   const bools: Record<string, boolean> = {}
   const jsons: Record<string, string> = {}
   const texts: Record<string, string> = {}
+  const refs: Record<string, number | undefined> = {}
+  const refNames: Record<string, string> = {}
   const lists: Record<string, ListRow[]> = {}
   // 先按合同类型的定义铺满所有输入项（历史合同缺项也能在这里补齐）
   const seen = new Set<string>()
@@ -588,19 +579,33 @@ function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
         type: s.type,
         optional: s.optional,
         itemLabel: s.itemLabel,
-        fields: s.fields,
       })
       const rows = Array.isArray(value) ? value : []
       lists[s.key] = rows.map((row: Record<string, unknown>) => {
-        const record: ListRow = { item: String(row?.item ?? '') }
-        for (const sub of s.fields ?? []) {
-          const cell = row?.[sub.key]
-          record[sub.key] = Number.isFinite(Number(cell)) ? Number(cell) : undefined
+        const id = Number(row?.id)
+        const quantity = Number(row?.quantity)
+        return {
+          id: Number.isInteger(id) && id > 0 ? id : undefined,
+          name: typeof row?.name === 'string' ? row.name : '',
+          quantity: Number.isFinite(quantity) ? quantity : undefined,
         }
-        return record
       })
       if (!(lists[s.key] ?? []).length && !s.optional) {
-        lists[s.key] = [{ item: '' }]
+        lists[s.key] = [{}]
+      }
+    } else if (kind === 'ref') {
+      fields.push({
+        key: s.key,
+        label: s.label,
+        kind,
+        type: s.type,
+        optional: s.optional,
+      })
+      if (value && typeof value === 'object') {
+        const record = value as Record<string, unknown>
+        const id = Number(record.id)
+        refs[s.key] = Number.isInteger(id) && id > 0 ? id : undefined
+        refNames[s.key] = typeof record.name === 'string' ? record.name : ''
       }
     } else if (kind === 'json') {
       fields.push({ key: s.key, label: s.label, kind })
@@ -632,11 +637,13 @@ function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
   editBools.value = bools
   editJsons.value = jsons
   editTexts.value = texts
+  editRefs.value = refs
+  editRefNames.value = refNames
   editLists.value = lists
   for (const f of fields) {
     if (f.kind === 'list' && f.type) void ensureListOptions(listTable(f.type))
-    else if (f.kind === 'text' && isRefType(f.type)) {
-      const refTable = (String(f.type).split(':')[1] ?? '').trim().toLowerCase()
+    else if (f.kind === 'ref' && f.type) {
+      const refTable = refTableOf(f.type)
       if (refTable) void ensureListOptions(refTable)
     }
   }
@@ -656,6 +663,17 @@ function submitChanges(): void {
       inputs[f.key] = value
     } else if (f.kind === 'boolean') {
       inputs[f.key] = editBools.value[f.key] === true
+    } else if (f.kind === 'ref') {
+      const id = editRefs.value[f.key]
+      if (!isValidSelectionId(id)) {
+        if (f.optional) continue
+        ElMessage.warning(`请选择「${label}」`)
+        return
+      }
+      inputs[f.key] = {
+        id,
+        name: nameFor(f.type, id, editRefNames.value[f.key] || ''),
+      }
     } else if (f.kind === 'list') {
       const rows = editLists.value[f.key] ?? []
       if (!rows.length) {
@@ -664,21 +682,21 @@ function submitChanges(): void {
         return
       }
       for (const row of rows) {
-        if (!row.item) {
+        if (!isValidSelectionId(row.id)) {
           ElMessage.warning(`「${label}」有未选择${f.itemLabel || '明细'}的行`)
           return
         }
-        for (const sub of f.fields ?? []) {
-          if (listRowNumber(row, sub.key) === undefined) {
-            ElMessage.warning(`「${label}」有未填写${sub.label || sub.key}的行`)
-            return
-          }
+        if (row.quantity == null || !Number.isFinite(row.quantity) || row.quantity <= 0) {
+          ElMessage.warning(`「${label}」的数量必须大于 0`)
+          return
         }
       }
       inputs[f.key] = rows.map((row) => {
-        const record: Record<string, unknown> = { item: row.item }
-        for (const sub of f.fields ?? []) record[sub.key] = row[sub.key]
-        return record
+        return {
+          id: row.id,
+          name: nameFor(f.type, row.id, row.name || ''),
+          quantity: row.quantity,
+        }
       })
       continue
     } else if (f.kind === 'json') {
@@ -1029,28 +1047,20 @@ async function terminate(): Promise<void> {
                       class="input-list-table"
                      stripe>
                       <el-table-column
-                        prop="item"
+                        prop="name"
                         :label="listItemLabel(key)"
                         min-width="120"
                       />
                       <el-table-column
-                        v-for="sub in listSubFields(key)"
-                        :key="sub.key"
-                        :label="sub.label || sub.key"
+                        prop="quantity"
+                        label="数量"
                         width="120"
                         align="right"
-                      >
-                        <template #default="{ row }">
-                          <span class="value-num">{{ row[sub.key] ?? '—' }}</span>
-                        </template>
-                      </el-table-column>
+                      />
                       <template #empty>
                         <el-empty :image-size="72" description="清单为空" />
                       </template>
                     </el-table>
-                    <div v-if="listTotal(key, value) !== null" class="input-list-total">
-                      合计金额：<span class="value-num">{{ listTotal(key, value) }}</span>
-                    </div>
                   </div>
                   <span v-else class="input-value value-num">{{ inputDisplay(key, value) }}</span>
                 </div>
@@ -1410,8 +1420,8 @@ async function terminate(): Promise<void> {
           />
           <el-switch v-else-if="f.kind === 'boolean'" v-model="editBools[f.key]" />
           <el-select
-            v-else-if="f.kind === 'text' && isRefType(f.type)"
-            v-model="editTexts[f.key]"
+            v-else-if="f.kind === 'ref'"
+            v-model="editRefs[f.key]"
             filterable
             clearable
             :placeholder="`选择${f.label || f.key}`"
@@ -1421,7 +1431,7 @@ async function terminate(): Promise<void> {
               v-for="option in optionsFor(f.type)"
               :key="option.id"
               :label="option.label || option.name"
-              :value="option.name"
+              :value="option.id"
             />
           </el-select>
           <div v-else-if="f.kind === 'list'" class="list-editor">
@@ -1431,7 +1441,7 @@ async function terminate(): Promise<void> {
               class="list-row"
             >
               <el-select
-                v-model="row.item"
+                v-model="row.id"
                 filterable
                 clearable
                 :placeholder="`选择${f.itemLabel || '明细'}`"
@@ -1441,25 +1451,23 @@ async function terminate(): Promise<void> {
                   v-for="option in optionsFor(f.type)"
                   :key="option.id"
                   :label="option.label || option.name || `${f.itemLabel || '明细'} #${option.id}`"
-                  :value="option.name || `${f.itemLabel || '明细'} #${option.id}`"
+                  :value="option.id"
                 />
               </el-select>
               <el-input-number
-                v-for="sub in f.fields ?? []"
-                :key="sub.key"
-                :model-value="listRowNumber(row, sub.key)"
-                :min="sub.min ?? 0"
+                :model-value="row.quantity"
+                :min="0"
                 :controls="false"
-                :placeholder="sub.label || sub.key"
+                placeholder="数量"
                 class="list-qty"
-                @update:model-value="(v: unknown) => setListRowNumber(row, sub.key, v)"
+                @update:model-value="(v: unknown) => setListRowNumber(row, v)"
               />
               <el-button link type="danger" @click="removeEditListRow(f.key, index)">
                 删除
               </el-button>
             </div>
             <el-button size="small" @click="addEditListRow(f.key)">
-              + 添加{{ f.itemLabel || '原料' }}
+              + 添加{{ f.itemLabel || '明细' }}
             </el-button>
           </div>
           <el-input

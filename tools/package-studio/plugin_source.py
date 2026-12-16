@@ -87,21 +87,11 @@ def _helper_ref_field(args, kwargs):
     return field
 
 
-def _helper_list_sub_field(args, kwargs):
-    bound = _bind(('key', 'label', 'min', 'max'), args, kwargs)
-    sub = {'key': bound.get('key'), 'label': bound.get('label'), 'type': 'NUMBER'}
-    _add_bounds(sub, bound)
-    return sub
-
-
 def _helper_list_field(args, kwargs):
-    bound = _bind(('key', 'label', 'table', 'item_label', 'fields', 'optional'), args, kwargs)
+    bound = _bind(('key', 'label', 'table', 'item_label', 'optional'), args, kwargs)
     field = {'key': bound.get('key'), 'label': bound.get('label'),
              'type': f'LIST:{bound.get("table") or ""}',
              'itemLabel': bound.get('item_label') or bound.get('label')}
-    subs = bound.get('fields') or []
-    if subs:
-        field['fields'] = [dict(item) for item in subs]
     _add_optional(field, bound)
     return field
 
@@ -192,7 +182,6 @@ HELPERS = {
     'bool_field': _helper_bool_field,
     'ref_field': _helper_ref_field,
     'list_field': _helper_list_field,
-    'list_sub_field': _helper_list_sub_field,
     'industry_field': _helper_industry_field,
     'industry_number_field': _helper_industry_number_field,
     'industry_text_field': _helper_industry_text_field,
@@ -328,20 +317,8 @@ def _normalize_contract(roles, fields) -> tuple[list[dict], list[dict]]:
         }
         if item['type'].startswith('LIST'):
             item['itemLabel'] = field.get('itemLabel') or item['label']
-            subs = []
-            for sub in field.get('fields') or []:
-                if not isinstance(sub, dict) or not sub.get('key'):
-                    continue
-                clean = {'key': str(sub['key']), 'label': str(sub.get('label') or sub['key']),
-                         'type': 'NUMBER'}
-                for bound in ('min', 'max'):
-                    if sub.get(bound) is not None:
-                        clean[bound] = sub[bound]
-                subs.append(clean)
-            if subs:
-                item['fields'] = subs
         for bound in ('min', 'max'):
-            if field.get(bound) is not None and not item['type'].startswith('LIST'):
+            if field.get(bound) is not None and not item['type'].startswith(('REF', 'LIST')):
                 item[bound] = field[bound]
         if field.get('optional'):
             item['optional'] = True
@@ -391,14 +368,8 @@ def parse_plugin_source(source: str, kind: str) -> dict:
         name = str(values.get('CONTRACT_NAME') or key)
         roles, fields = _normalize_contract(
             values.get('PARTY_ROLES') or [], values.get('INPUT_SCHEMA') or [])
-        region = values.get('MATERIAL_REGION')
-        material_region = None
-        if isinstance(region, dict) and region.get('party') and region.get('field'):
-            material_region = {'party': str(region['party']),
-                               'field': str(region['field'])}
         return {'key': key, 'name': name, 'roles': roles, 'fields': fields,
-                'initial': None, 'raw_initial': None,
-                'material_region': material_region}
+                'initial': None, 'raw_initial': None}
     key = str(values.get('INDUSTRY_KEY') or '')
     name = str(values.get('INDUSTRY_NAME') or key)
     fields = _normalize_industry(values.get('FIELDS') or [])

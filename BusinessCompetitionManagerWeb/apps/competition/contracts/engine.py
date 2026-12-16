@@ -12,6 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 import json
+import math
 import logging
 
 from apps.common import context as ctx
@@ -167,159 +168,63 @@ def node_city_map() -> dict:
 
 
 def basedata_item_details(table: str) -> dict:
-    """基础数据表 → ``{名称: {字段: 值}}``：该条目的全部字段（除 id / 创建 / 更新时间）。
+    """基础数据表 → ``{名称: 原始字段}``。
 
-    字段名与模型一致（下划线命名）；``Decimal`` 转 float，外键取关联对象名称（如 ``node_type`` 返回「城市点位」）。
-    另补关系型数据：``materials`` 加 ``origin``（产地列表）与 ``node_prices``，``parts`` 加原料配比，
-    ``products`` 加零件配比，``tech_nodes`` 加 ``prerequisites``。
-    覆盖 12 张表：materials / parts / products / map_nodes / cities / vehicles / companies /
-    fuels / tech_nodes / infrastructures / warehouses / production_lines。
+    动态类型（materials / parts / products / fuels / tech_nodes 等）直接返回动态
+    记录的原始字段（name、code + data）；地图节点、城市和公司仍是专用数据源。
+    不再往条目里拼配比、前置科技等关系数据，插件改用 ``ctx.links(...)`` 自行聚合。
     """
-    from decimal import Decimal
+    from apps.competition.basedata.models import DataModelType, MapNode
 
-    from apps.competition.basedata import models as basedata
-
-    def as_float(value, default=0.0):
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return default
-
-    def origin_list(value):
-        """产地字段：支持 JSON 数组字符串、列表/元组、逗号分隔字符串。"""
-        if not value:
-            return []
-        if isinstance(value, (list, tuple)):
-            return [str(item).strip() for item in value if str(item).strip()]
-        try:
-            parsed = json.loads(value)
-        except (TypeError, ValueError):
-            parsed = None
-        if isinstance(parsed, list):
-            return [str(item).strip() for item in parsed if str(item).strip()]
-        return [part.strip() for part in str(value).split(',') if part.strip()]
-
-    def dict_map(value):
-        """JSON 对象字符串 → dict（节点价格等字段可能是字符串）。"""
-        if isinstance(value, dict):
-            return value
-        try:
-            parsed = json.loads(value or '{}')
-        except (TypeError, ValueError):
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
-
-    def rows_of(model, **filters) -> dict:
-        """整表序列化：名称 → 全部具体字段（跳过 id/时间戳/名称本身），外键取关联名称。"""
-        skip = {'id', 'created_at', 'updated_at', 'name'}
-        fields = [
-            field for field in model._meta.concrete_fields
-            if field.name not in skip
-        ]
-        out = {}
-        for obj in model.objects.filter(**filters):
-            row = {}
-            for field in fields:
-                if field.is_relation:
-                    related = getattr(obj, field.name, None)
-                    row[field.name] = str(related) if related is not None else ''
-                    continue
-                value = getattr(obj, field.attname)
-                if isinstance(value, Decimal):
-                    value = as_float(value)
-                row[field.name] = value
-            out[str(obj.name)] = row
-        return out
+    from apps.competition.basedata import dataschema
 
     table = str(table or '').strip().lower()
-    details: dict = {}
-
-    if table == 'materials':
-        details = rows_of(basedata.Material)
-        for row in details.values():
-            row['origin'] = origin_list(row.get('origin'))
-            row['node_prices'] = dict_map(row.get('node_prices'))
-            row['carbon_emission_coefficient'] = as_float(
-                row.get('carbon_emission_coefficient'))
-    elif table == 'parts':
-        details = rows_of(basedata.Part)
-        for row in details.values():
-            row['materials'] = {}
-        for part, material, ratio in basedata.PartMaterial.objects.values_list(
-                'part__name', 'material__name', 'ratio'):
-            details.setdefault(str(part), {'materials': {}})
-            details[str(part)]['materials'][str(material)] = as_float(ratio)
-    elif table == 'products':
-        details = rows_of(basedata.Product)
-        for row in details.values():
-            row['parts'] = {}
-        for product, part, ratio in basedata.ProductPart.objects.values_list(
-                'product__name', 'part__name', 'ratio'):
-            details.setdefault(str(product), {'parts': {}})
-            details[str(product)]['parts'][str(part)] = as_float(ratio)
-    elif table == 'map_nodes':
-        details = rows_of(basedata.MapNode)
-        for row in details.values():
-            row['region'] = row.get('region') or ''
-            row['city'] = row.get('city') or ''
-    elif table == 'fuels':
-        details = rows_of(basedata.Fuel)
-        for row in details.values():
-            row['price_per_liter'] = as_float(row.get('price_per_liter'))
-    elif table == 'tech_nodes':
-        details = rows_of(basedata.TechNode)
-        for row in details.values():
-            row['description'] = row.get('description') or ''
-            row['research_cost'] = as_float(row.get('research_cost'))
-            row['prerequisites'] = []
-        for node, prerequisite in basedata.TechPrerequisite.objects.values_list(
-                'node__name', 'prerequisite__name'):
-            details.setdefault(str(node), {'prerequisites': []})
-            details[str(node)]['prerequisites'].append(str(prerequisite))
-    elif table == 'infrastructures':
-        details = rows_of(basedata.Infrastructure)
-    elif table == 'warehouses':
-        details = rows_of(basedata.Warehouse)
-        for row in details.values():
-            row['capacity'] = as_float(row.get('capacity'))
-            row['price'] = as_float(row.get('price'))
-            row['type'] = row.get('type') or ''
-    elif table == 'production_lines':
-        details = rows_of(basedata.ProductionLine)
-        for row in details.values():
-            row['price'] = as_float(row.get('price'))
-            row['labor_count'] = as_float(row.get('labor_count'))
-            row['max_per_year'] = as_float(row.get('max_per_year'))
-    elif table == 'vehicles':
-        details = rows_of(basedata.Vehicle)
-        for row in details.values():
-            row['price'] = as_float(row.get('price'))
-    elif table == 'cities':
-        # 只取「城市点位」节点（排除矿点/车站/路网顶点）
-        details = rows_of(basedata.MapNode, node_type__name='城市点位')
-        for row in details.values():
-            row['region'] = row.get('region') or ''
-            row['city'] = row.get('city') or ''
-    elif table == 'companies':
+    if table in ('map_nodes', 'cities'):
+        qs = MapNode.objects.select_related('node_type').all()
+        if table == 'cities':
+            qs = qs.filter(node_type__name='城市点位')
+        out = {}
+        for node in qs:
+            out[str(node.name)] = {
+                'name': str(node.name),
+                'node_type': node.node_type.name if node.node_type_id else '',
+                'x': node.x,
+                'y': node.y,
+                'region': node.region or '',
+                'city': node.city or '',
+            }
+        return out
+    if table == 'companies':
         from apps.competition.companies.models import Company
 
-        for name, industry in Company.objects.values_list('name', 'industry_key'):
-            details[str(name)] = {'industry': industry or ''}
+        return {
+            str(name): {'name': str(name), 'industry': industry or ''}
+            for name, industry in Company.objects.values_list('name', 'industry_key')
+        }
+    if DataModelType.objects.filter(key=table).exists():
+        return dataschema.raw_records_map(table)
+    return {}
 
-    return details
+
+def basedata_links(table: str, name: str, relation_key=None, direction='both') -> list:
+    """动态类型记录的关系（合同插件 ``ctx.links`` 的数据源）。"""
+    from apps.competition.basedata import dataschema
+
+    return dataschema.linked_items(table, name, relation_key, direction)
 
 
 def material_region_prices(regions: dict | None = None) -> dict:
     """原料「按地点价格」→ ``{原料: {区域: 参考价}}``（ctx.material_price 的数据源）。
 
-    ``Material.node_prices`` 是 ``{地图节点 ID: 价格}``，这里换算成节点所在区域的参考价：
+    动态原料记录的 ``node_prices`` 是 ``{地图节点 ID: 价格}``，这里换算成节点所在区域的参考价：
     同一区域多个城市取算术平均；空价/非数字（<=0）视为未填价；无区域归属的节点跳过。
     """
-    from apps.competition.basedata.models import Material
+    from apps.competition.basedata import dataschema
 
     region_of = regions if regions is not None else node_maps()['region']
     prices = {}
-    for name, raw in Material.objects.values_list('name', 'node_prices'):
+    for record in dataschema.records_by_type_key('materials', with_data=True):
+        name, raw = record.name, (record.data or {}).get('node_prices')
         try:
             node_prices = json.loads(raw or '{}')
         except (TypeError, ValueError):
@@ -346,7 +251,7 @@ def material_region_prices(regions: dict | None = None) -> dict:
     return prices
 
 
-def build_context(contract: Contract, *, basis=None):
+def build_context(contract: Contract, *, basis=None, module=None):
     """构造插件 ctx：参与方解析、输入参数、公司字段读取，不暴露 ORM。
 
     批量预取（消 N+1）：产业字段全表一次、参与方公司字段值一次；取值优先级同 ``_read_value``。
@@ -380,10 +285,21 @@ def build_context(contract: Contract, *, basis=None):
                 fields[(role, key)] = _pick_value(
                     rows_by_key.get((company.id, key), []), fiscal_year)
 
+    raw_inputs = contract.inputs or {}
+    if module is None:
+        try:
+            module = load_contract_module(contract)
+        except Exception:  # noqa: BLE001 —— 上下文构造不因插件缓存缺失而丢失旧能力
+            logger.debug('合同插件未加载，输入项按原值注入', exc_info=True)
+            module = None
+    context_inputs = (
+        enrich_context_inputs(module, raw_inputs)
+        if module is not None else raw_inputs
+    )
     maps = node_maps()
     return ContractContext(
         parties={role: company.name for role, company in companies.items()},
-        inputs=contract.inputs or {},
+        inputs=context_inputs,
         fields=fields,
         industries={role: company.industry_key for role, company in companies.items()},
         # 城市节点 → 区域名 / 任意节点 → 城市：插件据此把导入的数据换成区域或城市
@@ -393,6 +309,7 @@ def build_context(contract: Contract, *, basis=None):
         material_prices=material_region_prices(maps['region']),
         # 基础数据条目的数值（价格/容量/用工数/前置科技…）：ctx.item_detail 按需查询
         item_detail_provider=basedata_item_details,
+        links_provider=basedata_links,
     )
 
 
@@ -409,7 +326,7 @@ def _call_plugin(fn, context, label: str):
 
 def run_check_ex(module, contract: Contract, *, basis=None) -> tuple:
     """运行 check 并附带**检查依据快照**（当时字段值，供账本重演替换展示）。"""
-    context = build_context(contract, basis=basis)
+    context = build_context(contract, basis=basis, module=module)
     problems = _call_plugin(module.check, context, 'check')
     problems = [str(p) for p in (problems or [])]
     snapshot = {}
@@ -439,7 +356,7 @@ def record_check(contract: Contract, checkpoint: str, problems: list, *, user=No
 
 
 def run_apply(module, contract: Contract, *, basis=None) -> list:
-    context = build_context(contract, basis=basis)
+    context = build_context(contract, basis=basis, module=module)
     effects = _call_plugin(module.apply, context, 'apply') or []
     return list(effects)
 
@@ -780,130 +697,249 @@ def load_contract_module_simple(contract_type_key, plugin_version):
     return contract_module_for(contract_type_key, plugin_version)
 
 
+REF_PREFIX = 'REF'
 LIST_PREFIX = 'LIST'
-LIST_ITEM_KEY = 'item'
 
 
-def _ref_exists(table: str, value) -> bool:
-    """LIST 行里的引用是否存在于基础数据（按名称）。"""
-    text = str(value or '').strip()
-    if not text:
-        return False
+def _selection_table(raw_type) -> str:
+    text = str(raw_type or '').strip()
+    if ':' not in text:
+        return ''
+    return text.split(':', 1)[1].strip().lower()
+
+
+def _selection_id(value) -> int | None:
+    """REF 输入值 ``{'id': ...}`` 的条目 ID。"""
+    if not isinstance(value, dict):
+        return None
+    raw = value.get('id')
+    if raw is None or isinstance(raw, bool):
+        return None
     try:
-        if table == 'materials':
-            from apps.competition.basedata.models import Material
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
 
-            return Material.objects.filter(name=text).exists()
-        if table == 'products':
-            from apps.competition.basedata.models import Product
 
-            return Product.objects.filter(name=text).exists()
-        if table == 'parts':
-            from apps.competition.basedata.models import Part
+def _selection_quantity(value) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
-            return Part.objects.filter(name=text).exists()
-        if table == 'map_nodes':
-            from apps.competition.basedata.models import MapNode
 
-            return MapNode.objects.filter(name=text).exists()
-        if table == 'fuels':
-            from apps.competition.basedata.models import Fuel
+def _selection_item(table: str, raw_id, cache: dict | None = None):
+    """按「表键 + 条目 ID」解析下拉选中项：``{id, name, data}``。
 
-            return Fuel.objects.filter(name=text).exists()
-        if table == 'tech_nodes':
-            from apps.competition.basedata.models import TechNode
-
-            return TechNode.objects.filter(name=text).exists()
-        if table == 'infrastructures':
-            from apps.competition.basedata.models import Infrastructure
-
-            return Infrastructure.objects.filter(name=text).exists()
-        if table == 'warehouses':
-            from apps.competition.basedata.models import Warehouse
-
-            return Warehouse.objects.filter(name=text).exists()
-        if table == 'production_lines':
-            from apps.competition.basedata.models import ProductionLine
-
-            return ProductionLine.objects.filter(name=text).exists()
-        if table == 'vehicles':
-            from apps.competition.basedata.models import Vehicle
-
-            return Vehicle.objects.filter(name=text).exists()
-        if table == 'cities':
-            from apps.competition.basedata.models import MapNode
-
-            return MapNode.objects.filter(name=text, node_type__name='城市点位').exists()
-        if table == 'companies':
-            from apps.competition.companies.models import Company
-
-            return Company.objects.filter(name=text).exists()
-        if table == 'regions':
-            from apps.competition.basedata.models import MapNode
-            from apps.competition.regions.models import Region
-
-            return (Region.objects.filter(name=text).exists()
-                    or MapNode.objects.filter(region=text).exists())
-    except Exception:  # noqa: BLE001 —— 查询失败不能当成“引用存在”，否则错误数据会混入合同
+    ``data`` 是该条目当前的原始字段；动态类型不包含关系数据，关系仍用 ctx.links。
+    """
+    try:
+        rid = int(str(raw_id).strip())
+    except (TypeError, ValueError):
+        return None
+    if rid <= 0:
+        return None
+    table = str(table or '').strip().lower()
+    cache_key = (table, rid)
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
+    try:
+        item = _resolve_selection_item(table, rid)
+    except RuntimeError:
+        # 无比赛库上下文（如单元测试直接调用校验函数）
+        logger.debug('合同选择项解析缺少比赛库上下文 table=%s id=%s', table, rid)
+        item = None
+    except Exception:  # noqa: BLE001 —— 查询失败不能当成“引用存在”
         logger.warning(
-            '合同引用校验失败 table=%s value=%s', table, text, exc_info=True)
-        return False
-    return True
+            '合同选择项解析失败 table=%s id=%s', table, rid, exc_info=True)
+        item = None
+    if cache is not None:
+        cache[cache_key] = item
+    return item
+
+
+def _resolve_selection_item(table: str, rid: int):
+    if table in ('map_nodes', 'cities'):
+        from apps.competition.basedata.models import MapNode
+
+        qs = MapNode.objects.select_related('node_type').filter(pk=rid)
+        if table == 'cities':
+            qs = qs.filter(node_type__name='城市点位')
+        node = qs.first()
+        if node is None:
+            return None
+        return {
+            'id': node.pk,
+            'name': node.name,
+            'data': {
+                'name': node.name,
+                'node_type': node.node_type.name if node.node_type_id else '',
+                'x': node.x,
+                'y': node.y,
+                'region': node.region or '',
+                'city': node.city or '',
+            },
+        }
+    if table == 'companies':
+        from apps.competition.companies.models import Company
+
+        company = Company.objects.filter(pk=rid).first()
+        if company is None:
+            return None
+        return {
+            'id': company.pk,
+            'name': company.name,
+            'data': {'name': company.name, 'industry': company.industry_key or ''},
+        }
+    if table == 'regions':
+        from apps.competition.regions.models import Region
+
+        region = Region.objects.filter(pk=rid).first()
+        if region is None:
+            return None
+        return {'id': region.pk, 'name': region.name, 'data': {'name': region.name}}
+
+    from apps.competition.basedata import dataschema, dataschema_storage as storage
+    from apps.competition.basedata.models import DataModelRecord, DataModelType
+
+    type_obj = DataModelType.objects.filter(key=table).first()
+    if type_obj is None:
+        return None
+    record = (DataModelRecord.objects
+              .select_related('type')
+              .filter(pk=rid, type=type_obj)
+              .first())
+    if record is None:
+        return None
+    storage.attach_record_data([record])
+    return {
+        'id': record.pk,
+        'name': record.name,
+        'data': dataschema.raw_record_data(record),
+    }
+
+
+def _validate_ref_input(schema, value) -> list:
+    """REF 输入：单个 ``{id, name}``，按 ID 校验条目存在。"""
+    label = schema.get('label') or schema.get('key')
+    if value is None or value == '' or value == {}:
+        return [] if schema.get('optional') else [f'缺少输入项 {label}']
+    if not isinstance(value, dict):
+        return [f'输入项「{label}」格式不正确']
+    rid = _selection_id(value)
+    if rid is None:
+        return [f'输入项「{label}」缺少有效的条目 ID']
+    table = _selection_table(schema.get('type'))
+    if not table:
+        return [f'输入项「{label}」未配置数据表']
+    if _selection_item(table, rid) is None:
+        return [f'输入项「{label}」选中的条目不存在']
+    return []
 
 
 def _validate_list_input(schema, value) -> list:
-    """LIST 类型输入（如原料清单）：行结构 + 引用存在性 + 每行字段校验。
+    """LIST 输入：有序行 ``[{id, name, quantity}]``（数量隐含，不再有自定义行字段）。
 
-    ``optional=True`` 的清单允许整项留空（一行都没有），用于「多清单任选」的合同。
+    ``optional=True`` 的清单允许整项留空；每行数量必须大于 0。
     """
     label = schema.get('label') or schema.get('key')
-    rows = value if isinstance(value, list) else None
+    if value is None or value == '':
+        rows = None
+    elif isinstance(value, list):
+        rows = value
+    else:
+        return [f'{label} 格式不正确']
     if not rows:
         return [] if schema.get('optional') else [f'缺少输入项 {label}']
     problems = []
     min_items = schema.get('minItems')
     if min_items is not None and len(rows) < int(min_items):
         problems.append(f'{label} 至少需要 {min_items} 行')
-
-    # 引用表：优先 itemType，其次从 type（LIST:materials）里取
-    raw_type = str(schema.get('type') or '')
-    item_type = str(schema.get('itemType') or '').upper()
-    if not item_type and ':' in raw_type:
-        item_type = raw_type.split(':', 1)[1].strip().upper()
-    table = item_type.split(':', 1)[-1].strip().lower() if item_type else ''
-    item_label = schema.get('itemLabel') or '原料'
-    fields = list(schema.get('fields') or [])
-
+    table = _selection_table(schema.get('type'))
+    if not table:
+        problems.append(f'{label} 未配置数据表')
+        return problems
+    item_label = schema.get('itemLabel') or '条目'
     for index, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             problems.append(f'{label} 第 {index} 行格式不正确')
             continue
-        item = row.get(LIST_ITEM_KEY)
-        if not str(item or '').strip():
+        rid = _selection_id(row)
+        if rid is None:
             problems.append(f'{label} 第 {index} 行缺少{item_label}')
             continue
-        if table and not _ref_exists(table, item):
-            problems.append(f'{label} 第 {index} 行的{item_label}「{item}」不存在')
-        for field in fields:
-            key = field.get('key')
-            field_label = field.get('label') or key
-            cell = row.get(key)
-            if cell is None or str(cell).strip() == '':
-                problems.append(f'{label} 第 {index} 行缺少{field_label}')
-                continue
-            if str(field.get('type') or '').upper().startswith('NUMBER'):
-                try:
-                    number = float(cell)
-                except (TypeError, ValueError):
-                    problems.append(f'{label} 第 {index} 行的{field_label}不是数字')
-                    continue
-                if field.get('min') is not None and number < float(field['min']):
-                    problems.append(
-                        f'{label} 第 {index} 行的{field_label}小于最小值 {field["min"]}')
-                if field.get('max') is not None and number > float(field['max']):
-                    problems.append(
-                        f'{label} 第 {index} 行的{field_label}大于最大值 {field["max"]}')
+        quantity = _selection_quantity(row.get('quantity'))
+        if quantity is None:
+            problems.append(f'{label} 第 {index} 行缺少或填写了错误的数量')
+        elif quantity <= 0:
+            problems.append(f'{label} 第 {index} 行的数量必须大于 0')
+        if _selection_item(table, rid) is None:
+            selected_name = row.get('name') or rid
+            problems.append(
+                f'{label} 第 {index} 行的{item_label}「{selected_name}」不存在')
     return problems
+
+
+def enrich_context_inputs(module, inputs) -> dict:
+    """把合同输入中的选中项解析成插件可直接遍历的富对象。
+
+    - ``REF:<table>``：``{id, name, data}``
+    - ``LIST:<table>``：按提交顺序的 ``[{id, name, quantity, data}]``
+    - 其他普通输入原样透传；数据不落库，每次执行按当前数据模型解析。
+    """
+    raw_inputs = inputs if isinstance(inputs, dict) else {}
+    schema_by_key = {
+        str(schema.get('key')): schema
+        for schema in (getattr(module, 'INPUT_SCHEMA', []) or [])
+        if isinstance(schema, dict) and schema.get('key')
+    }
+    cache: dict = {}
+    result = {}
+    for key, value in raw_inputs.items():
+        schema = schema_by_key.get(str(key))
+        raw_type = str((schema or {}).get('type') or '').upper()
+        if raw_type.startswith(REF_PREFIX):
+            result[key] = _enrich_ref_value(schema, value, cache)
+        elif raw_type.startswith(LIST_PREFIX):
+            result[key] = _enrich_list_value(schema, value, cache)
+        else:
+            result[key] = value
+    return result
+
+
+def _enrich_ref_value(schema, value, cache: dict):
+    if not isinstance(value, dict):
+        return value
+    table = _selection_table(schema.get('type'))
+    info = _selection_item(table, _selection_id(value), cache) if table else None
+    if info is None:
+        item = dict(value)
+        item.setdefault('data', {})
+        return item
+    return {'id': info['id'], 'name': info['name'], 'data': info['data']}
+
+
+def _enrich_list_value(schema, value, cache: dict):
+    if not isinstance(value, list):
+        return value
+    table = _selection_table(schema.get('type'))
+    rows = []
+    for row in value:
+        if not isinstance(row, dict):
+            rows.append(row)
+            continue
+        info = _selection_item(table, _selection_id(row), cache) if table else None
+        enriched = {
+            'id': info['id'] if info else row.get('id'),
+            'name': info['name'] if info else (row.get('name') or ''),
+            'quantity': _selection_quantity(row.get('quantity')),
+            'data': info['data'] if info else {},
+        }
+        rows.append(enriched)
+    return rows
 
 
 def _validate_inputs(module, parties, inputs, *, require_party_roles: bool = True) -> list:
@@ -926,20 +962,16 @@ def _validate_inputs(module, parties, inputs, *, require_party_roles: bool = Tru
                     f'缺少必选参与方 {spec.get("label") or role}')
     for s in module.INPUT_SCHEMA:
         value = (inputs or {}).get(s['key'])
-        if str(s.get('type') or '').upper().startswith(LIST_PREFIX):
+        raw_type = str(s.get('type') or '').upper()
+        if raw_type.startswith(LIST_PREFIX):
             problems.extend(_validate_list_input(s, value))
+            continue
+        if raw_type.startswith(REF_PREFIX):
+            problems.extend(_validate_ref_input(s, value))
             continue
         if isinstance(value, str):
             value = value.strip()
-        # REF:<表> 输入项填条目名称，提交前校验存在
-        raw_type = str(s.get('type') or '')
-        if raw_type.upper().startswith('REF') and value not in (None, ''):
-            table = raw_type.split(':', 1)[1].strip().lower() if ':' in raw_type else ''
-            if table and not _ref_exists(table, value):
-                problems.append(
-                    f'输入项「{s.get("label") or s["key"]}」的取值「{value}」不存在')
-                continue
-        # 合同输入项一律必填（LIST 的 optional 例外见 _validate_list_input）
+        # 普通输入项沿用原校验；REF/LIST 的选填例外在各自校验函数里处理
         if s.get('type') == 'BOOLEAN':
             if value is None:
                 problems.append(f'缺少输入项 {s.get("label") or s["key"]}')

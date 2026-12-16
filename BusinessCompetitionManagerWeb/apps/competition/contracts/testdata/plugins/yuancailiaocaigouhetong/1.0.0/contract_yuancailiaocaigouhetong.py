@@ -5,7 +5,9 @@
 
 约定：
 - 库存字段 `yuanliaokucun`、资金字段 `yinhangzhanghu` 由产业插件定义；
-- 清单行结构 `{'item': '铁', 'quantity': 10, 'unitPrice': 5}`；
+- 输入 `原料清单` 为 LIST:materials，引擎注入的每行是
+  `{'id', 'name', 'quantity', 'data'}`；插件自己按数量与当前参考价聚合；
+- 单价不是输入字段，`check/apply` 使用 `ctx.price(原料名)` 的全国参考价；
 - 库存不足 / 资金不足都在 check 阶段拦下，提交前就能看到问题。
 
 查价（2026-11 新增）：
@@ -27,10 +29,6 @@ INPUT_SCHEMA = [
         'type': 'LIST:materials',
         'itemLabel': '原料',
         'minItems': 1,
-        'fields': [
-            {'key': 'quantity', 'label': '数量', 'type': 'NUMBER', 'min': 1},
-            {'key': 'unitPrice', 'label': '单价', 'type': 'NUMBER', 'min': 0},
-        ],
     },
 ]
 
@@ -62,13 +60,16 @@ def _stock(raw):
 def _rows(ctx):
     rows = []
     for row in ctx.input_list('原料清单') or []:
-        item = str(row.get('item') or '').strip()
+        item = str(row.get('name') or '').strip()
         if not item:
             continue
+        price = query_price(ctx, item)
         rows.append({
+            'id': row.get('id'),
             'item': item,
             'quantity': _num(row.get('quantity')),
-            'unitPrice': _num(row.get('unitPrice')),
+            'unitPrice': round(price, 4) if price is not None else 0.0,
+            'data': row.get('data') or {},
         })
     return rows
 

@@ -59,7 +59,8 @@ class ContractContext:
 
     def __init__(self, parties=None, inputs=None, fields=None, basedata=None,
                  industries=None, node_regions=None, node_cities=None,
-                 material_prices=None, item_detail_provider=None):
+                 material_prices=None, item_detail_provider=None,
+                 links_provider=None):
         self._parties = parties or {}
         self._inputs = inputs or {}
         self._fields = fields or {}
@@ -74,6 +75,9 @@ class ContractContext:
         # 基础数据条目的数值：table -> {名称: {字段: 值}}（价格/容量/用工数/前置科技…）
         self._item_detail_provider = item_detail_provider
         self._item_detail_cache = {}
+        # 动态数据关系：table, name -> 关联另一端原始记录（由引擎按需查询）
+        self._links_provider = links_provider
+        self._links_cache = {}
 
     def party(self, role: str) -> str | None:
         """参与方角色 → 公司名；未分配返回 ``None``。
@@ -96,19 +100,26 @@ class ContractContext:
         return self._industries.get(role)
 
     def input(self, key: str, default=None):
-        """原样返回输入值（可能是 str / int / float / bool / dict，取决于录入方式）。"""
+        """读取合同输入项。
+
+        普通输入原样返回；数据模型输入由引擎按当前数据解析：
+
+        - ``REF:<表>`` 单选：``{'id': 1, 'name': '铁', 'data': {...}}``
+        - ``LIST:<表>`` 多选：``[{'id': 1, 'name': '铁', 'quantity': 2, 'data': {...}}, ...]``
+          （顺序与录入顺序一致，多选行也可用 ``ctx.input_list(key)``）。
+        """
         return self._inputs.get(key, default)
 
     def input_list(self, key: str) -> list:
-        """清单类输入（如原料清单）→ ``[{'item': '铁', 'quantity': 10}, ...]``。
+        """多选输入（``LIST:<表>``）→ 有序富行列表。
 
-        每行原样返回（数值可能仍是字符串），用 ``float(row['quantity'])`` 或
-        ``ctx.number(row.get('quantity'))`` 归一。
+        每行 ``{'id', 'name', 'quantity', 'data'}``；``data`` 是该条目当前数据，
+        数量已归一为数字。缺失或非多选输入返回 ``[]``。插件可自行遍历、聚合。
         """
         value = self._inputs.get(key)
         if not isinstance(value, list):
             return []
-        return [dict(row) if isinstance(row, dict) else {'item': row} for row in value]
+        return [dict(row) if isinstance(row, dict) else {'name': row} for row in value]
 
     @staticmethod
     def number(value, default: float = 0.0) -> float:
@@ -131,8 +142,14 @@ class ContractContext:
             return default
 
     def input_text(self, key: str, default: str = '') -> str:
-        """输入项按文本读取（None → default，去首尾空格）。"""
+        """输入项按文本读取（None → default，去首尾空格）。
+
+        ``REF:<表>`` 单选传入富对象时取它的 ``name``，便于只关心展示名的插件使用；
+        要读取条目字段请直接用 ``ctx.input(key)['data']``。
+        """
         value = self._inputs.get(key)
+        if isinstance(value, dict):
+            value = value.get('name')
         if value is None:
             return default
         return str(value).strip() or default
@@ -243,12 +260,10 @@ class ContractContext:
     def item(self, table, name, default=None):
         """按「基础数据表 + 条目名」返回该条目的全部数值（字典）；查不到返回 ``default``。
 
-        表与典型返回：
-        ``materials`` 产地/碳排/按地点价格；``parts`` 原料配比；``products`` 零件配比；
-        ``map_nodes`` / ``cities`` 区域/城市/坐标；``fuels`` 燃料单价；
-        ``tech_nodes`` 描述/研发成本/前置科技；``infrastructures`` 面积/价格/加成；
-        ``warehouses`` 容量/价格/类型；``production_lines`` 价格/用工数/年产能；
-        ``vehicles`` 载具全部字段；``companies`` 产业 key。
+        动态类型返回该记录的**原始字段**（name/code + data 中的字段），不再预先拼
+        配比、前置科技等关系数据；关系请用 :meth:`links` / :meth:`related` 自行聚合。
+        地图节点、城市、公司仍是内置数据源；``map_nodes`` / ``cities`` 返回区域/城市/坐标，
+        ``companies`` 返回产业 key。``materials`` 的按地点价格可通过 ``node_prices`` 原值读取。
         """
         table = str(table or '').strip().lower()
         name = str(name or '').strip()
@@ -260,6 +275,38 @@ class ContractContext:
     def item_names(self, table) -> list:
         """某张基础数据表的全部条目名（排序；取不到返回空列表）。"""
         return sorted(self.items(table) or {})
+
+    # ------------------------------------------------------------ 动态关系
+    def links(self, table, name, relation_key=None, direction='both') -> list:
+        """查询动态记录的关系，返回 ``[{relation, direction, attrs, type, name, id, data}, ...]``。
+
+        - ``table`` / ``name``：当前记录的类型键和名称（例如 ``ctx.links('parts', '齿轮')``）；
+        - ``relation_key``：关系键（如 ``'parts.materials'``、``'products.parts'``），不填则查全部关系；
+        - ``direction``：``'out'`` 当前记录 → 对方，``'in'`` 对方 → 当前记录，``'both'`` 两者；
+        - ``data`` 是对方记录的原始字段；``attrs`` 是关系上的属性（如 ``{'ratio': 2.0}``）。
+        """
+        table = str(table or '').strip().lower()
+        name = str(name or '').strip()
+        relation_key = str(relation_key or '').strip() or None
+        direction = str(direction or 'both').strip().lower()
+        if direction not in ('both', 'out', 'in'):
+            direction = 'both'
+        cache_key = (table, name, relation_key, direction)
+        if cache_key in self._links_cache:
+            return [dict(item) for item in self._links_cache[cache_key]]
+        if self._links_provider is None or not table or not name:
+            return []
+        try:
+            result = list(self._links_provider(table, name, relation_key, direction) or [])
+        except Exception:  # noqa: BLE001 —— 读取失败不拖垮合同检查
+            result = []
+        self._links_cache[cache_key] = result
+        return [dict(item) for item in result]
+
+    def related(self, table, name, relation_key=None, direction='out') -> list:
+        """等价于 :meth:`links` 但只返回对方记录的原始字段列表（丢弃关系属性）。"""
+        return [item.get('data') or {} for item in self.links(
+            table, name, relation_key, direction)]
 
     # ------------------------------------------------------------ 旧名别名（已弃用）
     # 只做转发，保证老插件不用改；新插件请用上面的短名。

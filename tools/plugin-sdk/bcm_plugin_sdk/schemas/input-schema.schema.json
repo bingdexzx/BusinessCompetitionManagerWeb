@@ -9,7 +9,7 @@
     "properties": {
       "key": {
         "type": "string",
-        "description": "输入键；插件里用 ctx.input(key) / ctx.input_list(key) 读取"
+        "description": "输入键；普通输入/REF 用 ctx.input(key)，LIST 用 ctx.input_list(key)"
       },
       "label": {
         "type": "string",
@@ -17,36 +17,16 @@
       },
       "type": {
         "type": "string",
-        "description": "NUMBER / TEXT / BOOLEAN / REF:<表> / LIST:<表>",
-        "pattern": "^(NUMBER|TEXT|BOOLEAN|BOOL|(REF|LIST):(materials|parts|products|map_nodes|cities|vehicles|companies|regions|fuels|tech_nodes|infrastructures|warehouses|production_lines))$"
+        "description": "NUMBER / TEXT / BOOLEAN / REF:<表>（单选，插件收到 {id,name,data}）/ LIST:<表>（多选，每行带数量，插件收到有序富行列表）",
+        "pattern": "^(NUMBER|TEXT|BOOLEAN|BOOL|(REF|LIST):[a-z][a-z0-9_]*)$"
       },
       "optional": {
         "type": "boolean",
-        "description": "仅 LIST 有意义：整项可以留空（界面标「选填」）"
+        "description": "REF/LIST 可留空（界面标「选填」）；普通输入沿用平台原规则"
       },
       "itemLabel": {
         "type": "string",
-        "description": "清单里每个条目的中文名（如 原料、零件、地点）"
-      },
-      "fields": {
-        "type": "array",
-        "description": "清单行内字段；空数组 = 只登记条目（不填数量）",
-        "items": {
-          "type": "object",
-          "required": ["key", "label", "type"],
-          "properties": {
-            "key": {"type": "string", "description": "行字段键，如 quantity"},
-            "label": {"type": "string", "description": "行字段中文名"},
-            "type": {"type": "string", "enum": ["NUMBER"], "description": "目前仅支持 NUMBER"},
-            "min": {"type": "number", "description": "最小值"},
-            "max": {"type": "number", "description": "最大值"}
-          },
-          "additionalProperties": false
-        }
-      },
-      "itemType": {
-        "type": "string",
-        "description": "可选：清单引用的基础数据表名（如 materials），优先于 type 中的 LIST:<表>"
+        "description": "LIST 条目的中文名（如 原料、零件、地点）"
       },
       "minItems": {
         "type": "integer",

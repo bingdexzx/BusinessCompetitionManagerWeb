@@ -3,6 +3,7 @@
 用仓库内测试夹具插件（testdata/plugins/yuancailiaocaigouhetong/1.0.0）跑通创建到落账。
 """
 
+import json
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
@@ -10,7 +11,8 @@ from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
 
 from apps.common import context as ctx
-from apps.competition.basedata.models import Material
+from apps.competition.basedata.models import MapNode, MapNodeType
+from apps.competition.basedata.testing import make_record, seed_schema
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
@@ -41,6 +43,7 @@ class MaterialPurchaseContractTests(TestCase):
             name='原料采购赛', code='MPC', db_name=ALIAS)
         self.cid = self.competition.pk
         ctx.set_competition_context(self.cid, ALIAS)
+        seed_schema()
 
         self.user = get_user_model().objects.create_user(
             username='mpc_user', password='x' * 12, email='mpc@test.local',
@@ -54,9 +57,15 @@ class MaterialPurchaseContractTests(TestCase):
                 field_key=key, name=name, field_type=field_type,
                 data_table=IndustryField.DataTable.ENTITY)
 
-        for material_name in ('铁', '铜'):
-            Material.objects.create(
-                name=material_name, origin='甲', carbon_emission_coefficient=1.0)
+        city_type = MapNodeType.objects.create(name='城市点位')
+        self.city = MapNode.objects.create(
+            name='松平', region='甲区', node_type=city_type)
+        self.iron = make_record(
+            'materials', '铁', origin='甲', carbon_emission_coefficient=1.0,
+            node_prices=json.dumps({str(self.city.id): 5}))
+        self.copper = make_record(
+            'materials', '铜', origin='甲', carbon_emission_coefficient=1.0,
+            node_prices=json.dumps({str(self.city.id): 20}))
 
         self.seller = Company.objects.create(name='卖方公司')
         self.buyer = Company.objects.create(name='买方公司')
@@ -105,10 +114,13 @@ class MaterialPurchaseContractTests(TestCase):
         row = CompanyFieldValue.objects.filter(company=company, field_key=key).first()
         return row.value if row else None
 
+    def _row(self, record, quantity):
+        return {'id': record.id, 'name': record.name, 'quantity': quantity}
+
     def test_apply_moves_stock_and_cash(self):
         contract = self._create([
-            {'item': '铁', 'quantity': 10, 'unitPrice': 5},
-            {'item': '铜', 'quantity': 2, 'unitPrice': 20},
+            self._row(self.iron, 10),
+            self._row(self.copper, 2),
         ])
         engine.submit_contract(contract, user=self.user)
         contract.refresh_from_db()
@@ -121,20 +133,22 @@ class MaterialPurchaseContractTests(TestCase):
         self.assertEqual(self._value(self.seller, 'yinhangzhanghu'), 90)
 
     def test_check_blocks_when_stock_short(self):
-        contract = self._create([{'item': '铜', 'quantity': 999, 'unitPrice': 1}])
+        contract = self._create([self._row(self.copper, 999)])
         with self.assertRaises(engine.ContractError) as caught:
             engine.submit_contract(contract, user=self.user)
         self.assertIn('库存不足', str(caught.exception))
 
     def test_check_blocks_when_cash_short(self):
-        contract = self._create([{'item': '铁', 'quantity': 100, 'unitPrice': 100}])
+        CompanyFieldValue.objects.filter(
+            company=self.buyer, field_key='yinhangzhanghu').update(value=100)
+        contract = self._create([self._row(self.iron, 30)])
         with self.assertRaises(engine.ContractError) as caught:
             engine.submit_contract(contract, user=self.user)
         self.assertIn('资金不足', str(caught.exception))
 
     def test_unknown_material_rejected(self):
         with self.assertRaises(engine.ContractError) as caught:
-            self._create([{'item': '稀有矿', 'quantity': 1, 'unitPrice': 1}])
+            self._create([{'id': 999999, 'name': '稀有矿', 'quantity': 1}])
         self.assertIn('不存在', str(caught.exception))
 
     def test_empty_list_rejected(self):

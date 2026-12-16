@@ -201,10 +201,13 @@ const createParties = ref<Record<string, number | null>>({})
 const createTexts = ref<Record<string, string>>({})
 const createNumbers = ref<Record<string, number | undefined>>({})
 const createBools = ref<Record<string, boolean>>({})
-/** LIST 类型输入（如原料清单）：key → 行数组；行内除 item 外的键由 schema.fields 决定 */
+/** REF 单选输入：key → 条目 ID；提交时再补 name 给合同展示 */
+const createRefs = ref<Record<string, number | undefined>>({})
+/** LIST 多选输入：key → 有序行；数量固定由 quantity 承载 */
 interface ListRow {
-  item: string
-  [key: string]: unknown
+  id?: number
+  name?: string
+  quantity?: number
 }
 const createLists = ref<Record<string, ListRow[]>>({})
 /** 创建表单的内联校验错误（显示在字段下方，替代 toast） */
@@ -221,8 +224,8 @@ function clearCreateError(prefix: string): void {
   }
   createErrors.value = next
 }
-// 清单行选项按引用表取（原料/零件/产品/地图节点）
-const { optionsFor, ensure: ensureListOptions } = useListOptions(Number(props.cid))
+// 选项按引用表取（原料/零件/产品/地图节点/动态类型）
+const { optionsFor, nameFor, ensure: ensureListOptions } = useListOptions(Number(props.cid))
 
 function isListField(type: string | undefined): boolean {
   return String(type ?? '').toUpperCase().startsWith('LIST')
@@ -242,7 +245,7 @@ function refTable(type: string | undefined): string {
 }
 
 function emptyListRow(): ListRow {
-  return { item: '' }
+  return {}
 }
 
 function addListRow(key: string): void {
@@ -251,14 +254,12 @@ function addListRow(key: string): void {
   createLists.value = { ...createLists.value, [key]: rows }
 }
 
-/** 行内数值字段（数量、单价…） */
-function listRowNumber(row: ListRow, fieldKey: string): number | undefined {
-  const value = row[fieldKey]
-  return typeof value === 'number' ? value : undefined
+function setListRowNumber(row: ListRow, value: unknown): void {
+  row.quantity = typeof value === 'number' ? value : undefined
 }
 
-function setListRowNumber(row: ListRow, fieldKey: string, value: unknown): void {
-  row[fieldKey] = typeof value === 'number' ? value : undefined
+function isValidSelectionId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
 
 function removeListRow(key: string, index: number): void {
@@ -294,7 +295,7 @@ function isBoolField(type: string | undefined): boolean {
 }
 
 watch(createParties, () => clearCreateError('party:'), { deep: true })
-watch([createNumbers, createTexts, createBools, createLists],
+watch([createNumbers, createTexts, createBools, createRefs, createLists],
   () => clearCreateError('input:'), { deep: true })
 watch(createFiscalYearId, () => clearCreateError('fiscal'))
 
@@ -304,6 +305,7 @@ function onTypeChange(): void {
   createTexts.value = {}
   createNumbers.value = {}
   createBools.value = {}
+  createRefs.value = {}
   createLists.value = {}
   // 按所选类型的引用表预加载选项（清单与 REF 下拉都用同一套）
   for (const f of selectedType.value?.inputSchema ?? []) {
@@ -336,30 +338,37 @@ async function submitCreate(): Promise<void> {
       return
     }
   }
-  // 合同输入项一律必填（`optional: true` 的清单除外，但整张合同至少要一行）
+  // 普通输入项必填；`optional: true` 的 REF/LIST 可留空，但至少要有一行清单
   let listRowsTotal = 0
   for (const f of type.inputSchema) {
     if (isListField(f.type)) {
       const rows = createLists.value[f.key] ?? []
-      listRowsTotal += rows.filter((row) => row.item).length
+      listRowsTotal += rows.filter((row) => isValidSelectionId(row.id)).length
       if (!rows.length) {
         if (f.optional) continue
         setCreateError(`input:${f.key}`, `请添加「${f.label || f.key}」`)
         return
       }
       for (const row of rows) {
-        if (!row.item) {
+        if (!isValidSelectionId(row.id)) {
           setCreateError(`input:${f.key}`,
             `「${f.label || f.key}」有未选择${f.itemLabel || '明细'}的行`)
           return
         }
-        for (const sub of f.fields ?? []) {
-          if (listRowNumber(row, sub.key) === undefined) {
-            setCreateError(`input:${f.key}`,
-              `「${f.label || f.key}」有未填写${sub.label || sub.key}的行`)
-            return
-          }
+        if (row.quantity == null || !Number.isFinite(row.quantity) || row.quantity <= 0) {
+          setCreateError(`input:${f.key}`,
+            `「${f.label || f.key}」的数量必须大于 0`)
+          return
         }
+      }
+      continue
+    }
+    if (isRefField(f.type)) {
+      const id = createRefs.value[f.key]
+      if (!isValidSelectionId(id)) {
+        if (f.optional) continue
+        setCreateError(`input:${f.key}`, `请选择「${f.label || f.key}」`)
+        return
       }
       continue
     }
@@ -386,10 +395,19 @@ async function submitCreate(): Promise<void> {
   for (const f of type.inputSchema) {
     if (isListField(f.type)) {
       inputs[f.key] = (createLists.value[f.key] ?? []).map((row) => {
-        const record: Record<string, unknown> = { item: row.item }
-        for (const sub of f.fields ?? []) record[sub.key] = row[sub.key]
-        return record
+        return {
+          id: row.id,
+          name: nameFor(f.type, row.id, row.name || ''),
+          quantity: row.quantity,
+        }
       })
+      continue
+    }
+    if (isRefField(f.type)) {
+      const id = createRefs.value[f.key]
+      if (isValidSelectionId(id)) {
+        inputs[f.key] = { id, name: nameFor(f.type, id) }
+      }
       continue
     }
     if (isBoolField(f.type)) {
@@ -661,7 +679,7 @@ watch(
                 class="list-row"
               >
                 <el-select
-                  v-model="row.item"
+                  v-model="row.id"
                   filterable
                   clearable
                   :placeholder="`选择${f.itemLabel || '明细'}`"
@@ -671,18 +689,16 @@ watch(
                     v-for="option in optionsFor(f.type)"
                     :key="option.id"
                     :label="option.label || option.name || `${f.itemLabel || '明细'} #${option.id}`"
-                    :value="option.name || `${f.itemLabel || '明细'} #${option.id}`"
+                    :value="option.id"
                   />
                 </el-select>
                 <el-input-number
-                  v-for="sub in f.fields ?? []"
-                  :key="sub.key"
-                  :model-value="listRowNumber(row, sub.key)"
-                  :min="sub.min ?? 0"
+                  :model-value="row.quantity"
+                  :min="0"
                   :controls="false"
-                  :placeholder="sub.label || sub.key"
+                  placeholder="数量"
                   class="list-qty"
-                  @update:model-value="(v: unknown) => setListRowNumber(row, sub.key, v)"
+                  @update:model-value="(v: unknown) => setListRowNumber(row, v)"
                 />
                 <el-button link type="danger" @click="removeListRow(f.key, index)">
                   删除
@@ -698,7 +714,7 @@ watch(
             />
             <el-select
               v-else-if="isRefField(f.type)"
-              v-model="createTexts[f.key]"
+              v-model="createRefs[f.key]"
               filterable
               clearable
               :placeholder="`选择${f.label || f.key}`"
@@ -708,7 +724,7 @@ watch(
                 v-for="option in optionsFor(f.type)"
                 :key="option.id"
                 :label="option.label || option.name"
-                :value="option.name"
+                :value="option.id"
               />
             </el-select>
             <el-input v-else v-model="createTexts[f.key]" :placeholder="`请输入${f.label || f.key}`" />

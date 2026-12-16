@@ -10,7 +10,8 @@
       "inputs": {
         "quantity": 2,
         "unitPrice": 50,
-        "materials": [{"item": "铁", "quantity": 5}]
+        "materials": [{"id": 1, "name": "铁", "quantity": 5}],
+        "city": {"id": 2, "name": "松平", "data": {"region": "华东"}}
       },
       "field_types": {"cash": "NUMBER"},
       "items": {"materials": {"铁": {"price": 10}}}

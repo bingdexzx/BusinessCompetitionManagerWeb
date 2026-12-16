@@ -4,8 +4,8 @@
 
     INPUT_SCHEMA: InputSchema = [
         number_field("quantity", "数量", min=1),
-        list_field("materials", "原料清单", table="materials",
-                   item_label="原料", fields=[list_sub_field("quantity", "数量", min=1)]),
+        ref_field("city", "交货城市", table="cities"),
+        list_field("materials", "原料清单", table="materials", item_label="原料"),
     ]
     PARTY_ROLES: PartyRoles = [party_role("buyer", "买方"), party_role("seller", "卖方")]
 
@@ -16,46 +16,26 @@ from __future__ import annotations
 
 from typing import Any, Literal, NotRequired, TypedDict
 
-# 与后端基础数据表一致
-TableName = Literal[
-    'materials', 'parts', 'products', 'map_nodes', 'cities', 'vehicles',
-    'companies', 'regions', 'fuels', 'tech_nodes', 'infrastructures',
-    'warehouses', 'production_lines',
-]
-
-FieldType = Literal[
-    'NUMBER', 'TEXT', 'BOOLEAN', 'BOOL',
-    'LIST:materials', 'LIST:parts', 'LIST:products', 'LIST:map_nodes',
-    'LIST:cities', 'LIST:vehicles', 'LIST:companies', 'LIST:regions',
-    'LIST:fuels', 'LIST:tech_nodes', 'LIST:infrastructures',
-    'LIST:warehouses', 'LIST:production_lines',
-    'REF:materials', 'REF:parts', 'REF:products', 'REF:map_nodes',
-    'REF:cities', 'REF:vehicles', 'REF:companies', 'REF:regions',
-    'REF:fuels', 'REF:tech_nodes', 'REF:infrastructures',
-    'REF:warehouses', 'REF:production_lines',
-]
-
-
-class ListSubField(TypedDict):
-    """清单行里的字段（目前只支持 NUMBER）。"""
-
-    key: str
-    label: str
-    type: str
-    min: NotRequired[float]
-    max: NotRequired[float]
+# 基础数据类型完全动态：表名可以是数据建模中创建的类型键（如 materials、parts，
+# 或任何新类型）；运行时会按当前比赛的数据类型校验是否存在。
+TableName = str
+FieldType = str
 
 
 class InputField(TypedDict):
-    """一个输入项。"""
+    """一个输入项。
+
+    ``REF:<表>`` 是单选，合同里保存 ``{'id', 'name'}``；插件经 ctx 读到
+    ``{'id', 'name', 'data'}``。``LIST:<表>`` 是多选（每行数量隐含），
+    保存有序的 ``[{'id', 'name', 'quantity'}]``；插件经 ctx 读到每行再带
+    ``data`` 的富列表。普通输入项保持原样。
+    """
 
     key: str
     label: str
     type: str
     optional: NotRequired[bool]
     itemLabel: NotRequired[str]
-    fields: NotRequired[list[ListSubField]]
-    itemType: NotRequired[str]
     minItems: NotRequired[int]
     min: NotRequired[float]
     max: NotRequired[float]
@@ -128,33 +108,19 @@ def bool_field(key: str, label: str, optional: bool = False) -> InputField:
 
 def ref_field(key: str, label: str, table: TableName,
               optional: bool = False) -> InputField:
-    """可搜索下拉（REF:<表>）：值是条目名称字符串。"""
+    """单选下拉（REF:<表>）：界面按 ID 选条目，插件收到 ``{id, name, data}``。"""
     field: InputField = {'key': key, 'label': label, 'type': f'REF:{table}'}
     if optional:
         field['optional'] = True
     return field
 
 
-def list_sub_field(key: str, label: str, min: float | None = 0,
-                   max: float | None = None) -> ListSubField:
-    """清单行内的数量字段。"""
-    sub: ListSubField = {'key': key, 'label': label, 'type': 'NUMBER'}
-    if min is not None:
-        sub['min'] = min
-    if max is not None:
-        sub['max'] = max
-    return sub
-
-
 def list_field(key: str, label: str, table: TableName, item_label: str,
-               fields: list[ListSubField] | None = None,
                optional: bool = False) -> InputField:
-    """清单（LIST:<表>）：fields=[] 表示只登记条目、不填数量。"""
+    """多选下拉（LIST:<表>）：每行固定带数量，插件收到有序富行列表。"""
     field: InputField = {
         'key': key, 'label': label, 'type': f'LIST:{table}', 'itemLabel': item_label,
     }
-    if fields:
-        field['fields'] = fields
     if optional:
         field['optional'] = True
     return field

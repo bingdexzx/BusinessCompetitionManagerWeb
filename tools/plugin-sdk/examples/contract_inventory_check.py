@@ -21,7 +21,6 @@ INPUT_SCHEMA: InputSchema = [
         'label': '原料清单',
         'type': 'LIST:materials',
         'itemLabel': '原料',
-        'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER', 'min': 0}],
     },
 ]
 
@@ -30,7 +29,7 @@ def _need(ctx: ContractContext) -> dict:
     """把清单聚合成 {原料: 数量}（字符串数量也兼容）。"""
     need: dict = {}
     for row in ctx.input_list('materials'):
-        name = str(row.get('item') or '').strip()
+        name = str(row.get('name') or '').strip()
         if not name:
             continue
         need[name] = need.get(name, 0.0) + ctx.number(row.get('quantity'))

@@ -32,7 +32,7 @@ TABLES = (
 )
 FIELD_KINDS = (
     ('NUMBER', '数值'), ('TEXT', '文本'), ('BOOLEAN', '开关'),
-    ('REF', '下拉引用'), ('LIST', '清单'),
+    ('REF', '单选引用'), ('LIST', '多选（数量）'),
 )
 INDUSTRY_TYPES = (('NUMBER', '数值'), ('TEXT', '文本'), ('BOOL', '开关'),
                   ('DICT', '字典'), ('LIST', '列表'))
@@ -123,15 +123,11 @@ def _comment(text) -> str:
 
 
 MERGE_NAMES = {
-    'CONTRACT': ['CONTRACT_KEY', 'CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA',
-                 'MATERIAL_REGION', '_material_region_of_value', 'input_outputs'],
+    'CONTRACT': ['CONTRACT_KEY', 'CONTRACT_NAME', 'PARTY_ROLES', 'INPUT_SCHEMA'],
     'INDUSTRY': ['INDUSTRY_KEY', 'INDUSTRY_NAME', 'FIELDS', 'initial_values'],
 }
 
-MERGE_MARKERS = {
-    'input_outputs': '输入项输出字段',
-    '_material_region_of_value': '参与方字段值',
-}
+MERGE_MARKERS: dict[str, str] = {}
 
 
 def _top_level_spans(source: str) -> dict[str, tuple[int, int, str]]:
@@ -179,12 +175,10 @@ def _merge_spec_source(original: str, generated: str, kind: str) -> str:
     insertions: list[str] = []
     for name in names:
         if name in gen and name not in orig:
-            if name == 'input_outputs' and not gen[name][2]:
-                continue
             g_start, g_end, _ = gen[name]
             insertions.extend(['', ''] + gen_lines[g_start:g_end])
 
-    # 生成结果里已没有的定义（比如取消区域来源）→ 从原文件删掉
+    # 生成结果里已没有的可视化定义 → 从原文件删掉
     deletions: list[tuple[int, int]] = []
     for name in names:
         if name in orig and name not in gen:
@@ -215,45 +209,6 @@ def _merge_spec_source(original: str, generated: str, kind: str) -> str:
     for start, end, lines in sorted(ops, key=lambda item: item[0], reverse=True):
         orig_lines[start:end] = lines
     return '\n'.join(orig_lines).rstrip() + '\n'
-
-
-def _contract_outputs_helper(spec: dict) -> list[str]:
-    """生成 ``input_outputs(ctx)``：每个输入项的预设输出字段。"""
-    fields = [field for field in spec.get('fields') or [] if field.get('key')]
-    material_region = spec.get('material_region') or None
-    if not any(str(field.get('type') or '').upper() == 'LIST:MATERIALS' for field in fields):
-        material_region = None
-    named = plugin_templates.resolve_output_names(fields, material_region)
-    presets = [(field, outputs) for field, outputs in zip(fields, named, strict=False) if outputs]
-    if not presets:
-        return []
-    lines = [
-        '',
-        'def input_outputs(ctx) -> dict:',
-        '    """输入项输出字段（与旧引擎合同的输入节点同名）。',
-        '',
-        '    - 能直接算的（条目列表、数量合计、总价、区域/城市…）已经算好；',
-        '    - TODO 注释是旧引擎有、但当前语义/区域参数还没定下来的输出，按提示补一行即可。',
-        '    """',
-        '    out: dict = {}',
-    ]
-    for field, outputs in presets:
-        key = str(field.get('key'))
-        label = str(field.get('label') or key)
-        lines.append(f'    # 输入项「{_comment(label)}」')
-        if str(field.get('type') or '').upper().startswith('LIST:'):
-            rows = plugin_templates.safe_ident(f'_rows_{key}')
-            lines.append(f'    {rows} = ctx.input_list({key!r})')
-        for output in outputs:
-            if output['kind'] == 'value':
-                for prelude_line in output.get('prelude') or []:
-                    lines.append(f'    {prelude_line}')
-                lines.append(f"    out[{output['name']!r}] = {output['expr']}")
-            else:
-                lines.append(
-                    f"    # TODO {output['name']}：{_comment(output['note'])}")
-    lines += ['    return out', '']
-    return lines
 
 
 def generate_contract_code(spec: dict) -> str:
@@ -294,50 +249,8 @@ def generate_contract_code(spec: dict) -> str:
             pairs.append(('min', field['min']))
         if field.get('max') not in (None, ''):
             pairs.append(('max', field['max']))
-        if is_list and field.get('fields'):
-            subs = ', '.join(
-                _dict_item([('key', s['key']), ('label', s['label']),
-                            ('type', 'NUMBER'),
-                            *([('min', s['min'])] if s.get('min') not in (None, '') else []),
-                            *([('max', s['max'])] if s.get('max') not in (None, '') else [])])
-                for s in field['fields'])
-            body = ', '.join(f'{_py(k)}: {_py(v)}' for k, v in pairs)
-            lines.append(f"    {{{body}, 'fields': [{subs}]}},")
-        else:
-            lines.append(f'    {_dict_item(pairs)},')
+        lines.append(f'    {_dict_item(pairs)},')
     lines += [']']
-    has_material_list = any(
-        str(field.get('type') or '').upper() == 'LIST:MATERIALS'
-        for field in spec.get('fields') or [])
-    material_region = spec.get('material_region') or {}
-    if has_material_list and material_region.get('party') and material_region.get('field'):
-        body = ', '.join(
-            f'{_py(k)}: {_py(v)}' for k, v in material_region.items()
-            if k in ('party', 'field'))
-        lines += [
-            '',
-            '# 原料清单总价的区域来源：参与方该字段的值 → ctx.node_region() → 区域价',
-            f'MATERIAL_REGION = {{{body}}}',
-            '',
-            '',
-            'def _material_region_of_value(ctx, value) -> str:',
-            '    """把参与方字段值（区域名 / 城市节点名 / 列表 / 逗号分隔）换成区域名。"""',
-            "    if value is None or value == '':",
-            "        return ''",
-            '    if isinstance(value, (list, tuple)):',
-            "        tokens = [str(item).strip() for item in value]",
-            '    else:',
-            '        text = str(value)',
-            "        for sep in ('，', '、', '；', ';', '|', '/'):",
-            "            text = text.replace(sep, ',')",
-            "        tokens = [part.strip() for part in text.split(',')]",
-            '    tokens = [token for token in tokens if token]',
-            "    if not tokens:",
-            "        return ''",
-            "    return ctx.node_region(tokens[0]) or tokens[0]",
-            '',
-        ]
-    lines += _contract_outputs_helper(spec)
     lines += [
         '',
         'def check(ctx: ContractContext) -> list[str]:',
@@ -351,7 +264,7 @@ def generate_contract_code(spec: dict) -> str:
         '',
         'def apply(ctx: ContractContext) -> list[Effect]:',
         '    """落账：返回 Effect 列表（Effect.add / .sub / .set）。"""',
-        '    # 需要输入项输出字段时：outputs = input_outputs(ctx)',
+        '    # 输入项自行读取：单选 ctx.input(key)；多选按顺序遍历 ctx.input_list(key)',
         '    return [',
         '        # Effect.sub(\'买方\', \'现金\', 100),',
         '        # Effect.add(\'卖方\', \'现金\', 100),',
@@ -522,8 +435,6 @@ class _Builder(tk.Toplevel):
                     row['type'] = f'{kind}:{table}'
                     if kind == 'LIST':
                         row.setdefault('itemLabel', row['label'].replace('清单', '') or row['label'])
-                        row.setdefault('fields', [{'key': 'quantity', 'label': '数量',
-                                                   'type': 'NUMBER', 'min': 1}])
                 else:
                     row.pop('table', None)
                     row['type'] = kind
@@ -677,7 +588,6 @@ class ContractBuilder(_Builder):
     def _build_form(self):
         self.roles: list[dict] = []
         self.fields: list[dict] = []
-        self.subs: list[dict] = []
         form = self.form
         self.var_key = tk.StringVar()
         self.var_name = tk.StringVar()
@@ -752,6 +662,11 @@ class ContractBuilder(_Builder):
         self.var_field_min = tk.StringVar()
         self.var_field_max = tk.StringVar()
         self.var_item_label = tk.StringVar()
+        ttk.Label(
+            detail,
+            text='多选每行固定带数量；插件从 ctx.input_list(key) 取 {id, name, quantity, data} 自行遍历聚合。',
+            foreground='#6b7280',
+        ).grid(row=8, column=0, columnspan=4, sticky='w', pady=(4, 0))
         ttk.Label(detail, text='输入项 key', width=14).grid(
             row=0, column=0, sticky='w', padx=(0, 8), pady=3)
         ttk.Label(detail, textvariable=self.var_field_key, foreground='#1d4ed8').grid(
@@ -767,58 +682,26 @@ class ContractBuilder(_Builder):
                 p, textvariable=self.var_field_kind, state='readonly',
                 values=[label for _value, label in FIELD_KINDS]))
         self.table_box = self._row(
-            detail, 3, '基础表（REF/LIST）', lambda p: ttk.Combobox(
-                p, textvariable=self.var_field_table, state='readonly', values=list(TABLES)))
-        self._row(detail, 4, '数值下限', lambda p: ttk.Entry(p, textvariable=self.var_field_min))
-        self._row(detail, 5, '数值上限', lambda p: ttk.Entry(p, textvariable=self.var_field_max))
+            detail, 3, '基础表（REF/LIST，可输入动态类型键）', lambda p: ttk.Combobox(
+                p, textvariable=self.var_field_table, state='normal', values=list(TABLES)))
+        self.min_entry = self._row(
+            detail, 4, '数值下限', lambda p: ttk.Entry(p, textvariable=self.var_field_min))
+        self.max_entry = self._row(
+            detail, 5, '数值上限', lambda p: ttk.Entry(p, textvariable=self.var_field_max))
         self.item_label_entry = self._row(
             detail, 6, '清单条目名', lambda p: ttk.Entry(p, textvariable=self.var_item_label))
         self.optional_check = ttk.Checkbutton(
-            detail, text='清单可留空（optional，仅 LIST 生效）',
+            detail, text='可留空（optional，REF/LIST 生效）',
             variable=self.var_field_optional)
         self.optional_check.grid(row=7, column=1, sticky='w', pady=2)
 
-        ttk.Label(form, text='清单行内字段（LIST 用，仅数值）', foreground='#6b7280').grid(
-            row=10, column=0, columnspan=2, sticky='w', pady=(8, 2))
-        self.sub_tree = ttk.Treeview(form, columns=('key', 'label', 'min', 'max'),
-                                     show='headings', height=3)
-        for column, title, width in (('key', 'key', 110), ('label', '名称', 110),
-                                     ('min', '下限', 70), ('max', '上限', 70)):
-            self.sub_tree.heading(column, text=title)
-            self.sub_tree.column(column, width=width, anchor='w')
-        self.sub_tree.grid(row=11, column=0, columnspan=2, sticky='ew')
-        sub_buttons = ttk.Frame(form)
-        sub_buttons.grid(row=12, column=0, columnspan=2, sticky='w', pady=(4, 0))
-        ttk.Button(sub_buttons, text='新增行内字段', command=self._add_sub).pack(side='left')
-        ttk.Button(sub_buttons, text='编辑行内字段…', command=self._edit_sub).pack(
-            side='left', padx=(4, 0))
-        ttk.Button(sub_buttons, text='删除行内字段', command=self._del_sub).pack(
-            side='left', padx=(4, 0))
-
         tools_row = ttk.Frame(form)
-        tools_row.grid(row=13, column=0, columnspan=2, sticky='w', pady=(8, 0))
+        tools_row.grid(row=10, column=0, columnspan=2, sticky='w', pady=(8, 0))
         ttk.Button(tools_row, text='插入模板…', command=self._insert_templates).pack(
             side='left')
         ttk.Button(tools_row, text='从 Excel 粘贴…', command=self._paste_fields).pack(
             side='left', padx=(6, 0))
 
-        region_frame = ttk.LabelFrame(
-            form, text='原料清单总价 · 区域来源（参与方字段 → 区域 → 按区域价算总价）', padding=4)
-        region_frame.grid(row=14, column=0, columnspan=2, sticky='ew', pady=(8, 0))
-        region_row = ttk.Frame(region_frame)
-        region_row.pack(fill='x')
-        ttk.Label(region_row, text='参与方').pack(side='left')
-        self.var_region_party = tk.StringVar(value='（不指定）')
-        self.region_party_box = ttk.Combobox(
-            region_row, textvariable=self.var_region_party, state='readonly', width=18)
-        self.region_party_box.pack(side='left', padx=(4, 10))
-        ttk.Label(region_row, text='区域字段').pack(side='left')
-        self.var_region_field = tk.StringVar(value='（不指定）')
-        self.region_field_box = ttk.Combobox(
-            region_row, textvariable=self.var_region_field, state='readonly', width=26)
-        self.region_field_box.pack(side='left', padx=(4, 8))
-        ttk.Label(region_row, text='（不选 = 全国均价；选了 = 取该参与方这个字段的值定区域）',
-                  foreground='#6b7280').pack(side='left')
         try:
             self.catalog = core.plugin_catalog(self.app.summary['path'])
         except Exception:
@@ -830,7 +713,7 @@ class ContractBuilder(_Builder):
         snippet_frame = ttk.LabelFrame(
             form, text='参与方字段（选参与方+字段，复制 ctx.company_field 片段，粘到 check/apply）',
             padding=4)
-        snippet_frame.grid(row=15, column=0, columnspan=2, sticky='ew', pady=(8, 0))
+        snippet_frame.grid(row=11, column=0, columnspan=2, sticky='ew', pady=(8, 0))
         snippet_row = ttk.Frame(snippet_frame)
         snippet_row.pack(fill='x')
         ttk.Label(snippet_row, text='参与方').pack(side='left')
@@ -853,18 +736,6 @@ class ContractBuilder(_Builder):
                   font=FONT_MONO).pack(fill='x', pady=(4, 0))
         self._refresh_snippet_options()
 
-        outputs_frame = ttk.LabelFrame(
-            form, text='输出字段（选中输入项后显示；与旧引擎输入节点同名，生成代码里可 out[...] 取）',
-            padding=4)
-        outputs_frame.grid(row=16, column=0, columnspan=2, sticky='ew', pady=(8, 0))
-        self.output_tree = ttk.Treeview(
-            outputs_frame, columns=('name', 'label', 'kind'), show='headings', height=4)
-        for column, title, width in (('name', '输出字段', 190), ('label', '说明', 250),
-                                     ('kind', '可算', 60)):
-            self.output_tree.heading(column, text=title)
-            self.output_tree.column(column, width=width, anchor='w')
-        self.output_tree.pack(fill='x')
-
         for var in (self.var_key, self.var_name, self.var_role, self.var_role_label,
                     self.var_field_key, self.var_field_label, self.var_field_kind,
                     self.var_field_table, self.var_field_min, self.var_field_max,
@@ -872,17 +743,14 @@ class ContractBuilder(_Builder):
             var.trace_add('write', lambda *a: self._schedule_preview())
         for var in (self.var_role_opt, self.var_field_optional):
             var.trace_add('write', lambda *a: self._schedule_preview())
-        for var in (self.var_region_party, self.var_region_field):
-            var.trace_add('write', lambda *a: (self._schedule_preview(),
-                                               self._refresh_outputs()))
         for var in (self.var_snippet_party, self.var_snippet_field):
             var.trace_add('write', lambda *a: self._update_snippet_preview())
         self.kind_box.bind('<<ComboboxSelected>>', lambda e: self._on_kind())
         self._on_kind()
 
-    # -- 原料总价区域来源 ------------------------------------------
+    # -- 参与方字段片段 --------------------------------------------
     def _refresh_region_options(self):
-        """参与方下拉 = 当前角色；字段下拉 = 包里所有产业字段。"""
+        """刷新参与方字段片段下拉（角色 + 包里所有产业字段），不参与输入项聚合。"""
         party_map = {'（不指定）': ''}
         for role in getattr(self, 'roles', []) or []:
             label = str(role.get('label') or role.get('role') or '').strip()
@@ -898,14 +766,6 @@ class ContractBuilder(_Builder):
             field_map[f'{field.get("name") or key}（{key}）'] = key
         self._region_party_map = party_map
         self._region_field_map = field_map
-        if hasattr(self, 'region_party_box'):
-            self.region_party_box.configure(values=list(party_map))
-            if self.var_region_party.get() not in party_map:
-                self.var_region_party.set('（不指定）')
-        if hasattr(self, 'region_field_box'):
-            self.region_field_box.configure(values=list(field_map))
-            if self.var_region_field.get() not in field_map:
-                self.var_region_field.set('（不指定）')
         self._refresh_snippet_options(party_map, field_map)
 
     def _refresh_snippet_options(self, party_map=None, field_map=None):
@@ -955,25 +815,6 @@ class ContractBuilder(_Builder):
         messagebox.showinfo(APP_TITLE, f'已复制：\n{code}\n\n粘到 check(ctx) / apply(ctx) 里即可。',
                             parent=self)
 
-    def _material_region(self):
-        party = self._region_party_map.get(self.var_region_party.get(), '')
-        field_key = self._region_field_map.get(self.var_region_field.get(), '')
-        if party and field_key:
-            return {'party': party, 'field': field_key}
-        return None
-
-    def _apply_material_region(self, region):
-        region = region or {}
-        party, field_key = str(region.get('party') or ''), str(region.get('field') or '')
-        for display, value in self._region_party_map.items():
-            if value and value == party:
-                self.var_region_party.set(display)
-                break
-        for display, value in self._region_field_map.items():
-            if value and value == field_key:
-                self.var_region_field.set(display)
-                break
-
     # -- 模板 / 粘贴 / 回填 ----------------------------------------
     def _insert_templates(self):
         dialog = TemplateDialog(self, [
@@ -1008,7 +849,6 @@ class ContractBuilder(_Builder):
                     item['type'] = f'{kind}:{field.get("table") or "materials"}'
                     if kind == 'LIST':
                         item['itemLabel'] = field.get('itemLabel') or label
-                        item['fields'] = [dict(sub) for sub in field.get('fields') or []]
                 for bound in ('min', 'max'):
                     if field.get(bound) is not None:
                         item[bound] = field[bound]
@@ -1035,7 +875,6 @@ class ContractBuilder(_Builder):
         self.fields = [dict(field) for field in spec.get('fields') or []]
         self._refresh_roles()
         self._refresh_region_options()
-        self._apply_material_region(spec.get('material_region'))
         self._refresh_fields()
         if self.roles:
             self.role_tree.selection_set('0')
@@ -1130,10 +969,7 @@ class ContractBuilder(_Builder):
         self.var_field_min.set('' if field.get('min') in (None, '') else str(field['min']))
         self.var_field_max.set('' if field.get('max') in (None, '') else str(field['max']))
         self.var_item_label.set(field.get('itemLabel') or '')
-        self.subs = field.setdefault('fields', []) if field.get('type', '').startswith('LIST') else []
-        self._refresh_subs()
         self._on_kind()
-        self._refresh_outputs()
 
     def _add_field(self):
         self._collect()
@@ -1158,7 +994,7 @@ class ContractBuilder(_Builder):
         for index, field in enumerate(self.fields):
             extra = ''
             if field.get('type', '').startswith('LIST'):
-                extra = f"行内 {len(field.get('fields') or [])} 项"
+                extra = '每行带数量'
             elif field.get('type', '').startswith('REF'):
                 extra = field['type'].split(':', 1)[1]
             elif field.get('min') not in (None, '') or field.get('max') not in (None, ''):
@@ -1170,86 +1006,15 @@ class ContractBuilder(_Builder):
         kind = {label: value for value, label in FIELD_KINDS}.get(
             self.var_field_kind.get(), 'NUMBER')
         needs_table = kind in ('REF', 'LIST')
-        self.table_box.configure(state='readonly' if needs_table else 'disabled')
+        self.table_box.configure(state='normal' if needs_table else 'disabled')
         self.item_label_entry.configure(state='normal' if kind == 'LIST' else 'disabled')
-        self.sub_tree.configure(selectmode='browse' if kind == 'LIST' else 'none')
-        self.optional_check.configure(state='normal' if kind == 'LIST' else 'disabled')
-        if kind != 'LIST':
+        bound_state = 'disabled' if needs_table else 'normal'
+        self.min_entry.configure(state=bound_state)
+        self.max_entry.configure(state=bound_state)
+        self.optional_check.configure(
+            state='normal' if kind in ('REF', 'LIST') else 'disabled')
+        if kind not in ('REF', 'LIST'):
             self.var_field_optional.set(False)
-        if hasattr(self, 'output_tree'):
-            self._refresh_outputs()
-
-    def _refresh_outputs(self):
-        """按当前输入项类型列出预设输出字段。"""
-        tree = getattr(self, 'output_tree', None)
-        if tree is None:
-            return
-        for item in tree.get_children():
-            tree.delete(item)
-        index = self._row_index(self.field_tree, self.fields, '_shown_field')
-        if index is None or index >= len(self.fields):
-            return
-        # 以表单当前值为准（改类型/表名后不用等 _collect）
-        field = dict(self.fields[index])
-        kind = {label: value for value, label in FIELD_KINDS}.get(
-            self.var_field_kind.get(), 'NUMBER')
-        field['type'] = kind if kind in ('NUMBER', 'TEXT', 'BOOLEAN') else (
-            f'{kind}:{self.var_field_table.get()}')
-        field['key'] = self.var_field_key.get().strip()
-        field['label'] = self.var_field_label.get().strip()
-        if not field.get('key'):
-            return
-        merged = [dict(item) for item in self.fields]
-        merged[index] = field
-        named = plugin_templates.resolve_output_names(merged, self._material_region())
-        for output in named[index]:
-            tree.insert('', 'end', values=(
-                output['name'],
-                output['label'] + ('（TODO）' if output['kind'] == 'todo' else ''),
-                '待补' if output['kind'] == 'todo' else '可算'))
-
-    # -- 行内字段 --------------------------------------------------
-    def _add_sub(self):
-        selection = self.field_tree.selection()
-        if not selection:
-            return
-        field = self.fields[int(selection[0])]
-        if not str(field.get('type') or '').startswith('LIST'):
-            return
-        subs = field.setdefault('fields', [])
-        subs.append({'key': f'quantity{len(subs) + 1}',
-                     'label': f'数量{len(subs) + 1}', 'type': 'NUMBER', 'min': 0})
-        self.subs = subs
-        self._refresh_subs()
-
-    def _edit_sub(self):
-        selection = self.sub_tree.selection()
-        if not selection or not self.subs:
-            return
-        index = int(selection[0])
-        current = dict(self.subs[index])
-        dialog = SubFieldDialog(self, current)
-        self.wait_window(dialog)
-        if dialog.result is None:
-            return
-        self.subs[index] = dialog.result
-        self._refresh_subs()
-        self.sub_tree.selection_set(str(index))
-        self._schedule_preview()
-
-    def _del_sub(self):
-        selection = self.sub_tree.selection()
-        if not selection or not self.subs:
-            return
-        self.subs.pop(int(selection[0]))
-        self._refresh_subs()
-
-    def _refresh_subs(self):
-        self.sub_tree.delete(*self.sub_tree.get_children())
-        for index, sub in enumerate(self.subs or []):
-            self.sub_tree.insert('', 'end', iid=str(index),
-                                 values=(sub.get('key', ''), sub.get('label', ''),
-                                         sub.get('min', ''), sub.get('max', '')))
 
     # -- 数据 ------------------------------------------------------
     def _collect(self):
@@ -1264,12 +1029,10 @@ class ContractBuilder(_Builder):
                 field['key'] = self._next_key(
                     slug_key(str(field.get('label') or '')) or 'input',
                     self.fields, 'key', None)
-        if hasattr(self, 'region_party_box'):
-            self._refresh_region_options()
+        self._refresh_region_options()
         if not hasattr(self, 'roles'):
             self.roles = []
             self.fields = []
-            self.subs = []
         # 把当前详情面板的值写回当前行（选中项丢了也能写回）
         role_index = self._row_index(self.role_tree, self.roles, '_shown_role')
         if role_index is not None:
@@ -1289,7 +1052,7 @@ class ContractBuilder(_Builder):
                 self.var_field_kind.get(), 'NUMBER')
             field['type'] = kind if kind in ('NUMBER', 'TEXT', 'BOOLEAN') else (
                 f'{kind}:{self.var_field_table.get()}')
-            if self.var_field_optional.get():
+            if kind in ('REF', 'LIST') and self.var_field_optional.get():
                 field['optional'] = True
             else:
                 field.pop('optional', None)
@@ -1302,19 +1065,20 @@ class ContractBuilder(_Builder):
                         field.pop(name, None)
                 else:
                     field.pop(name, None)
+            if kind in ('REF', 'LIST'):
+                field.pop('min', None)
+                field.pop('max', None)
+                field.pop('itemType', None)
+            field.pop('fields', None)
             if kind == 'LIST':
                 field['itemLabel'] = self.var_item_label.get().strip() or field['label']
-                field['fields'] = self.subs
-                self._refresh_subs()
             else:
                 field.pop('itemLabel', None)
-                field.pop('fields', None)
         self.spec = {
             'key': self.var_key.get().strip(),
             'name': self.var_name.get().strip(),
             'roles': self.roles,
             'fields': self.fields,
-            'material_region': self._material_region(),
         }
 
     def _generate(self):
@@ -1337,10 +1101,6 @@ class ContractBuilder(_Builder):
             seen.add(role.get('role'))
             if not role.get('label'):
                 problems.append(f'参与方 {role.get("role")} 缺显示名')
-        party_selected = self._region_party_map.get(self.var_region_party.get(), '')
-        field_selected = self._region_field_map.get(self.var_region_field.get(), '')
-        if bool(party_selected) != bool(field_selected):
-            problems.append('原料区域来源：参与方和字段要么都选，要么都不选')
         seen_fields = set()
         for field in self.spec['fields']:
             key = field.get('key')
@@ -1353,8 +1113,13 @@ class ContractBuilder(_Builder):
             seen_fields.add(key)
             if not field.get('label'):
                 problems.append(f'输入项 {key} 缺名称')
-            if field['type'].startswith('LIST') and not (field.get('fields') or []):
-                problems.append(f'清单 {key} 还没加行内字段')
+            prefix, _, table = str(field.get('type') or '').partition(':')
+            if prefix.upper() in ('REF', 'LIST'):
+                if not table.strip():
+                    problems.append(f'输入项 {key} 缺数据表（或动态类型键）')
+                elif not re.fullmatch(r'[a-z][a-z0-9_]*', table.strip()):
+                    problems.append(
+                        f'输入项 {key} 的数据表键只能用小写字母、数字、下划线：{table}')
         return problems
 
 
@@ -2217,65 +1982,6 @@ class FormulaEditor(tk.Toplevel):
             return
         self.on_ok(expr)
         self.destroy()
-
-class SubFieldDialog(tk.Toplevel):
-    """清单行内字段（LIST 的 fields[]）编辑：key / 名称 / 下限 / 上限。"""
-
-    def __init__(self, master, spec: dict):
-        super().__init__(master)
-        self.result: dict | None = None
-        self.title('编辑清单行内字段')
-        self.transient(master.winfo_toplevel())
-        try:
-            self.grab_set()
-        except Exception:
-            logger.debug('grab_set 失败', exc_info=True)
-        self.resizable(False, False)
-
-        body = ttk.Frame(self, padding=12)
-        body.pack(fill='both', expand=True)
-        self.var_key = tk.StringVar(value=str(spec.get('key') or ''))
-        self.var_label = tk.StringVar(value=str(spec.get('label') or ''))
-        self.var_min = tk.StringVar(value='' if spec.get('min') is None else str(spec.get('min')))
-        self.var_max = tk.StringVar(value='' if spec.get('max') is None else str(spec.get('max')))
-        for row, (label, var) in enumerate((
-                ('key', self.var_key), ('名称', self.var_label),
-                ('数值下限（可空）', self.var_min), ('数值上限（可空）', self.var_max))):
-            ttk.Label(body, text=label, width=14).grid(row=row, column=0, sticky='w', pady=4)
-            ttk.Entry(body, textvariable=var, width=28).grid(
-                row=row, column=1, sticky='ew', pady=4, padx=(6, 0))
-        ttk.Label(body, text='清单行里除了这些数值字段，还会自动带一个 item（引用条目名）',
-                  foreground='#6b7280', wraplength=320, justify='left').grid(
-            row=4, column=0, columnspan=2, sticky='w', pady=(8, 0))
-        buttons = ttk.Frame(body)
-        buttons.grid(row=5, column=0, columnspan=2, sticky='e', pady=(10, 0))
-        ttk.Button(buttons, text='取消', command=self.destroy).pack(side='right', padx=(6, 0))
-        ttk.Button(buttons, text='确定', command=self._ok).pack(side='right')
-        self.bind('<Return>', lambda _e: self._ok())
-        self.bind('<Escape>', lambda _e: self.destroy())
-
-    def _ok(self):
-        key = self.var_key.get().strip()
-        label = self.var_label.get().strip()
-        if not key:
-            messagebox.showerror(APP_TITLE, 'key 不能为空', parent=self)
-            return
-        if not label:
-            messagebox.showerror(APP_TITLE, '名称不能为空', parent=self)
-            return
-        result = {'key': key, 'label': label, 'type': 'NUMBER'}
-        for name, var in (('min', self.var_min), ('max', self.var_max)):
-            text = var.get().strip()
-            if not text:
-                continue
-            try:
-                result[name] = float(text) if '.' in text else int(text)
-            except ValueError:
-                messagebox.showerror(APP_TITLE, f'{name} 必须是数字', parent=self)
-                return
-        self.result = result
-        self.destroy()
-
 
 class TemplateDialog(tk.Toplevel):
     """模板包多选：每个分区一个列表，选中后按顺序插入。"""

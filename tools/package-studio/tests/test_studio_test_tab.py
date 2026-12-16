@@ -25,7 +25,6 @@ INPUT_SCHEMA = [{
     'label': '材料清单',
     'type': 'LIST:materials',
     'itemLabel': '原料',
-    'fields': [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER'}],
 }]
 
 
@@ -33,7 +32,7 @@ def check(ctx):
     stock = ctx.company_field('seller', 'raw_stock', {})
     need = {}
     for row in ctx.input_list('materials'):
-        name = str(row.get('item') or '').strip()
+        name = str(row.get('name') or '').strip()
         if name:
             need[name] = need.get(name, 0.0) + ctx.number(row.get('quantity'))
     problems = []
@@ -46,7 +45,7 @@ def check(ctx):
 def apply(ctx):
     need = {}
     for row in ctx.input_list('materials'):
-        name = str(row.get('item') or '').strip()
+        name = str(row.get('name') or '').strip()
         if name:
             need[name] = need.get(name, 0.0) + ctx.number(row.get('quantity'))
     return [Effect.sub('seller', 'raw_stock', need)]
@@ -121,7 +120,8 @@ class StudioPackageTest(unittest.TestCase):
                 'buyer': {'company': '买方公司', 'fields': {'cash': 1000}},
                 'seller': {'company': '卖方公司', 'fields': {'raw_stock': {'铁': 10}}},
             },
-            'inputs': {'materials': [{'item': '铁', 'quantity': 5}]},
+            'inputs': {'materials': [{
+                'id': 1, 'name': '铁', 'quantity': 5}]},
             'field_types': {'raw_stock': 'DICT', 'cash': 'NUMBER'},
         }
 

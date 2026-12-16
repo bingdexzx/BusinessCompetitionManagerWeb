@@ -7,10 +7,8 @@ from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
 
 from apps.common import context as ctx
-from apps.competition.basedata.models import (
-    Fuel, Infrastructure, MapNode, MapNodeType, Material, Part, ProductionLine, Product,
-    TechNode, Warehouse,
-)
+from apps.competition.basedata.models import MapNode, MapNodeType
+from apps.competition.basedata.testing import make_record, seed_schema
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract
@@ -42,6 +40,7 @@ class SupplyPurchaseContractTests(TestCase):
             name='物资采购赛', code='WZCG', db_name=ALIAS)
         self.cid = self.competition.pk
         ctx.set_competition_context(self.cid, ALIAS)
+        seed_schema()
 
         self.user = get_user_model().objects.create_user(
             username='wzcg_user', password='x' * 12, email='wzcg@test.local',
@@ -59,18 +58,23 @@ class SupplyPurchaseContractTests(TestCase):
                 data_table=IndustryField.DataTable.ENTITY)
 
         node_type = MapNodeType.objects.create(name='城市点位')
-        MapNode.objects.create(name='松平', region='甲区', node_type=node_type)
+        self.city_node = MapNode.objects.create(
+            name='松平', region='甲区', node_type=node_type)
+        self.records = {('map_nodes', '松平'): self.city_node}
 
-        Material.objects.create(
-            name='铁', origin='甲区', carbon_emission_coefficient=1.0)
-        Part.objects.create(name='齿轮')
-        Product.objects.create(name='机床')
-        Fuel.objects.create(name='柴油', price_per_liter=6.5)
-        TechNode.objects.create(name='自动化产线', research_cost=100)
-        Infrastructure.objects.create(name='码头', footprint=10, price=500, activation_price=50)
-        Warehouse.objects.create(name='原料仓', capacity=100, price=80, type='MATERIAL')
-        ProductionLine.objects.create(
-            name='装配线', price=300, labor_count=5, max_per_year=1000)
+        def add_record(table, name, **data):
+            self.records[(table, name)] = make_record(table, name, **data)
+
+        add_record('materials', '铁', origin='甲区', carbon_emission_coefficient=1.0)
+        add_record('parts', '齿轮')
+        add_record('products', '机床')
+        add_record('fuels', '柴油', price_per_liter=6.5)
+        add_record('tech_nodes', '自动化产线', research_cost=100)
+        add_record(
+            'infrastructures', '码头', footprint=10, price=500, activation_price=50)
+        add_record('warehouses', '原料仓', capacity=100, price=80, type='MATERIAL')
+        add_record(
+            'production_lines', '装配线', price=300, labor_count=5, max_per_year=1000)
 
         self.seller = Company.objects.create(name='卖方公司')
         self.buyer = Company.objects.create(name='买方公司')
@@ -117,17 +121,20 @@ class SupplyPurchaseContractTests(TestCase):
         row = CompanyFieldValue.objects.filter(company=company, field_key=key).first()
         return row.value if row else None
 
-    def test_schema_only_quantity(self):
-        """清单只含数量；地点/科技树清单无字段（只有条目）。"""
+    def _row(self, table, name, quantity=1):
+        record = self.records[(table, name)]
+        return {'id': record.id, 'name': record.name, 'quantity': quantity}
+
+    def test_schema_uses_row_id_and_quantity(self):
+        """LIST 输入不再有自定义行字段，条目与数量由固定结构承载。"""
         by_key = {item['key']: item for item in self.module.INPUT_SCHEMA}
-        for key in ('原料清单', '零件清单', '产品清单', '燃料清单', '基建清单', '仓库清单',
-                    '生产线清单'):
-            self.assertEqual([f['key'] for f in by_key[key]['fields']], ['quantity'], key)
-        self.assertEqual(by_key['地点清单']['fields'], [])
-        self.assertEqual(by_key['科技树清单']['fields'], [])
+        self.assertEqual(len(by_key), 9)
+        for item in by_key.values():
+            self.assertTrue(item['type'].startswith('LIST:'), item)
+            self.assertNotIn('fields', item)
 
     def test_only_parts_list_posts_and_changes_nothing(self):
-        contract = self._create({'零件清单': [{'item': '齿轮', 'quantity': 2}]})
+        contract = self._create({'零件清单': [self._row('parts', '齿轮', 2)]})
         engine.submit_contract(contract, user=self.user)
         engine.confirm_party(contract, user=self.user)
         engine.confirm_party(contract, user=self.user)
@@ -142,15 +149,15 @@ class SupplyPurchaseContractTests(TestCase):
 
     def test_all_nine_lists_accepted(self):
         contract = self._create({
-            '原料清单': [{'item': '铁', 'quantity': 3}],
-            '零件清单': [{'item': '齿轮', 'quantity': 1}],
-            '产品清单': [{'item': '机床', 'quantity': 1}],
-            '地点清单': [{'item': '松平'}],
-            '燃料清单': [{'item': '柴油', 'quantity': 100}],
-            '科技树清单': [{'item': '自动化产线'}],
-            '基建清单': [{'item': '码头', 'quantity': 1}],
-            '仓库清单': [{'item': '原料仓', 'quantity': 2}],
-            '生产线清单': [{'item': '装配线', 'quantity': 1}],
+            '原料清单': [self._row('materials', '铁', 3)],
+            '零件清单': [self._row('parts', '齿轮', 1)],
+            '产品清单': [self._row('products', '机床', 1)],
+            '地点清单': [self._row('map_nodes', '松平', 1)],
+            '燃料清单': [self._row('fuels', '柴油', 100)],
+            '科技树清单': [self._row('tech_nodes', '自动化产线', 1)],
+            '基建清单': [self._row('infrastructures', '码头', 1)],
+            '仓库清单': [self._row('warehouses', '原料仓', 2)],
+            '生产线清单': [self._row('production_lines', '装配线', 1)],
         })
         engine.submit_contract(contract, user=self.user)
         contract.refresh_from_db()
@@ -158,27 +165,26 @@ class SupplyPurchaseContractTests(TestCase):
 
     def test_summary_uses_basedata_prices(self):
         contract = self._create({
-            '燃料清单': [{'item': '柴油', 'quantity': 2}],
-            '仓库清单': [{'item': '原料仓', 'quantity': 2}],
-            '基建清单': [{'item': '码头', 'quantity': 1}],
-            '生产线清单': [{'item': '装配线', 'quantity': 1}],
-            '科技树清单': [{'item': '自动化产线'}],
+            '燃料清单': [self._row('fuels', '柴油', 2)],
+            '仓库清单': [self._row('warehouses', '原料仓', 2)],
+            '基建清单': [self._row('infrastructures', '码头', 1)],
+            '生产线清单': [self._row('production_lines', '装配线', 1)],
+            '科技树清单': [self._row('tech_nodes', '自动化产线', 1)],
         })
-        context = engine.build_context(contract)
+        context = engine.build_context(contract, module=self.module)
         data = self.module.summary(context)
         # 2×6.5 + 2×80 + 1×500 + 1×300 + 1×100
         self.assertEqual(data['lists']['燃料清单']['amount'], 13.0)
         self.assertEqual(data['lists']['仓库清单']['amount'], 160.0)
         self.assertEqual(data['totalAmount'], 13.0 + 160.0 + 500.0 + 300.0 + 100.0)
 
-    def test_location_and_tech_do_not_need_quantity(self):
-        contract = self._create({
-            '地点清单': [{'item': '松平'}],
-            '科技树清单': [{'item': '自动化产线'}],
-        })
-        engine.submit_contract(contract, user=self.user)
-        contract.refresh_from_db()
-        self.assertEqual(contract.status, Contract.Status.PENDING_PARTY)
+    def test_every_list_requires_quantity(self):
+        with self.assertRaises(engine.ContractError) as caught:
+            self._create({
+                '地点清单': [{
+                    'id': self.city_node.id, 'name': '松平'}],
+            })
+        self.assertIn('数量', str(caught.exception))
 
     def test_all_lists_empty_rejected(self):
         contract = self._create({})
@@ -188,16 +194,18 @@ class SupplyPurchaseContractTests(TestCase):
 
     def test_unknown_part_rejected(self):
         with self.assertRaises(engine.ContractError) as caught:
-            self._create({'零件清单': [{'item': '不存在的零件', 'quantity': 1}]})
+            self._create({'零件清单': [{
+                'id': 999999, 'name': '不存在的零件', 'quantity': 1}]})
         self.assertIn('不存在', str(caught.exception))
 
     def test_unknown_warehouse_rejected(self):
         with self.assertRaises(engine.ContractError) as caught:
-            self._create({'仓库清单': [{'item': '不存在的仓库', 'quantity': 1}]})
+            self._create({'仓库清单': [{
+                'id': 999999, 'name': '不存在的仓库', 'quantity': 1}]})
         self.assertIn('不存在', str(caught.exception))
 
     def test_quantity_must_be_positive(self):
         with self.assertRaises(engine.ContractError) as caught:
-            self._create({'零件清单': [{'item': '齿轮', 'quantity': 0}]})
+            self._create({'零件清单': [self._row('parts', '齿轮', 0)]})
         message = str(caught.exception)
-        self.assertTrue('数量' in message or '小于最小值' in message, message)
+        self.assertIn('数量', message)

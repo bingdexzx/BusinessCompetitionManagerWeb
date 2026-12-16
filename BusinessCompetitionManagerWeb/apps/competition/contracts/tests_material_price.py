@@ -7,10 +7,9 @@ from unittest import mock
 from django.test import SimpleTestCase, TestCase
 
 from apps.common import context as ctx
-from apps.competition.basedata.models import (
-    Fuel, Infrastructure, MapNode, MapNodeType, Material, Part, PartMaterial,
-    ProductionLine, Product, ProductPart, TechNode, TechPrerequisite, Warehouse,
-)
+from apps.competition.basedata import dataschema as basedata_schema
+from apps.competition.basedata.models import DataModelRecord, MapNode, MapNodeType
+from apps.competition.basedata.testing import link, make_record, seed_schema
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.global_.competitions.models import Competition
@@ -244,6 +243,7 @@ class MaterialRegionPriceEngineTests(TestCase):
             name='原料价格赛', code='MPRICE', db_name=ALIAS)
         self.cid = self.competition.pk
         ctx.set_competition_context(self.cid, ALIAS)
+        seed_schema()
 
         node_type = MapNodeType.objects.create(name='城市点位')
         self.city_a = MapNode.objects.create(
@@ -255,16 +255,16 @@ class MaterialRegionPriceEngineTests(TestCase):
         self.other = MapNode.objects.create(
             name='矿点1', region='', node_type=node_type)
 
-        Material.objects.create(
-            name='铁', origin='甲区', carbon_emission_coefficient=1.0,
+        make_record(
+            'materials', '铁', origin='甲区', carbon_emission_coefficient=1.0,
             node_prices=json.dumps({
                 str(self.city_a.pk): 40,
                 str(self.city_b.pk): 20,
                 str(self.city_c.pk): 70,
                 str(self.other.pk): 999,
             }))
-        Material.objects.create(
-            name='铜', origin='甲区', carbon_emission_coefficient=1.0,
+        make_record(
+            'materials', '铜', origin='甲区', carbon_emission_coefficient=1.0,
             node_prices=json.dumps({str(self.city_a.pk): 0}))  # 还没填价
 
         self.company = Company.objects.create(name='买方公司')
@@ -274,58 +274,57 @@ class MaterialRegionPriceEngineTests(TestCase):
         self.assertEqual(prices['铁'], {'甲区': 30, '乙区': 70})
         self.assertNotIn('铜', prices)  # 全是空价（0）→ 视作未填
 
-    def test_basedata_item_details_returns_all_fields(self):
-        iron = Material.objects.get(name='铁')
-        iron.carbon_emission_coefficient = 1.5
-        iron.save(update_fields=['carbon_emission_coefficient'])
-        gear = Part.objects.create(name='齿轮')
-        machine = Product.objects.create(name='机床')
-        PartMaterial.objects.create(part=gear, material=iron, ratio=2.0)
-        ProductPart.objects.create(product=machine, part=gear, ratio=3.0)
-        base = TechNode.objects.create(name='基础机械', research_cost=50)
-        advanced = TechNode.objects.create(name='自动化产线', research_cost=100)
-        TechPrerequisite.objects.create(node=advanced, prerequisite=base)
-        Fuel.objects.create(name='柴油', price_per_liter=6.5)
-        Warehouse.objects.create(name='原料仓', capacity=100, price=80, type='MATERIAL')
-        ProductionLine.objects.create(
-            name='装配线', price=300, labor_count=5, max_per_year=1000)
-        Infrastructure.objects.create(name='码头', footprint=10, price=500, activation_price=50)
+    def test_basedata_item_details_returns_raw_dynamic_fields(self):
+        iron = DataModelRecord.objects.get(type__key='materials', name='铁')
+        basedata_schema.update_record(
+            iron, {'data': {'carbon_emission_coefficient': 1.5}})
+        gear = make_record('parts', '齿轮')
+        machine = make_record('products', '机床')
+        link('parts.materials', gear, iron, {'ratio': 2.0})
+        link('products.parts', machine, gear, {'ratio': 3.0})
+        base = make_record('tech_nodes', '基础机械', research_cost=50)
+        advanced = make_record('tech_nodes', '自动化产线', research_cost=100)
+        link('tech_nodes.prerequisites', advanced, base)
+        make_record('fuels', '柴油', price_per_liter=6.5)
+        make_record('warehouses', '原料仓', capacity=100, price=80, type='MATERIAL')
+        make_record('production_lines', '装配线', price=300, labor_count=5, max_per_year=1000)
+        make_record('infrastructures', '码头', footprint=10, price=500, activation_price=50)
 
         materials = engine.basedata_item_details('materials')
-        self.assertEqual(materials['铁']['origin'], ['甲区'])
+        # 原始字段：origin / node_prices 不再被引擎解析或拼装配比关系
+        self.assertEqual(materials['铁']['origin'], '甲区')
         self.assertEqual(materials['铁']['carbon_emission_coefficient'], 1.5)
-        self.assertEqual(materials['铁']['node_prices']['%d' % self.city_a.pk], 40)
-
-        self.assertEqual(engine.basedata_item_details('parts')['齿轮']['materials'],
-                         {'铁': 2.0})
-        self.assertEqual(engine.basedata_item_details('products')['机床']['parts'],
-                         {'齿轮': 3.0})
+        self.assertIsInstance(materials['铁']['node_prices'], str)
+        self.assertNotIn('materials', engine.basedata_item_details('parts')['齿轮'])
+        self.assertNotIn('parts', engine.basedata_item_details('products')['机床'])
         tech = engine.basedata_item_details('tech_nodes')['自动化产线']
-        self.assertEqual(tech['prerequisites'], ['基础机械'])
-        self.assertIn('description', tech)
+        self.assertEqual(tech['research_cost'], 100)
+        self.assertNotIn('prerequisites', tech)
 
         self.assertEqual(
-            engine.basedata_item_details('fuels')['柴油'], {'price_per_liter': 6.5})
+            engine.basedata_item_details('fuels')['柴油']['price_per_liter'], 6.5)
+        self.assertIn('capacity',
+                      engine.basedata_item_details('warehouses')['原料仓'])
         self.assertEqual(
-            set(engine.basedata_item_details('warehouses')['原料仓']),
-            {'capacity', 'price', 'type'})
-        self.assertEqual(
-            engine.basedata_item_details('production_lines')['装配线'],
-            {'price': 300.0, 'labor_count': 5.0, 'max_per_year': 1000.0})
-
-        # 全部字段：基建的每一项加成都在
+            engine.basedata_item_details('production_lines')['装配线']['labor_count'], 5)
         infrastructure = engine.basedata_item_details('infrastructures')['码头']
-        for key in ('footprint', 'price', 'activation_price', 'employment_rate_bonus',
-                    'population_bonus', 'high_quality_population_bonus',
-                    'happiness_index_bonus', 'per_capita_income_bonus',
-                    'carbon_reduction_bonus'):
-            self.assertIn(key, infrastructure)
+        self.assertEqual(infrastructure['footprint'], 10)
+        self.assertEqual(infrastructure['price'], 500)
+        self.assertEqual(infrastructure['activation_price'], 50)
+
+        context = ContractContext(links_provider=engine.basedata_links)
+        material_links = context.links('parts', '齿轮', 'parts.materials')
+        self.assertEqual(material_links[0]['name'], '铁')
+        self.assertEqual(material_links[0]['attrs']['ratio'], 2.0)
+        tech_links = context.links('tech_nodes', '自动化产线',
+                                   'tech_nodes.prerequisites')
+        self.assertEqual(tech_links[0]['name'], '基础机械')
         self.assertEqual(engine.basedata_item_details('map_nodes')['松平']['node_type'],
                          '城市点位')
         self.assertEqual(engine.basedata_item_details('不存在'), {})
 
     def test_build_context_injects_item_details(self):
-        Warehouse.objects.create(name='原料仓', capacity=100, price=80, type='PART')
+        make_record('warehouses', '原料仓', capacity=100, price=80, type='PART')
         with mock.patch.object(engine, 'load_contract_module_simple',
                                return_value=_FakeModule):
             contract = engine.create_contract(
