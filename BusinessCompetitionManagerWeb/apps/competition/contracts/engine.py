@@ -1412,7 +1412,7 @@ def recompute_contract_companies(contract: Contract, *, operator=None, log_sourc
         if company is None:
             continue
         changed += recompute_company_fields(
-            company, operator=operator,
+            company, fiscal_year=contract.fiscal_year, operator=operator,
             log_source=log_source or FieldLog.Source.CALC)
     if changed:
         from apps.common import context as ctx

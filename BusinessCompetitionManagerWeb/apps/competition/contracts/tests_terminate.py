@@ -129,7 +129,12 @@ class TerminateContractTests(TestCase):
         contract = self._posted_contract()
         self.assertTrue(ledger.field_chain(self.company.id, 'cash')['nodes'])
         engine.terminate_contract(contract, user=self.user)
-        # 终止后回滚了值，且合同不再是「生效」状态：链路仍保留审计（未软删），
-        # 但当前值应等于回滚后的真实值
+        # 终止后回滚：已取消合同不再作为生效链节点，但审计记录仍在效果审计中。
         chain = ledger.field_chain(self.company.id, 'cash')
+        self.assertEqual(chain['nodes'], [])
         self.assertEqual(float(chain['currentValue']), 100.0)
+        self.assertEqual(float(chain['replayValue']), 100.0)
+        effects = ledger.annotate_effects(contract)
+        self.assertTrue(effects)
+        self.assertTrue(all(not item['isCurrent'] for item in effects))
+        self.assertTrue(all(item['roundStatus'] == 'ROLLED_BACK' for item in effects))

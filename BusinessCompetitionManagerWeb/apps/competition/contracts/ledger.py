@@ -1,8 +1,9 @@
 """账本重演：按合同编号顺序重放当前生效轮次的效果，得到各节点的重演值。
 
 不可变审计（ContractFieldEffect.before/after）保留落账当时的事实；上游修改重落后，
-下游节点重演值自动重算。链顺序按 ``contract.numbered_at``，参与链的效果 = 当前轮次。
-检查依据（ContractCheck.basis）展示时按链上重算值替换（replayBasis）。
+下游节点重演值自动重算。链顺序按 ``contract.numbered_at``，参与链的效果 = 当前轮次，
+不含软删/已取消合同及区域字段效果。检查依据（ContractCheck.basis）展示时按链上重算值
+替换（replayBasis）。
 """
 
 from apps.competition.contracts.models import Contract, ContractFieldEffect
@@ -75,6 +76,8 @@ def field_chains(pairs) -> dict:
     pairs = {(int(c), str(f)) for c, f in pairs if c and f}
     if not pairs:
         return {}
+    from django.db.models import Q
+
     from apps.competition.fieldlogs.models import FieldLog
     from apps.competition.industries.models import CompanyFieldValue
 
@@ -84,7 +87,9 @@ def field_chains(pairs) -> dict:
     # 1) 生效效果链：一条 SQL 取全部
     rows = (ContractFieldEffect.objects
             .filter(contract__deleted_at__isnull=True,
+                    region__isnull=True,
                     company_id__in=company_ids, field_key__in=field_keys)
+            .exclude(contract__status=Contract.Status.CANCELLED)
             .select_related('contract')
             .order_by('contract__numbered_at', 'contract_id', 'created_at', 'id'))
     grouped = {}
@@ -116,7 +121,9 @@ def field_chains(pairs) -> dict:
     changes = {}
     logs = (FieldLog.objects
             .filter(company_id__in=company_ids, field_key__in=field_keys,
-                    contract__isnull=True, event=FieldLog.Event.VALUE_CHANGE)
+                    event=FieldLog.Event.VALUE_CHANGE)
+            .filter(Q(contract__isnull=True)
+                    | Q(source=FieldLog.Source.BACKFILL_SYNC))
             .order_by('-occurred_at')[:limit])
     for log in logs:
         bucket = changes.setdefault((log.company_id, log.field_key), [])
@@ -136,6 +143,8 @@ def field_chain(company_id, field_key) -> dict:
 
 
 def _active_effects(contract: Contract):
+    if contract.deleted_at or contract.status == Contract.Status.CANCELLED:
+        return []
     return list(contract.effects.filter(round_no=contract.round_no)
                 .order_by('created_at', 'id'))
 
@@ -150,7 +159,11 @@ def annotate_effects(contract: Contract) -> list:
     chains = field_chains(pairs)
     out = []
     for e in contract.effects.select_related('region').order_by('-round_no', 'created_at', 'id'):
-        active = e.round_no == contract.round_no
+        active = (
+            e.round_no == contract.round_no
+            and not contract.deleted_at
+            and contract.status != Contract.Status.CANCELLED
+        )
         node = None
         if active and not e.region_id:
             for n in chains[(e.company_id, e.field_key)]['nodes']:
@@ -194,6 +207,11 @@ def annotate_checks(contract: Contract, chains: dict = None) -> list:
     out = []
     for check in checks:
         # 本地序列化（不依赖 views，避免循环依赖）
+        active = (
+            check.round_no == contract.round_no
+            and not contract.deleted_at
+            and contract.status != Contract.Status.CANCELLED
+        )
         row = {
             'id': check.id,
             'roundNo': check.round_no,
@@ -203,7 +221,7 @@ def annotate_checks(contract: Contract, chains: dict = None) -> list:
             'passed': check.passed,
             'checkedBy': check.checked_by_username or (str(check.checked_by) if check.checked_by else '系统'),
             'checkedAt': check.checked_at.isoformat(),
-            'roundStatus': 'ACTIVE' if check.round_no == contract.round_no else 'HISTORY',
+            'roundStatus': 'ACTIVE' if active else 'HISTORY',
             'basis': check.basis or {},
         }
         replay_basis = {}

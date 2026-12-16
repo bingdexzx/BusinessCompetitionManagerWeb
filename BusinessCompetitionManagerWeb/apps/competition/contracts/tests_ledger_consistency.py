@@ -12,6 +12,7 @@ from apps.competition.contracts.models import Contract, ContractFieldEffect
 from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
+from apps.competition.regions.models import Region
 from apps.global_.competitions.models import Competition
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 
@@ -93,6 +94,36 @@ class LedgerConsistencyTests(TestCase):
         self.assertEqual(float(chain['currentValue']), 100.0)
         self.assertEqual(float(chain['replayValue']), 100.0)
         self.assertEqual(float(chain['drift']), 0.0)
+
+    def test_region_effect_not_mixed_into_company_chain(self):
+        region = Region.objects.create(name='华东')
+        contract = self._posted_contract('LEDG-FY0-00005', 50)
+        ContractFieldEffect.objects.create(
+            contract=contract, company=self.company, region=region,
+            field_key='cash', op=ContractFieldEffect.Op.ADD, value_raw=5,
+            before_raw=100, after_raw=105, round_no=1)
+
+        chain = ledger.field_chain(self.company.id, 'cash')
+
+        self.assertEqual(len(chain['nodes']), 1)
+        self.assertEqual(chain['nodes'][0]['contractId'], contract.id)
+
+    def test_backfill_sync_logs_visible_as_non_contract_changes(self):
+        fiscal_year = FiscalYear.objects.create(
+            year=1, status=FiscalYear.Status.CLOSED)
+        contract = self._posted_contract(
+            'LEDG-FY1-00006', 50, is_backfill=True, fiscal_year=fiscal_year)
+        FieldLog.objects.create(
+            company=self.company, field_key='cash', data_table='FINANCE',
+            event=FieldLog.Event.VALUE_CHANGE, op='ADD',
+            before_raw=100, after_raw=150,
+            source=FieldLog.Source.BACKFILL_SYNC, contract=contract)
+
+        chain = ledger.field_chain(self.company.id, 'cash')
+
+        self.assertTrue(any(
+            item['source'] == FieldLog.Source.BACKFILL_SYNC
+            for item in chain['nonContractChanges']))
 
     def test_delete_backfill_contract_reverts_synced_value(self):
         fiscal_year = FiscalYear.objects.create(year=1, status=FiscalYear.Status.CLOSED)

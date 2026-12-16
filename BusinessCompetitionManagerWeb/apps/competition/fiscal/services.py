@@ -47,6 +47,20 @@ def notify_field_snapshots_changed():
     )
 
 
+def notify_fiscal_year_changed():
+    """提示当前比赛的财年状态/字段发生变化，供公司页与财年详情实时重拉。"""
+    competition_id = ctx.get_competition_id()
+    if not competition_id:
+        return
+    from apps.common.broadcast import emit_resource_changed
+
+    transaction.on_commit(
+        lambda: emit_resource_changed(
+            competition_id, 'fiscal-years', 'updated', {}),
+        using=(ctx.get_competition_alias() or 'default'),
+    )
+
+
 def open_fiscal_year(*, user) -> FiscalYear:
     """开启财年（超级管理员）：触发 FY_START 财年定时器字段并生成 OPEN 字段快照。"""
     if FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).exists():
@@ -58,6 +72,7 @@ def open_fiscal_year(*, user) -> FiscalYear:
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_START, user=user)
         _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.OPEN)
         notify_field_snapshots_changed()
+        notify_fiscal_year_changed()
     _notify_fiscal_event(fy, event='FY_START')
     return fy
 
@@ -72,6 +87,7 @@ def close_fiscal_year(*, user) -> FiscalYear:
         _backup_all(fy)
         _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.CLOSE)
         notify_field_snapshots_changed()
+        notify_fiscal_year_changed()
         fy.status = FiscalYear.Status.CLOSED
         fy.closed_at = timezone.now()
         fy.save(update_fields=['status', 'closed_at'])

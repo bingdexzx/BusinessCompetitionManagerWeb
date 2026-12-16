@@ -230,8 +230,15 @@ useNotifications((message) => {
     void loadLedger()
   }, 1000)
 })
-// 合同/公司/财年写操作后 400ms 去抖重拉
-useResourceRefresh(['contracts', 'companies', 'fiscal-years'], load)
+// 合同/公司/财年/股票/消费需求写操作后 400ms 去抖重拉；账本链依赖其他合同与字段变化，也需同步刷新
+useResourceRefresh(
+  ['contracts', 'companies', 'fiscal-years', 'stock', 'consumer-demands'],
+  () => {
+    void load()
+    void loadEffects()
+    void loadLedger()
+  },
+)
 const sortedParties = computed<ContractParty[]>(() =>
   [...(contract.value?.parties ?? [])].sort((a, b) => a.confirmOrder - b.confirmOrder),
 )

@@ -10,6 +10,7 @@ from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract
 from apps.competition.fieldlogs.models import FieldLog
+from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.global_.competitions.models import Competition
 from plugins_runtime.api import Effect
@@ -32,6 +33,19 @@ class _FakeModule:
     @staticmethod
     def apply(context):
         return [Effect(company='buyer', field='cash', op='ADD', value=100)]
+
+
+class _FakeFinanceModule:
+    PARTY_ROLES = [{'role': 'buyer'}]
+    INPUT_SCHEMA = []
+
+    @staticmethod
+    def check(context):
+        return []
+
+    @staticmethod
+    def apply(context):
+        return [Effect(company='buyer', field='fy_cash', op='ADD', value=100)]
 
 
 class RecomputeAfterPostTests(TestCase):
@@ -96,3 +110,36 @@ class RecomputeAfterPostTests(TestCase):
         self.assertEqual(float(CompanyFieldValue.objects.get(
             company=self.company, field_key='loan_limit',
             fiscal_year__isnull=True).value), 100.0)
+
+    def test_finance_formula_recomputed_in_contract_fiscal_year(self):
+        fy = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.OPEN)
+        IndustryField.objects.create(
+            field_key='fy_cash', name='现金', field_type=IndustryField.FieldType.NUMBER,
+            data_table=IndustryField.DataTable.FINANCE)
+        IndustryField.objects.create(
+            field_key='fy_limit', name='贷款额度', field_type=IndustryField.FieldType.NUMBER,
+            data_table=IndustryField.DataTable.FINANCE, formula='fy_cash * 0.5',
+            is_calculated=True)
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='fy_cash', fiscal_year=fy,
+            value=100, version=1)
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='fy_limit', fiscal_year=fy,
+            value=50, version=1)
+        contract = Contract.objects.create(
+            contract_type_key='finance', name='财务公式合同',
+            status=Contract.Status.PENDING_EXEC,
+            parties=[{'role': 'buyer', 'companyId': self.company.id, 'confirmOrder': 0}],
+            inputs={}, unified_number='RCALC-FY0-00002',
+            round_no=0, fiscal_year=fy, created_by=self.user.id)
+
+        with mock.patch.object(
+                engine, 'load_contract_module', return_value=_FakeFinanceModule):
+            engine.execute_and_post(contract, operator=self.user)
+
+        self.assertEqual(float(CompanyFieldValue.objects.get(
+            company=self.company, field_key='fy_limit', fiscal_year=fy).value), 100.0)
+        self.assertFalse(CompanyFieldValue.objects.filter(
+            company=self.company, field_key='fy_limit',
+            fiscal_year__isnull=True).exists())

@@ -146,7 +146,7 @@
 | POST | `.../contracts/{id}/terminate` | 终止 `{reason?}`（所辖参与方的管理员或超管；已落账先回滚当前轮次并解冻） |
 | POST | `.../contracts/{id}/retry-execute` | 执行失败后重试（仅超管/管理员且须为参与方可操作者） |
 | GET | `.../contracts/{id}/effects` | 不可变落账审计（before/after/roundNo + `roundStatus: ACTIVE/ROLLED_BACK`）+ **重演值** `replayBefore/replayAfter`（按当前内容重算，上游修改后自动同步；与当时值不一致=上游被改过）。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
-| GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
+| GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果；软删/已取消合同及区域字段效果不进入公司字段链，补录同步字段日志列入非合同变更。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量；页面随 contracts/companies/fiscal-years/stock/consumer-demands 资源事件重拉 |
 | POST | `.../contracts/{id}/request-modify` | T6 申请修改 `{reason}`（仅超管/管理员且须为参与方可操作者） |
 | POST | `.../contracts/{id}/modify/review` | 超级管理员审核 `{action: approve\|reject, note?}`：`MOD_APPLYING` 审修改申请；`MOD_REVIEWING` 审最终修改内容，通过后才回滚旧落账并重新落账 |
 | POST | `.../contracts/{id}/modify/submit` | 申请方提交最终修改内容 `{inputs?, parties?}`：先校验并暂存，进入 `MOD_REVIEWING` 等待超管审核（不立即回滚/落账；仅超管/管理员且须为参与方） |
