@@ -204,6 +204,7 @@ class NetworkLogMiddleware(MiddlewareMixin):
         'meta': 'competitions',
         'transition': 'competitions',
         'package': 'packages',
+        'package-requests': 'packages',
     }
 
     def _broadcast_change(self, request, response):

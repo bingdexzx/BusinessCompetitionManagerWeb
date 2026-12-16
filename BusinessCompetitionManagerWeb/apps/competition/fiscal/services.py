@@ -61,6 +61,11 @@ def notify_fiscal_year_changed():
     )
 
 
+def current_open_fiscal_year():
+    """当前进行中的财年（没有则返回 None），供“此刻发生”的公式重算确定财务字段落点。"""
+    return FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).order_by('-year').first()
+
+
 def open_fiscal_year(*, user) -> FiscalYear:
     """开启财年（超级管理员）：触发 FY_START 财年定时器字段并生成 OPEN 字段快照。"""
     if FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).exists():
@@ -394,6 +399,7 @@ def _run_timers(fy: FiscalYear, *, trigger, user):
         source_key = str(field.timer_value_field or '').strip()
         if source_key:
             source_fields[source_key] = fields_by_key[source_key]
+    any_company_touched = False
     if fields:
         for company in Company.objects.all():
             snapshot = {}
@@ -441,9 +447,16 @@ def _run_timers(fy: FiscalYear, *, trigger, user):
                         operator_username=getattr(user, 'username', ''),
                     )
             if touched:
+                any_company_touched = True
                 recompute_company_fields(
                     company, fiscal_year=fy, operator=user,
                     log_source=FieldLog.Source.CALC)
+    if any_company_touched:
+        from apps.common.broadcast import emit_resource_changed_after_commit
+
+        emit_resource_changed_after_commit(
+            ctx.get_competition_id(), 'companies', 'updated',
+            {'reason': 'fiscal-timer'})
     _run_region_timers(trigger=trigger, user=user)
 
 
@@ -519,6 +532,7 @@ def _run_region_timers(*, trigger, user):
         source_key = str(field.timer_value_field or '').strip()
         if source_key:
             source_fields[source_key] = fields_by_key[source_key]
+    any_region_touched = False
     for region in Region.objects.all():
         snapshot = {}
         for field in fields:
@@ -560,7 +574,14 @@ def _run_region_timers(*, trigger, user):
                     operator_username=getattr(user, 'username', ''),
                 )
         if touched:
+            any_region_touched = True
             recompute_region_formulas(region.id)
+    if any_region_touched:
+        from apps.common.broadcast import emit_resource_changed_after_commit
+
+        emit_resource_changed_after_commit(
+            ctx.get_competition_id(), 'regions', 'updated',
+            {'reason': 'fiscal-timer'})
 
 
 def _region_timer_value(region, field):

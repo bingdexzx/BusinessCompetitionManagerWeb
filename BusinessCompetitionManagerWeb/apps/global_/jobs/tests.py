@@ -10,6 +10,7 @@ from apps.common import context as ctx
 from apps.global_.competitions.models import Competition
 from apps.global_.jobs import services as job_services
 from apps.global_.jobs.models import BackgroundJob
+from apps.global_.logs.models import BroadcastEvent
 from apps.global_.memberships.models import CompetitionMembership
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 
@@ -66,6 +67,8 @@ class BackgroundJobTests(TestCase):
         self.assertEqual(done.progress, 100)
         self.assertEqual(done.result, {'runId': 7, 'entries': 2})
         self.assertIsNotNone(done.finished_at)
+        self.assertTrue(BroadcastEvent.objects.filter(
+            competition_id=self.cid, resource='settlement').exists())
 
     def test_run_job_records_failure(self):
         job = job_services.enqueue(kind='SETTLEMENT', competition_id=self.cid)
@@ -123,6 +126,8 @@ class BackgroundJobTests(TestCase):
         self.assertTrue(importer_call.called)
         # 导入完成后临时文件要清理（存储层已替身，不落真实 media）
         self.assertTrue(delete_call.called)
+        self.assertTrue(BroadcastEvent.objects.filter(
+            competition_id=self.cid, resource='packages').exists())
 
     def test_package_change_job_imports_and_unfreezes(self):
         from django.core.files.storage import default_storage
@@ -171,6 +176,8 @@ class BackgroundJobTests(TestCase):
         done = job_services.run_job(job)
         self.assertEqual(done.status, BackgroundJob.Status.FAILED)
         self.assertIn('文件已不存在', done.error)
+        self.assertTrue(BroadcastEvent.objects.filter(
+            competition_id=self.cid, resource='packages').exists())
 
     def test_player_cannot_use_jobs(self):
         client = APIClient()

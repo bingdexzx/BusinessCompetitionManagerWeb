@@ -325,7 +325,7 @@ async function manualSync(): Promise<void> {
 }
 
 // 股票变更后增量重拉，保留分页/筛选
-useResourceRefresh(['stock'], manualSync)
+useResourceRefresh(['stock', 'companies', 'fiscal-years'], manualSync)
 
 onMounted(() => {
   start()

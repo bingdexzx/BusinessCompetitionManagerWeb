@@ -1,5 +1,7 @@
 """资源变更广播测试（resource:changed + 断线 seq 重放）。"""
 
+from unittest import mock
+
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -25,6 +27,20 @@ class BroadcastTests(TestCase):
         self.assertEqual(events_since(7, seq2), [])
         # 其他比赛不串台
         self.assertEqual(events_since(8, 0), [])
+
+    def test_company_notification_commits_with_competition_db(self):
+        from apps.common import context as ctx
+        from apps.competition.contracts import engine as contract_engine
+
+        ctx.set_competition_context(1, 'comp_unittest')
+        try:
+            with mock.patch('django.db.transaction.on_commit') as on_commit:
+                contract_engine._notify_companies_changed(1)
+            on_commit.assert_called_once()
+            self.assertEqual(
+                on_commit.call_args.kwargs.get('using'), 'comp_unittest')
+        finally:
+            ctx.clear_request_context()
 
     def test_broadcast_failure_never_raises(self):
         # payload 不可序列化时静默失败（返回 None），不影响业务

@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
+from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.regions.models import ConsumerDemand, Region
 from apps.global_.competitions.models import Competition
@@ -146,6 +147,25 @@ class RegionsApiTests(TestCase):
         ctx.set_competition_context(self.cid, ALIAS)
         row.refresh_from_db()
         self.assertEqual(float(row.value), 14.0)
+
+    def test_demand_triggers_finance_formula_in_open_year(self):
+        open_year = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.OPEN)
+        region = Region.objects.create(name='R-FY')
+        IndustryField.objects.create(
+            field_key='demandFinance', name='财务需求分',
+            formula='consumerDemand * 3', is_calculated=True,
+            data_table=IndustryField.DataTable.FINANCE)
+        company = Company.objects.create(name='C-FY', region_id=region.id)
+
+        resp = self.client.post(
+            self._url('/consumer-demands'),
+            {'regionId': region.id, 'quantity': 5}, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        row = CompanyFieldValue.objects.get(
+            company=company, field_key='demandFinance', fiscal_year=open_year)
+        self.assertEqual(float(row.value), 15.0)
 
     # ------------------------------------------------------------ 权限
 

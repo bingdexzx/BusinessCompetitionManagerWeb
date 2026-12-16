@@ -151,7 +151,7 @@ function load(): void {
 }
 
 // 资源变更实时刷新：股票数据被其他端写入后自动重拉列表/账户/关联项
-useResourceRefresh(['stock'], load)
+useResourceRefresh(['stock', 'companies', 'fiscal-years'], load)
 
 // ---------- 股票新增 / 编辑弹窗 ----------
 interface StockForm {

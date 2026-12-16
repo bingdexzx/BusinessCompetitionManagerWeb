@@ -111,6 +111,21 @@ class RecomputeAfterPostTests(TestCase):
             company=self.company, field_key='loan_limit',
             fiscal_year__isnull=True).value), 100.0)
 
+    def test_rollback_old_round_recomputes_formulas_after_round_increment(self):
+        contract = self._contract()
+        with mock.patch.object(engine, 'load_contract_module', return_value=_FakeModule):
+            engine.execute_and_post(contract, operator=self.user)
+        # 模拟修改审批：先递增轮次，再回滚旧轮次；公式仍要按旧轮次涉及公司重算
+        contract.round_no = 1
+        contract.save(update_fields=['round_no'])
+        engine.rollback_round(contract, operator=self.user, round_no=0)
+        cash = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year__isnull=True)
+        loan_limit = CompanyFieldValue.objects.get(
+            company=self.company, field_key='loan_limit', fiscal_year__isnull=True)
+        self.assertEqual(float(cash.value), 100.0)
+        self.assertEqual(float(loan_limit.value), 50.0)
+
     def test_finance_formula_recomputed_in_contract_fiscal_year(self):
         fy = FiscalYear.objects.create(
             year=0, status=FiscalYear.Status.OPEN)

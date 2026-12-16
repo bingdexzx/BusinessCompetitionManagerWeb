@@ -8,6 +8,7 @@
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 
 from apps.common import context as ctx
 from apps.competition.contracts import engine
@@ -96,6 +97,13 @@ class BackfillCapacityScenarioTests(TestCase):
             created_by=self.user.id, is_backfill=True,
         )
 
+    def _post(self, contract: Contract):
+        engine.review_backfill(contract, user=self.user, approve=True)
+        engine.submit_contract(contract, user=self.user)
+        engine.confirm_party(contract, user=self.user)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, Contract.Status.POSTED)
+
     def test_backfill_uses_fiscal_backup_and_keeps_timer_value(self):
         contract = self._create_backfill(100)
         engine.review_backfill(contract, user=self.user, approve=True)
@@ -143,3 +151,23 @@ class BackfillCapacityScenarioTests(TestCase):
         engine.review_backfill(third, user=self.user, approve=True)
         with self.assertRaises(engine.CheckFailedError):
             engine.submit_contract(third, user=self.user)  # 剩余产能 50，不够 100
+
+    def test_deleted_backfill_not_replayed_into_basis(self):
+        first = self._create_backfill(100)
+        self._post(first)
+        first.deleted_at = timezone.now()
+        first.save(update_fields=['deleted_at'])
+
+        probe = self._create_backfill(50)
+        basis = engine._contract_basis(probe)
+        self.assertEqual(basis[self.company.id]['capacity'], 300)
+
+    def test_modifying_backfill_still_replayed_into_basis(self):
+        first = self._create_backfill(100)
+        self._post(first)
+        first.status = Contract.Status.MOD_APPLYING
+        first.save(update_fields=['status'])
+
+        probe = self._create_backfill(50)
+        basis = engine._contract_basis(probe)
+        self.assertEqual(basis[self.company.id]['capacity'], 200)

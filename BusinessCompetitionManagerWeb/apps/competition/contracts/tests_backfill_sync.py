@@ -1,0 +1,138 @@
+"""补录财报字段同步：落账前基准、当前无财年行、终止/修改回滚。"""
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+
+from apps.common import context as ctx
+from apps.competition.companies.models import Company
+from apps.competition.contracts import engine
+from apps.competition.contracts.models import Contract
+from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
+from apps.competition.industries.models import CompanyFieldValue, IndustryField
+from apps.global_.competitions.models import Competition
+from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from plugins_runtime.api import Effect
+
+ALIAS = 'comp_unittest'
+register_competition_db(ALIAS)
+
+
+class _BackfillSyncModule:
+    PARTY_ROLES = [{'role': 'buyer', 'label': '买方'}]
+    INPUT_SCHEMA = [{'key': 'mode', 'label': '模式', 'type': 'TEXT'}]
+
+    @staticmethod
+    def check(contract_ctx):
+        return []
+
+    @staticmethod
+    def apply(contract_ctx):
+        if contract_ctx.input_text('mode', 'both') == 'cash_only':
+            return [Effect('buyer', 'cash', 'SUB', 20)]
+        return [
+            Effect('buyer', 'cash', 'SUB', 20),
+            Effect('buyer', 'bonus', 'ADD', 30),
+        ]
+
+
+class BackfillSyncTests(TestCase):
+    databases = {'default', ALIAS}
+
+    def setUp(self):
+        self.competition = Competition.objects.create(
+            name='补录同步测试赛', code='BFSYNC', db_name=ALIAS)
+        self.cid = self.competition.pk
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.user = get_user_model().objects.create_user(
+            username='bfsync_admin', password='x' * 12,
+            email='bfsync@test.local', is_superuser=True)
+        self.company = Company.objects.create(name='同步公司')
+        self.fy0 = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.CLOSED)
+        for key, name in (('cash', '现金'), ('bonus', '奖金')):
+            IndustryField.objects.create(
+                field_key=key, name=name, field_type='NUMBER',
+                data_table=IndustryField.DataTable.FINANCE)
+            CompanyFieldValue.objects.create(
+                company=self.company, field_key=key, fiscal_year=self.fy0,
+                value=100, version=1)
+        FiscalYearBackup.objects.create(
+            fiscal_year=self.fy0, company=self.company,
+            snapshot={'cash': 100, 'bonus': 100})
+        self._orig_load = engine.load_contract_module
+        engine.load_contract_module = lambda contract: _BackfillSyncModule
+
+    def tearDown(self):
+        engine.load_contract_module = self._orig_load
+        ctx.clear_request_context()
+
+    def _create(self, mode='both'):
+        return Contract.objects.create(
+            contract_type_key='backfill_sync', name='补录同步',
+            status=Contract.Status.BACKFILL_REVIEW,
+            parties=[{'role': 'buyer', 'companyId': self.company.id}],
+            inputs={'mode': mode}, fiscal_year=self.fy0,
+            created_by=self.user.id, is_backfill=True,
+        )
+
+    def _post(self, contract):
+        engine.review_backfill(contract, user=self.user, approve=True)
+        engine.submit_contract(contract, user=self.user)
+        engine.confirm_party(contract, user=self.user)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, Contract.Status.POSTED)
+
+    def _value(self, field_key, *, target=False):
+        filters = {'company': self.company, 'field_key': field_key}
+        if target:
+            filters['fiscal_year'] = self.fy0
+        else:
+            filters['fiscal_year__isnull'] = True
+        return float(CompanyFieldValue.objects.get(**filters).value)
+
+    def test_post_syncs_effect_to_current_without_double_apply(self):
+        contract = self._create()
+        self._post(contract)
+        self.assertEqual(self._value('cash', target=True), 80.0)
+        self.assertEqual(self._value('bonus', target=True), 130.0)
+        self.assertEqual(self._value('cash'), 80.0)
+        self.assertEqual(self._value('bonus'), 130.0)
+
+    def test_existing_no_year_current_uses_that_baseline(self):
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='cash', value=500, version=1)
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='bonus', value=600, version=1)
+        contract = self._create()
+        self._post(contract)
+        self.assertEqual(self._value('cash'), 480.0)
+        self.assertEqual(self._value('bonus'), 630.0)
+
+        engine.terminate_contract(contract, user=self.user)
+        self.assertEqual(self._value('cash'), 500.0)
+        self.assertEqual(self._value('bonus'), 600.0)
+        self.assertEqual(self._value('cash', target=True), 100.0)
+        self.assertEqual(self._value('bonus', target=True), 100.0)
+
+    def test_terminate_restores_target_and_current_values(self):
+        contract = self._create()
+        self._post(contract)
+        engine.terminate_contract(contract, user=self.user)
+        self.assertEqual(self._value('cash', target=True), 100.0)
+        self.assertEqual(self._value('bonus', target=True), 100.0)
+        self.assertEqual(self._value('cash'), 100.0)
+        self.assertEqual(self._value('bonus'), 100.0)
+
+    def test_modify_removed_field_reverts_old_sync_and_keeps_new(self):
+        contract = self._create()
+        self._post(contract)
+        engine.request_modify(contract, user=self.user, reason='去掉奖金补录')
+        engine.review_modify(contract, user=self.user, approve=True)
+        engine.submit_changes(contract, user=self.user, inputs={'mode': 'cash_only'})
+        engine.review_modify(contract, user=self.user, approve=True)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, Contract.Status.POSTED)
+        self.assertEqual(self._value('cash', target=True), 80.0)
+        self.assertEqual(self._value('bonus', target=True), 100.0)
+        self.assertEqual(self._value('cash'), 80.0)
+        self.assertEqual(self._value('bonus'), 100.0)

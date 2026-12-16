@@ -67,6 +67,28 @@ def emit_resource_changed(competition_id, resource: str, action: str, payload: d
     return row.seq
 
 
+def emit_resource_changed_after_commit(
+    competition_id, resource: str, action: str = 'updated',
+    payload: dict | None = None, *, using: str | None = None,
+):
+    """在业务事务提交后再写广播流水，避免前端读到未提交数据/回滚后的假信号。
+
+    ``using`` 不传时取当前比赛库上下文（比赛域写操作必须落比赛库）。
+    """
+    if not competition_id:
+        return
+    from django.db import transaction
+
+    from apps.common import context as ctx
+
+    alias = using or ctx.get_competition_alias() or 'default'
+    transaction.on_commit(
+        lambda: emit_resource_changed(
+            competition_id, resource, action, payload or {}),
+        using=alias,
+    )
+
+
 def events_since(competition_id, last_seq: int, limit: int = 200) -> list:
     """断线重放：返回作用域内 seq > last_seq 的事件（升序，截断到 limit 条）。
 

@@ -253,8 +253,12 @@ class CompanyFieldUpdateView(APIView):
         )
         # 手工改了基础字段 → 立刻重算依赖它的公式字段（不等下一次落账/财年）
         from apps.competition.industries.services import recompute_company_fields
+        from apps.competition.fiscal.services import current_open_fiscal_year
+
         recompute_company_fields(
-            company, fiscal_year=row.fiscal_year, operator=request.user,
+            company,
+            fiscal_year=row.fiscal_year or current_open_fiscal_year(),
+            operator=request.user,
             log_source=FieldLog.Source.CALC)
         return Response({'fieldKey': field_key, 'value': value, 'version': row.version})
 

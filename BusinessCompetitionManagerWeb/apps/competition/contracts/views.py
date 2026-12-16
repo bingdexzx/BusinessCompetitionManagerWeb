@@ -257,25 +257,8 @@ class ContractDetailView(APIView):
             return Response({'code': 404, 'message': '合同不存在', 'details': ''},
                             status=status.HTTP_404_NOT_FOUND)
 
-        # 流程卡死时也要能清理：待确认 / 待执行状态也允许删除
-        deletable = {
-            Contract.Status.DRAFT, Contract.Status.EXEC_FAILED,
-            Contract.Status.EXECUTED, Contract.Status.POSTED,
-            Contract.Status.PENDING_PARTY, Contract.Status.PENDING_EXEC,
-        }
-        if contract.status not in deletable:
-            return Response(
-                {'code': 400,
-                 'message': f'当前状态 {contract.get_status_display()} 不允许删除',
-                 'details': ''},
-                status=status.HTTP_400_BAD_REQUEST)
-
         try:
-            engine.rollback_round(contract, operator=request.user, round_no=contract.round_no)
-            # 补录合同还会把结果同步到「当前值」，删除时要一并撤回
-            engine.rollback_backfill_sync(contract, operator=request.user)
-            if contract.effects.filter(round_no=contract.round_no).exists():
-                engine.unfreeze_contract(contract, reason='合同删除')
+            contract = engine.delete_contract(contract, user=request.user)
         except ContractError as exc:
             return Response({'code': 400, 'message': str(exc), 'details': ''},
                             status=status.HTTP_400_BAD_REQUEST)
@@ -284,8 +267,6 @@ class ContractDetailView(APIView):
         type_key = contract.contract_type_key
         number = contract.unified_number
         round_no = contract.round_no
-        contract.deleted_at = timezone.now()
-        contract.save(update_fields=['deleted_at', 'updated_at'])
         audit_services.log_action(
             'CONTRACT_DELETE', actor=request.user, target=str(contract_id),
             payload={'contractTypeKey': type_key, 'unifiedNumber': number,

@@ -727,19 +727,30 @@ def _recompute_calc_after_cash_write(company_ids) -> None:
     后续任何查询都会抛 TransactionManagementError。
     """
     from apps.competition.companies.models import Company
+    from apps.competition.fieldlogs.models import FieldLog
+    from apps.competition.fiscal.services import current_open_fiscal_year
     from apps.competition.industries.services import recompute_company_fields
 
+    fiscal_year = current_open_fiscal_year()
     for cid in company_ids:
         try:
             company = Company.objects.filter(pk=cid).first()
             if company is None:
                 continue
             with comp_atomic():
-                recompute_company_fields(company)
+                recompute_company_fields(
+                    company, fiscal_year=fiscal_year,
+                    log_source=FieldLog.Source.CALC)
         except Exception as exc:
             logger.warning(
                 "[stock] 结算后重算公司 #%s 计算字段失败：%s", cid, exc
             )
+    if company_ids:
+        from apps.common.broadcast import emit_resource_changed_after_commit
+        from apps.common.context import get_competition_id
+
+        emit_resource_changed_after_commit(
+            get_competition_id(), 'companies', 'updated', {'reason': 'stock'})
 
 
 def calculate_raw_fundamental_score(stock) -> float:

@@ -3,6 +3,7 @@
 连上后入 ``user_<id>``（个人通知）与 ``global``（系统级资源变更）分组；按比赛订阅
 ``comp_<cid>`` 后收该比赛资源变更。连接/断开写网络日志（method=WS）。"""
 
+import asyncio
 import logging
 
 from channels.db import database_sync_to_async
@@ -34,10 +35,21 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         await self.channel_layer.group_add(self.group_name, self.channel_name)
         # 系统级资源变更（全局库）：所有登录连接默认订阅，无需额外鉴权
         await self.channel_layer.group_add(GLOBAL_GROUP, self.channel_name)
+        self._competition_ids = set()
         await self.accept()
+        # 长连接超过 PG channel layer 的分组过期时间后会静默收不到推送；定时续期。
+        self._renew_task = asyncio.create_task(self._renew_groups())
         await database_sync_to_async(self._log_ws)('WS_CONNECT', 101)
 
     async def disconnect(self, code):
+        renew_task = getattr(self, '_renew_task', None)
+        if renew_task is not None:
+            renew_task.cancel()
+            try:
+                await renew_task
+            except asyncio.CancelledError:
+                pass
+            self._renew_task = None
         if getattr(self, 'user', None) is not None:
             await self.channel_layer.group_discard(self.group_name, self.channel_name)
             await self.channel_layer.group_discard(GLOBAL_GROUP, self.channel_name)
@@ -59,6 +71,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         if isinstance(content, dict) and content.get('type') == 'unsubscribe':
             cid = int(content.get('competitionId') or 0)
             if cid:
+                self._competition_ids.discard(cid)
                 await self.channel_layer.group_discard(f'comp_{cid}', self.channel_name)
                 await self.send_json({'type': 'resource:unsubscribed', 'competitionId': cid})
             return
@@ -98,7 +111,29 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
             await self.send_json({'type': 'resource:denied', 'competitionId': competition_id})
             return
         await self.channel_layer.group_add(f'comp_{competition_id}', self.channel_name)
+        self._competition_ids.add(competition_id)
         await self.send_json({'type': 'resource:subscribed', 'competitionId': competition_id})
+
+    async def _renew_groups(self):
+        """定期续期本连接的用户/全局/已订阅比赛分组，避免长连接静默过期。"""
+        expiry = float(getattr(self.channel_layer, 'group_expiry', 86400) or 86400)
+        interval = max(60.0, min(expiry / 2.0, 6 * 3600.0))
+        try:
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    await self.channel_layer.group_add(self.group_name, self.channel_name)
+                    await self.channel_layer.group_add(GLOBAL_GROUP, self.channel_name)
+                    for cid in list(self._competition_ids):
+                        await self.channel_layer.group_add(
+                            f'comp_{cid}', self.channel_name)
+                except Exception:  # noqa: BLE001 —— 单次续期失败下轮再试
+                    logger.debug(
+                        'WebSocket 分组续期失败 channel=%s',
+                        self.channel_name, exc_info=True,
+                    )
+        except asyncio.CancelledError:
+            raise
 
     async def _can_access_competition(self, competition_id: int) -> bool:
         """比赛读权限（订阅与断线重放共用）：成员 / 可见公司 / 系统超级管理员。"""

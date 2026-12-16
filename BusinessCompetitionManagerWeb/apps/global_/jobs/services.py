@@ -234,8 +234,28 @@ def run_job(job: BackgroundJob) -> BackgroundJob:
         job.finished_at = timezone.now()
         job.save(update_fields=['status', 'progress', 'message', 'result', 'error',
                                 'finished_at'])
+        # 后台任务的实际写入发生在 HTTP 请求返回之后：无论成功失败都在结束补一次
+        # 资源信号，否则其他页面只会收到入队时的旧信号，等不到导入/结算结果。
+        if job.kind == BackgroundJob.Kind.PACKAGE_IMPORT:
+            _emit_job_resource(competition.id, 'packages', job.id)
+        elif job.kind == BackgroundJob.Kind.SETTLEMENT:
+            _emit_job_resource(competition.id, 'settlement', job.id)
         ctx.clear_request_context()
     return job
+
+
+def _emit_job_resource(competition_id, resource: str, job_id: int) -> None:
+    """后台任务写入完成后补发资源变更信号（失败不影响任务结果）。"""
+    try:
+        from apps.common.broadcast import emit_resource_changed
+
+        emit_resource_changed(
+            competition_id, resource, 'updated', {'jobId': job_id})
+    except Exception:  # noqa: BLE001 —— 推送失败可由重连重放/页面轮询兜底
+        logger.debug(
+            '后台任务资源广播失败 resource=%s job=%s',
+            resource, job_id, exc_info=True,
+        )
 
 
 def run_pending(*, limit: int = 5) -> list:

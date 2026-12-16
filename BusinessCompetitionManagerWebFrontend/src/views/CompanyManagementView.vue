@@ -544,9 +544,12 @@ async function submitEdit(): Promise<void> {
   }
 }
 onMounted(load)
-useResourceRefresh(['companies', 'teams', 'fiscal-years'], () => {
-  void load()
-})
+useResourceRefresh(
+  ['companies', 'teams', 'fiscal-years', 'packages', 'industry-fields'],
+  () => {
+    void load()
+  },
+)
 </script>
 <style scoped lang="scss">
 .company-page {

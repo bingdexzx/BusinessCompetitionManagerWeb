@@ -568,6 +568,14 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
             before=before, after=after, source=source, contract=contract,
             round_no=contract.round_no, operator=operator,
         )
+    if any(not getattr(effect, 'region', '') for effect in effects):
+        _notify_companies_changed(ctx.get_competition_id(), reason='contract')
+    if any(getattr(effect, 'region', '') for effect in effects):
+        from apps.common.broadcast import emit_resource_changed_after_commit
+
+        emit_resource_changed_after_commit(
+            ctx.get_competition_id(), 'regions', 'updated',
+            {'reason': 'contract'})
 
 
 def rollback_round(contract: Contract, *, operator, round_no=None):
@@ -597,7 +605,7 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
             write_field_log(
                 company=company, region=region, field_key=effect.field_key, op=inverse_op,
                 before=before, after=after, source=FieldLog.Source.CONTRACT_ROLLBACK,
-                contract=contract, round_no=contract.round_no, operator=operator,
+                contract=contract, round_no=target_round, operator=operator,
             )
             continue
         if company is None:
@@ -610,17 +618,25 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
         write_field_log(
             company=company, field_key=effect.field_key, op=inverse_op,
             before=before, after=after, source=FieldLog.Source.CONTRACT_ROLLBACK,
-            contract=contract, round_no=contract.round_no, operator=operator,
+            contract=contract, round_no=target_round, operator=operator,
         )
 
     # 回滚同样要重算公式（含补录目标财年），且补录需要同步刷新该财年快照。
     changed_fields = {}
     recompute_contract_companies(
         contract, operator=operator, log_source=FieldLog.Source.CONTRACT_ROLLBACK,
-        changed_fields=changed_fields)
+        changed_fields=changed_fields, round_no=target_round)
     if contract.is_backfill:
         _refresh_backfill_snapshots(
             contract, round_no=target_round, changed_fields=changed_fields)
+    if any(effect.region_id is None for effect in effects):
+        _notify_companies_changed(ctx.get_competition_id(), reason='contract')
+    if any(effect.region_id is not None for effect in effects):
+        from apps.common.broadcast import emit_resource_changed_after_commit
+
+        emit_resource_changed_after_commit(
+            ctx.get_competition_id(), 'regions', 'updated',
+            {'reason': 'contract-rollback'})
 
 
 def generate_unified_number(contract: Contract, competition) -> str:
@@ -1332,9 +1348,13 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     if problems:
         raise CheckFailedError(recheck_error + '；'.join(problems))
 
+    # 补录同步基准必须在落账前取：此时目标财年行尚未被本次补录改写。
+    sync_bases = (
+        _backfill_sync_bases(contract, effects) if contract.is_backfill else None
+    )
     apply_effects(contract, effects, source=source, operator=operator, basis=basis)
     if contract.is_backfill:
-        _backfill_sync(contract, effects, operator)
+        _backfill_sync(contract, effects, operator, bases=sync_bases)
     # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）实时重算；补录按目标财年重算
     changed_fields = {}
     recompute_after_post(
@@ -1399,7 +1419,13 @@ def _contract_basis(contract: Contract):
         .filter(
             contract__is_backfill=True,
             contract__fiscal_year_id=contract.fiscal_year_id,
-            contract__status=Contract.Status.POSTED,
+            contract__deleted_at__isnull=True,
+            contract__status__in=[
+                Contract.Status.POSTED,
+                Contract.Status.MOD_APPLYING,
+                Contract.Status.MOD_EDITING,
+                Contract.Status.MOD_REVIEWING,
+            ],
             round_no=F('contract__round_no'),
             region__isnull=True,
         )
@@ -1413,11 +1439,46 @@ def _contract_basis(contract: Contract):
     return basis
 
 
-def _backfill_sync(contract: Contract, effects, operator):
+def _backfill_sync_bases(contract: Contract, effects) -> dict:
+    """补录落账前读取「当前数据」基准：优先无财年行，否则取落账前最新财年值。"""
+    companies = party_company_map(contract)
+    effect_fields = {
+        effect.field for effect in effects
+        if not getattr(effect, 'region', '')
+    }
+    definitions = {
+        field.field_key: field
+        for field in IndustryField.objects.filter(field_key__in=effect_fields)
+    }
+    timer_keys = set(
+        IndustryField.objects.filter(timer_enabled=True)
+        .values_list('field_key', flat=True)
+    )
+    bases = {}
+    for effect in effects:
+        if getattr(effect, 'region', '') or effect.field in timer_keys:
+            continue
+        definition = definitions.get(effect.field)
+        if definition is None or definition.data_table != IndustryField.DataTable.FINANCE:
+            continue
+        company = resolve_effect_company(effect, companies)
+        key = (company.id, effect.field)
+        if key in bases:
+            continue
+        row = CompanyFieldValue.objects.filter(
+            company=company, field_key=effect.field, fiscal_year__isnull=True,
+        ).first()
+        bases[key] = row.value if row is not None else _read_value(
+            company, effect.field, None)
+    return bases
+
+
+def _backfill_sync(contract: Contract, effects, operator, *, bases=None):
     """补录落账后：非财年定时器字段同步到当前数据（BACKFILL_SYNC）；财年定时器字段不向后同步。"""
     companies = party_company_map(contract)
     timer_keys = set(IndustryField.objects.filter(timer_enabled=True)
                      .values_list('field_key', flat=True))
+    state = dict(bases or {})
     for effect in effects:
         if getattr(effect, 'region', ''):
             continue  # 区域字段不参与财年定时器同步（只影响区域自身的值）
@@ -1427,9 +1488,14 @@ def _backfill_sync(contract: Contract, effects, operator):
         if not definition or definition.data_table != IndustryField.DataTable.FINANCE:
             continue
         company = resolve_effect_company(effect, companies)
-        current = _read_value(company, effect.field, None)
+        key = (company.id, effect.field)
+        current = (
+            state[key] if key in state
+            else _read_value(company, effect.field, None)
+        )
         after = effect_after(current, effect.op, effect.value)
         _write_base_value(company, effect.field, after)
+        state[key] = after
         write_field_log(
             company=company, field_key=effect.field, op=effect.op,
             before=current, after=after, source=FieldLog.Source.BACKFILL_SYNC,
@@ -1487,6 +1553,32 @@ def terminate_contract(contract: Contract, *, user, reason: str = ''):
         contract, lambda c: _terminate_contract(c, user=user, reason=reason))
 
 
+DELETABLE_STATUSES = {
+    Contract.Status.DRAFT,
+    Contract.Status.PENDING_PARTY,
+    Contract.Status.PENDING_EXEC,
+    Contract.Status.EXEC_FAILED,
+    Contract.Status.EXECUTED,
+    Contract.Status.POSTED,
+}
+
+
+def delete_contract(contract: Contract, *, user):
+    """软删除合同：回滚、补录同步撤回、解冻与置 deleted_at 同一事务完成。"""
+    def _impl(locked: Contract):
+        if locked.status not in DELETABLE_STATUSES:
+            raise ContractError(
+                f'当前状态 {locked.get_status_display()} 不允许删除')
+        rollback_round(locked, operator=user, round_no=locked.round_no)
+        rollback_backfill_sync(locked, operator=user)
+        unfreeze_contract(locked, reason='合同删除')
+        locked.deleted_at = timezone.now()
+        locked.save(update_fields=['deleted_at', 'updated_at'])
+        return locked
+
+    return run_locked(contract, _impl)
+
+
 def _terminate_contract(contract: Contract, *, user, reason: str = ''):
     if contract.status == Contract.Status.CANCELLED:
         raise ContractError('合同已终止，无需重复操作')
@@ -1528,7 +1620,8 @@ def _terminate_contract(contract: Contract, *, user, reason: str = ''):
 
 
 def recompute_contract_companies(contract: Contract, *, operator=None,
-                                 log_source=None, changed_fields=None):
+                                 log_source=None, changed_fields=None,
+                                 round_no=None):
     """重算合同涉及公司的公式字段，有变化时通知前端刷新公司页。
 
     财年字段按合同财年读取/写入，实体字段则按无财年口径；补录同样重算，
@@ -1542,9 +1635,10 @@ def recompute_contract_companies(contract: Contract, *, operator=None,
     from apps.competition.companies.models import Company
     from apps.competition.industries.services import recompute_company_fields
 
+    target_round = contract.round_no if round_no is None else round_no
     company_ids = {
         e.company_id for e in ContractFieldEffect.objects.filter(
-            contract=contract, round_no=contract.round_no, region__isnull=True)
+            contract=contract, round_no=target_round, region__isnull=True)
     }
     changed = 0
     for company_id in company_ids:
@@ -1560,21 +1654,18 @@ def recompute_contract_companies(contract: Contract, *, operator=None,
     if changed:
         from apps.common import context as ctx
 
-        _notify_companies_changed(ctx.get_competition_id())
+        _notify_companies_changed(ctx.get_competition_id(), reason='recompute')
     return changed
 
 
-def _notify_companies_changed(competition_id):
+def _notify_companies_changed(competition_id, *, reason: str = 'recompute'):
     """重算写在合同事务里：提交后再广播，避免前端读到未提交值。"""
     if not competition_id:
         return
-    from django.db import transaction
+    from apps.common.broadcast import emit_resource_changed_after_commit
 
-    from apps.common.broadcast import emit_resource_changed
-
-    transaction.on_commit(
-        lambda: emit_resource_changed(
-            competition_id, 'companies', 'updated', {'reason': 'recompute'}))
+    emit_resource_changed_after_commit(
+        competition_id, 'companies', 'updated', {'reason': reason})
 
 
 def recompute_after_post(contract: Contract, *, operator=None,
@@ -1584,14 +1675,69 @@ def recompute_after_post(contract: Contract, *, operator=None,
         contract, operator=operator, changed_fields=changed_fields)
 
 
-def rollback_backfill_sync(contract: Contract, *, operator):
+def rollback_backfill_sync(contract: Contract, *, operator, round_no=None):
     """撤回补录合同同步到「当前值」的部分（BACKFILL_SYNC 不是 effect，回滚轮次带不走它）。"""
     if not (contract.is_backfill and contract.fiscal_year_id):
         return 0
+    from apps.competition.fieldlogs.models import FieldLog
+
+    target_round = contract.round_no if round_no is None else round_no
     timer_keys = set(
         IndustryField.objects.filter(timer_enabled=True).values_list('field_key', flat=True))
-    effects = list(contract.effects.filter(round_no=contract.round_no))
+    effects = list(
+        contract.effects.filter(round_no=target_round, region__isnull=True)
+        .order_by('created_at', 'id'))
+    definitions = {
+        field.field_key: field
+        for field in IndustryField.objects.filter(
+            field_key__in={effect.field_key for effect in effects})
+    }
+    eligible = [
+        effect for effect in effects
+        if effect.field_key not in timer_keys
+        and definitions.get(effect.field_key) is not None
+        and definitions[effect.field_key].data_table == IndustryField.DataTable.FINANCE
+    ]
+    sync_logs = list(
+        FieldLog.objects.filter(
+            contract=contract, round_no=target_round,
+            source=FieldLog.Source.BACKFILL_SYNC,
+        ).order_by('id')
+    )
+    pairs = []
+    if len(eligible) == len(sync_logs):
+        for effect, log in zip(eligible, sync_logs):
+            if (log.company_id == effect.company_id
+                    and log.field_key == effect.field_key):
+                pairs.append((effect, log))
+
     reverted = 0
+    if len(pairs) == len(eligible) and eligible:
+        # 新契约：按 BACKFILL_SYNC 审计里记录的无财年前后值逆运算（处理 SET/容器更准确）
+        for effect, log in reversed(pairs):
+            row = CompanyFieldValue.objects.filter(
+                company_id=effect.company_id, field_key=effect.field_key,
+                fiscal_year__isnull=True,
+            ).first()
+            if row is None:
+                continue
+            company = effect.company
+            current = row.value
+            after, inverse_op = ops.inverse_apply(
+                current, effect.op, effect.value_raw,
+                log.before_raw, log.after_raw)
+            _write_base_value(company, effect.field_key, after)
+            write_field_log(
+                company=company, field_key=effect.field_key, op=inverse_op,
+                before=current, after=after, source=FieldLog.Source.CONTRACT_ROLLBACK,
+                contract=contract, round_no=target_round, operator=operator,
+            )
+            reverted += 1
+        if reverted:
+            _notify_companies_changed(ctx.get_competition_id(), reason='backfill_sync')
+        return reverted
+
+    # 兼容改动前没有 BACKFILL_SYNC 日志的历史合同
     for effect in reversed(effects):
         if effect.region_id or effect.field_key in timer_keys:
             continue
@@ -1607,9 +1753,11 @@ def rollback_backfill_sync(contract: Contract, *, operator):
         write_field_log(
             company=company, field_key=effect.field_key, op=inverse_op,
             before=current, after=after, source=FieldLog.Source.CONTRACT_ROLLBACK,
-            contract=contract, round_no=contract.round_no, operator=operator,
+            contract=contract, round_no=target_round, operator=operator,
         )
         reverted += 1
+    if reverted:
+        _notify_companies_changed(ctx.get_competition_id(), reason='backfill_sync')
     return reverted
 
 
@@ -1753,6 +1901,8 @@ def _review_modify_content(contract: Contract, *, user, approve: bool, note: str
             contract.round_no += 1
             contract.save(update_fields=['inputs', 'parties', 'status', 'round_no', 'updated_at'])
             rollback_round(contract, operator=operator, round_no=old_round)  # 回滚旧落账
+            # 补录修改：旧轮次同步到「当前数据」的部分也一并撤回，避免改掉效果字段后留下脏同步值
+            rollback_backfill_sync(contract, operator=operator, round_no=old_round)
             mod.status = ContractModRequest.Status.APPROVED
             mod.content_reviewed_by = user.id
             mod.content_reviewed_by_username = user.username

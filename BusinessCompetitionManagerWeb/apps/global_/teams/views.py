@@ -309,12 +309,14 @@ def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
     """
     from apps.competition import provisioning
     from apps.competition.companies.models import Company
+    from apps.competition.fiscal.services import current_open_fiscal_year
     from apps.competition.industries import services as industry_services
 
     competition = team.competition
     name = (company_name or '').strip() or team.name
     alias = provisioning.ensure_competition_db(competition.db_name)
     ctx.set_competition_context(competition.id, alias)
+    fiscal_year = current_open_fiscal_year()
     try:
         if team.company_id:
             company = Company.objects.filter(pk=team.company_id).first()
@@ -327,7 +329,7 @@ def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
             initial = industry_services.industry_initial_values(competition, team.industry_final)
             industry_services.initialize_company_values(company, initial)
             industry_services.recompute_company_fields(
-                company, log_source='CALC')
+                company, fiscal_year=fiscal_year, log_source='CALC')
         else:
             old_key = company.industry_key
             company.name = name
@@ -338,9 +340,14 @@ def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
                 initial = industry_services.industry_initial_values(competition, team.industry_final)
                 industry_services.initialize_company_values(company, initial)
                 industry_services.recompute_company_fields(
-                    company, log_source='CALC')
+                    company, fiscal_year=fiscal_year, log_source='CALC')
         team.company_id = company.id
         team.save(update_fields=['company_id'])
+        from apps.common.broadcast import emit_resource_changed_after_commit
+
+        emit_resource_changed_after_commit(
+            ctx.get_competition_id(), 'companies', 'updated',
+            {'reason': 'team-sync'})
     finally:
         ctx.clear_request_context()
     return company

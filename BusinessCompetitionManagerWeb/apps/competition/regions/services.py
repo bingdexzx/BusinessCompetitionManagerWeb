@@ -22,14 +22,31 @@ def recompute_region_demands(region_id: int | None) -> int:
     if not region_id:
         return 0
     from apps.competition.companies.models import Company
+    from apps.competition.fieldlogs.models import FieldLog
+    from apps.competition.fiscal.services import current_open_fiscal_year
     from apps.competition.industries.services import recompute_company_fields
 
+    fiscal_year = current_open_fiscal_year()
     count = 0
+    changed = 0
     for company in Company.objects.filter(region_id=region_id):
-        recompute_company_fields(company)
+        changed += recompute_company_fields(
+            company, fiscal_year=fiscal_year, log_source=FieldLog.Source.CALC)
         count += 1
     # 区域字段公式也可能引用 consumerDemand（该区域需求总量）
-    recompute_region_formulas(region_id)
+    region_changed = recompute_region_formulas(region_id)
+    if changed or region_changed:
+        from apps.common.broadcast import emit_resource_changed_after_commit
+        from apps.common.context import get_competition_id
+
+        if changed:
+            emit_resource_changed_after_commit(
+                get_competition_id(), 'companies', 'updated',
+                {'reason': 'consumer-demand'})
+        if region_changed:
+            emit_resource_changed_after_commit(
+                get_competition_id(), 'regions', 'updated',
+                {'reason': 'consumer-demand'})
     return count
 
 

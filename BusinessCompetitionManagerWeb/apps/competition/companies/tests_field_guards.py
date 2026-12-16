@@ -6,6 +6,7 @@ from rest_framework.test import APIClient
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
+from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
@@ -88,6 +89,19 @@ class FieldUpdateGuardTests(TestCase):
             company=self.company, field_key='cash', fiscal_year__isnull=True)
         self.assertEqual(float(row.value), 200.0)
         self.assertEqual(row.version, version + 1)
+
+    def test_entity_edit_recomputes_finance_formula_for_open_year(self):
+        open_year = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.OPEN)
+        response = self._patch(fieldKey='cash', value=100)
+        self.assertEqual(response.status_code, 200, response.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='loan_limit', fiscal_year=open_year)
+        self.assertEqual(float(row.value), 50.0)
+        self.assertFalse(CompanyFieldValue.objects.filter(
+            company=self.company, field_key='loan_limit',
+            fiscal_year__isnull=True).exists())
 
     def test_table_exposes_versions_for_cas(self):
         self._patch(fieldKey='capacity', value=7)

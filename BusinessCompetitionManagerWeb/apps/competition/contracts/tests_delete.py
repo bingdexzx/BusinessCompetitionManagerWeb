@@ -4,6 +4,8 @@
 事务回滚不重置序列，URL 用 self.cid 拼接。
 """
 
+from unittest import mock
+
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -118,6 +120,23 @@ class ContractDeleteTests(TestCase):
             company=self.company, field_key='cash', fiscal_year__isnull=True)
         self.assertEqual(float(row.value), 100.0)
         self.assertTrue(AuditLog.objects.filter(action='CONTRACT_DELETE').exists())
+
+    def test_delete_is_atomic_when_rollback_part_fails(self):
+        contract = self._make_contract(
+            status=Contract.Status.POSTED, with_effect=True)
+        with mock.patch.object(
+                engine, 'rollback_backfill_sync',
+                side_effect=engine.ContractError('模拟补录同步撤回失败')):
+            resp = self.client.delete(self._url(contract.id))
+        self.assertEqual(resp.status_code, 400, resp.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        contract.refresh_from_db()
+        self.assertIsNone(contract.deleted_at)
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year__isnull=True)
+        self.assertEqual(float(row.value), 150.0)
+        self.assertEqual(
+            ContractFieldEffect.objects.filter(contract=contract).count(), 1)
 
     def test_requires_super_admin(self):
         contract = self._make_contract()
