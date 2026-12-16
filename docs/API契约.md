@@ -36,7 +36,7 @@
 | **补录** 更新日志 | `GET/POST /update-logs`、`GET /update-logs/latest`、`POST /update-logs/{id}/read`（`accounts/urls.py` L13-15） |
 | **补录** 角色权限矩阵 | `GET/PUT /competitions/{cid}/permissions`（`competitions/urls.py` L12-13） |
 | **补录** 合同操作 | `PATCH /contracts/{id}`、`POST .../reject`、`.../terminate`、`.../retry-execute`、`POST /contracts/plugins/{key}/dry-run`（`contracts/urls.py` L7-16） |
-| **补录** 区域字段（公式 2026-11-27 新增；财年定时器 2026-12 新增） | `GET /competitions/{cid}/region-fields`、`GET/PATCH /regions/by-name/{name}/field-values[/{key}]`，支持公式、内置键 `consumerDemand` 与财年定时器（`regions/urls.py` L18-23） |
+| **补录** 区域字段（公式 2026-11-27 新增；财年定时器 2026-12 新增；按财年存储 2026-12） | `GET /competitions/{cid}/region-fields`、`GET/PATCH /regions/by-name/{name}/field-values[/{key}]`，支持公式、内置键 `consumerDemand` 与财年定时器；值按区域×财年存储，接口默认当前/最新财年（`regions/urls.py` L18-23） |
 | **补录** 产业字段治理 | `PATCH /industry-fields/{key}`（分组/顺序/启停）、`POST /industry-fields/reorder`（`industries/urls.py` L9-12） |
 | **补录** 公司区域 | `PATCH /companies/{id}/region`（`companies/urls.py` L12） |
 | **补录** 字段日志 | `GET /competitions/{cid}/logs/fields/companies`；字段日志查看改由 `view.fieldlogs` 能力控制（默认仅系统超管）（`fieldlogs/views.py` L24-56） |
@@ -216,7 +216,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 |------|------|------|
 | GET | `/competitions/{cid}/companies` | 公司列表（按可见性过滤；`?assigned=1` 仅已分配公司，`?all=1` 管理员/超管可取全部公司） |
 | GET | `.../companies/{id}/tables/{entity\|finance}` | 实体信息表 / 财务报表（字段 `values/versions` 按 fiscalYearId 展开） |
-| PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL；**仅系统超管**；实体字段禁止传财年、财务字段缺省落到当前进行中财年，财务字段修改同步刷新该财年 CLOSE 快照）→ `{fieldKey, value, version}` |
+| PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL；**仅系统超管**；实体字段禁止传财年且不回写历史快照、财务字段缺省落到当前进行中财年，财务字段修改同步刷新该财年 CLOSE 快照/财年末备份）→ `{fieldKey, value, version}` |
 | PATCH | `.../companies/{id}/region` | 指派/清除所属区域 `{regionId}`（空=清除；仅系统超管） |
 
 产业字段归属：多产业插件同名的字段按共享字段处理，`IndustryField.industryKeys` 记录定义该键的产业；公司表、公司产业字段下拉和股票绑定按「本产业专属 + 共享」过滤。旧比赛可用 `manage.py backfill_industry_field_memberships [--competition-id N]` 从当前比赛包回填归属。
@@ -234,7 +234,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 财年字段快照存入 `fiscal_field_snapshots`：每次财年开始/结束，公司全部实体/财务字段和区域全部字段各记一行，可按财年、阶段（OPEN/CLOSE）、公司/区域、字段键读取。补录合同执行、修改、终止或删除后，会按目标财年重算受影响的公式字段，并刷新所补录财年 CLOSE 快照中被补录效果及其重算公式影响的字段（不重建 OPEN 快照、不改写其他财年；原财年末备份继续作为补录基准）；快照管理页通过 `fiscal-snapshots` 资源事件自动重拉。
 
 补录合同：创建时 `isBackfill: true, fiscalYearId` → `BACKFILL_REVIEW` → 超管审核 → 正常确认链 →
-以**所补录财年末快照**为执行基准落账，**非财年定时器字段自动同步**（字段日志 source=BACKFILL_SYNC），并按目标财年重算受影响公司的公式字段。同步基准在落账前读取「当前数据」：优先无财年行，否则取落账前最新财年值；合同终止、修改或删除时按 BACKFILL_SYNC 前后值逆运算撤回。
+以**所补录财年末快照**为执行基准落账，**非财年定时器字段自动同步**（字段日志 source=BACKFILL_SYNC），并按目标财年重算受影响公司的公式字段。同步基准在落账前读取「当前数据」：优先无财年行，否则取落账前最新财年值；合同终止、修改或删除时按 BACKFILL_SYNC 前后值逆运算撤回。区域字段同样按财年存储；补录区域字段效果写入目标财年，并在存在进行中财年时同步当前财年（跳过公式字段；BACKFILL_SYNC 日志带 fiscalYearId），终止/修改/删除时两处一起按日志逆运算。
 
 ## 8. 结算 / 获奖 / 奖牌（M5；2026-10 需求变更）
 
@@ -262,7 +262,10 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | GET | `/me/awards` | 个人档案：获奖记录（`id/competitionId/competitionName/teamName/awardName/awardKind/awardKindLabel/rank/awardLevel/score/medalId/medalName/createdAt`） |
 | GET | `/me/tickets` | 个人档案：我的纪念票（`competitionId/competitionName/ticketNo/ticketImage/identity/identityLabel/userName/joinedAt`） |
 | GET | `/me/medals`、`/me/medals/{id}` | 电子奖牌（**仅在线展示**，D12） |
+
 | POST | `/medals` | 奖牌资产管理（系统超管；按 `awardLevel` upsert：`{awardLevel, displayName?, displayAsset?, meta?}`） |
+
+奖项发放记录在比赛库以 `AwardGrant` 为权威，`recipientIds` 保存发放时受益人去向；全局库 `AwardRecord` 是可重建的档案投影。`python manage.py reconcile_awards [--competition-id N] [--dry-run]` 会补齐缺失档案并清理无主/多出档案，`run_maintenance` 已默认纳入该对账。
 
 ## 9. 站内信 / 日志 / 审计（M6）
 
@@ -297,6 +300,8 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
   `{"type":"replay","scope":"global","lastSeq":<本地游标>}`。
 - `resource:replay` 每次最多 200 条，响应带 `hasMore`；客户端应带本批最后一条 `seq` 继续请求，
   直到 `hasMore=false`（上限 200 条/页，避免一次推全量）。
+- 连接正常时客户端每 60 秒按本地游标重放一次补漏；所有数据页均已接入资源刷新（编辑中的保存瞬间除外），
+  覆盖队列溢出或瞬时推送失败导致丢失的 `resource:changed`。
 - 权限相关事件：`permissions`（角色权限矩阵保存）与 `members`（比赛成员身份 / 所辖公司调整）会触发
   客户端重拉 `/me` 与权限矩阵；全局流 `users`（账号禁用 / 超管调整）会触发 `/me` 重拉。
   菜单与按钮随事件实时更新，接口权限始终以服务端每次请求的判定为准。
@@ -360,8 +365,8 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | GET/PATCH/DELETE | `/api/competitions/{cid}/regions/{id}` | 区域详情 / 改名、改描述 / 删除（区域下仍有地图节点时拒绝删除） | 读=成员；写=系统超管 |
 | GET/PUT/PATCH | `/api/competitions/{cid}/regions/{id}/overview-cards` | 按区域 id 读取/整表替换卡片（与 by-name 等价，保留兼容） | 读=成员；写=系统超管 |
 | GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,formula,visible,timerEnabled,timerTrigger,timerOp,timerValue,timerValueField}]`（含 `visible=false` 的隐藏字段） | 读=成员 |
-| GET | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values` | 某区域**展示中**的区域字段值（`visible=false` 的不返回；无值时回落默认值） | 读=成员 |
-| PATCH | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values/{key}` | 手工改区域字段值 `{value}` → `{key,value,version}`（公式字段拒绝；写 REGION 字段日志） | 写=系统超管 |
+| GET | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values` | 某区域**展示中**的区域字段值（`visible=false` 不返回；默认当前进行中财年，否则最新财年；无值回落默认值） | 读=成员 |
+| PATCH | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values/{key}` | 手工改区域字段值 `{value, fiscalYearId?}` → `{key,value,version}`（缺省当前财年；公式字段拒绝；写 REGION 字段日志） | 写=系统超管 |
 | GET/POST | `/api/competitions/{cid}/consumer-demands` | 需求列表（?regionId，含 `regionName`）/ 新建（**`region` 区域名** 或 `regionId`、productId、productName?、quantity、note） | 读=成员；写=系统超管 |
 | GET/PATCH/DELETE | `/api/competitions/{cid}/consumer-demands/{id}` | 需求详情 / 修改 / 删除（变更触发所在区域公司字段重算，公式可用 `consumerDemand` 特殊键） | 读=成员；写=系统超管 |
 
