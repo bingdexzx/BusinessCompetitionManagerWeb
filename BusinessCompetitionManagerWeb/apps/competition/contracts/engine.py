@@ -61,12 +61,26 @@ def lock_contract(contract: Contract) -> Contract:
 
 
 def run_locked(contract: Contract, fn):
-    """在比赛库事务内锁住合同行后执行 fn(locked)，并把最新状态回写到传入对象。"""
-    with comp_atomic():
-        locked = lock_contract(contract)
-        result = fn(locked)
-        contract.refresh_from_db()
-        return result
+    """在比赛库事务内锁住合同行后执行 fn(locked)，并把最新状态回写到传入对象。
+
+    检查失败留痕（record_check）与业务变更同事务会一起回滚：CheckFailedError 携带
+    ``check_record`` 载荷时，在本事务回滚后用新事务补记，保证 append-only 账本不丢失败留痕。
+    """
+    try:
+        with comp_atomic():
+            locked = lock_contract(contract)
+            result = fn(locked)
+            contract.refresh_from_db()
+            return result
+    except CheckFailedError as exc:
+        payload = getattr(exc, 'check_record', None)
+        if payload:
+            try:
+                with comp_atomic():
+                    record_check(**payload)
+            except Exception:  # noqa: BLE001 —— 留痕失败不掩盖原始业务错误
+                logger.exception('检查失败留痕补记失败 contract=%s', contract.pk)
+        raise
 
 
 def load_contract_module(contract: Contract):
@@ -514,6 +528,21 @@ def _write_value(company, field_key, value, fiscal_year):
     return row
 
 
+def _lock_company_field_rows(company_ids):
+    """锁住涉及公司已存在的字段行（select_for_update），串行化并发落账/回滚的读-改-写。
+
+    仅在比赛库事务内加锁：引擎的落账/回滚都在调用方事务内执行；
+    单测直接调用时无事务可锁，跳过（不存在的行由唯一约束兜底）。
+    """
+    if not company_ids:
+        return
+    alias = ctx.get_competition_alias() or 'default'
+    if not transaction.get_connection(alias).in_atomic_block:
+        return
+    list(CompanyFieldValue.objects.filter(
+        company_id__in=company_ids).select_for_update())
+
+
 def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
     """落账：单事务内读当前值 → 计算后值 → 写字段值 + 不可变审计 + 字段日志。
 
@@ -533,6 +562,12 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
             definitions_by_company[company.id] = company_industry_field_map(
                 company, IndustryField.objects.all())
         return definitions_by_company[company.id].get(field_key)
+
+    # 锁住涉及公司的全部字段行：两份合同并发落账同一 (公司, 字段) 的裸读-改-写会丢失更新
+    # （手工写入与股票结算均有 CAS/行锁，合同路径此前缺失）。不存在的行由唯一约束兜底。
+    _lock_company_field_rows({
+        company.id for company in companies.values() if company is not None
+    })
 
     overrides = {}
     for effect in effects:
@@ -597,6 +632,36 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
     target_round = contract.round_no if round_no is None else round_no
     effects = list(contract.effects.filter(round_no=target_round).order_by('-created_at', '-id'))
     from apps.competition.regions.services import read_region_value, write_region_value
+    from apps.competition.industries.services import company_industry_field_map
+
+    # 其他合同的修改冻结期间禁止回滚改写字段（本合同自己的冻结除外——修改重落账流程需要）
+    _rollback_company_ids = {
+        effect.company_id for effect in effects
+        if effect.company_id and not effect.region_id
+    }
+    if _rollback_company_ids:
+        expire_stale_freezes()
+        blocker = (
+            ContractFreeze.objects
+            .filter(company_id__in=_rollback_company_ids, unfrozen_at__isnull=True)
+            .exclude(contract=contract)
+            .select_related('contract')
+            .first()
+        )
+        if blocker is not None:
+            label = blocker.contract.unified_number or blocker.contract.id
+            raise ContractError(
+                f'其他合同正在修改（合同 {label}），资源冻结中，不能回滚本合同')
+        # 行锁：与 apply_effects 同口径，防并发落账/回滚丢失更新
+        _lock_company_field_rows(_rollback_company_ids)
+
+    definitions_by_company = {}
+
+    def definition_for(company, field_key):
+        if company.id not in definitions_by_company:
+            definitions_by_company[company.id] = company_industry_field_map(
+                company, IndustryField.objects.all())
+        return definitions_by_company[company.id].get(field_key)
 
     for effect in effects:
         from apps.competition.companies.models import Company
@@ -621,6 +686,13 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
             )
             continue
         if company is None:
+            continue
+        # 与 apply_effects 的 skip_timer_entity 同口径：补录合同的财年定时器实体字段
+        # 落账时只写审计、不回写当前值，回滚同样不能逆写当前值
+        definition = definition_for(company, effect.field_key)
+        if (contract.is_backfill and definition is not None
+                and definition.data_table == IndustryField.DataTable.ENTITY
+                and definition.timer_enabled):
             continue
         before = _read_value(company, effect.field_key, fiscal_year)
         after, inverse_op = ops.inverse_apply(
@@ -1157,9 +1229,13 @@ def _submit_contract(contract: Contract, *, user):
         # 补录检查必须用「所补录财年末备份快照」，不能用当前值（当前值可能已被财年定时器按配置改过）
         basis = _contract_basis(contract)
     problems, check_basis = run_check_ex(module, contract, basis=basis)
-    record_check(contract, 'SUBMIT', problems, user=user, basis=check_basis)  # 检查内容+依据落库
     if problems:
-        raise CheckFailedError('检查未通过：' + '；'.join(problems))
+        # 失败留痕由 run_locked 在回滚后补记（同事务记录会随回滚丢失）
+        exc = CheckFailedError('检查未通过：' + '；'.join(problems))
+        exc.check_record = dict(contract=contract, checkpoint='SUBMIT',
+                                problems=problems, user=user, basis=check_basis)
+        raise exc
+    record_check(contract, 'SUBMIT', problems, user=user, basis=check_basis)  # 通过留痕
     contract.status = Contract.Status.PENDING_PARTY
     contract.pending_party_index = 0
     contract.save(update_fields=['status', 'pending_party_index', 'updated_at'])
@@ -1184,6 +1260,11 @@ def _confirm_party(contract: Contract, *, user, party_role=None):
     current = parties[index]
     if party_role and party_role != current['role']:
         raise ContractError(f'当前等待 {current["role"]} 确认，不能由 {party_role} 确认')
+    # 锁内再校验一次确认权：视图层校验发生在锁外，等待方可能已被并发确认推进到下一位
+    from apps.common.authority import can_act_for_company
+
+    if not can_act_for_company(user, current.get('companyId')):
+        raise ContractPermissionError('你无权确认当前参与方')
 
     snapshot = ctx.get_device_snapshot() or {}
     ContractConfirmation.objects.create(
@@ -1359,6 +1440,15 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     _assert_no_active_modification(contract)
     if contract.is_backfill:
         _assert_backfill_backup(contract)
+    if contract.fiscal_year_id is None and not contract.is_backfill:
+        # 拷问决策③：创建时无进行中财年的合同，落账时动态挂当前 OPEN 财年
+        # （效果写入/字段日志/公式重算全部跟随），避免财务字段落进「最新（可能已关闭）财年行」
+        from apps.competition.fiscal.services import current_open_fiscal_year
+
+        posting_fy = current_open_fiscal_year()
+        if posting_fy is not None:
+            contract.fiscal_year = posting_fy
+            contract.save(update_fields=['fiscal_year', 'updated_at'])
     module = load_contract_module(contract)
     basis = None
     if contract.is_backfill and contract.fiscal_year_id:
@@ -1370,9 +1460,13 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     contract.save(update_fields=['status', 'executed_at', 'updated_at'])
 
     problems, check_basis = run_check_ex(module, contract, basis=basis)
-    record_check(contract, 'RECHECK', problems, user=operator, basis=check_basis)
     if problems:
-        raise CheckFailedError(recheck_error + '；'.join(problems))
+        # 失败留痕由 run_locked / execute_and_post 在回滚后补记（同事务记录会随回滚丢失）
+        exc = CheckFailedError(recheck_error + '；'.join(problems))
+        exc.check_record = dict(contract=contract, checkpoint='RECHECK',
+                                problems=problems, user=operator, basis=check_basis)
+        raise exc
+    record_check(contract, 'RECHECK', problems, user=operator, basis=check_basis)
 
     # 补录同步基准必须在落账前取：此时目标财年行尚未被本次补录改写。
     sync_bases = (
@@ -2147,9 +2241,13 @@ def _stage_changes(contract: Contract, *, user, inputs=None, parties=None):
             module, contract, basis=_contract_basis(contract))
     finally:
         contract.inputs, contract.parties = old_inputs, old_parties
-    record_check(contract, 'MODIFY', check_problems, user=user, basis=check_basis)  # 修改后新检查落库
+    record_check(contract, 'MODIFY', check_problems, user=user, basis=check_basis)  # 通过留痕
     if check_problems:
-        raise CheckFailedError('新的检查未通过：' + '；'.join(check_problems))
+        # 失败留痕由 run_locked 在回滚后补记（同事务记录会随回滚丢失）
+        exc = CheckFailedError('新的检查未通过：' + '；'.join(check_problems))
+        exc.check_record = dict(contract=contract, checkpoint='MODIFY',
+                                problems=check_problems, user=user, basis=check_basis)
+        raise exc
 
     mod.proposed_inputs = new_inputs
     mod.proposed_parties = new_parties

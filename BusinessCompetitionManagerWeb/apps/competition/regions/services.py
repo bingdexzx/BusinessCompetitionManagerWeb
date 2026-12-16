@@ -15,6 +15,79 @@ logger = logging.getLogger(__name__)
 LOCATION_FIELD_KEY = 'location'
 
 
+def location_matched_company_ids(region_name: str) -> set[int]:
+    """location 字段值（含多值「松平,漓江」）匹配该区域名下任一地图节点名的公司集合。"""
+    from apps.competition.basedata.models import MapNode
+    from apps.competition.industries.models import CompanyFieldValue, IndustryField
+
+    node_names = set(
+        MapNode.objects.filter(region=region_name).exclude(name='')
+        .values_list('name', flat=True)
+    )
+    if not node_names:
+        return set()
+    if not IndustryField.objects.filter(field_key=LOCATION_FIELD_KEY).exists():
+        return set()
+    matched: set[int] = set()
+    for company_id, value in (
+            CompanyFieldValue.objects.filter(field_key=LOCATION_FIELD_KEY)
+            .values_list('company_id', 'value')):
+        if company_id and (_location_tokens(value) & node_names):
+            matched.add(company_id)
+    return matched
+
+
+def region_company_ids(region) -> set[int]:
+    """区域归属统一口径（拷问决策⑥）：Company.region FK ∪ location 匹配（含多值）。
+
+    总览列公司、需求重算共用；与合同写资格（company_belongs_to_region 并集）一致。
+    """
+    from apps.competition.companies.models import Company
+
+    ids = set(Company.objects.filter(region_id=region.id).values_list('id', flat=True))
+    ids |= location_matched_company_ids(region.name)
+    return ids
+
+
+def company_region_ids(company) -> list[int]:
+    """公司所属区域 ID 列表：FK 优先，追加 location 命中的区域（多区域归属）。"""
+    ids = [company.region_id] if getattr(company, 'region_id', None) else []
+    value = _company_field_value(company.id, LOCATION_FIELD_KEY)
+    tokens = _location_tokens(value)
+    if not tokens:
+        return ids
+    from apps.competition.basedata.models import MapNode
+
+    matched_names = set(
+        MapNode.objects.filter(name__in=tokens).exclude(region='')
+        .values_list('region', flat=True)
+    )
+    if not matched_names:
+        return ids
+    from .models import Region
+
+    for region in Region.objects.filter(name__in=matched_names).only('id'):
+        if region.id not in ids:
+            ids.append(region.id)
+    return ids
+
+
+def consumer_demand_total_for_regions(region_ids) -> float:
+    """多个区域的消费者需求总量之和（公司可同时归属多区域）。"""
+    if not region_ids:
+        return 0.0
+    try:
+        from django.db.models import Sum
+
+        from .models import ConsumerDemand
+
+        total = ConsumerDemand.objects.filter(
+            region_id__in=list(set(region_ids))).aggregate(t=Sum('quantity'))['t']
+        return float(total or 0)
+    except Exception:
+        return 0.0
+
+
 def recompute_region_demands(region_id: int | None) -> int:
     """消费者需求变更后重算该区域公司的公式字段，返回受影响公司数。
 
@@ -32,7 +105,14 @@ def recompute_region_demands(region_id: int | None) -> int:
     fiscal_year = current_open_fiscal_year()
     count = 0
     changed = 0
-    for company in Company.objects.filter(region_id=region_id):
+    from .models import Region
+
+    region = Region.objects.filter(pk=region_id).first()
+    if region is None:
+        return 0
+    # 统一口径（拷问决策⑥）：FK ∪ location 匹配的公司都参与需求重算
+    for company in (Company.objects.filter(id__in=region_company_ids(region))
+                    .order_by('id')):
         changed += recompute_company_fields(
             company, fiscal_year=fiscal_year, log_source=FieldLog.Source.CALC)
         count += 1
@@ -129,6 +209,11 @@ def seed_region_values_for_fiscal_year(fy, previous_fy=None) -> int:
                 legacy.fiscal_year = fy
                 legacy.save(update_fields=['fiscal_year', 'updated_at'])
                 created += 1
+    if created:
+        # 种子把上一财年值带进新财年后按新值重算公式字段，
+        # 否则 OPEN 快照会固化引用旧财年数据的公式结果
+        for region in Region.objects.order_by('id'):
+            recompute_region_formulas(region.id, fiscal_year=fy)
     return created
 
 

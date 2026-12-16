@@ -299,6 +299,16 @@ def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
     }
 
 
+def shared_field_visible_to(field, industry: str) -> bool:
+    """共享字段（industry_key=''）对某产业公司是否可见——与 company_industry_field_map
+    的判定保持同一份逻辑：industry_keys 列表优先，其次 plugin_key 空或匹配。"""
+    keys = [str(k) for k in (field.industry_keys or []) if k]
+    if keys:
+        return industry in keys
+    plugin_key = str(field.plugin_key or '').strip()
+    return not plugin_key or plugin_key == industry
+
+
 def company_industry_field_map(company, queryset=None) -> dict:
     """当前公司可见的字段定义：仅当前产业定义，空归属旧字段作兼容兜底。"""
     fields = (queryset if queryset is not None else IndustryField.objects.all())
@@ -312,13 +322,7 @@ def company_industry_field_map(company, queryset=None) -> dict:
         for field in fields:
             if (field.industry_key or '').strip():
                 continue
-            keys = [str(key) for key in (field.industry_keys or []) if key]
-            if keys:
-                if owner in keys:
-                    chosen.setdefault(field.field_key, field)
-                continue
-            plugin_key = str(field.plugin_key or '').strip()
-            if not plugin_key or plugin_key == owner:
+            if shared_field_visible_to(field, owner):
                 chosen.setdefault(field.field_key, field)
     else:
         # 未分配产业的历史公司：保留旧行为，空归属优先，其次按 ID 取一个。
@@ -557,41 +561,98 @@ def evaluate_formula(formula: str, values: dict):
 def flag_formula_cycles() -> list:
     """标记处于循环依赖的公式字段（meta.formulaCycle），返回环列表。
 
-    被标记的字段不再参与重算：导入时应当直接拒绝计算，而不是算出一个假值。
-    重复导入/修正公式后会重新判定并清除旧标记。
+    依赖图为全局图（拷问决策②）：节点是 (industry_key, field_key) 二元组，共享字段
+    （industry_key=''）与产业字段在同一张图里，「产业字段 ↔ 共享字段」的跨组环也能检出；
+    引用解析与重算一致（本产业定义优先，缺省回退可见的共享字段），共享字段的引用按
+    其可见产业取并集（宁可多标，不可漏标）。被标记的字段不再参与重算：导入时应当
+    直接拒绝计算，而不是算出一个假值。重复导入/修正公式后会重新判定并清除旧标记。
+    返回格式：环内全部节点同属一个产业（或全为共享）时保持平铺键 ['a', 'b']；
+    跨产业环用限定名 ['industry/key', '/shared-key']。
     """
-    from .formula_graph import find_formula_cycles
+    from .formula_graph import find_cycles_in_graph, formula_references
 
     rows = list(IndustryField.objects.filter(is_calculated=True).exclude(formula=''))
-    by_industry = {}
+    owned = {}
+    shared = {}
+    industries = set()
+    node_of = {}
     for row in rows:
-        by_industry.setdefault(str(row.industry_key or ''), []).append(row)
-    all_cycles = []
-    for group in by_industry.values():
-        formulas = {row.field_key: row.formula for row in group}
-        cycles = find_formula_cycles(formulas)
-        all_cycles.extend(cycles)
-        members = {key for cycle in cycles for key in cycle}
-        for row in group:
-            meta = dict(row.meta or {})
-            flagged = row.field_key in members
-            if bool(meta.get('formulaCycle')) == flagged:
-                continue
-            meta['formulaCycle'] = flagged
-            row.meta = meta
-            row.save(update_fields=['meta'])
-    return all_cycles
+        industry = str(row.industry_key or '')
+        node = (industry, row.field_key)
+        node_of[row.pk] = node
+        if industry:
+            owned[node] = row
+            industries.add(industry)
+        else:
+            shared[node] = row
+    if not rows:
+        return []
+
+    def resolve_refs(node, row) -> set:
+        refs = set()
+        for ref in formula_references(row.formula):
+            if node[0]:
+                # 产业字段引用：本产业定义优先，缺省回退可见的共享字段（与重算同口径）
+                if (node[0], ref) in owned:
+                    refs.add((node[0], ref))
+                elif ('', ref) in shared and shared_field_visible_to(
+                        shared[('', ref)], node[0]):
+                    refs.add(('', ref))
+            else:
+                # 共享字段引用：按其可见的各产业上下文解析（并集），共享回退恒可达
+                if ('', ref) in shared:
+                    refs.add(('', ref))
+                for industry in industries:
+                    if (industry, ref) in owned and shared_field_visible_to(row, industry):
+                        refs.add((industry, ref))
+        return refs
+
+    graph = {}
+    for node, row in owned.items():
+        graph[node] = resolve_refs(node, row)
+    for node, row in shared.items():
+        graph[node] = resolve_refs(node, row)
+
+    cycles = find_cycles_in_graph(graph)
+    members = {node for cycle in cycles for node in cycle}
+
+    def format_cycle(cycle) -> list:
+        cycle_industries = {node[0] for node in cycle}
+        if len(cycle_industries) == 1 and next(iter(cycle_industries)):
+            # 同产业环：保持既有平铺键格式（['a', 'b']）
+            return [key for _industry, key in cycle]
+        # 跨产业/含共享字段环：限定名，共享字段用 '/key'
+        return [f'{industry}/{key}' if industry else f'/{key}'
+                for industry, key in cycle]
+
+    formatted = [format_cycle(cycle) for cycle in cycles]
+
+    for row in rows:
+        node = node_of[row.pk]
+        meta = dict(row.meta or {})
+        flagged = node in members
+        if bool(meta.get('formulaCycle')) == flagged:
+            continue
+        meta['formulaCycle'] = flagged
+        row.meta = meta
+        row.save(update_fields=['meta'])
+    return formatted
 
 
 def _consumer_demand_total(company) -> float:
-    """特殊键 consumerDemand 的取值：该区域消费者需求总量（缺省 0）。
+    """特殊键 consumerDemand 的取值：公司所属区域的需求总量之和（缺省 0）。
 
-    懒导入 regions 模型避免应用间循环依赖；无区域归属直接返回 0。
+    区域归属统一口径（拷问决策⑥）：FK ∪ location 匹配，公司可同时归属多区域，
+    需求取各区域之和。懒导入 regions 模块避免应用间循环依赖；无区域归属直接返回 0。
     """
-    region_id = getattr(company, 'region_id', None)
-    if not region_id:
+    try:
+        from apps.competition.regions.services import (
+            company_region_ids, consumer_demand_total_for_regions,
+        )
+
+        return consumer_demand_total_for_regions(company_region_ids(company))
+    except Exception:
         return 0.0
-    return region_consumer_demand_total(region_id)
 
 
 def region_consumer_demand_total(region_id) -> float:
@@ -636,6 +697,14 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
         if fiscal_year is not None:
             row = CompanyFieldValue.objects.filter(
                 company=company, field_key=key, fiscal_year=fiscal_year).first()
+        if row is None:
+            # 与合同引擎 _read_value 同口径：精确财年行 → 最新财年行 → 无财年行
+            row = (
+                CompanyFieldValue.objects
+                .filter(company=company, field_key=key, fiscal_year__isnull=False)
+                .order_by('-fiscal_year__year')
+                .first()
+            )
         if row is None:
             row = CompanyFieldValue.objects.filter(
                 company=company, field_key=key, fiscal_year__isnull=True).first()

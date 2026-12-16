@@ -65,6 +65,73 @@ def _recover_stale_running_jobs(now=None) -> int:
     return len(stale)
 
 
+def force_unfreeze(competition_id: int, *, operator=None, reason: str = '') -> dict:
+    """强制解冻（拷问决策④）：worker 停摆/任务积压导致比赛永久 423 时的人工止血出口。
+
+    仅系统超级管理员可调。解除规则冻结 + 把该比赛待执行/执行中的比赛包导入任务
+    标 FAILED（关联的 APPROVED 变更申请同步标 FAILED），并广播刷新。
+    """
+    from apps.global_.competitions.models import Competition
+    from apps.global_.packages.models import PackageChangeRequest
+
+    now = timezone.now()
+    failed_jobs = 0
+    unfrozen = False
+    with transaction.atomic(using='default'):
+        competition = (Competition.objects.using('default')
+                       .select_for_update().filter(pk=competition_id).first())
+        if competition is None:
+            raise JobError('比赛不存在')
+        stuck_jobs = list(
+            BackgroundJob.objects.using('default')
+            .select_for_update()
+            .filter(competition_id=competition_id,
+                    kind__in=[BackgroundJob.Kind.PACKAGE_IMPORT,
+                              BackgroundJob.Kind.PACKAGE_CHANGE_IMPORT],
+                    status__in=[BackgroundJob.Status.PENDING,
+                                BackgroundJob.Status.RUNNING])
+        )
+        for job in stuck_jobs:
+            job.status = BackgroundJob.Status.FAILED
+            job.message = '管理员强制解冻'
+            job.error = '导入任务被管理员强制终止（人工解除规则冻结）'
+            job.finished_at = now
+            job.save(update_fields=['status', 'message', 'error', 'finished_at'])
+            failed_jobs += 1
+            if job.kind != BackgroundJob.Kind.PACKAGE_CHANGE_IMPORT:
+                continue
+            request_id = int((job.payload or {}).get('requestId') or 0)
+            if not request_id:
+                continue
+            change = (PackageChangeRequest.objects.using('default')
+                      .filter(pk=request_id).first())
+            if change is not None and change.status == PackageChangeRequest.Status.APPROVED:
+                change.status = PackageChangeRequest.Status.FAILED
+                change.import_report = {
+                    **(change.import_report or {}),
+                    'errors': ['导入任务被管理员强制终止（人工解除规则冻结）'],
+                }
+                change.finished_at = now
+                change.save(update_fields=['status', 'import_report', 'finished_at'])
+        if competition.rules_frozen:
+            competition.rules_frozen = False
+            competition.rules_frozen_at = None
+            competition.save(update_fields=['rules_frozen', 'rules_frozen_at', 'updated_at'])
+            unfrozen = True
+    try:
+        from apps.common.broadcast import emit_resource_changed
+
+        emit_resource_changed(competition_id, 'packages', 'updated',
+                              {'reason': 'force-unfreeze'})
+    except Exception:
+        logger.debug('强制解冻广播失败', exc_info=True)
+    logger.warning(
+        '[jobs] 竞赛 %s 强制解冻：解冻=%s 终止任务=%s 操作者=%s 原因=%s',
+        competition_id, unfrozen, failed_jobs,
+        getattr(operator, 'username', '') or '-', reason or '-')
+    return {'unfrozen': unfrozen, 'failedJobs': failed_jobs}
+
+
 def enqueue(*, kind: str, competition_id: int, user=None, payload: dict | None = None,
             dedupe: bool = True):
     """入队；默认同类型同比赛已有待执行/执行中的任务时直接复用（防重复点击）。"""
@@ -165,6 +232,14 @@ def _run_package_import(job: BackgroundJob) -> dict:
     if job.created_by:
         user = get_user_model().objects.using('default').filter(pk=job.created_by).first()
     competition = Competition.objects.using('default').get(pk=job.competition_id)
+    # 入队后比赛状态可能已推进：无审批的直导只允许在报名开始前执行，
+    # 避免绕过「报名/进行/结算重导入须审批+冻结」约束
+    if competition.status not in (
+        Competition.Status.CREATED, Competition.Status.PACKAGE_IMPORTED,
+    ):
+        raise JobError(
+            f'比赛当前状态为 {competition.get_status_display()}，'
+            '已不允许直接导入比赛包（报名开始后须走规则变更审批）')
     zip_path = default_storage.path(stored)
     try:
         package = importer.import_package(

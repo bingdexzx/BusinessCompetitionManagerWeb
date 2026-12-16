@@ -5,6 +5,8 @@ from apps.global_.packages import views
 urlpatterns = [
     path('competitions/<int:cid>/package', views.PackageUploadView.as_view()),
     path('competitions/<int:cid>/package-requests', views.PackageChangeRequestListView.as_view()),
+    path('competitions/<int:cid>/package-requests/force-unfreeze',
+         views.PackageChangeForceUnfreezeView.as_view()),
     path('competitions/<int:cid>/package-requests/<int:pk>/approve',
          views.PackageChangeApproveView.as_view()),
     path('competitions/<int:cid>/package-requests/<int:pk>/reject',

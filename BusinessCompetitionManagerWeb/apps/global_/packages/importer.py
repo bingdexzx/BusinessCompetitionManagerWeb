@@ -97,6 +97,9 @@ def _validate_manifest(manifest: dict, root: Path, report: dict):
         if entry.get('sha256') and entry['sha256'] != sha:
             errors.append(f'插件哈希不一致：{file_rel}')
         kind, fname = entry.get('kind'), Path(file_rel).name
+        if kind not in ('CONTRACT', 'INDUSTRY'):
+            errors.append(f'插件 kind 必须是 CONTRACT 或 INDUSTRY：{file_rel}（当前 {kind or "(缺省)"}）')
+            continue
         if kind == 'CONTRACT' and not fname.startswith('contract_'):
             errors.append(f'kind=CONTRACT 但文件名不符合 contract_ 前缀：{file_rel}')
         if kind == 'INDUSTRY' and not fname.startswith('industry_'):
@@ -141,6 +144,13 @@ def _extract_package(zip_path, dest: Path):
                 if not target.is_relative_to(root):
                     raise ImportFailure({'errors': [f'非法压缩包路径：{member.filename}']})
             zf.extractall(dest)
+            # 声明的 file_size 可伪造绕过上面的预检：解压后再按实际落盘体积兜底校验
+            actual = sum(p.stat().st_size for p in dest.rglob('*') if p.is_file())
+            if actual > MAX_PACKAGE_UNCOMPRESSED_BYTES:
+                raise ImportFailure(
+                    {'errors': [
+                        f'解压后实际体积过大（{actual // 1024 // 1024}MB），上限 '
+                        f'{MAX_PACKAGE_UNCOMPRESSED_BYTES // 1024 // 1024}MB']})
     except BadZipFile as exc:
         raise ImportFailure({'errors': [f'压缩包无法读取：{exc}']}) from exc
 
@@ -248,6 +258,8 @@ def import_package(*, competition, zip_path, file_name, user):
     db_created_this_run = False
     created_plugins = {'ids': [], 'files': []}
     dashboard_layout = None
+    stored_zip = None
+    package_sha = None
     try:
         if Path(zip_path).stat().st_size > MAX_PACKAGE_BYTES:
             raise ImportFailure({'errors': [f'包超过大小上限 {MAX_PACKAGE_BYTES // 1024 // 1024}MB']})
@@ -260,13 +272,22 @@ def import_package(*, competition, zip_path, file_name, user):
                 raise ImportFailure(report)
 
             plugins = _load_plugins(root, manifest, report, user, created_plugins)
+            # 校验前置（决策①）：仪表盘只读解析（不写库）在任何 DB 写之前完成
+            dashboard_layout = _load_dashboard(root, manifest, competition, report)
+            if report['errors']:
+                raise ImportFailure(report)
+
+            # zip 留存前置（决策①）：哈希+落盘先于比赛库事务，之后的失败不再因存储
+            # 问题留下半导入库；导入失败时残留的媒体文件无害
+            stored_zip = default_storage.save(
+                f'packages/{competition.id}/{file_name}',
+                ContentFile(Path(zip_path).read_bytes()))
+            package_sha = loader.sha256_file(zip_path)
+
             db_created_this_run = _provision_database(competition, report)
             _import_data(competition, root, plugins, report, user, manifest)
-            dashboard_layout = _load_dashboard(root, manifest, competition, report)
 
         if report['errors']:
-            # 后续阶段（dashboard 校验等）追加了错误：
-            # 即使主体数据已导入，也必须按失败处理（回滚新建库 + 落 FAILED 报告）
             raise ImportFailure(report)
 
         # 仪表盘最后写：前面任一阶段失败都不会覆盖旧布局
@@ -277,7 +298,8 @@ def import_package(*, competition, zip_path, file_name, user):
         report['status'] = 'SUCCESS'
         report['finishedAt'] = _now()
         package = _persist_package(competition, zip_path, file_name, user, report,
-                                   plugins, status=Package.Status.SUCCESS)
+                                   plugins, status=Package.Status.SUCCESS,
+                                   stored_rel=stored_zip, sha256=package_sha)
         return package
 
     except ImportFailure as exc:
@@ -290,7 +312,8 @@ def import_package(*, competition, zip_path, file_name, user):
                 _drop_database(competition.db_name)
                 report['createdDatabase'] = f'{competition.db_name}（已回滚删除）'
             _persist_package(competition, zip_path, file_name, user, report,
-                             {}, status=Package.Status.FAILED)
+                             {}, status=Package.Status.FAILED,
+                             stored_rel=stored_zip, sha256=package_sha)
         raise
 
     except Exception as exc:
@@ -303,7 +326,8 @@ def import_package(*, competition, zip_path, file_name, user):
                 _drop_database(competition.db_name)
                 report['createdDatabase'] = f'{competition.db_name}（已回滚删除）'
             _persist_package(competition, zip_path, file_name, user, report,
-                             {}, status=Package.Status.FAILED)
+                             {}, status=Package.Status.FAILED,
+                             stored_rel=stored_zip, sha256=package_sha)
         raise
 
 
@@ -624,10 +648,12 @@ def _store_plugin_file(path: Path, key: str, version: str) -> str:
     return default_storage.save(rel, ContentFile(path.read_bytes()))
 
 
-def _persist_package(competition, zip_path, file_name, user, report, plugins, status):
-    sha = loader.sha256_file(zip_path)
-    stored = default_storage.save(
+def _persist_package(competition, zip_path, file_name, user, report, plugins, status,
+                     stored_rel=None, sha256=None):
+    """落包记录（全局库 + 媒体留存）；stored_rel/sha256 由前置留存步骤传入时不再重复落盘。"""
+    stored = stored_rel or default_storage.save(
         f'packages/{competition.id}/{file_name}', ContentFile(Path(zip_path).read_bytes()))
+    sha = sha256 or loader.sha256_file(zip_path)
     package = Package.objects.create(
         competition=competition, file_name=file_name, file_path=stored, sha256=sha,
         status=status, import_report=report,

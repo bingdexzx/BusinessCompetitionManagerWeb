@@ -31,7 +31,11 @@ def find_formula_cycles(formulas: dict) -> list:
         key: {ref for ref in formula_references(formula) if ref in formulas}
         for key, formula in (formulas or {}).items()
     }
+    return find_cycles_in_graph(graph)
 
+
+def find_cycles_in_graph(graph: dict) -> list:
+    """在给定邻接表（节点 → 引用节点集合）里找强连通分量形式的环，返回 [[node, ...], ...]。"""
     # Tarjan 强连通分量
     index = {}
     low = {}

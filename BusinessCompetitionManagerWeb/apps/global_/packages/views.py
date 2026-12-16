@@ -76,6 +76,13 @@ class PackageUploadView(APIView):
         if not upload.name.lower().endswith('.zip'):
             return Response({'code': 400, 'message': '比赛包必须是 .zip 压缩包', 'details': ''}, status=400)
 
+        # 比赛已结束：终局状态，不允许再改规则数据（区域/产业字段、公司初始值等）
+        if competition.status == Competition.Status.CLOSED:
+            return Response(
+                {'code': 409, 'message': '比赛已结束，不允许重新导入比赛包', 'details': ''},
+                status=409,
+            )
+
         # 比赛已进入报名/进行/结算：先提交规则变更审批，批准后才在冻结窗口内导入
         active_statuses = {
             Competition.Status.ENROLLING,
@@ -295,6 +302,26 @@ class PackageChangeApproveView(APIView):
              'job': job_services.serialize(job)},
             status=status.HTTP_202_ACCEPTED,
         )
+
+
+class PackageChangeForceUnfreezeView(APIView):
+    """POST .../package-requests/force-unfreeze —— 强制解冻（仅系统超级管理员）。
+
+    worker 停摆/任务积压导致比赛永久 423 时的人工止血出口：解除规则冻结、
+    终止卡住的导入任务并广播刷新。
+    """
+
+    permission_classes = [IsSystemSuperAdmin]
+
+    def post(self, request, cid):
+        competition = get_object_or_404(Competition, pk=cid)
+        if not competition.rules_frozen:
+            return Response(
+                {'code': 409, 'message': '比赛不在规则冻结窗口内', 'details': ''}, status=409)
+        result = job_services.force_unfreeze(
+            competition.id, operator=request.user,
+            reason=str(request.data.get('reason') or '').strip())
+        return Response({'ok': True, **result})
 
 
 class PackageChangeRejectView(APIView):

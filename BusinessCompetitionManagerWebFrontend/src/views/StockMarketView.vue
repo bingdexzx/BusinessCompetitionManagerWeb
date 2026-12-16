@@ -21,6 +21,7 @@ import { useNotifications, useResourceRefresh } from '@/composables/useNotificat
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
+import { initialCandleFromRound } from '@/utils/candles'
 import { CHART_THEME } from '@/utils/chartTheme'
 
 echarts.use([
@@ -132,6 +133,8 @@ watch(selectedPrice, () => flashQuote())
 
 // K 线缓存：code -> (round -> candle)，按轮次增量去重
 const candleCache = new Map<string, Map<number, StockCandle>>()
+/** 首拉根数（决策⑤）：从当前轮次往前取最近 N 根，而不是最旧的 N 根 */
+const CANDLE_INITIAL_COUNT = 500
 const loadingCandles = ref(false)
 // 竞态保护：只认当前正在加载的股票
 let loadingCode = ''
@@ -165,20 +168,18 @@ function normalizeCandle(c: StockCandle): StockCandle | null {
   }
 }
 
-// 首次拉全量，之后只拉 fromRound 后的新增轮次
+// 首拉从当前轮次往前取最近 500 根（决策⑤），续拉只拉缓存最大轮次之后的新增
 async function loadCandles(code: string): Promise<void> {
   const cache = candleCache.get(code) ?? new Map<number, StockCandle>()
   candleCache.set(code, cache)
   const rounds = Array.from(cache.keys())
-  const fromRound = rounds.length ? Math.max(...rounds) : undefined
+  const fromRound = rounds.length
+    ? Math.max(...rounds)
+    : initialCandleFromRound(overviewRound.value, CANDLE_INITIAL_COUNT)
   loadingCode = code
   loadingCandles.value = true
   try {
-    const list = await getStockCandles(
-      props.cid,
-      code,
-      fromRound !== undefined ? { fromRound, limit: 500 } : { limit: 500 },
-    )
+    const list = await getStockCandles(props.cid, code, { fromRound, limit: 500 })
     for (const item of list) {
       const candle = normalizeCandle(item)
       if (candle) cache.set(candle.round, candle)

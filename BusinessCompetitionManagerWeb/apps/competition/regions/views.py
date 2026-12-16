@@ -9,6 +9,7 @@ by-name 接口按区域名存卡片（无 Region 行时自动建）。
 from __future__ import annotations
 
 import json
+import re
 
 from django.db.models import Count
 from rest_framework import status
@@ -26,6 +27,74 @@ LOCATION_FIELD_KEY = 'location'
 
 def _err(code: int, message: str) -> Response:
     return Response({'code': code, 'message': message, 'details': ''}, status=code)
+
+
+_LOCATION_TOKEN_SEP = r'[,，、;；/|]'
+
+
+def _rename_location_tokens(text: str, old: str, new: str) -> str:
+    """按分隔符边界替换旧区域名（保留其余分隔符原样）。"""
+    pattern = re.compile(
+        r'(^|' + _LOCATION_TOKEN_SEP + r'+)(' + re.escape(old) + r')'
+        r'(?=$|' + _LOCATION_TOKEN_SEP + r'+)')
+    return pattern.sub(lambda m: f'{m.group(1)}{new}', text)
+
+
+def _renamed_location_value(raw, old: str, new: str):
+    """location 值整体改名，保持原存储形态（字符串 / JSON 字符串 / JSON 数组）。"""
+    text = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+    stripped = text.strip()
+    if stripped.startswith('['):
+        try:
+            items = json.loads(stripped)
+            if isinstance(items, list):
+                return json.dumps(
+                    [new if str(item).strip() == old else item for item in items],
+                    ensure_ascii=False)
+        except (ValueError, TypeError):
+            pass
+    if stripped.startswith('"'):
+        try:
+            value = json.loads(stripped)
+            if isinstance(value, str):
+                return json.dumps(_rename_location_tokens(value, old, new),
+                                  ensure_ascii=False)
+        except (ValueError, TypeError):
+            pass
+    return _rename_location_tokens(text, old, new)
+
+
+def _sync_region_rename(region: Region, old_name: str, cid) -> None:
+    """改名同步按名称引用的数据：地图节点 region、公司「所在区域」字段值。
+
+    这些引用都按名称匹配（MapNode.region / location 字段值），不同步会出现
+    旧名/新名两个区域、公司归属丢失。location 变更写 FieldLog 留痕。
+    """
+    from apps.common.broadcast import emit_resource_changed_after_commit
+    from apps.competition.basedata.models import MapNode
+    from apps.competition.fieldlogs.models import FieldLog
+    from apps.competition.industries.models import CompanyFieldValue
+
+    old = (old_name or '').strip()
+    if not old or old == region.name:
+        return
+    MapNode.objects.filter(region=old).update(region=region.name)
+    for row in CompanyFieldValue.objects.filter(
+            field_key=LOCATION_FIELD_KEY, fiscal_year__isnull=True).iterator():
+        if old not in region_services._location_tokens(row.value):
+            continue
+        before = row.value
+        row.value = _renamed_location_value(row.value, old, region.name)
+        row.save(update_fields=['value', 'updated_at'])
+        FieldLog.objects.create(
+            company_id=row.company_id, field_key=LOCATION_FIELD_KEY,
+            data_table='ENTITY', event=FieldLog.Event.VALUE_CHANGE, op='SET',
+            before_raw=before, after_raw=row.value,
+            source=FieldLog.Source.MANUAL,
+        )
+    emit_resource_changed_after_commit(cid, 'regions', 'updated', {'regionId': region.id})
+    emit_resource_changed_after_commit(cid, 'companies', 'updated', {'reason': 'region-rename'})
+    emit_resource_changed_after_commit(cid, 'basedata', 'updated', {'reason': 'region-rename'})
 
 
 def _require_member(user, cid) -> bool:
@@ -57,50 +126,26 @@ def _demand_data(demand: ConsumerDemand) -> dict:
     }
 
 
-def _parse_location_value(raw) -> str:
-    """解析 location 字段值：JSON 字符串 '"北京"' → 北京；否则去空格返回。"""
-    if raw is None:
-        return ''
-    text = str(raw)
-    if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
-        try:
-            value = json.loads(text)
-            if isinstance(value, str):
-                return value
-        except (ValueError, TypeError):
-            pass
-    return text.strip()
+def _local_companies(region_name: str, region=None) -> list:
+    """该区域内的公司（统一口径，拷问决策⑥）：Company.region FK ∪ location 匹配（含多值）。"""
+    from apps.competition.companies.models import Company
+    from apps.competition.regions.services import location_matched_company_ids
 
+    matched = set(location_matched_company_ids(region_name))
+    out, seen = [], set()
 
-def _local_companies(region_name: str) -> list:
-    """该区域内的公司：公司 ``location`` 字段值 == 该区域下某个地图节点名。"""
-    from apps.competition.basedata.models import MapNode
-    from apps.competition.industries.models import CompanyFieldValue, IndustryField
-
-    node_names = list(
-        MapNode.objects.filter(region=region_name).exclude(name='')
-        .values_list('name', flat=True)
-    )
-    if not node_names:
-        return []
-    if not IndustryField.objects.filter(field_key=LOCATION_FIELD_KEY).exists():
-        return []
-    node_set = set(node_names)
-
-    seen, out = set(), []
-    rows = (
-        CompanyFieldValue.objects
-        .filter(field_key=LOCATION_FIELD_KEY)
-        .select_related('company')
-    )
-    for row in rows:
-        company = row.company
+    def _add(company):
         if company is None or company.id in seen:
-            continue
-        if _parse_location_value(row.value) in node_set:
-            seen.add(company.id)
-            out.append({'id': company.id, 'name': company.name,
-                        'industryKey': company.industry_key})
+            return
+        seen.add(company.id)
+        out.append({'id': company.id, 'name': company.name,
+                    'industryKey': company.industry_key})
+
+    if region is not None:
+        for company in Company.objects.filter(region_id=region.id).order_by('id'):
+            _add(company)
+    for company in Company.objects.filter(id__in=matched).order_by('id'):
+        _add(company)
     return out
 
 
@@ -203,7 +248,7 @@ def _map_overview() -> list:
         out.append({
             'id': region.id if region else None,
             'region': name,
-            'companies': _local_companies(name),
+            'companies': _local_companies(name, region=region),
             'cards': _resolve_cards(region.overview_cards if region else []),
         })
     return out
@@ -299,6 +344,37 @@ class RegionListView(APIView):
         return Response(_region_data(region, 0), status=status.HTTP_201_CREATED)
 
 
+def _validate_region_value(field, value) -> str:
+    """手工改区域字段值按 field_type 校验（与公司字段同思路）：非法值会让公式静默跳过。"""
+    import math
+
+    ft = (field.field_type or '').upper()
+    if ft == 'NUMBER':
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return f'「{field.name}」的值必须是数值'
+        if not math.isfinite(number):
+            return f'「{field.name}」的值必须是有限数值'
+        return ''
+    if ft == 'BOOL':
+        if isinstance(value, bool):
+            return ''
+        if str(value).strip().lower() in ('true', 'false', '1', '0'):
+            return ''
+        return f'「{field.name}」只接受 true / false'
+    if ft == 'DATE':
+        from datetime import date as _date
+
+        text = value if isinstance(value, str) else str(value)
+        try:
+            _date.fromisoformat(text)
+        except (TypeError, ValueError):
+            return f'「{field.name}」的值必须是日期（YYYY-MM-DD）'
+        return ''
+    return ''
+
+
 class RegionDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -316,6 +392,7 @@ class RegionDetailView(APIView):
         region = Region.objects.filter(pk=pk).first()
         if region is None:
             return _err(404, '区域不存在')
+        old_name = region.name
         if 'name' in request.data:
             name = (request.data.get('name') or '').strip()
             if not name:
@@ -325,6 +402,8 @@ class RegionDetailView(APIView):
             region.name = name
         if 'description' in request.data:
             region.description = request.data.get('description') or ''
+        if region.name != old_name:
+            _sync_region_rename(region, old_name, cid)
         region.save()
         return Response(_region_data(region))
 
@@ -578,13 +657,16 @@ class RegionFieldValueByNameView(APIView):
         value = request.data.get('value')
         if value is None or (isinstance(value, str) and not value.strip()):
             return _err(400, '字段值必填')
+        type_error = _validate_region_value(field, value)
+        if type_error:
+            return _err(400, type_error)
 
         target_year = region_services.current_region_fiscal_year()
         fiscal_year_id = request.data.get('fiscalYearId')
         if fiscal_year_id not in (None, ''):
             try:
                 target_year = FiscalYear.objects.get(pk=int(fiscal_year_id))
-            except (TypeError, ValueError, FiscalYear.DoesNotExist):
+            except (TypeError, ValueError, OverflowError, FiscalYear.DoesNotExist):
                 return _err(400, '指定财年不存在')
         region, _created = Region.objects.get_or_create(name=name)
         before = region_services.read_region_value(
