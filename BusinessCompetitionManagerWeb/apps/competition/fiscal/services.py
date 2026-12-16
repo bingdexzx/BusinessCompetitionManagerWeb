@@ -1,7 +1,9 @@
 """财年编排。
 
 - 开启财年：创建 FiscalYear(OPEN)，触发产业字段与区域字段的**财年定时器**（FY_START）；
-- 结束财年：先执行 FY_END 定时器 → **自动备份一次各公司字段数据表** → FiscalYear(CLOSED)；
+- 财年开始：定时器执行后生成公司字段、区域字段的 OPEN 快照；
+- 结束财年：先执行 FY_END 定时器 → **自动备份一次各公司字段数据表** → 生成字段 CLOSE 快照
+  → FiscalYear(CLOSED)；
 - 补录：以所补录财年末备份快照为执行基准（engine._backup_basis）。
 """
 
@@ -14,7 +16,7 @@ from django.utils import timezone
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.fieldlogs.models import FieldLog
-from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
+from apps.competition.fiscal.models import FiscalFieldSnapshot, FiscalYear, FiscalYearBackup
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 
 logger = logging.getLogger(__name__)
@@ -30,7 +32,7 @@ def comp_atomic():
 
 
 def open_fiscal_year(*, user) -> FiscalYear:
-    """开启财年（超级管理员）：触发 FY_START 财年定时器字段。"""
+    """开启财年（超级管理员）：触发 FY_START 财年定时器字段并生成 OPEN 字段快照。"""
     if FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).exists():
         raise FiscalError('已有进行中的财年')
     last = FiscalYear.objects.order_by('-year').first()
@@ -38,18 +40,20 @@ def open_fiscal_year(*, user) -> FiscalYear:
         # 财年从 0 开始：首个财年 year=0，之后 1、2…
         fy = FiscalYear.objects.create(year=(last.year + 1) if last else 0)
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_START, user=user)
+        _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.OPEN)
     _notify_fiscal_event(fy, event='FY_START')
     return fy
 
 
 def close_fiscal_year(*, user) -> FiscalYear:
-    """结束财年：自动备份一次各公司字段数据表（实体信息表 + 财务报表整表快照）。"""
+    """结束财年：执行 FY_END 定时器、公司字段备份和 CLOSE 字段快照。"""
     fy = FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).first()
     if fy is None:
         raise FiscalError('没有进行中的财年')
     with comp_atomic():
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_END, user=user)
         _backup_all(fy)
+        _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.CLOSE)
         fy.status = FiscalYear.Status.CLOSED
         fy.closed_at = timezone.now()
         fy.save(update_fields=['status', 'closed_at'])
@@ -94,6 +98,110 @@ def _backup_all(fy: FiscalYear):
         FiscalYearBackup.objects.update_or_create(
             fiscal_year=fy, company=company, defaults={'snapshot': snapshot},
         )
+
+
+def _snapshot_all_fields(fy: FiscalYear, *, stage: str) -> int:
+    """生成财年字段快照（公司字段 + 区域字段）。
+
+    每条记录对应一个主体（公司或区域）的一个字段，阶段为 OPEN/CLOSE。
+    所有已定义的字段都会落一条记录；还没有显式值的字段使用字段默认值/类型零值，
+    方便后续按财年直接读取某个字段，而不必先判断“字段是否曾有值”。
+    """
+    from apps.competition.regions.models import Region, RegionField, RegionFieldValue
+
+    stage = str(stage or '').upper()
+    if stage not in FiscalFieldSnapshot.Stage.values:
+        raise FiscalError(f'不支持的字段快照阶段：{stage}')
+
+    company_fields = list(IndustryField.objects.all().order_by('id'))
+    region_fields = list(RegionField.objects.all().order_by('id'))
+    current_year = fy.year
+
+    # 删除同财年同阶段的旧快照，保证重复生成幂等。
+    FiscalFieldSnapshot.objects.filter(fiscal_year=fy, stage=stage).delete()
+
+    rows_by_company = {}
+    for row in (CompanyFieldValue.objects
+                .select_related('fiscal_year')
+                .order_by('company_id', 'id')):
+        rows_by_company.setdefault(row.company_id, []).append(row)
+
+    snapshots = []
+    for company in Company.objects.all().order_by('id'):
+        entity_values = {}
+        current_values = {}
+        latest_values = {}
+        latest_years = {}
+        for row in rows_by_company.get(company.id, ()):
+            key = row.field_key
+            if row.fiscal_year_id is None:
+                # 实体信息表字段没有财年；历史数据中每个字段只有一条。
+                entity_values[key] = row.value
+                continue
+            if row.fiscal_year_id == fy.id:
+                current_values[key] = row.value
+            year = row.fiscal_year.year
+            if year <= current_year:
+                previous = latest_years.get(key)
+                if previous is None or year > previous:
+                    latest_years[key] = year
+                    latest_values[key] = row.value
+
+        defined_keys = set()
+        for field in company_fields:
+            key = field.field_key
+            defined_keys.add(key)
+            if field.data_table == IndustryField.DataTable.FINANCE:
+                if key in current_values:
+                    value = current_values[key]
+                elif key in latest_values:
+                    value = latest_values[key]
+                else:
+                    value = _timer_default(field)
+            else:
+                value = entity_values[key] if key in entity_values else _timer_default(field)
+            snapshots.append(FiscalFieldSnapshot(
+                fiscal_year=fy, stage=stage, scope=FiscalFieldSnapshot.Scope.COMPANY,
+                company=company, field_key=key, value=copy.deepcopy(value),
+            ))
+
+        # 字段定义被删除/改名后仍保留的历史字段值。
+        for key in (set(entity_values) | set(current_values) | set(latest_values)) - defined_keys:
+            if key in current_values:
+                value = current_values[key]
+            elif key in latest_values:
+                value = latest_values[key]
+            else:
+                value = entity_values[key]
+            snapshots.append(FiscalFieldSnapshot(
+                fiscal_year=fy, stage=stage, scope=FiscalFieldSnapshot.Scope.COMPANY,
+                company=company, field_key=key, value=copy.deepcopy(value),
+            ))
+
+    region_values_by_region = {}
+    for row in RegionFieldValue.objects.all().order_by('region_id', 'id'):
+        region_values_by_region.setdefault(row.region_id, {})[row.field_key] = row.value
+
+    for region in Region.objects.all().order_by('id'):
+        values = region_values_by_region.get(region.id, {})
+        defined_keys = set()
+        for field in region_fields:
+            key = field.field_key
+            defined_keys.add(key)
+            value = values[key] if key in values else _timer_default(field)
+            snapshots.append(FiscalFieldSnapshot(
+                fiscal_year=fy, stage=stage, scope=FiscalFieldSnapshot.Scope.REGION,
+                region=region, field_key=key, value=copy.deepcopy(value),
+            ))
+        for key in set(values) - defined_keys:
+            snapshots.append(FiscalFieldSnapshot(
+                fiscal_year=fy, stage=stage, scope=FiscalFieldSnapshot.Scope.REGION,
+                region=region, field_key=key, value=copy.deepcopy(values[key]),
+            ))
+
+    if snapshots:
+        FiscalFieldSnapshot.objects.bulk_create(snapshots, batch_size=1000)
+    return len(snapshots)
 
 
 def _run_timers(fy: FiscalYear, *, trigger, user):

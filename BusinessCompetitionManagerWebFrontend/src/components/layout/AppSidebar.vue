@@ -121,6 +121,13 @@
           <el-icon><Calendar /></el-icon>
           <span>财年管理</span>
         </el-menu-item>
+        <el-menu-item
+          v-if="auth.isSuperuser"
+          :index="`/competitions/${activeCid}/fiscal-snapshots`"
+        >
+          <el-icon><Camera /></el-icon>
+          <span>快照管理</span>
+        </el-menu-item>
         <el-menu-item v-if="canViewSettlement" :index="`/competitions/${activeCid}/settlement`">
           <el-icon><TrophyBase /></el-icon>
           <span>结算管理</span>

@@ -88,6 +88,14 @@ const router = createRouter({
       meta: { manager: true },
     },
     {
+      path: '/competitions/:cid/fiscal-snapshots',
+      name: 'competition-fiscal-snapshots',
+      component: () => import('../views/FiscalSnapshotsView.vue'),
+      props: true,
+      // 财年字段快照含公司敏感数据，仅系统超级管理员可见
+      meta: { superuser: true },
+    },
+    {
       path: '/competitions/:cid/basedata',
       name: 'competition-basedata',
       component: () => import('../views/data-management/DataManagementView.vue'),

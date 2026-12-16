@@ -7,7 +7,7 @@ from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fiscal import services as fiscal_services
-from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
+from apps.competition.fiscal.models import FiscalFieldSnapshot, FiscalYear, FiscalYearBackup
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.regions.models import Region, RegionField, RegionFieldValue
 from apps.global_.competitions.models import Competition
@@ -469,3 +469,129 @@ class FiscalYearRegionTimerTests(TestCase):
         fiscal_services.open_fiscal_year(user=self.user)
 
         self.assertFalse(RegionFieldValue.objects.filter(field_key='derived').exists())
+
+
+class FiscalFieldSnapshotTests(TestCase):
+    """财年开始/结束时记录公司字段和区域字段的全量快照。"""
+
+    databases = {'default', ALIAS}
+
+    @classmethod
+    def tearDownClass(cls):
+        ctx.clear_request_context()
+        super().tearDownClass()
+
+    def setUp(self):
+        self.competition = Competition.objects.create(
+            name='财年字段快照赛', code='FYFS', db_name=ALIAS)
+        self.cid = self.competition.pk
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.user = get_user_model().objects.create_user(
+            username='fyfs_admin', password='x' * 12, email='fyfs_admin@test.local',
+            is_superuser=True)
+        self.company = Company.objects.create(name='快照公司')
+        self.region = Region.objects.create(name='华东')
+
+    def tearDown(self):
+        ctx.clear_request_context()
+
+    def _company_field(self, key, table='ENTITY', **extra):
+        values = {
+            'field_key': key, 'name': key, 'field_type': 'NUMBER',
+            'data_table': table,
+        }
+        values.update(extra)
+        return IndustryField.objects.create(**values)
+
+    def _region_field(self, key, **extra):
+        values = {
+            'field_key': key, 'name': key, 'field_type': 'NUMBER',
+        }
+        values.update(extra)
+        return RegionField.objects.create(**values)
+
+    def test_open_snapshot_contains_all_company_and_region_fields(self):
+        self._company_field('labor')
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='labor', value=7, version=1)
+        self._company_field('cash', table='FINANCE')
+        prior = FiscalYear.objects.create(year=0, status=FiscalYear.Status.CLOSED)
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='cash', fiscal_year=prior,
+            value=100, version=1)
+        self._company_field('equity', table='FINANCE')
+        self._region_field('population')
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='population', value=20, version=1)
+
+        fy = fiscal_services.open_fiscal_year(user=self.user)
+
+        company_rows = {
+            row.field_key: row.value
+            for row in FiscalFieldSnapshot.objects.filter(
+                fiscal_year=fy, stage=FiscalFieldSnapshot.Stage.OPEN,
+                scope=FiscalFieldSnapshot.Scope.COMPANY, company=self.company)
+        }
+        self.assertEqual(company_rows, {
+            'labor': 7,
+            # 新财年还没有显式行时，财务字段沿用最近一个财年的值。
+            'cash': 100,
+            # 所有已定义字段都落快照，未赋值的数值字段记 0。
+            'equity': 0.0,
+        })
+        region_rows = {
+            row.field_key: row.value
+            for row in FiscalFieldSnapshot.objects.filter(
+                fiscal_year=fy, stage=FiscalFieldSnapshot.Stage.OPEN,
+                scope=FiscalFieldSnapshot.Scope.REGION, region=self.region)
+        }
+        self.assertEqual(region_rows, {'population': 20})
+
+    def test_close_snapshot_runs_after_fy_end_timers(self):
+        self._company_field(
+            'cash', table='FINANCE',
+            timer_enabled=True,
+            timer_trigger=IndustryField.TimerTrigger.FY_END,
+            timer_op='SUB', timer_value=30)
+        self._region_field(
+            'market_capacity',
+            timer_enabled=True,
+            timer_trigger=RegionField.TimerTrigger.FY_END,
+            timer_op='SUB', timer_value=20)
+        fy = FiscalYear.objects.create(year=0, status=FiscalYear.Status.OPEN)
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='cash', fiscal_year=fy,
+            value=100, version=1)
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='market_capacity', value=100, version=1)
+
+        fiscal_services.close_fiscal_year(user=self.user)
+
+        company = FiscalFieldSnapshot.objects.get(
+            fiscal_year=fy, stage=FiscalFieldSnapshot.Stage.CLOSE,
+            scope=FiscalFieldSnapshot.Scope.COMPANY,
+            company=self.company, field_key='cash')
+        self.assertEqual(company.value, 70)
+        region = FiscalFieldSnapshot.objects.get(
+            fiscal_year=fy, stage=FiscalFieldSnapshot.Stage.CLOSE,
+            scope=FiscalFieldSnapshot.Scope.REGION,
+            region=self.region, field_key='market_capacity')
+        self.assertEqual(region.value, 80)
+
+    def test_snapshot_is_idempotent_for_the_same_stage(self):
+        self._company_field('labor')
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='labor', value=7, version=1)
+        fy = FiscalYear.objects.create(year=0, status=FiscalYear.Status.OPEN)
+
+        first = fiscal_services._snapshot_all_fields(
+            fy, stage=FiscalFieldSnapshot.Stage.OPEN)
+        second = fiscal_services._snapshot_all_fields(
+            fy, stage=FiscalFieldSnapshot.Stage.OPEN)
+
+        self.assertEqual(first, second)
+        self.assertEqual(
+            FiscalFieldSnapshot.objects.filter(
+                fiscal_year=fy, stage=FiscalFieldSnapshot.Stage.OPEN).count(),
+            first,
+        )

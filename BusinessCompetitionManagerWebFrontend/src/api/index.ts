@@ -37,6 +37,8 @@ import type {
   FieldLogQuery,
   FiscalYear,
   FiscalYearBackup,
+  FiscalFieldSnapshots,
+  FiscalSnapshotStage,
   InviteCode,
   InviteRedeemResult,
   JobKind,
@@ -622,6 +624,17 @@ export function getFiscalYearBackups(
   fiscalYearId: number,
 ): Promise<FiscalYearBackup[]> {
   return http.get<FiscalYearBackup[]>(`/competitions/${cid}/fiscal-years/${fiscalYearId}/backups`)
+}
+
+export function getFiscalFieldSnapshots(
+  cid: number | string,
+  fiscalYearId: number,
+  stage: FiscalSnapshotStage,
+): Promise<FiscalFieldSnapshots> {
+  return http.get<FiscalFieldSnapshots>(
+    `/competitions/${cid}/fiscal-years/${fiscalYearId}/field-snapshots`,
+    { query: { stage } },
+  )
 }
 
 export function getSettlementConfig(cid: number | string): Promise<ScoringConfig> {

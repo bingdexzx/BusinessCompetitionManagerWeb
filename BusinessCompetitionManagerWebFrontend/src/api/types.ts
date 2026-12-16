@@ -671,6 +671,36 @@ export interface FiscalYearBackup {
   createdAt: string
 }
 
+export type FiscalSnapshotStage = 'OPEN' | 'CLOSE'
+
+export interface FiscalFieldSnapshotField {
+  key: string
+  name: string
+  fieldType: string
+  dataTable: string
+  value: unknown
+}
+
+export interface FiscalFieldSnapshotSubject {
+  id: number
+  name: string
+  fields: FiscalFieldSnapshotField[]
+}
+
+export interface FiscalFieldSnapshots {
+  fiscalYear: {
+    id: number
+    year: number
+    status: FiscalYear['status']
+    statusLabel: string
+  }
+  stage: FiscalSnapshotStage
+  stageLabel: string
+  capturedAt: string | null
+  companies: FiscalFieldSnapshotSubject[]
+  regions: FiscalFieldSnapshotSubject[]
+}
+
 export interface ScoringCriterion {
   id: number
   name: string

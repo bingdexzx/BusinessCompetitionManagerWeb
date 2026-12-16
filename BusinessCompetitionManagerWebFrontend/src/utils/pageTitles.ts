@@ -20,6 +20,7 @@ const SECTIONS: Record<string, string> = {
   companies: '公司管理',
   contracts: '合同工作台',
   fiscal: '财年管理',
+  'fiscal-snapshots': '快照管理',
   settlement: '结算管理',
   logs: '字段日志',
   audit: '审计流水',
