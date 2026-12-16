@@ -73,6 +73,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { createUpdateLog, getUpdateLogs } from '@/api'
 import type { UpdateLog } from '@/api/types'
+import { useResourceRefresh } from '@/composables/useNotifications'
 import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
 const logs = ref<UpdateLog[]>([])
@@ -127,6 +128,9 @@ async function publish(): Promise<void> {
     publishing.value = false
   }
 }
+useResourceRefresh(['update-logs'], () => {
+  void load()
+})
 onMounted(() => void load())
 </script>
 <style scoped>
@@ -161,4 +165,4 @@ onMounted(() => void load())
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-</style>
+</style>

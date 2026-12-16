@@ -373,6 +373,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import BigNumberInput from '@/components/common/BigNumberInput.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useResourceRefresh } from '@/composables/useNotifications'
 import { errorMessage } from '@/utils/errors'
 import { listMapNodes } from '@/api/basedataApi'
 import { pathTypeApi } from '@/api/mapApi'
@@ -1020,6 +1021,11 @@ async function submitImport() {
     importing.value = false
   }
 }
+
+useResourceRefresh(['data-model', 'basedata'], () => {
+  if (savingRecord.value || importing.value) return
+  void loadTypes().then(() => loadCurrentType())
+})
 </script>
 
 <style scoped>

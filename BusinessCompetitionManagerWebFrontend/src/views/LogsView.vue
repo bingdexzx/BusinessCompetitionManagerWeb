@@ -7,6 +7,7 @@ import { ElMessage } from 'element-plus'
 import { Download, Refresh, Search } from '@element-plus/icons-vue'
 import { exportNetworkLogs, getAdminDevices, getNetworkLogs } from '@/api'
 import type { AdminDevice, NetworkLogItem, NetworkLogQuery } from '@/api/types'
+import { useResourceRefresh } from '@/composables/useNotifications'
 import { formatDateTime, truncate } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
 const activeTab = ref<'network' | 'devices'>('network')
@@ -149,6 +150,14 @@ function resetDeviceFilters(): void {
   deviceUserId.value = ''
   void loadDevices()
 }
+// 网络日志没有独立的资源广播事件：任意资源变化时刷新当前日志/设备视图即可。
+useResourceRefresh('all', () => {
+  if (activeTab.value === 'network') {
+    if (!loading.value) void loadLogs()
+  } else if (devicesLoaded.value && !devicesLoading.value) {
+    void loadDevices()
+  }
+})
 onMounted(() => void loadLogs())
 </script>
 <template>
@@ -417,4 +426,4 @@ onMounted(() => void loadLogs())
   justify-content: flex-end;
   margin-top: 12px;
 }
-</style>
+</style>

@@ -36,6 +36,7 @@ const unreadCount = ref(0)
 
 let socket: WebSocket | null = null
 let retryTimer: ReturnType<typeof setTimeout> | null = null
+let replayTimer: ReturnType<typeof setInterval> | null = null
 let retryDelay = 1000
 let started = false
 let globalSubscribed = false
@@ -48,6 +49,8 @@ let replayPages = 0
 const REPLAY_SEQ_PREFIX = 'gipfel:resource-seq:'
 const ANON_USER_KEY = 'gipfel:anon-user:'
 const MAX_REPLAY_PAGES = 20
+/** 连接正常时也定时用 seq 重放补漏，覆盖推送队列溢出/瞬时发送失败 */
+const REPLAY_INTERVAL_MS = 60_000
 /** 系统级作用域：无比赛上下文的全局库资源（与后端 global 分组一致） */
 const GLOBAL_SCOPE = 'global'
 
@@ -182,6 +185,14 @@ function requestReplay(scope: string | number, lastSeq: number): void {
   }
 }
 
+function replayAllScopes(): void {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return
+  if (globalSubscribed) requestReplay(GLOBAL_SCOPE, loadSeq(GLOBAL_SCOPE))
+  for (const cid of subscriptions.keys()) {
+    requestReplay(cid, loadSeq(cid))
+  }
+}
+
 function wsUrl(token: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
   return `${proto}://${window.location.host}/ws/notifications?token=${encodeURIComponent(token)}`
@@ -276,6 +287,7 @@ function scheduleReconnect(): void {
 export function startNotifications(): void {
   if (started) return
   started = true
+  replayTimer = setInterval(replayAllScopes, REPLAY_INTERVAL_MS)
   void connect()
 }
 
@@ -293,6 +305,10 @@ export function stopNotifications(): void {
   if (retryTimer) {
     clearTimeout(retryTimer)
     retryTimer = null
+  }
+  if (replayTimer) {
+    clearInterval(replayTimer)
+    replayTimer = null
   }
   socket?.close()
   socket = null

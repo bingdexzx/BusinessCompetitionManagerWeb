@@ -505,6 +505,7 @@ import { LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { saveBlob } from '@/api'
 import PageHeader from '@/components/common/PageHeader.vue'
+import { useResourceRefresh } from '@/composables/useNotifications'
 import { errorMessage } from '@/utils/errors'
 import {
   DATA_MODEL_CONFIG_FORMAT,
@@ -1373,6 +1374,11 @@ async function handleDeleteRelation(relation: DataRelationType) {
     ElMessage.error(errorMessage(error, '删除关系失败'))
   }
 }
+
+useResourceRefresh(['data-model', 'basedata'], () => {
+  if (saving.value) return
+  void loadAll()
+})
 </script>
 
 <style scoped>
