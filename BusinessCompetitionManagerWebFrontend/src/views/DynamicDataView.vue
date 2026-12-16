@@ -762,7 +762,7 @@ function openCreateRecord() {
 function openEditRecord(record: DataRecord) {
   recordForm.id = record.id
   recordForm.name = record.name
-  recordForm.data = { ...(record.data || {}) }
+  recordForm.data = { ...record.data }
   for (const key of Object.keys(jsonTexts)) delete jsonTexts[key]
   for (const field of activeFields.value) {
     const value = record.data?.[field.key]
