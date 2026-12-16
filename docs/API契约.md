@@ -160,40 +160,57 @@
 
 ## 6. 公司 / 产业字段（实体信息表 / 财务报表）
 
-### 6.1 基础数据管理（数据管理页；基础数据不再随比赛包导入）
+### 6.1 基础数据管理（地图四表 + 动态数据兼容读取）
 
-统一通用契约（字段为 camelCase，与数据模型字段一一对应）：
+固定基础模型已移除：原料/零件/产品/燃料/仓库/载具/科技树/基建/生产线改为「数据建模」中的动态类型，
+读写走 `/data-model` 接口；数据管理页只保留地图四表。旧 `/basedata/{table}` 对上述 9 个类型仍提供
+**只读 GET**，由动态类型记录组装成旧字段形状，供工具箱与合同下拉继续使用（写请求返回 410）。地图
+`map_node_types / path_types / map_nodes / map_edges` 仍使用 basedata 原通用 CRUD。
+
+动态类型采用**分栏物理存储**：每个类型一张物理表（类型 API 返回 `tableName`，默认类型沿用
+`materials / products / ...` 等旧表名），每个字段一列（字段 API 返回 `columnName`）；系统列
+`id / code / name / created_at / updated_at`。`dm_records` 只作全局记录身份索引，不再保存字段值 JSON。
+新增字段、删除字段、字段类型变更会对应执行物理列 DDL；有数据的字段不允许改类型或删除。
+
+通用契约（动态类型字段为 camelCase，来自数据建模里字段键的驼峰转换）：
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/competitions/{cid}/basedata/map-settings` | 地图设置 `{mode, bounds, source, importedAt, layers}`（QGIS 导入后 `mode=GEO`）；`layers` 只给元信息 `{name, kind, role, color, visible, nodeTypeId?, pathTypeId?, featureCount, features:[]}`，**不含面几何**（省份平面图等可能几 MB，见下一条）；`features` 恒为空数组，用于兼容尚未更新的前端版本，`regions` 不再下发 |
 | GET | `/competitions/{cid}/basedata/map-layer?name=<图层名>` | 单个面图层几何 `{name, kind, role, color, features:[{name, region?, rings, color?}]}`；前端在图例勾开图层时才拉，服务端按图层缓存到重新导入地图为止 |
 | POST | `/competitions/{cid}/basedata/map-import` | 导入 QGIS 工程（multipart `file`：`.zip` / `.qgz`；`replace=true` 先清空地图节点/边）→ 导入报告（仅系统超管）。工程内可见的 PNG/JPEG/WebP/GIF 背景图层会自动转存为比赛地图背景；GeoTIFF/在线底图需用「导入背景」单独上传 |
-| GET | `/competitions/{cid}/basedata/{table}?page&pageSize&q` | 列表 `{items, total, page, pageSize}`，`q` 过滤名称（map_edges 按起终点名/ID） |
-| POST | `/api/competitions/{cid}/basedata/{table}` | 新增（超管）→ 行；body 可带 `relations` 嵌套数组 |
-| GET | `/api/competitions/{cid}/basedata/{table}/{id}` | 行（含 `relations`） |
-| PATCH | `.../basedata/{table}/{id}` | 编辑（超管）→ 行；body 可带 `relations` 整体替换 |
-| DELETE | `.../basedata/{table}/{id}` | 删除（超管）→ `{ok:true}` |
-| GET | `.../basedata/{table}/{id}/impact` | 删除影响 `{removable, refs:[{kind,label,count}]}` |
+| GET | `/competitions/{cid}/basedata/{table}?page&pageSize&q` | 列表 `{items, total, page, pageSize}`；地图表按表过滤，动态兼容表按名称/编码过滤 |
+| POST | `/api/competitions/{cid}/basedata/{table}` | 仅地图表新增（超管）；动态兼容表返回 410 |
+| GET | `/api/competitions/{cid}/basedata/{table}/{id}` | 行（含 `relations`）；动态兼容表只读 |
+| PATCH | `.../basedata/{table}/{id}` | 仅地图表编辑（超管）；动态兼容表返回 410 |
+| DELETE | `.../basedata/{table}/{id}` | 仅地图表删除（超管）；动态兼容表返回 410 |
+| GET | `.../basedata/{table}/{id}/impact` | 仅地图表的删除影响 `{removable, refs:[{kind,label,count}]}` |
 
-`table` ∈ `fuels / warehouses / vehicles / materials / products / parts / infrastructures /
-tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_edges`。
+动态兼容 `table` ∈ `fuels / warehouses / vehicles / materials / products / parts / infrastructures /
+tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types / map_nodes / map_edges`。
 
-- 行字段 camelCase 与模型字段一一对应（`pricePerLiter`、`fuelConsumptionPerKm`、
+- 动态兼容行字段 camelCase 对应数据建模字段（`pricePerLiter`、`fuelConsumptionPerKm`、
   `maxMaterialCargo`/`maxPartCargo`/`maxProductCargo`、`carbonEmissionCoefficient`、
   `nodePrices`（JSON 字符串）、`activationPrice`、`laborCount`、`maxPerYear`、
   `employmentRateBonus`…），通用列 `id/name/createdAt/updatedAt`；金额 Decimal(60,4)。
-- **关联内嵌**：行/列表项带 `relations` 对象（`products → {parts:[{id,partId,partName,ratio}],
+- **关联内嵌**（读）：动态兼容行带 `relations` 对象（`products → {parts:[{id,partId,partName,ratio}],
   techRequirements:[{id,techNodeId,techNodeName}]}`；`parts → {materials:[{id,materialId,
   materialName,ratio}], techRequirements:[...]}`；`tech_nodes → {prerequisites:[{id,
-  prerequisiteId,prerequisiteName}]}`；`vehicles → {pathTypes:[{id,pathTypeId,pathTypeName}]}`；
-  `map_nodes → {edgesCount}`）。POST/PATCH body 接受同名 `relations` 嵌套数组（平铺同名数组
-  为兼容别名）**整体替换**：带 `id` 更新、无 `id` 新增、缺失删除（upsert by id）。
-- **impact**：删除影响检查。`refs` 统计引用/级联行数；`removable=false` 表示存在
-  **外部引用**（删除会破坏其他主数据，如 fuel 被 vehicles 引用、part 被 products 引用、
-  map_node 被 map_edges 引用）→ 前端提示并拒绝删除；自身级联子配置计入 `refs`（展示
-  「将级联删除」）但不阻塞。
+  prerequisiteId,prerequisiteName}]}`；`vehicles` 含 `fuelId`；`map_nodes → {edgesCount}`）。
+  写入动态数据请使用 `/data-model` 接口；带关系属性的动态记录由建模/动态数据页面维护。
+- **impact**：地图表删除影响检查。`refs` 统计引用/级联行数；`removable=false` 表示存在
+  **外部引用**（如 map_node 被 map_edges 引用）→ 前端提示并拒绝删除；自身级联子配置计入
+  `refs`（展示「将级联删除」）但不阻塞。
 - 权限：查看=本比赛成员；写入=系统超管（`can_manage_competition`）；错误响应 `{code,message,details}`（中文）。
+
+**数据建模配置导出/导入（仅系统超管）**：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/competitions/{cid}/data-model/config/export` | 导出 `{format:'bcm-data-model-config', version:1, exportedAt, types, relations}`；只含类型/字段/关系定义，不含记录、物理表名、列名和版本历史 |
+| POST | `/competitions/{cid}/data-model/config/import` | 导入同结构 JSON：上传 `.json` 文件（multipart `file`）或直接提交 JSON 请求体。按类型键/字段键/关系键合并，缺失项新建、已有项更新；文件之外的类型、字段、关系和记录不变。已有数据的字段改类型、或已有关联数据的关系改端点/基数时返回 409 并整体回滚；返回 `{ok,typesCreated,typesUpdated,fieldsCreated,fieldsUpdated,relationsCreated,relationsUpdated}` |
+
+导入在一个事务内执行；新类型默认未发布，导入后可在数据建模页「校验并发布」。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -207,9 +224,12 @@ tech_nodes / production_lines / map_node_types / path_types / map_nodes / map_ed
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/competitions/{cid}/fiscal-years` | 财年列表（含备份数） |
-| POST | `.../fiscal-years/open` | 开启财年（执行产业字段/区域字段的 FY_START 定时器；超管） |
-| POST | `.../fiscal-years/close` | 结束财年（先执行产业字段/区域字段的 FY_END 定时器，再自动备份各公司字段数据表；超管） |
+| POST | `.../fiscal-years/open` | 开启财年（执行产业字段/区域字段的 FY_START 定时器并生成 OPEN 字段快照；超管） |
+| POST | `.../fiscal-years/close` | 结束财年（先执行 FY_END 定时器，再自动备份各公司字段数据表并生成 CLOSE 字段快照；超管） |
 | GET | `.../fiscal-years/{id}/backups` | 备份快照（实体信息表+财务报表） |
+| GET | `.../fiscal-years/{id}/field-snapshots?stage=OPEN\|CLOSE` | 财年字段快照查询（公司实体/财务字段 + 区域字段；仅系统超级管理员） |
+
+财年字段快照存入 `fiscal_field_snapshots`：每次财年开始/结束，公司全部实体/财务字段和区域全部字段各记一行，可按财年、阶段（OPEN/CLOSE）、公司/区域、字段键读取。
 
 补录合同：创建时 `isBackfill: true, fiscalYearId` → `BACKFILL_REVIEW` → 超管审核 → 正常确认链 →
 以**所补录财年末快照**为执行基准落账，**非财年定时器字段自动同步**（字段日志 source=BACKFILL_SYNC）。
