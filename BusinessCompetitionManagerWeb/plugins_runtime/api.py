@@ -285,7 +285,7 @@ class ContractContext:
     def region_field(self, region, field: str, default=None):
         """读取区域字段值；``region`` 可传区域名或 ID，缺失字段返回 ``default``。
 
-        区域字段没有财年维度；没有显式值的字段使用字段定义默认值（若定义也未给出默认值，
+        区域字段按合同财年读取；没有显式值的字段使用字段定义默认值（若定义也未给出默认值，
         则为 ``None``）。
         """
         info = self._find_region(region)

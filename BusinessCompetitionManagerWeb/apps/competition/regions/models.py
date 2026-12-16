@@ -3,9 +3,9 @@
 - Region：区域实体（地图节点 region 归属、区域总览卡片配置 overview_cards）；
 - ConsumerDemand：按区域的消费者需求，变更后触发所在区域公司公式字段重算
   （公式可引用 `consumerDemand` 特殊键）；
-- RegionField / RegionFieldValue：**区域字段**。字段定义挂在区域上，值也按区域存；
+- RegionField / RegionFieldValue：**区域字段**。字段定义挂在区域上，值按区域与财年存；
   公司「所在区域」包含该区域名时才能通过合同修改该值（超级管理员可手工改）。
-  区域字段属于实体信息表，不按财年存值。
+  区域字段现在也按财年存值，空财年为历史兼容行。
 """
 
 from django.db import models
@@ -67,8 +67,8 @@ class ConsumerDemand(models.Model):
 class RegionField(models.Model):
     """区域字段定义（**比赛级、由比赛包定义**，所有区域共用同一套字段）。
 
-    公司「所在区域」包含该区域名时才允许通过合同修改该区域字段值。字段值按区域存
-    （RegionFieldValue），不分财年；财年定时器直接作用于当前区域值。
+    公司「所在区域」包含该区域名时才允许通过合同修改该区域字段值。字段值按区域与
+    财年存（RegionFieldValue），财年定时器作用于目标财年。
     """
 
     class FieldType(models.TextChoices):
@@ -114,11 +114,15 @@ class RegionField(models.Model):
 
 
 class RegionFieldValue(models.Model):
-    """区域字段值（按区域存，实体字段不分财年）。"""
+    """区域字段值（按区域与财年存）。"""
 
     region = models.ForeignKey(
         Region, verbose_name='区域', on_delete=models.CASCADE, related_name='field_values')
     field_key = models.CharField('字段键', max_length=64)
+    fiscal_year = models.ForeignKey(
+        'fiscal.FiscalYear', verbose_name='财年', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='region_field_values',
+    )
     value = models.JSONField('值', null=True, blank=True)
     version = models.BigIntegerField('版本（乐观锁）', default=0)
     updated_at = models.DateTimeField('更新时间', auto_now=True)
@@ -130,5 +134,6 @@ class RegionFieldValue(models.Model):
         ordering = ['region_id', 'field_key']
         constraints = [
             models.UniqueConstraint(
-                fields=['region', 'field_key'], name='uniq_region_field_value'),
+                fields=['region', 'field_key', 'fiscal_year'],
+                name='uniq_region_field_value'),
         ]

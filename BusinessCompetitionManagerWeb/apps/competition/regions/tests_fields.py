@@ -4,7 +4,8 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
-from apps.competition.regions.models import Region, RegionField
+from apps.competition.fiscal.models import FiscalYear
+from apps.competition.regions.models import Region, RegionField, RegionFieldValue
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
@@ -108,3 +109,40 @@ class RegionFieldApiTests(TestCase):
         resp = self.client.patch(
             self._values_url() + '/no_such_field', {'value': 1}, format='json')
         self.assertEqual(resp.status_code, 404, resp.content)
+
+    def test_admin_value_writes_current_fiscal_year(self):
+        fiscal_year = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.OPEN)
+        self.client.force_authenticate(self.admin)
+        resp = self.client.patch(
+            self._values_url() + '/market_capacity', {'value': 120}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        row = RegionFieldValue.objects.get(
+            region=self.region, field_key='market_capacity',
+            fiscal_year=fiscal_year)
+        self.assertEqual(row.value, 120)
+        self.assertFalse(RegionFieldValue.objects.filter(
+            region=self.region, field_key='market_capacity',
+            fiscal_year__isnull=True).exists())
+
+    def test_admin_can_target_a_specific_fiscal_year(self):
+        closed = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.CLOSED)
+        open_year = FiscalYear.objects.create(
+            year=1, status=FiscalYear.Status.OPEN)
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='market_capacity',
+            fiscal_year=open_year, value=120, version=1)
+        self.client.force_authenticate(self.admin)
+        resp = self.client.patch(
+            self._values_url() + '/market_capacity',
+            {'value': 90, 'fiscalYearId': closed.id}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='market_capacity',
+            fiscal_year=closed).value, 90)
+        self.assertEqual(RegionFieldValue.objects.get(
+            region=self.region, field_key='market_capacity',
+            fiscal_year=open_year).value, 120)

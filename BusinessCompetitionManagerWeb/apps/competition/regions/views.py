@@ -542,15 +542,13 @@ class RegionFieldValuesByNameView(APIView):
     def get(self, request, cid, name):
         if not _require_member(request.user, cid):
             return _err(403, '仅比赛成员可操作')
-        from apps.competition.regions.models import RegionField, RegionFieldValue
+        from apps.competition.regions.models import RegionField
 
         region = Region.objects.filter(name=name).first()
-        values = {}
-        if region is not None:
-            values = {
-                row.field_key: row.value
-                for row in RegionFieldValue.objects.filter(region=region)
-            }
+        values = (
+            region_services.region_values_map(region.id)
+            if region is not None else {}
+        )
         # 区域总览只展示 visible=True 的字段；隐藏字段仍参与公式与合同效果
         rows = RegionField.objects.filter(visible=True).order_by('id')
         return Response([
@@ -568,6 +566,7 @@ class RegionFieldValueByNameView(APIView):
         if not can_manage_competition(request.user, cid):
             return _err(403, '无权管理本比赛基础数据')
         from apps.competition.fieldlogs.models import FieldLog
+        from apps.competition.fiscal.models import FiscalYear
         from apps.competition.regions.models import RegionField
 
         field = RegionField.objects.filter(field_key=key).first()
@@ -580,13 +579,23 @@ class RegionFieldValueByNameView(APIView):
         if value is None or (isinstance(value, str) and not value.strip()):
             return _err(400, '字段值必填')
 
+        target_year = region_services.current_region_fiscal_year()
+        fiscal_year_id = request.data.get('fiscalYearId')
+        if fiscal_year_id not in (None, ''):
+            try:
+                target_year = FiscalYear.objects.get(pk=int(fiscal_year_id))
+            except (TypeError, ValueError, FiscalYear.DoesNotExist):
+                return _err(400, '指定财年不存在')
         region, _created = Region.objects.get_or_create(name=name)
-        before = region_services.read_region_value(region.id, key, field.default_value)
-        row = region_services.write_region_value(region.id, key, value)
+        before = region_services.read_region_value(
+            region.id, key, field.default_value, fiscal_year=target_year)
+        row = region_services.write_region_value(
+            region.id, key, value, fiscal_year=target_year)
         FieldLog.objects.create(
             company=None, region=region, field_key=key, data_table='REGION',
             event=FieldLog.Event.VALUE_CHANGE, op='SET',
             before_raw=before, after_raw=value, source=FieldLog.Source.MANUAL,
+            fiscal_year=target_year,
             operator_id=request.user.id, operator_username=request.user.username,
         )
         return Response({'key': key, 'value': row.value, 'version': row.version})

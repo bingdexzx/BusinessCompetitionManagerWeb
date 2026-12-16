@@ -214,3 +214,15 @@ class FieldUpdateGuardTests(TestCase):
             company=self.company, field_key='cash').exists())
         self.assertFalse(FieldLog.objects.filter(
             company=self.company, field_key='cash').exists())
+
+    def test_manual_entity_edit_keeps_history_snapshot_unchanged(self):
+        fy = FiscalYear.objects.create(year=0, status=FiscalYear.Status.CLOSED)
+        snapshot = FiscalFieldSnapshot.objects.create(
+            fiscal_year=fy, stage=FiscalFieldSnapshot.Stage.CLOSE,
+            scope=FiscalFieldSnapshot.Scope.COMPANY,
+            company=self.company, field_key='cash', value=10)
+        response = self._patch(fieldKey='cash', value=500)
+        self.assertEqual(response.status_code, 200, response.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        snapshot.refresh_from_db()
+        self.assertEqual(snapshot.value, 10)

@@ -8,6 +8,7 @@ from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract, ContractFieldEffect
 from apps.competition.fieldlogs.models import FieldLog
+from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue
 from apps.competition.regions import services as region_services
 from apps.competition.regions.models import Region, RegionField, RegionFieldValue
@@ -45,6 +46,9 @@ class RegionFieldEffectTests(TestCase):
         self.field = RegionField.objects.create(
             field_key='market_capacity', name='市场容量',
             field_type=RegionField.FieldType.NUMBER, default_value=100,
+            timer_enabled=True,
+            timer_trigger=RegionField.TimerTrigger.FY_START,
+            timer_op='ADD', timer_value=1,
         )
         RegionFieldValue.objects.create(
             region=self.region, field_key='market_capacity', value=100, version=1)
@@ -103,3 +107,89 @@ class RegionFieldEffectTests(TestCase):
         engine.rollback_round(self.contract, operator=self.user)
         self.assertEqual(
             region_services.read_region_value(self.region.id, 'market_capacity'), 100)
+
+
+class RegionBackfillSyncTests(TestCase):
+    """补录历史区域字段：目标财年 + 当前进行中财年同步，回滚两处都恢复。"""
+
+    databases = {'default', ALIAS}
+
+    @classmethod
+    def tearDownClass(cls):
+        ctx.clear_request_context()
+        super().tearDownClass()
+
+    def setUp(self):
+        self.competition = Competition.objects.create(
+            name='区域补录同步赛', code='RBS', db_name=ALIAS)
+        self.cid = self.competition.pk
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.user = User.objects.create_user(
+            username='rbs_admin', password='x' * 12,
+            email='rbs_admin@test.local', is_superuser=True)
+        self.company = Company.objects.create(name='区域补录公司')
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='location', value='"华东"', version=1)
+        self.region = Region.objects.create(name='华东')
+        self.field = RegionField.objects.create(
+            field_key='market_capacity', name='市场容量',
+            field_type=RegionField.FieldType.NUMBER, default_value=100,
+        )
+        self.target_year = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.CLOSED)
+        self.current_year = FiscalYear.objects.create(
+            year=1, status=FiscalYear.Status.OPEN)
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='market_capacity',
+            fiscal_year=self.target_year, value=100, version=1)
+        RegionFieldValue.objects.create(
+            region=self.region, field_key='market_capacity',
+            fiscal_year=self.current_year, value=200, version=1)
+        self.contract = Contract.objects.create(
+            contract_type_key='PO', name='区域补录合同',
+            status=Contract.Status.POSTED,
+            parties=[{'role': 'BUYER', 'companyId': self.company.id, 'confirmOrder': 0}],
+            inputs={}, fiscal_year=self.target_year, round_no=0,
+            created_by=self.user.id, is_backfill=True,
+        )
+
+    def tearDown(self):
+        ctx.clear_request_context()
+
+    def test_backfill_syncs_target_and_current_year_then_rolls_back(self):
+        effects = [Effect('BUYER', 'market_capacity', 'ADD', 5, region='华东')]
+        bases = engine._backfill_region_sync_bases(self.contract, effects)
+        engine.apply_effects(
+            self.contract, effects, source=FieldLog.Source.CONTRACT_POST,
+            operator=self.user)
+        engine._backfill_region_sync(
+            self.contract, effects, self.user, bases=bases)
+
+        self.assertEqual(
+            region_services.read_region_value(
+                self.region.id, 'market_capacity',
+                fiscal_year=self.target_year),
+            105,
+        )
+        self.assertEqual(
+            region_services.read_region_value(
+                self.region.id, 'market_capacity',
+                fiscal_year=self.current_year),
+            205,
+        )
+
+        engine.rollback_round(self.contract, operator=self.user)
+        engine.rollback_backfill_sync(self.contract, operator=self.user)
+
+        self.assertEqual(
+            region_services.read_region_value(
+                self.region.id, 'market_capacity',
+                fiscal_year=self.target_year),
+            100,
+        )
+        self.assertEqual(
+            region_services.read_region_value(
+                self.region.id, 'market_capacity',
+                fiscal_year=self.current_year),
+            200,
+        )

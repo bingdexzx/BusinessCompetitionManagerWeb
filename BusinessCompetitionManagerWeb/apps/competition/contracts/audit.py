@@ -6,7 +6,8 @@ from apps.competition.industries.models import IndustryField
 
 
 def write_field_log(*, company, field_key, op, before, after, source, contract,
-                    round_no, operator, event=FieldLog.Event.VALUE_CHANGE, region=None):
+                    round_no, operator, event=FieldLog.Event.VALUE_CHANGE, region=None,
+                    fiscal_year=None):
     """写字段日志：区域字段落 ``REGION`` 数据表，公司字段取产业字段定义的数据表。"""
     if region is not None:
         data_table = 'REGION'
@@ -25,6 +26,7 @@ def write_field_log(*, company, field_key, op, before, after, source, contract,
         after_raw=after,
         source=source,
         contract=contract,
+        fiscal_year=fiscal_year,
         round_no=round_no,
         operator_id=getattr(operator, 'id', None),
         operator_username=getattr(operator, 'username', ''),

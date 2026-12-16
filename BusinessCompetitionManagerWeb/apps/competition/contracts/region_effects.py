@@ -43,9 +43,11 @@ def apply_region_effect(contract: Contract, effect, companies, *, source, operat
         raise ContractError(
             f'公司「{acting_company.name}」的所在区域不是「{region.name}」，不能修改该区域字段')
 
-    before = read_region_value(region.id, field.field_key, field.default_value)
+    fiscal_year = contract.fiscal_year
+    before = read_region_value(
+        region.id, field.field_key, field.default_value, fiscal_year=fiscal_year)
     after = effect_after(before, effect.op, effect.value)
-    write_region_value(region.id, field.field_key, after)
+    write_region_value(region.id, field.field_key, after, fiscal_year=fiscal_year)
     ContractFieldEffect.objects.create(
         contract=contract, company=acting_company, region=region,
         field_key=field.field_key, op=effect.op, value_raw=effect.value,
@@ -54,5 +56,5 @@ def apply_region_effect(contract: Contract, effect, companies, *, source, operat
     write_field_log(
         company=acting_company, region=region, field_key=field.field_key,
         op=effect.op, before=before, after=after, source=source, contract=contract,
-        round_no=contract.round_no, operator=operator,
+        round_no=contract.round_no, operator=operator, fiscal_year=fiscal_year,
     )

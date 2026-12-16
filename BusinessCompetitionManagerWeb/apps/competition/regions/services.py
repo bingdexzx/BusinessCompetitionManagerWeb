@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
+
+from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,82 @@ def recompute_region_demands(region_id: int | None) -> int:
 
 
 # ---------------------------------------------------------------- 区域字段
+
+
+def current_region_fiscal_year():
+    """区域字段默认读写的财年：进行中优先，否则最新财年；没有财年返回 None。"""
+    from apps.competition.fiscal.models import FiscalYear
+
+    return (
+        FiscalYear.objects.filter(status=FiscalYear.Status.OPEN)
+        .order_by('-year').first()
+        or FiscalYear.objects.order_by('-year').first()
+    )
+
+
+def region_values_map(region_id: int, *, fiscal_year=None) -> dict:
+    """某区域在目标财年的字段值；目标财年缺字段时回退无财年历史行。"""
+    from apps.competition.regions.models import RegionFieldValue
+
+    target = fiscal_year or current_region_fiscal_year()
+    values = {}
+    if target is not None:
+        values.update(
+            RegionFieldValue.objects
+            .filter(region_id=region_id, fiscal_year=target)
+            .values_list('field_key', 'value')
+        )
+    for key, value in (
+        RegionFieldValue.objects
+        .filter(region_id=region_id, fiscal_year__isnull=True)
+        .values_list('field_key', 'value')
+    ):
+        values.setdefault(key, value)
+    return values
+
+
+def seed_region_values_for_fiscal_year(fy, previous_fy=None) -> int:
+    """把上一财年（或首个财年时的无财年历史行）值带入新财年并重算公式。"""
+    from apps.competition.regions.models import (
+        Region, RegionField, RegionFieldValue,
+    )
+
+    fields = list(RegionField.objects.all().order_by('id'))
+    created = 0
+    for region in Region.objects.all().order_by('id'):
+        existing = set(
+            RegionFieldValue.objects.filter(
+                region=region, fiscal_year=fy).values_list('field_key', flat=True)
+        )
+        previous = {}
+        if previous_fy is not None:
+            previous = {
+                row['field_key']: row['value']
+                for row in RegionFieldValue.objects.filter(
+                    region=region, fiscal_year=previous_fy
+                ).values('field_key', 'value')
+            }
+        legacy_rows = {
+            row.field_key: row
+            for row in RegionFieldValue.objects.filter(
+                region=region, fiscal_year__isnull=True)
+        }
+        for field in fields:
+            key = field.field_key
+            if key in existing:
+                continue
+            if key in previous:
+                RegionFieldValue.objects.create(
+                    region=region, field_key=key, fiscal_year=fy,
+                    value=copy.deepcopy(previous[key]), version=1,
+                )
+                created += 1
+            elif key in legacy_rows:
+                legacy = legacy_rows[key]
+                legacy.fiscal_year = fy
+                legacy.save(update_fields=['fiscal_year', 'updated_at'])
+                created += 1
+    return created
 
 
 def _company_field_value(company_id: int, field_key: str):
@@ -115,33 +194,66 @@ def company_region_names(company, location_value=_UNSET) -> list[str]:
     return names
 
 
-def read_region_value(region_id: int, field_key: str, default=None):
+def read_region_value(region_id: int, field_key: str, default=None, *,
+                      fiscal_year=None):
     from apps.competition.regions.models import RegionFieldValue
 
-    row = RegionFieldValue.objects.filter(
-        region_id=region_id, field_key=field_key).first()
-    return row.value if row is not None else default
+    target = fiscal_year or current_region_fiscal_year()
+    if target is not None:
+        row = RegionFieldValue.objects.filter(
+            region_id=region_id, field_key=field_key, fiscal_year=target).first()
+        if row is not None:
+            return row.value
+    legacy = RegionFieldValue.objects.filter(
+        region_id=region_id, field_key=field_key, fiscal_year__isnull=True).first()
+    return legacy.value if legacy is not None else default
 
 
-def write_region_value(region_id: int, field_key: str, value):
+def write_region_value(region_id: int, field_key: str, value, *,
+                       fiscal_year=None):
     """写区域字段值（version+1），随后按公式重算依赖该值的区域字段。"""
-    row = _write_region_value_raw(region_id, field_key, value)
-    recompute_region_formulas(region_id)
+    target = fiscal_year or current_region_fiscal_year()
+    row = _write_region_value_raw(region_id, field_key, value, fiscal_year=target)
+    recompute_region_formulas(region_id, fiscal_year=target)
     return row
 
 
-def _write_region_value_raw(region_id: int, field_key: str, value):
+def _write_region_value_raw(region_id: int, field_key: str, value, *,
+                            fiscal_year=None):
     """只写值，不做公式重算（供公式重算内部使用，避免递归）。"""
     from apps.competition.regions.models import RegionFieldValue
 
-    row, created = RegionFieldValue.objects.get_or_create(
-        region_id=region_id, field_key=field_key,
-        defaults={'value': value, 'version': 1},
-    )
-    if not created:
-        row.value = value
-        row.version += 1
-        row.save(update_fields=['value', 'version', 'updated_at'])
+    target = fiscal_year or current_region_fiscal_year()
+    if target is None:
+        row, created = RegionFieldValue.objects.get_or_create(
+            region_id=region_id, field_key=field_key, fiscal_year=None,
+            defaults={'value': value, 'version': 1},
+        )
+        if not created:
+            row.value = value
+            row.version += 1
+            row.save(update_fields=['value', 'version', 'updated_at'])
+        return row
+
+    row = RegionFieldValue.objects.filter(
+        region_id=region_id, field_key=field_key, fiscal_year=target).first()
+    if row is None:
+        # 旧的无财年行在第一次写入该财年时直接迁入，避免留下一份可被误读的旧值时。
+        legacy = RegionFieldValue.objects.filter(
+            region_id=region_id, field_key=field_key, fiscal_year__isnull=True).first()
+        if legacy is not None:
+            legacy.fiscal_year = target
+            legacy.value = value
+            legacy.version += 1
+            legacy.save(update_fields=['fiscal_year', 'value', 'version', 'updated_at'])
+            return legacy
+        return RegionFieldValue.objects.create(
+            region_id=region_id, field_key=field_key, fiscal_year=target,
+            value=value, version=1,
+        )
+    row.value = value
+    row.version += 1
+    row.save(update_fields=['value', 'version', 'updated_at'])
     return row
 
 
@@ -180,7 +292,7 @@ def _formula_order(specs: dict) -> list:
     return order
 
 
-def recompute_region_formulas(region_id: int) -> list:
+def recompute_region_formulas(region_id: int, *, fiscal_year=None) -> list:
     """按公式重算某区域的公式字段；返回被改动的字段键。"""
     if not region_id:
         return []
@@ -190,11 +302,21 @@ def recompute_region_formulas(region_id: int) -> list:
     from apps.competition.industries.services import FormulaError, evaluate_formula
     from apps.competition.regions.models import RegionField, RegionFieldValue
 
-    values = {
-        row['field_key']: row['value']
-        for row in RegionFieldValue.objects.filter(
-            region_id=region_id).values('field_key', 'value')
-    }
+    target = fiscal_year or current_region_fiscal_year()
+    target_values = {}
+    legacy_values = {}
+    rows = RegionFieldValue.objects.filter(region_id=region_id)
+    if target is not None:
+        rows = rows.filter(Q(fiscal_year=target) | Q(fiscal_year__isnull=True))
+    else:
+        rows = rows.filter(fiscal_year__isnull=True)
+    for row in rows.values('field_key', 'value', 'fiscal_year_id'):
+        if row['fiscal_year_id'] is None:
+            legacy_values[row['field_key']] = row['value']
+        else:
+            target_values[row['field_key']] = row['value']
+    values = dict(legacy_values)
+    values.update(target_values)
     # 公式可能引用没有值的字段，用它的默认值兜底
     defaults = {
         row['field_key']: row['default_value']
@@ -213,8 +335,15 @@ def recompute_region_formulas(region_id: int) -> list:
         except Exception:
             logger.debug('区域字段公式计算失败 field=%s', key, exc_info=True)
             continue
-        if values.get(key) != result:
-            _write_region_value_raw(region_id, key, result)
+        if target is not None:
+            if key in target_values and target_values[key] == result:
+                continue
+            _write_region_value_raw(region_id, key, result, fiscal_year=target)
+            target_values[key] = result
+            values[key] = result
+            changed.append(key)
+        elif values.get(key) != result:
+            _write_region_value_raw(region_id, key, result, fiscal_year=None)
             values[key] = result
             changed.append(key)
     return changed

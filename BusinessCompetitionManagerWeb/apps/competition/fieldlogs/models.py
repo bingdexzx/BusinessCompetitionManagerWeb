@@ -35,6 +35,10 @@ class FieldLog(models.Model):
         'regions.Region', verbose_name='区域', null=True, blank=True,
         on_delete=models.SET_NULL, related_name='field_logs',
     )  # 区域字段（REGION）变更指向区域；普通公司字段为空
+    fiscal_year = models.ForeignKey(
+        'fiscal.FiscalYear', verbose_name='财年', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='field_logs',
+    )  # 区域字段/财年目标值审计；公司无财年行等历史数据可为空
     field_key = models.CharField('字段键', max_length=64)
     data_table = models.CharField('数据表归属', max_length=16, blank=True)  # ENTITY / FINANCE
     event = models.CharField('事件类型', max_length=16, choices=Event.choices)

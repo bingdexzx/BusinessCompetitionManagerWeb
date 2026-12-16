@@ -33,6 +33,24 @@ def comp_atomic():
     return transaction.atomic(using=(ctx.get_competition_alias() or 'default'))
 
 
+def _assert_no_contract_modification():
+    """合同修改冻结期间禁止开/关财年，避免定时器写入冻结公司的资源。"""
+    from apps.competition.contracts import engine as contract_engine
+    from apps.competition.ledger.models import ContractFreeze
+
+    contract_engine.expire_stale_freezes()
+    freeze = (
+        ContractFreeze.objects
+        .filter(field_key=contract_engine.ALL_FIELDS, unfrozen_at__isnull=True)
+        .select_related('contract')
+        .first()
+    )
+    if freeze is not None:
+        label = freeze.contract.unified_number or freeze.contract.id
+        raise FiscalError(
+            f'合同 {label} 正在修改，公司资源冻结中，暂不能开启或结束财年')
+
+
 def notify_field_snapshots_changed():
     """提示当前比赛的字段快照发生变化，供快照管理页实时重拉。"""
     competition_id = ctx.get_competition_id()
@@ -72,12 +90,16 @@ def open_fiscal_year(*, user) -> FiscalYear:
         raise FiscalError('已有进行中的财年')
     last = FiscalYear.objects.order_by('-year').first()
     with comp_atomic():
+        _assert_no_contract_modification()
         # 财年从 0 开始：首个财年 year=0，之后 1、2…
         fy = FiscalYear.objects.create(year=(last.year + 1) if last else 0)
         if last is None:
             # 首个财年开启前建档/分配公司的财务初始值只能暂存在无财年行，
             # 这里迁入 FY0，否则财务报表和快照永远看不到这些初始值。
             _seed_first_year_finance_values(fy)
+        from apps.competition.regions.services import seed_region_values_for_fiscal_year
+
+        seed_region_values_for_fiscal_year(fy, previous_fy=last)
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_START, user=user)
         _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.OPEN)
         notify_field_snapshots_changed()
@@ -92,6 +114,7 @@ def close_fiscal_year(*, user) -> FiscalYear:
     if fy is None:
         raise FiscalError('没有进行中的财年')
     with comp_atomic():
+        _assert_no_contract_modification()
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_END, user=user)
         _backup_all(fy)
         _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.CLOSE)
@@ -223,11 +246,20 @@ def _snapshot_all_fields(fy: FiscalYear, *, stage: str) -> int:
             ))
 
     region_values_by_region = {}
-    for row in RegionFieldValue.objects.all().order_by('region_id', 'id'):
-        region_values_by_region.setdefault(row.region_id, {})[row.field_key] = row.value
+    region_legacy_by_region = {}
+    for row in (RegionFieldValue.objects
+                .filter(Q(fiscal_year=fy) | Q(fiscal_year__isnull=True))
+                .order_by('region_id', 'id')):
+        if row.fiscal_year_id == fy.id:
+            region_values_by_region.setdefault(
+                row.region_id, {})[row.field_key] = row.value
+        else:
+            region_legacy_by_region.setdefault(
+                row.region_id, {})[row.field_key] = row.value
 
     for region in Region.objects.all().order_by('id'):
-        values = region_values_by_region.get(region.id, {})
+        values = dict(region_legacy_by_region.get(region.id, {}))
+        values.update(region_values_by_region.get(region.id, {}))
         defined_keys = set()
         for field in region_fields:
             key = field.field_key
@@ -354,18 +386,24 @@ def refresh_field_snapshot_values(
             field.field_key: field
             for field in RegionField.objects.filter(field_key__in=field_keys)
         }
-        values = {
-            (row.region_id, row.field_key): row.value
-            for row in RegionFieldValue.objects.filter(
-                region_id__in=region_ids, field_key__in=field_keys)
-        }
+        target_values = {}
+        legacy_values = {}
+        for row in RegionFieldValue.objects.filter(
+                region_id__in=region_ids, field_key__in=field_keys,
+        ).filter(Q(fiscal_year=fy) | Q(fiscal_year__isnull=True)):
+            if row.fiscal_year_id == fy.id:
+                target_values[(row.region_id, row.field_key)] = row.value
+            else:
+                legacy_values[(row.region_id, row.field_key)] = row.value
         for key in region_fields:
             snapshot = snapshots.get(key)
             if snapshot is None:
                 continue
             definition = definitions.get(key[1])
-            if key in values:
-                value = values[key]
+            if key in target_values:
+                value = target_values[key]
+            elif key in legacy_values:
+                value = legacy_values[key]
             elif definition is not None:
                 value = _timer_default(definition)
             else:
@@ -458,7 +496,7 @@ def _run_timers(fy: FiscalYear, *, trigger, user):
         emit_resource_changed_after_commit(
             ctx.get_competition_id(), 'companies', 'updated',
             {'reason': 'fiscal-timer'})
-    _run_region_timers(trigger=trigger, user=user)
+    _run_region_timers(fy=fy, trigger=trigger, user=user)
 
 
 def _timer_default(field):
@@ -529,12 +567,14 @@ def _seed_first_year_finance_values(fy: FiscalYear) -> int:
     return created
 
 
-def _run_region_timers(*, trigger, user):
-    """区域字段值不按财年存：财年开始/结束都直接作用于每个区域的当前值。"""
+def _run_region_timers(*, fy, trigger, user):
+    """区域字段定时器写入当前财年行（开始/结束都作用于该财年）。"""
     from apps.competition.industries.services import (
         timer_config_problem, timer_reference_problem)
     from apps.competition.regions.models import Region, RegionField, RegionFieldValue
-    from apps.competition.regions.services import recompute_region_formulas
+    from apps.competition.regions.services import (
+        _write_region_value_raw, recompute_region_formulas,
+    )
     from plugins_runtime import ops
 
     all_fields = list(RegionField.objects.all().order_by('id'))
@@ -565,14 +605,14 @@ def _run_region_timers(*, trigger, user):
     for region in Region.objects.all():
         snapshot = {}
         for field in fields:
-            snapshot[field.field_key] = _region_timer_value(region, field)
+            snapshot[field.field_key] = _region_timer_value(region, field, fy)
         for source_key, source_field in source_fields.items():
             if source_key not in snapshot:
-                snapshot[source_key] = _region_timer_value(region, source_field)
+                snapshot[source_key] = _region_timer_value(region, source_field, fy)
         touched = False
         for field in fields:
             row = RegionFieldValue.objects.filter(
-                region=region, field_key=field.field_key).first()
+                region=region, field_key=field.field_key, fiscal_year=fy).first()
             before = snapshot[field.field_key]
             op = str(field.timer_op or '').upper()
             source_key = str(field.timer_value_field or '').strip()
@@ -583,13 +623,11 @@ def _run_region_timers(*, trigger, user):
             except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
                 continue
             if row is None:
-                RegionFieldValue.objects.create(
-                    region=region, field_key=field.field_key,
-                    value=after, version=1)
+                _write_region_value_raw(
+                    region.id, field.field_key, after, fiscal_year=fy)
             elif row.value != after:
-                row.value = after
-                row.version += 1
-                row.save(update_fields=['value', 'version', 'updated_at'])
+                _write_region_value_raw(
+                    region.id, field.field_key, after, fiscal_year=fy)
             else:
                 continue
             touched = True
@@ -598,13 +636,14 @@ def _run_region_timers(*, trigger, user):
                     company=None, region=region, field_key=field.field_key,
                     data_table='REGION', event=FieldLog.Event.VALUE_CHANGE,
                     op=op, before_raw=before, after_raw=after,
+                    fiscal_year=fy,
                     source=FieldLog.Source.FY_TIMER, round_no=0,
                     operator_id=getattr(user, 'id', None),
                     operator_username=getattr(user, 'username', ''),
                 )
         if touched:
             any_region_touched = True
-            recompute_region_formulas(region.id)
+            recompute_region_formulas(region.id, fiscal_year=fy)
     if any_region_touched:
         from apps.common.broadcast import emit_resource_changed_after_commit
 
@@ -613,11 +652,18 @@ def _run_region_timers(*, trigger, user):
             {'reason': 'fiscal-timer'})
 
 
-def _region_timer_value(region, field):
+def _region_timer_value(region, field, fiscal_year=None):
     from apps.competition.regions.models import RegionFieldValue
 
-    row = RegionFieldValue.objects.filter(
-        region=region, field_key=field.field_key).first()
+    row = None
+    if fiscal_year is not None:
+        row = RegionFieldValue.objects.filter(
+            region=region, field_key=field.field_key,
+            fiscal_year=fiscal_year).first()
+    if row is None:
+        row = RegionFieldValue.objects.filter(
+            region=region, field_key=field.field_key,
+            fiscal_year__isnull=True).first()
     if row is not None and row.value is not None:
         return copy.deepcopy(row.value)
     return _timer_default(field)

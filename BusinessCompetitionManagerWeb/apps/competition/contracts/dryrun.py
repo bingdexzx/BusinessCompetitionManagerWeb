@@ -176,7 +176,8 @@ def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
                               },
                               field_keys=field_keys,
                               company_provider=engine.company_context_data,
-                              region_provider=engine.region_context_data)
+                              region_provider=lambda: engine.region_context_data(
+                                  fiscal_year=fiscal_year))
 
     problems, error = [], ''
     try:

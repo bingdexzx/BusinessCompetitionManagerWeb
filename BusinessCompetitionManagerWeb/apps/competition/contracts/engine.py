@@ -291,22 +291,19 @@ def company_context_data() -> list:
     return out
 
 
-def region_context_data() -> list:
+def region_context_data(fiscal_year=None) -> list:
     """全比赛区域基础信息 + 区域字段 + 消费者需求（合同插件区域查询的懒加载数据源）。"""
     from apps.competition.regions.models import (
         ConsumerDemand,
         Region,
         RegionField,
-        RegionFieldValue,
     )
+    from apps.competition.regions.services import region_values_map
 
     definitions = list(RegionField.objects.order_by('id'))
     defaults = {
         field.field_key: field.default_value for field in definitions
     }
-    values = {}
-    for row in RegionFieldValue.objects.all().order_by('region_id', 'field_key'):
-        values.setdefault(row.region_id, {})[row.field_key] = row.value
     demands = {}
     for demand in ConsumerDemand.objects.all().order_by('region_id', 'id'):
         demands.setdefault(demand.region_id, []).append({
@@ -317,7 +314,7 @@ def region_context_data() -> list:
     out = []
     for region in Region.objects.all().order_by('id'):
         fields = dict(defaults)
-        fields.update(values.get(region.id, {}))
+        fields.update(region_values_map(region.id, fiscal_year=fiscal_year))
         out.append({
             'id': region.id,
             'name': region.name,
@@ -427,7 +424,7 @@ def build_context(contract: Contract, *, basis=None, module=None):
         company_meta=company_meta,
         field_keys=sorted(field_keys),
         company_provider=company_context_data,
-        region_provider=region_context_data,
+        region_provider=lambda: region_context_data(fiscal_year=contract.fiscal_year),
     )
 
 
@@ -597,15 +594,18 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
             region = effect.region
             if region is None:
                 continue
-            before = read_region_value(region.id, effect.field_key)
+            before = read_region_value(
+                region.id, effect.field_key, fiscal_year=fiscal_year)
             after, inverse_op = ops.inverse_apply(
                 before, effect.op, effect.value_raw, effect.before_raw,
                 effect.after_raw)
-            write_region_value(region.id, effect.field_key, after)
+            write_region_value(
+                region.id, effect.field_key, after, fiscal_year=fiscal_year)
             write_field_log(
                 company=company, region=region, field_key=effect.field_key, op=inverse_op,
                 before=before, after=after, source=FieldLog.Source.CONTRACT_ROLLBACK,
                 contract=contract, round_no=target_round, operator=operator,
+                fiscal_year=fiscal_year,
             )
             continue
         if company is None:
@@ -1366,9 +1366,15 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     sync_bases = (
         _backfill_sync_bases(contract, effects) if contract.is_backfill else None
     )
+    region_sync_bases = (
+        _backfill_region_sync_bases(contract, effects)
+        if contract.is_backfill else None
+    )
     apply_effects(contract, effects, source=source, operator=operator, basis=basis)
     if contract.is_backfill:
         _backfill_sync(contract, effects, operator, bases=sync_bases)
+        _backfill_region_sync(
+            contract, effects, operator, bases=region_sync_bases)
     # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）实时重算；补录按目标财年重算
     changed_fields = {}
     recompute_after_post(
@@ -1515,6 +1521,88 @@ def _backfill_sync(contract: Contract, effects, operator, *, bases=None):
             before=current, after=after, source=FieldLog.Source.BACKFILL_SYNC,
             contract=contract, round_no=contract.round_no, operator=operator,
         )
+
+
+def _backfill_region_effects(contract, effects):
+    """补录中需要同步到当前财年的区域字段效果（公式字段不可由合同修改）。"""
+    from apps.competition.contracts.region_effects import resolve_region
+    from apps.competition.regions.models import RegionField
+
+    out = []
+    for effect in effects:
+        raw_region = getattr(effect, 'region', '')
+        if not raw_region:
+            continue
+        region = resolve_region(raw_region)
+        field = RegionField.objects.filter(field_key=effect.field).first()
+        if field is None or (field.formula or '').strip():
+            continue
+        out.append((effect, region, field))
+    return out
+
+
+def _backfill_region_sync_bases(contract, effects) -> dict:
+    """补录落账前当前财年区域值基准（用于同步到当前财年）。"""
+    from apps.competition.fiscal.services import current_open_fiscal_year
+    from apps.competition.regions.services import read_region_value
+
+    current_year = current_open_fiscal_year()
+    if current_year is None:
+        return {}
+    if contract.fiscal_year_id and contract.fiscal_year_id == current_year.id:
+        return {}
+    bases = {}
+    for effect, region, field in _backfill_region_effects(contract, effects):
+        key = (region.id, field.field_key)
+        if key in bases:
+            continue
+        bases[key] = read_region_value(
+            region.id, field.field_key, field.default_value,
+            fiscal_year=current_year,
+        )
+    return bases
+
+
+def _backfill_region_sync(contract, effects, operator, *, bases=None) -> int:
+    """补录落账后把区域字段效果同步到当前进行中财年。"""
+    from apps.competition.fiscal.services import current_open_fiscal_year
+    from apps.competition.regions.services import (
+        _write_region_value_raw, recompute_region_formulas, read_region_value,
+    )
+
+    current_year = current_open_fiscal_year()
+    if current_year is None:
+        return 0
+    if contract.fiscal_year_id and contract.fiscal_year_id == current_year.id:
+        return 0
+    companies = party_company_map(contract)
+    state = dict(bases or {})
+    touched_regions = set()
+    synced = 0
+    for effect, region, field in _backfill_region_effects(contract, effects):
+        company = resolve_effect_company(effect, companies)
+        key = (region.id, field.field_key)
+        current = (
+            state[key] if key in state else read_region_value(
+                region.id, field.field_key, field.default_value,
+                fiscal_year=current_year)
+        )
+        after = effect_after(current, effect.op, effect.value)
+        _write_region_value_raw(
+            region.id, field.field_key, after, fiscal_year=current_year)
+        state[key] = after
+        touched_regions.add(region.id)
+        synced += 1
+        write_field_log(
+            company=company, region=region, field_key=field.field_key,
+            op=effect.op, before=current, after=after,
+            source=FieldLog.Source.BACKFILL_SYNC,
+            contract=contract, round_no=contract.round_no, operator=operator,
+            fiscal_year=current_year,
+        )
+    for region_id in touched_regions:
+        recompute_region_formulas(region_id, fiscal_year=current_year)
+    return synced
 
 
 def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
@@ -1689,6 +1777,77 @@ def recompute_after_post(contract: Contract, *, operator=None,
         contract, operator=operator, changed_fields=changed_fields)
 
 
+def _rollback_backfill_region_sync(contract: Contract, *, operator, target_round):
+    """撤回补录同步到当前财年的区域字段值（按 BACKFILL_SYNC 日志逐条逆运算）。"""
+    from apps.competition.regions.models import RegionField, RegionFieldValue
+    from apps.competition.regions.services import (
+        _write_region_value_raw, current_region_fiscal_year,
+        recompute_region_formulas,
+    )
+
+    effects = list(
+        contract.effects.filter(round_no=target_round, region__isnull=False)
+        .order_by('created_at', 'id'))
+    definitions = {
+        field.field_key: field
+        for field in RegionField.objects.filter(
+            field_key__in={effect.field_key for effect in effects})
+    }
+    eligible = [
+        effect for effect in effects
+        if definitions.get(effect.field_key) is not None
+        and not (definitions[effect.field_key].formula or '').strip()
+    ]
+    logs = list(
+        FieldLog.objects.filter(
+            contract=contract, round_no=target_round,
+            source=FieldLog.Source.BACKFILL_SYNC, region__isnull=False,
+        ).order_by('id')
+    )
+    pairs = []
+    if len(eligible) == len(logs):
+        for effect, log in zip(eligible, logs):
+            if (log.region_id == effect.region_id
+                    and log.field_key == effect.field_key):
+                pairs.append((effect, log))
+    if len(pairs) != len(eligible) or not eligible:
+        return 0
+
+    reverted = 0
+    touched = set()
+    for effect, log in reversed(pairs):
+        fiscal_year = log.fiscal_year or current_region_fiscal_year()
+        row = RegionFieldValue.objects.filter(
+            region_id=effect.region_id, field_key=effect.field_key,
+            fiscal_year=fiscal_year).first()
+        if row is None:
+            continue
+        current = row.value
+        after, inverse_op = ops.inverse_apply(
+            current, effect.op, effect.value_raw, log.before_raw, log.after_raw)
+        _write_region_value_raw(
+            effect.region_id, effect.field_key, after, fiscal_year=fiscal_year)
+        write_field_log(
+            company=effect.company, region=effect.region,
+            field_key=effect.field_key, op=inverse_op,
+            before=current, after=after,
+            source=FieldLog.Source.CONTRACT_ROLLBACK,
+            contract=contract, round_no=target_round, operator=operator,
+            fiscal_year=fiscal_year,
+        )
+        touched.add((effect.region_id, fiscal_year))
+        reverted += 1
+    for region_id, fiscal_year in touched:
+        recompute_region_formulas(region_id, fiscal_year=fiscal_year)
+    if reverted:
+        from apps.common.broadcast import emit_resource_changed_after_commit
+
+        emit_resource_changed_after_commit(
+            ctx.get_competition_id(), 'regions', 'updated',
+            {'reason': 'backfill_sync'})
+    return reverted
+
+
 def rollback_backfill_sync(contract: Contract, *, operator, round_no=None):
     """撤回补录合同同步到「当前值」的部分（BACKFILL_SYNC 不是 effect，回滚轮次带不走它）。"""
     if not (contract.is_backfill and contract.fiscal_year_id):
@@ -1696,6 +1855,8 @@ def rollback_backfill_sync(contract: Contract, *, operator, round_no=None):
     from apps.competition.fieldlogs.models import FieldLog
 
     target_round = contract.round_no if round_no is None else round_no
+    region_reverted = _rollback_backfill_region_sync(
+        contract, operator=operator, target_round=target_round)
     timer_keys = set(
         IndustryField.objects.filter(timer_enabled=True).values_list('field_key', flat=True))
     effects = list(
@@ -1716,6 +1877,7 @@ def rollback_backfill_sync(contract: Contract, *, operator, round_no=None):
         FieldLog.objects.filter(
             contract=contract, round_no=target_round,
             source=FieldLog.Source.BACKFILL_SYNC,
+            region__isnull=True,
         ).order_by('id')
     )
     pairs = []
@@ -1749,7 +1911,7 @@ def rollback_backfill_sync(contract: Contract, *, operator, round_no=None):
             reverted += 1
         if reverted:
             _notify_companies_changed(ctx.get_competition_id(), reason='backfill_sync')
-        return reverted
+        return reverted + region_reverted
 
     # 兼容改动前没有 BACKFILL_SYNC 日志的历史合同
     for effect in reversed(effects):
@@ -1772,7 +1934,7 @@ def rollback_backfill_sync(contract: Contract, *, operator, round_no=None):
         reverted += 1
     if reverted:
         _notify_companies_changed(ctx.get_competition_id(), reason='backfill_sync')
-    return reverted
+    return reverted + region_reverted
 
 
 def _write_base_value(company, field_key, value):

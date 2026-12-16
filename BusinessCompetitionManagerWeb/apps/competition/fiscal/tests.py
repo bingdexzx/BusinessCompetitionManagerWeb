@@ -2,6 +2,7 @@
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
@@ -50,6 +51,31 @@ class FiscalYearSequenceTests(TestCase):
             list(FiscalYear.objects.order_by('year').values_list('year', flat=True)),
             [0, 1],
         )
+
+    def test_contract_freeze_blocks_open_and_close(self):
+        from apps.competition.contracts.models import Contract
+        from apps.competition.ledger.models import ContractFreeze
+
+        fy0 = fiscal_services.open_fiscal_year(user=self.user)
+        company = Company.objects.create(name='冻结公司')
+        contract = Contract.objects.create(
+            contract_type_key='PO', name='冻结合同',
+            status=Contract.Status.POSTED, parties=[], created_by=self.user.id)
+        ContractFreeze.objects.create(
+            contract=contract, company=company, field_key='*')
+
+        with self.assertRaises(fiscal_services.FiscalError):
+            fiscal_services.close_fiscal_year(user=self.user)
+        fy0.refresh_from_db()
+        self.assertEqual(fy0.status, FiscalYear.Status.OPEN)
+
+        ContractFreeze.objects.update(unfrozen_at=timezone.now())
+        fiscal_services.close_fiscal_year(user=self.user)
+        ContractFreeze.objects.create(
+            contract=contract, company=company, field_key='*')
+        with self.assertRaises(fiscal_services.FiscalError):
+            fiscal_services.open_fiscal_year(user=self.user)
+        self.assertEqual(FiscalYear.objects.count(), 1)
 
 
 class FiscalYearNoticeTests(TestCase):
@@ -479,6 +505,26 @@ class FiscalYearRegionTimerTests(TestCase):
         self.assertEqual(log.op, 'SUB')
         self.assertEqual(log.before_raw, 100)
         self.assertEqual(log.after_raw, 80)
+
+    def test_region_values_are_separated_by_fiscal_year_and_carry_forward(self):
+        from apps.competition.regions.services import (
+            read_region_value, write_region_value,
+        )
+
+        self._field('metric', default_value=0, timer_enabled=False, timer_trigger='')
+        fy0 = fiscal_services.open_fiscal_year(user=self.user)
+        write_region_value(self.region.id, 'metric', 10, fiscal_year=fy0)
+        self.assertEqual(read_region_value(
+            self.region.id, 'metric', fiscal_year=fy0), 10)
+
+        fiscal_services.close_fiscal_year(user=self.user)
+        fy1 = fiscal_services.open_fiscal_year(user=self.user)
+        write_region_value(self.region.id, 'metric', 20, fiscal_year=fy1)
+
+        self.assertEqual(read_region_value(
+            self.region.id, 'metric', fiscal_year=fy0), 10)
+        self.assertEqual(read_region_value(
+            self.region.id, 'metric', fiscal_year=fy1), 20)
 
     def test_region_timer_without_operation_is_ignored(self):
         self._field('legacy', timer_op='', timer_value=None)
