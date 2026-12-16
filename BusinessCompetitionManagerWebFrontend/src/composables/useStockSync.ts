@@ -1,4 +1,4 @@
-// 股票同步客户端：snapshot 起步 → delta 游标合并，游标用上一响应的 serverTime（规避时钟偏差），按 code/id 幂等覆盖。
+// 股票同步客户端：snapshot 起步 → delta 游标合并，游标用上一响应的 cursor（缺省回退 serverTime），按 code/id 幂等覆盖。
 // 去抖 1.5s + in-flight 去重，页面隐藏退避 10s，增量失败自动回退 snapshot 重试一次。
 // 性能红线：大列表一律 shallowRef 整体替换（不做逐项响应式代理），视图按 50/页切片，只走 /stock/sync。
 import { ref, shallowRef, toValue, type MaybeRefOrGetter } from 'vue'
@@ -131,12 +131,15 @@ async function syncOnce(full: boolean): Promise<void> {
   }
   let since = full ? '' : cursor
   for (let i = 0; i < MAX_PAGES_PER_SYNC; i++) {
-    // 快照一次拉足（limit 用服务端上限）；增量按 500 分批，hasMore 用 serverTime 续拉
+    // 快照一次拉足（limit 用服务端上限）；增量按 500 分批，hasMore 用响应 cursor 续拉
     const page = await syncStockMarket(targetCid, since, full ? SNAPSHOT_LIMIT : SYNC_LIMIT)
     if (targetCid !== boundCid) return // 比赛已切换：丢弃过期响应
     applyPage(page)
+    const nextCursor = page.cursor || page.serverTime
+    if (nextCursor) {
+      cursor = nextCursor // 续拉游标：优先 v2 复合游标，缺省回退 serverTime（旧响应兼容）
+    }
     if (page.serverTime) {
-      cursor = page.serverTime // 游标永远用上一响应的 serverTime
       lastSyncAt.value = page.serverTime
     }
     if (!page.hasMore) break

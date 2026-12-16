@@ -4,7 +4,8 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { createJob, getFiscalYears, waitJob } from '@/api'
+import { createJob, waitJob } from '@/api'
+import { loadFiscalYears } from '@/composables/useFiscalYears'
 import type { FiscalYear } from '@/api/types'
 import { useCountUp } from '@/composables/useMotion'
 import { useResourceRefresh } from '@/composables/useNotifications'
@@ -43,10 +44,10 @@ const mobileColumns = [
 const loading = ref(false)
 const acting = ref(false)
 
-async function loadYears(): Promise<void> {
+async function loadYears(force = false): Promise<void> {
   loading.value = true
   try {
-    years.value = await getFiscalYears(props.cid)
+    years.value = await loadFiscalYears(props.cid, { force })
   } catch (e) {
     ElMessage.error(errorMessage(e, '加载失败'))
   } finally {
@@ -74,7 +75,7 @@ async function runFiscalJob(kind: 'FISCAL_OPEN' | 'FISCAL_CLOSE', success: strin
       return
     }
     ElMessage.success(success)
-    await loadYears()
+    await loadYears(true)
   } catch (e) {
     ElMessage.error(errorMessage(e, '操作失败'))
   } finally {
@@ -100,11 +101,13 @@ async function handleClose(): Promise<void> {
 }
 
 // 资源变更广播（400ms 去抖合并）：财年/合同/公司写操作后自动刷新财年列表
-useResourceRefresh(['fiscal-years', 'contracts', 'companies'], loadYears)
+useResourceRefresh(['fiscal-years', 'contracts', 'companies'], () => {
+  void loadYears(true)
+})
 
 // ---------- 初始化 ----------
-onMounted(loadYears)
-watch(() => props.cid, loadYears)
+onMounted(() => void loadYears())
+watch(() => props.cid, () => void loadYears())
 </script>
 
 <template>

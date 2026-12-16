@@ -12,13 +12,14 @@ import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
 import { useResourceRefresh } from '@/composables/useNotifications'
+import { useCompetitions } from '@/composables/useCompetitions'
 import { useAuthedImage } from '@/composables/useAuthedImage'
 import JoinTicketOverlay from '@/components/competition/JoinTicketOverlay.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
 
-const competitions = ref<Competition[]>([])
+const { competitions, load: loadSharedCompetitions } = useCompetitions()
 const loading = ref(false)
 // 错误就地提示（保留 ElMessage 兜底，页面顶部同时给出可重试提示）
 const errorText = ref('')
@@ -138,10 +139,10 @@ function statusTagType(status: string): 'primary' | 'success' | 'warning' | 'inf
   }
 }
 
-async function load(): Promise<void> {
+async function load(force = false): Promise<void> {
   loading.value = true
   try {
-    competitions.value = await api.getCompetitions()
+    competitions.value = await loadSharedCompetitions({ force })
     errorText.value = ''
   } catch (err) {
     const message = errorMessage(err, '加载失败')
@@ -153,7 +154,9 @@ async function load(): Promise<void> {
 }
 
 // 实时刷新：比赛 / 学校 变更广播（400ms 去抖合并）后重拉列表，保留当前筛选与滚动状态
-useResourceRefresh(['competitions', 'schools'], load)
+useResourceRefresh(['competitions', 'schools'], () => {
+  void load(true)
+})
 
 /** 打开创建弹窗前加载学校选项 */
 async function openCreate(): Promise<void> {
@@ -186,7 +189,7 @@ async function submitCreate(): Promise<void> {
     })
     ElMessage.success('比赛已创建')
     showCreate.value = false
-    await load()
+    await load(true)
   } catch (err) {
     ElMessage.error(errorMessage(err, '保存失败'))
   } finally {
@@ -213,7 +216,7 @@ async function submitJoin(): Promise<void> {
     showJoin.value = false
     joinForm.code = ''
     // 刷新列表与我的身份
-    await Promise.all([load(), auth.fetchMe()])
+    await Promise.all([load(true), auth.fetchMe()])
     // 加入成功 → 播放入场券动画（比赛名/身份/盖章）
     const joinedCompetition = competitions.value.find((item) => item.id === result.competitionId)
     ticketInfo.value = {

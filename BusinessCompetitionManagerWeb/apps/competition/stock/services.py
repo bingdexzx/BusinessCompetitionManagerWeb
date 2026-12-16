@@ -6,8 +6,11 @@ keyset 分页与可见性裁剪统一由 build_sync_payload 负责。
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import math
+from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 
@@ -18,6 +21,19 @@ logger = logging.getLogger(__name__)
 
 SYNC_DEFAULT_LIMIT = 500
 SYNC_MAX_LIMIT = 2000
+SYNC_COLLECTIONS = ('stocks', 'candles', 'orders', 'holdings', 'accounts')
+SYNC_CURSOR_PREFIX = 'v2.'
+
+
+@dataclass(frozen=True)
+class SyncCursor:
+    """各集合的 keyset 位置：(updated_at, id|None)。
+
+    id=None 表示该时间戳的行已全部交付（续拉用 ``updated_at > since``）；
+    带 id 表示同时间戳内只交付到该 id（续拉用 ``(updated_at, id) > (since, id)``）。
+    """
+
+    positions: dict
 
 
 
@@ -267,11 +283,65 @@ def serialize_account(account, *, field_balance=None) -> dict:
     }
 
 
-def parse_sync_since(raw) -> "object | None":
-    """游标解析：ISO 时间字符串 → datetime；空/非法 → None（回退 snapshot）。"""
+def encode_sync_cursor(positions: dict) -> str:
+    """编码 v2 复合游标：各集合 ``{name: (updated_at, id|None)}`` → URL 安全 token。"""
+    payload = {
+        'v': 2,
+        'p': {
+            name: [dt.isoformat(), row_id]
+            for name, (dt, row_id) in positions.items()
+        },
+    }
+    raw = json.dumps(payload, separators=(',', ':'), ensure_ascii=True).encode('ascii')
+    token = base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+    return SYNC_CURSOR_PREFIX + token
+
+
+def decode_sync_cursor(raw: str) -> "dict | None":
+    """解码 v2 复合游标；格式非法/缺集合返回 None（回退 snapshot）。"""
+    try:
+        token = raw[len(SYNC_CURSOR_PREFIX):]
+        token += '=' * (-len(token) % 4)
+        payload = json.loads(
+            base64.urlsafe_b64decode(token.encode('ascii')).decode('ascii'))
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or payload.get('v') != 2:
+        return None
+    positions = payload.get('p')
+    if not isinstance(positions, dict) or set(positions) != set(SYNC_COLLECTIONS):
+        return None
+    result = {}
+    for name in SYNC_COLLECTIONS:
+        item = positions.get(name)
+        if not (isinstance(item, list) and len(item) == 2 and isinstance(item[0], str)):
+            return None
+        since = parse_datetime(item[0])
+        if since is None:
+            return None
+        row_id = item[1]
+        if row_id is not None and not isinstance(row_id, int):
+            return None
+        result[name] = (since, row_id)
+    return result
+
+
+def parse_sync_since(raw) -> "SyncCursor | None":
+    """游标解析：v2 复合 token / 旧版 ISO 时间字符串 → SyncCursor；空/非法 → None（回退 snapshot）。"""
     if not raw:
         return None
-    return parse_datetime(str(raw).strip()) or None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.startswith(SYNC_CURSOR_PREFIX):
+        positions = decode_sync_cursor(text)
+        if positions is None:
+            return None
+        return SyncCursor(positions=positions)
+    since = parse_datetime(text)
+    if since is None:
+        return None
+    return SyncCursor(positions={name: (since, None) for name in SYNC_COLLECTIONS})
 
 
 def sync_mode(since) -> str:
@@ -307,11 +377,13 @@ def resolve_sync_server_time(*, now, truncated_boundaries, has_more) -> str:
 def build_sync_envelope(
     *, mode: str, server_time: str, round_: int, has_more: bool,
     stocks: list, candles: list, orders: list, holdings: list, accounts: list,
+    cursor: str = '',
 ) -> dict:
-    """同步响应信封：mode/serverTime/round/hasMore + 五集合。"""
+    """同步响应信封：mode/serverTime/cursor/round/hasMore + 五集合。"""
     return {
         'mode': mode,
-        'serverTime': server_time,   # 下次游标（永远用上一响应的 serverTime，规避客户端时钟偏差）
+        'serverTime': server_time,   # 展示/旧版客户端游标（ISO）
+        'cursor': cursor,            # v2 复合游标：续拉时应原样回传给 since
         'round': round_,
         'hasMore': has_more,
         'stocks': stocks,
@@ -375,49 +447,61 @@ def build_last_candle_map(stock_ids) -> dict:
 
 
 def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=None) -> dict:
-    """组装同步响应：snapshot=全量薄字段（仍按 limit 分页）；delta=各集合
-    updated_at > since 的 keyset 分页（不用 OFFSET）；orders/holdings/accounts 按可见性裁剪。
+    """组装同步响应：snapshot=全量薄字段（仍按 limit 分页）；delta=各集合按
+    ``(updated_at, id)`` 复合 keyset 分页（不用 OFFSET，同时间戳行也可推进）；
+    orders/holdings/accounts 按可见性裁剪。续拉游标用响应里的 ``cursor``（v2 token）。
     """
-    from django.db.models import Max
+    from django.db.models import Max, Q
 
     from .models import Stock, StockCandle, StockFundsAccount, StockHolding, StockOrder
 
+    as_of = timezone.now()
     since = parse_sync_since(since_raw)
     limit = parse_sync_limit(limit_raw)
     mode = sync_mode(since)
 
-    def _keyset(qs):
-        """keyset：ORDER BY updated_at, id LIMIT n（不用 OFFSET）。"""
-        return qs.order_by('updated_at', 'id')
-
-    def _fetch(qs):
-        rows, more = clip_sync_rows(list(_keyset(qs)[: limit + 1]), limit)
-        # 截断时记录已交付行的 keyset 边界（最后一条 updated_at），供游标回拨
-        boundary = rows[-1].updated_at if (more and rows) else None
-        return rows, more, boundary
-
     owner_q, owner_all = owner_account_q(user, competition_id)
     visible_accounts = StockFundsAccount.objects.filter(owner_q)
 
-    stocks_qs = Stock.objects.all()
-    candles_qs = StockCandle.objects.select_related('stock')
-    orders_qs = StockOrder.objects.select_related('stock').filter(funds_account__in=visible_accounts)
-    holdings_qs = StockHolding.objects.select_related('stock').filter(funds_account__in=visible_accounts)
-    accounts_qs = StockFundsAccount.objects.all() if owner_all else visible_accounts
+    querysets = {
+        'stocks': Stock.objects.all(),
+        'candles': StockCandle.objects.select_related('stock'),
+        'orders': StockOrder.objects.select_related('stock').filter(funds_account__in=visible_accounts),
+        'holdings': StockHolding.objects.select_related('stock').filter(funds_account__in=visible_accounts),
+        'accounts': StockFundsAccount.objects.all() if owner_all else visible_accounts,
+    }
 
-    if since is not None:
-        stocks_qs = stocks_qs.filter(updated_at__gt=since)
-        candles_qs = candles_qs.filter(updated_at__gt=since)
-        orders_qs = orders_qs.filter(updated_at__gt=since)
-        holdings_qs = holdings_qs.filter(updated_at__gt=since)
-        accounts_qs = accounts_qs.filter(updated_at__gt=since)
+    rows_by_name, more_by_name, boundaries = {}, {}, []
+    next_positions = {}
+    for name, qs in querysets.items():
+        if since is not None:
+            since_time, since_id = since.positions[name]
+            if since_id is None:
+                qs = qs.filter(updated_at__gt=since_time)
+            else:
+                # 同时间戳内按 id 续推：keyset (updated_at, id) > (since_time, since_id)
+                qs = qs.filter(
+                    Q(updated_at__gt=since_time)
+                    | Q(updated_at=since_time, id__gt=since_id),
+                )
+        fetched = list(qs.order_by('updated_at', 'id')[: limit + 1])
+        rows, more = clip_sync_rows(fetched, limit)
+        rows_by_name[name] = rows
+        more_by_name[name] = more
+        if more:
+            last = rows[-1]
+            next_positions[name] = (last.updated_at, last.id)
+            boundaries.append(last.updated_at)
+        else:
+            # 未截断：该集合已交付到查询开始时刻之前，下次只取之后更新的行
+            next_positions[name] = (as_of, None)
+    has_more = any(more_by_name.values())
 
-    stock_rows, more_s, b_s = _fetch(stocks_qs)
-    candle_rows, more_c, b_c = _fetch(candles_qs)
-    order_rows, more_o, b_o = _fetch(orders_qs)
-    holding_rows, more_h, b_h = _fetch(holdings_qs)
-    account_rows, more_a, b_a = _fetch(accounts_qs)
-    has_more = bool(more_s or more_c or more_o or more_h or more_a)
+    stock_rows = rows_by_name['stocks']
+    candle_rows = rows_by_name['candles']
+    order_rows = rows_by_name['orders']
+    holding_rows = rows_by_name['holdings']
+    account_rows = rows_by_name['accounts']
 
     candle_map = build_last_candle_map([s.id for s in stock_rows])
     stock_code_of = {s.id: s.code for s in stock_rows}
@@ -448,12 +532,7 @@ def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=N
     return build_sync_envelope(
         mode=mode,
         server_time=resolve_sync_server_time(
-            now=timezone.now(),
-            truncated_boundaries=[b for more, b in (
-                (more_s, b_s), (more_c, b_c), (more_o, b_o), (more_h, b_h), (more_a, b_a),
-            ) if more],
-            has_more=has_more,
-        ),
+            now=as_of, truncated_boundaries=boundaries, has_more=has_more),
         round_=current_round,
         has_more=has_more,
         stocks=stocks,
@@ -461,4 +540,5 @@ def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=N
         orders=orders,
         holdings=holdings,
         accounts=accounts,
+        cursor=encode_sync_cursor(next_positions),
     )

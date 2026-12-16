@@ -17,6 +17,9 @@ urlpatterns = [
     # 区域字段：定义由比赛包提供；值按区域读 / 超级管理员手工改
     path('competitions/<int:cid>/region-fields',
          views.RegionFieldDefinitionListView.as_view()),
+    # 批量读取多个区域的可见字段值（区域总览一次拉全，避免按区域 N+1）
+    path('competitions/<int:cid>/regions/field-values',
+         views.RegionFieldValuesBatchView.as_view()),
     path('competitions/<int:cid>/regions/by-name/<path:name>/field-values',
          views.RegionFieldValuesByNameView.as_view()),
     path('competitions/<int:cid>/regions/by-name/<path:name>/field-values/<str:key>',

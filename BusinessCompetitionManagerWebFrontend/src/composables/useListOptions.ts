@@ -29,6 +29,29 @@ export interface ListOption {
   label?: string
 }
 
+// 动态类型「键 → id」映射：按比赛跨组件共享一次请求（多个 useListOptions 实例不再各拉一遍）
+const sharedTypesCache = new Map<number, Promise<{ key: string; id: number }[]>>()
+
+function dynamicTypesOf(cid: number): Promise<{ key: string; id: number }[]> {
+  let pending = sharedTypesCache.get(cid)
+  if (!pending) {
+    pending = dataModelApi
+      .listTypes(cid, { activeOnly: true })
+      .then((res) => res.items.map((item) => ({ key: item.key, id: item.id })))
+      .catch((err) => {
+        sharedTypesCache.delete(cid) // 失败不缓存，下次调用可重试
+        throw err
+      })
+    sharedTypesCache.set(cid, pending)
+  }
+  return pending
+}
+
+/** 清空动态类型键缓存（data-model 广播后调用，让各页面重新拿到最新类型） */
+export function invalidateListTypesCache(): void {
+  sharedTypesCache.clear()
+}
+
 /** 地图里自动命名的路网点（``节点(x,y)``）不是可采购地点，不进选项。 */
 const ANONYMOUS_NODE = /^\s*节点\(/
 
@@ -126,16 +149,10 @@ export function refTableOf(type: string | undefined): string {
 export function useListOptions(cid: number) {
   const options = ref<Record<string, ListOption[]>>({})
   const loading = ref<Record<string, boolean>>({})
-  let typesCache: Promise<{ key: string; id: number }[]> | null = null
 
   /** 任意动态类型：按类型键加载动态记录作为多选/单选选项。 */
   async function loadDynamicType(table: string): Promise<ListOption[]> {
-    if (!typesCache) {
-      typesCache = dataModelApi.listTypes(cid, { activeOnly: true }).then((res) =>
-        res.items.map((item) => ({ key: item.key, id: item.id })),
-      )
-    }
-    const types = await typesCache
+    const types = await dynamicTypesOf(cid)
     const type = types.find((item) => item.key === table)
     if (!type) return []
     const page = await dataModelApi.listRecords(cid, type.id, { page: 1, pageSize: 500 })

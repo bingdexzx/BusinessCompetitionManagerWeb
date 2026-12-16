@@ -31,6 +31,7 @@ vi.mock('@/stores/auth', () => ({
     user: { id: 1, memberships: [] },
     selectCompetition: vi.fn<(id: number | string | null) => void>(),
     fetchMe,
+    refreshMeIfStale: fetchMe,
   }),
 }))
 
@@ -42,7 +43,12 @@ vi.mock('@/api', () => ({
 }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { cid: '1' }, path: '/competitions/1', fullPath: '/competitions/1' }),
+  useRoute: () => ({
+    params: { cid: '1' },
+    path: '/competitions/1',
+    fullPath: '/competitions/1',
+    matched: [{}],
+  }),
 }))
 
 function findSubscription(resource: string) {

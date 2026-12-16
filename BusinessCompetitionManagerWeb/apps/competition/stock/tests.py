@@ -4,7 +4,7 @@
 数据库组装路径不在此测。
 """
 
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -332,7 +332,7 @@ class SyncProtocolTests(SimpleTestCase):
         )
         self.assertEqual(
             set(payload),
-            {'mode', 'serverTime', 'round', 'hasMore', 'stocks', 'candles',
+            {'mode', 'serverTime', 'cursor', 'round', 'hasMore', 'stocks', 'candles',
              'orders', 'holdings', 'accounts'},
         )
         self.assertEqual(payload['round'], 12)
@@ -347,6 +347,24 @@ class SyncProtocolTests(SimpleTestCase):
         """失败恢复：游标过期/异常 → 客户端回退 snapshot（解析失败视作空游标）。"""
         self.assertIsNone(services.parse_sync_since('not-a-time'))
         self.assertEqual(services.sync_mode(services.parse_sync_since('not-a-time')), 'snapshot')
+        self.assertIsNone(services.parse_sync_since('v2.not-valid-token'))
+
+    def test_v2_cursor_round_trip(self):
+        """v2 复合游标：各集合 (updated_at, id|None) 原样往返；旧版 ISO 仍按 delta 解析。"""
+        from django.utils import timezone
+
+        from apps.competition.stock.services import SYNC_COLLECTIONS
+
+        t1 = timezone.now()
+        t2 = t1 - timedelta(seconds=3)
+        positions = {name: (t1, None) for name in SYNC_COLLECTIONS}
+        positions['candles'] = (t2, 987654)
+        token = services.encode_sync_cursor(positions)
+        self.assertTrue(token.startswith('v2.'))
+        parsed = services.parse_sync_since(token)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed.positions, positions)
+        self.assertEqual(services.sync_mode(parsed), 'delta')
 
     def test_limit_default_and_clamp(self):
         self.assertEqual(services.parse_sync_limit(None), 500)

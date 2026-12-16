@@ -100,9 +100,10 @@ watch(
     if (subscribedCid && subscribedCid !== cid) unsubscribeCompetition(subscribedCid)
     subscribedCid = cid
     subscribeCompetition(cid)
-    // 进入比赛时刷新一次身份：在比赛外被改角色 / 所辖公司时，避免继续用旧身份渲染菜单与按钮
+    // 进入比赛时刷新一次身份：在比赛外被改角色 / 所辖公司时，避免继续用旧身份渲染菜单与按钮；
+    // 刚拉过（冷启动/切页 5s 内）直接跳过，避免与首屏 /me 重复
     if (auth.user) {
-      auth.fetchMe().catch(() => undefined)
+      void auth.refreshMeIfStale().catch(() => undefined)
     }
   },
   { immediate: true },

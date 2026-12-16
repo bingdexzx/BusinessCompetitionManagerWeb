@@ -304,6 +304,19 @@ function tableRows(comp: DashboardComponent): Array<{ company: string; industry:
     }
   })
 }
+/** 布局组件实际绑定到的数据表集合（全部区 + 各产业分屏，去重）：未绑定的表不拉 */
+function dashboardTables(current: DashboardLayout | null): Array<'entity' | 'finance'> {
+  const tables = new Set<'entity' | 'finance'>()
+  const collect = (components: DashboardComponent[] | undefined): void => {
+    for (const comp of components ?? []) {
+      const table = comp.bind?.table
+      if (table === 'entity' || table === 'finance') tables.add(table)
+    }
+  }
+  collect(current?.components)
+  for (const section of Object.values(current?.industries ?? {})) collect(section.components)
+  return [...tables]
+}
 // 请求竞态防护：切比赛/快速刷新时旧响应后到不得覆盖新数据
 let loadEpoch = 0
 async function load(): Promise<void> {
@@ -317,23 +330,31 @@ async function load(): Promise<void> {
     if (epoch !== loadEpoch) return
     layout.value = layoutData
     companies.value = companyList
-    // 每公司拉 entity+finance，绑定字段可能跨表；表格按 (cid, companyId) 隔离，
-    // 跨比赛公司 id 可能撞号，旧比赛的残留数据不能混进新比赛
+    // 只拉布局真正绑定到的表（空布局/无 bind 不拉任何公司数据，避免 N×2 请求风暴）；
+    // 表格按 (cid, companyId) 隔离，跨比赛公司 id 可能撞号，旧比赛的残留数据不能混进新比赛
+    const neededTables = dashboardTables(layoutData)
+    if (!neededTables.length || !companyList.length) {
+      tables.value = {}
+      loaded.value = true
+      return
+    }
     const cid = props.cid
-    const entries = await Promise.all(
-      companyList.map(async (company) => {
-        const per: Record<string, CompanyTable> = {}
-        for (const table of ['entity', 'finance'] as const) {
-          try {
-            per[table] = await api.getCompanyTable(cid, company.id, table)
-          } catch {
-          }
-        }
-        return [company.id, per] as const
-      }),
+    const results = await Promise.all(
+      neededTables.map((table) =>
+        api.getCompaniesTables(cid, table).catch(() => [] as CompanyTable[]),
+      ),
     )
     if (epoch !== loadEpoch) return
-    tables.value = Object.fromEntries(entries)
+    const byCompany: Record<number, Record<string, CompanyTable>> = {}
+    for (const [index, table] of neededTables.entries()) {
+      for (const item of results[index] ?? []) {
+        const companyId = item.company?.id
+        if (companyId == null) continue
+        const per = (byCompany[companyId] ??= {})
+        per[table] = item
+      }
+    }
+    tables.value = byCompany
     loaded.value = true
   } catch (e) {
     if (epoch !== loadEpoch) return

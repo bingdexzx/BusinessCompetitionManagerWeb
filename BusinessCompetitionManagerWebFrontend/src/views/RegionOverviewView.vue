@@ -297,6 +297,7 @@ import {
   getCompanyIndustryFields,
   getConsumerDemands,
   getRegionFieldValues,
+  getRegionFieldValuesBatch,
   getRegionMapOverview,
   saveRegionCardsByName,
   setRegionFieldValue,
@@ -331,16 +332,17 @@ function regionFieldValuesOf(region: RegionMapOverview): RegionField[] {
 }
 
 async function loadRegionValuesFor(names: string[]): Promise<void> {
-  const entries = await Promise.all(
-    names.map(async (name) => {
-      try {
-        return [name, await getRegionFieldValues(props.cid, name)] as const;
-      } catch {
-        return [name, [] as RegionField[]] as const;
-      }
-    }),
-  );
-  regionFieldValues.value = Object.fromEntries(entries);
+  if (!names.length) {
+    regionFieldValues.value = {};
+    return;
+  }
+  try {
+    regionFieldValues.value = await getRegionFieldValuesBatch(props.cid, names);
+  } catch {
+    regionFieldValues.value = Object.fromEntries(
+      names.map((name) => [name, [] as RegionField[]]),
+    );
+  }
 }
 
 const productOptions = ref<{ id: number; name: string }[]>([]);

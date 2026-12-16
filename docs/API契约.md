@@ -216,6 +216,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 |------|------|------|
 | GET | `/competitions/{cid}/companies` | 公司列表（按可见性过滤；`?assigned=1` 仅已分配公司，`?all=1` 管理员/超管可取全部公司） |
 | GET | `.../companies/{id}/tables/{entity\|finance}` | 实体信息表 / 财务报表（字段 `values/versions` 按 fiscalYearId 展开） |
+| GET | `.../companies/tables/{entity\|finance}` | **批量**数据表：一次返回当前用户可见的全部公司的该表（`{table, items:[{company, table, fields}]}`，形状同单公司接口；可见范围同公司列表；仪表盘聚合用，避免 N×2 请求） |
 | PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL；**仅系统超管**；实体字段禁止传财年且不回写历史快照、财务字段缺省落到当前进行中财年，财务字段修改同步刷新该财年 CLOSE 快照/财年末备份）→ `{fieldKey, value, version}` |
 | PATCH | `.../companies/{id}/region` | 指派/清除所属区域 `{regionId}`（空=清除；仅系统超管） |
 
@@ -366,6 +367,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | GET/PUT/PATCH | `/api/competitions/{cid}/regions/{id}/overview-cards` | 按区域 id 读取/整表替换卡片（与 by-name 等价，保留兼容） | 读=成员；写=系统超管 |
 | GET | `/api/competitions/{cid}/region-fields` | 区域字段定义（比赛包 `region-fields.json` 导入）：`[{id,key,name,fieldType,defaultValue,formula,visible,timerEnabled,timerTrigger,timerOp,timerValue,timerValueField}]`（含 `visible=false` 的隐藏字段） | 读=成员 |
 | GET | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values` | 某区域**展示中**的区域字段值（`visible=false` 不返回；默认当前进行中财年，否则最新财年；无值回落默认值） | 读=成员 |
+| GET | `/api/competitions/{cid}/regions/field-values?names=<JSON字符串数组>` | **批量**区域字段值：一次返回多个区域的可见字段值 `{values: {区域名: [...]}}`（语义同 by-name：未匹配区域返回默认值、`visible=false` 不返回；区域总览去 N+1） | 读=成员 |
 | PATCH | `/api/competitions/{cid}/regions/by-name/{区域名}/field-values/{key}` | 手工改区域字段值 `{value, fiscalYearId?}` → `{key,value,version}`（缺省当前财年；公式字段拒绝；写 REGION 字段日志） | 写=系统超管 |
 | GET/POST | `/api/competitions/{cid}/consumer-demands` | 需求列表（?regionId，含 `regionName`）/ 新建（**`region` 区域名** 或 `regionId`、productId、productName?、quantity、note） | 读=成员；写=系统超管 |
 | GET/PATCH/DELETE | `/api/competitions/{cid}/consumer-demands/{id}` | 需求详情 / 修改 / 删除（变更触发所在区域公司字段重算，公式可用 `consumerDemand` 特殊键） | 读=成员；写=系统超管 |
@@ -413,4 +415,4 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | DELETE | `/stock/orders/{id}` | 撤单（仅 `PENDING`，本人/所辖公司/本队队长） |
 | POST | `/stock/round/advance` | 推进轮次（系统超管）：`{stockIds?, marketMaker?, stockConfig?, expectedRound?}` → 撮合 + 定价 + K 线 + 做市商；跨进程咨询锁互斥，`expectedRound` 不匹配返回 409 |
 | GET | `/stock/market` | 市场概览 `{round, stockCount, updatedAt}` |
-| GET | `/stock/sync` | 同步协议：`?since&limit`（`since` 空=snapshot，否则 delta；limit 默认 500/上限 2000）→ `{mode, serverTime, round, hasMore, stocks, candles, orders, holdings, accounts}`；游标用上次 `serverTime`，orders/holdings/accounts 只含我的 |
+| GET | `/stock/sync` | 同步协议：`?since&limit`（`since` 空=snapshot，否则 delta；limit 默认 500/上限 2000）→ `{mode, serverTime, cursor, round, hasMore, stocks, candles, orders, holdings, accounts}`；续拉游标用上次响应 `cursor`（v2 复合游标，按各集合 `(updated_at, id)` keyset 推进；旧版 ISO `serverTime` 仍兼容），orders/holdings/accounts 只含我的 |

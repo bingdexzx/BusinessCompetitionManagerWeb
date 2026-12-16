@@ -80,6 +80,32 @@ def _company_list(cid, ids, assigned: bool) -> list:
     return [_company_data(c, names.get(c.team_id, '')) for c in rows]
 
 
+def _serialize_table_fields(fields, rows, versions) -> list:
+    """字段定义 + 各财年行的值与版本（单公司与批量接口共用同一响应形状）。"""
+    return [
+        {
+            'key': f.field_key, 'name': f.name, 'type': f.field_type,
+            'industryKey': f.industry_key,
+            'isCalculated': f.is_calculated, 'formula': f.formula,
+            'group': (f.meta or {}).get('group', '') if isinstance(f.meta, dict) else '',
+            'min': (f.meta or {}).get('min') if isinstance(f.meta, dict) else None,
+            'max': (f.meta or {}).get('max') if isinstance(f.meta, dict) else None,
+            'values': rows.get(f.field_key, {}),
+            'versions': versions.get(f.field_key, {}),
+        }
+        for f in fields
+    ]
+
+
+def _available_fields(company, all_fields: list, active: list) -> list:
+    from apps.competition.industries.services import company_industry_field_map
+
+    available = {
+        field.pk for field in company_industry_field_map(company, all_fields).values()
+    }
+    return [f for f in active if f.pk in available]
+
+
 class CompanyTableView(APIView):
     """实体信息表 / 财务报表（按字段定义的 dataTable 归属展开）。"""
 
@@ -91,17 +117,10 @@ class CompanyTableView(APIView):
             return Response({'code': 403, 'message': '无权查看该公司', 'details': ''}, status=403)
         company = Company.objects.get(pk=pk)
         from apps.competition.industries.views import active_fields
-        from apps.competition.industries.services import company_industry_field_map
 
         data_table = 'FINANCE' if table == 'finance' else 'ENTITY'
-        all_fields = IndustryField.objects.filter(data_table=data_table)
-        available = {
-            field.pk for field in company_industry_field_map(company, all_fields).values()
-        }
-        fields = [
-            field for field in active_fields(all_fields)
-            if field.pk in available
-        ]
+        all_fields = list(IndustryField.objects.filter(data_table=data_table).order_by('id'))
+        fields = _available_fields(company, all_fields, active_fields(all_fields))
         rows, versions = {}, {}
         for row in CompanyFieldValue.objects.filter(
                 company=company, field_key__in=[f.field_key for f in fields]):
@@ -110,20 +129,57 @@ class CompanyTableView(APIView):
         return Response({
             'company': _company_data(company),
             'table': table,
-            'fields': [
-                {
-                    'key': f.field_key, 'name': f.name, 'type': f.field_type,
-                    'industryKey': f.industry_key,
-                    'isCalculated': f.is_calculated, 'formula': f.formula,
-                    'group': (f.meta or {}).get('group', '') if isinstance(f.meta, dict) else '',
-                    'min': (f.meta or {}).get('min') if isinstance(f.meta, dict) else None,
-                    'max': (f.meta or {}).get('max') if isinstance(f.meta, dict) else None,
-                    'values': rows.get(f.field_key, {}),
-                    'versions': versions.get(f.field_key, {}),
-                }
-                for f in fields
-            ],
+            'fields': _serialize_table_fields(fields, rows, versions),
         })
+
+
+class CompanyTablesBatchView(APIView):
+    """GET 批量数据表：一次返回当前用户可见的全部公司的某张表。
+
+    仪表盘等聚合页按公司逐个拉表会形成 N×2 请求风暴（400 公司≈800 请求）；
+    该接口用 2 条查询返回同一形状的 ``items``，可见范围与公司列表一致。
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, cid, table):
+        ids = user_company_ids(request.user)
+        qs = Company.objects.all()
+        if '*' not in ids:
+            qs = qs.filter(pk__in=ids or [-1])
+        companies = list(qs.order_by('id'))
+
+        from apps.competition.industries.views import active_fields
+
+        data_table = 'FINANCE' if table == 'finance' else 'ENTITY'
+        all_fields = list(IndustryField.objects.filter(data_table=data_table).order_by('id'))
+        active = active_fields(all_fields)
+
+        values_by_company: dict = {}
+        versions_by_company: dict = {}
+        if companies and active:
+            for row in CompanyFieldValue.objects.filter(
+                    company_id__in=[c.id for c in companies],
+                    field_key__in=[f.field_key for f in active]):
+                values_by_company.setdefault(row.company_id, {}).setdefault(
+                    row.field_key, {})[row.fiscal_year_id] = row.value
+                versions_by_company.setdefault(row.company_id, {}).setdefault(
+                    row.field_key, {})[row.fiscal_year_id] = row.version
+
+        team_names = _team_names([c.team_id for c in companies])
+        items = [
+            {
+                'company': _company_data(company, team_names.get(company.team_id, '')),
+                'table': table,
+                'fields': _serialize_table_fields(
+                    _available_fields(company, all_fields, active),
+                    values_by_company.get(company.id, {}),
+                    versions_by_company.get(company.id, {}),
+                ),
+            }
+            for company in companies
+        ]
+        return Response({'table': table, 'items': items})
 
 
 def _coerce_field_value(definition, raw):

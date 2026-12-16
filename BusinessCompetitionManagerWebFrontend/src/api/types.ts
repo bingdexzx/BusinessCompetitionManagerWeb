@@ -1103,6 +1103,8 @@ export interface StockRoundAdvanceResult {
 export interface StockSyncPage {
   mode: 'snapshot' | 'delta'
   serverTime: string
+  /** v2 复合游标：续拉时原样回传给 since（缺省回退 serverTime，兼容旧响应） */
+  cursor?: string
   round: number
   hasMore: boolean
   stocks: Stock[]

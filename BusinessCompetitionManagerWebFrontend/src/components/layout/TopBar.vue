@@ -75,6 +75,7 @@ import { ElMessage } from 'element-plus'
 import * as api from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useNotifications } from '@/composables/useNotifications'
+import { useCompetitions } from '@/composables/useCompetitions'
 import { errorMessage } from '@/utils/errors'
 import { pageTitleOf } from '@/utils/pageTitles'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
@@ -109,17 +110,22 @@ const auth = useAuthStore()
 
 const competitionsLoading = ref(false)
 const superCompetitions = ref<Array<{ id: number; name: string }>>([])
+const { competitions: sharedCompetitions, load: loadSharedCompetitions } = useCompetitions()
 
 watch(
-  () => auth.isSuperuser,
-  async (su) => {
+  [() => auth.isSuperuser, sharedCompetitions],
+  async ([su]) => {
     if (!su) {
       superCompetitions.value = []
       return
     }
     competitionsLoading.value = true
     try {
-      superCompetitions.value = (await api.getCompetitions()).map((c) => ({ id: c.id, name: c.name }))
+      // 与比赛列表页共用共享缓存：同一轮挂载/刚拉过不重复请求
+      superCompetitions.value = (await loadSharedCompetitions()).map((c) => ({
+        id: c.id,
+        name: c.name,
+      }))
     } catch (err) {
       ElMessage.error(errorMessage(err, '获取比赛列表失败'))
     } finally {

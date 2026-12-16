@@ -636,6 +636,70 @@ class RegionFieldValuesByNameView(APIView):
         ])
 
 
+class RegionFieldValuesBatchView(APIView):
+    """GET /competitions/{cid}/regions/field-values?names=<JSON 字符串数组>。
+
+    区域总览按区域逐个拉值会随区域数产生 N 个请求；批量接口一次返回「区域名 → 可见字段值列表」，
+    语义与单个 by-name 接口一致（未匹配区域返回默认值；隐藏字段不返回；进行中财年值覆盖历史行）。
+    """
+
+    permission_classes = [IsAuthenticated]
+    MAX_NAMES = 200
+
+    def get(self, request, cid):
+        if not _require_member(request.user, cid):
+            return _err(403, '仅比赛成员可操作')
+        import json
+
+        try:
+            names = json.loads(request.query_params.get('names') or '[]')
+        except ValueError:
+            return _err(400, 'names 必须是 JSON 字符串数组')
+        if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
+            return _err(400, 'names 必须是 JSON 字符串数组')
+        clean_names = []
+        for item in names:
+            name = item.strip()
+            if name and name not in clean_names:
+                clean_names.append(name)
+        if len(clean_names) > self.MAX_NAMES:
+            return _err(400, f'names 最多 {self.MAX_NAMES} 个')
+
+        from apps.competition.regions.models import RegionField, RegionFieldValue
+
+        fields = list(RegionField.objects.filter(visible=True).order_by('id'))
+        region_ids = dict(Region.objects.filter(name__in=clean_names).values_list('name', 'id'))
+        values_by_region: dict = {}
+        if region_ids:
+            from apps.competition.regions import services as region_services
+
+            rid_list = list(region_ids.values())
+            target = region_services.current_region_fiscal_year()
+            if target is not None:
+                for rid, key, value in (
+                    RegionFieldValue.objects
+                    .filter(region_id__in=rid_list, fiscal_year=target)
+                    .values_list('region_id', 'field_key', 'value')
+                ):
+                    values_by_region.setdefault(rid, {})[key] = value
+            for rid, key, value in (
+                RegionFieldValue.objects
+                .filter(region_id__in=rid_list, fiscal_year__isnull=True)
+                .values_list('region_id', 'field_key', 'value')
+            ):
+                values_by_region.setdefault(rid, {}).setdefault(key, value)
+
+        result = {}
+        for name in clean_names:
+            rid = region_ids.get(name)
+            values = values_by_region.get(rid, {}) if rid is not None else {}
+            result[name] = [
+                _region_field_data(field, values.get(field.field_key, field.default_value))
+                for field in fields
+            ]
+        return Response({'values': result})
+
+
 class RegionFieldValueByNameView(APIView):
     """PATCH /competitions/{cid}/regions/by-name/<name>/field-values/<key>：超级管理员手工改值。"""
 

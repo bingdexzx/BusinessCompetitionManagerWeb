@@ -302,6 +302,7 @@ import { formatDateTime } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
 import { useAuthStore } from '@/stores/auth'
 import { useResourceRefresh } from '@/composables/useNotifications'
+import { loadFiscalYears } from '@/composables/useFiscalYears'
 const props = defineProps<{ cid: string }>()
 const auth = useAuthStore()
 const isSuperuser = computed(() => auth.isSuperuser)
@@ -352,7 +353,7 @@ function groupFields(fields: CompanyField[] | undefined): FieldGroup[] {
 }
 const entityGroups = computed(() => groupFields(entityTable.value?.fields))
 const financeGroups = computed(() => groupFields(financeTable.value?.fields))
-async function load(): Promise<void> {
+async function load(force = false): Promise<void> {
   if (!isSuperuser.value) return
   loading.value = true
   errorText.value = ''
@@ -360,7 +361,7 @@ async function load(): Promise<void> {
     const [companyRows, industryRows, years] = await Promise.all([
       api.getAssignedCompanies(props.cid),
       api.getIndustries(props.cid).catch(() => [] as IndustryOption[]),
-      api.getFiscalYears(props.cid).catch(() => [] as FiscalYear[]),
+      loadFiscalYears(props.cid, { force }).catch(() => [] as FiscalYear[]),
     ])
     companies.value = companyRows
     industries.value = industryRows
@@ -579,11 +580,11 @@ async function submitEdit(): Promise<void> {
     saving.value = false
   }
 }
-onMounted(load)
+onMounted(() => void load())
 useResourceRefresh(
   ['companies', 'teams', 'fiscal-years', 'packages', 'industry-fields'],
   () => {
-    void load()
+    void load(true)
   },
 )
 </script>

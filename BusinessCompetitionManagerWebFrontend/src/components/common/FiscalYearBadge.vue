@@ -3,14 +3,14 @@
 // 财年开启/结束（广播 resource:changed=fiscal-years）后自动重拉，无需手动刷新。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { getFiscalYears } from '@/api'
-import type { FiscalYear } from '@/api/types'
+import { useFiscalYears } from '@/composables/useFiscalYears'
 import { useResourceRefresh } from '@/composables/useNotifications'
+import type { FiscalYear } from '@/api/types'
 
 const props = defineProps<{ cid: string | number }>()
 
 const router = useRouter()
-const years = ref<FiscalYear[]>([])
+const { years, load: loadShared } = useFiscalYears(() => props.cid)
 const loaded = ref(false)
 const now = ref(Date.now())
 let ticker: number | undefined
@@ -56,16 +56,15 @@ const ariaLabel = computed(() => {
     : `财年 FY${target.value.year} ${stateLabel.value}`
 })
 
-async function load(): Promise<void> {
+async function load(force = false): Promise<void> {
   if (!props.cid) {
-    years.value = []
     loaded.value = true
     return
   }
   try {
-    years.value = await getFiscalYears(props.cid)
+    await loadShared({ force })
   } catch {
-    years.value = [] // 财年为增强展示，失败不阻塞页面
+    // 财年为增强展示，失败不阻塞页面（保留上次数据，下次触发/切页重试）
   } finally {
     loaded.value = true
   }
@@ -76,8 +75,8 @@ function openFiscalPage(): void {
 }
 
 watch(() => props.cid, () => void load(), { immediate: true })
-// 财年开启/结束、补录审核等写操作后自动重拉（400ms 去抖）
-useResourceRefresh(['fiscal-years'], load)
+// 财年开启/结束、补录审核等写操作后自动重拉（400ms 去抖，强制刷新共享缓存）
+useResourceRefresh(['fiscal-years'], () => void load(true))
 
 onMounted(() => {
   ticker = window.setInterval(() => {

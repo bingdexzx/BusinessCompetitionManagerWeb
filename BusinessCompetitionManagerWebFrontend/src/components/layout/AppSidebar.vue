@@ -191,6 +191,7 @@ import { getCompetitionPermissions } from '@/api'
 import { dataModelApi, type DataModelType } from '@/api/dataModelApi'
 import { useAuthStore } from '@/stores/auth'
 import { useResourceRefresh } from '@/composables/useNotifications'
+import { invalidateListTypesCache } from '@/composables/useListOptions'
 import FiscalYearBadge from '@/components/common/FiscalYearBadge.vue'
 
 defineProps<{
@@ -270,6 +271,8 @@ const dataManagementItems = computed(() => {
 
 /** 当前比赛 id：路由 /competitions/:cid/... 优先，其次选中的比赛上下文 */
 const activeCid = computed(() => {
+  // 首屏路由尚未解析（START_LOCATION，matched 为空）时不要回退到 localStorage 的旧比赛发请求
+  if (!route.matched?.length) return ''
   const cid = route.params.cid
   if (typeof cid === 'string' && cid) return cid
   return auth.selectedCompetitionId !== null ? String(auth.selectedCompetitionId) : ''
@@ -280,14 +283,17 @@ const permissions = ref<Record<string, string[]> | null>(null)
 let permissionRetryTimer: number | undefined
 
 async function loadPermissions(retry = true): Promise<void> {
-  if (!activeCid.value || !auth.isAuthenticated) {
+  const cid = activeCid.value
+  if (!cid || !auth.isAuthenticated) {
     permissions.value = null
     return
   }
   try {
-    const data = await getCompetitionPermissions(activeCid.value)
+    const data = await getCompetitionPermissions(cid)
+    if (cid !== activeCid.value) return // 请求期间切了比赛/登出：丢弃过期响应
     permissions.value = data.matrix
   } catch {
+    if (cid !== activeCid.value) return
     permissions.value = null
     // 失败时菜单按“无权限”处理（安全默认），但网络抖动值得再试一次
     if (retry) {
@@ -305,8 +311,10 @@ function can(capability: string): boolean {
   return (permissions.value[role] ?? []).includes(capability)
 }
 
+// 只依赖「当前比赛 + 登录态」：权限矩阵按比赛返回全角色，角色变化由 permissions/members 广播刷新，
+// 不能 watch currentMembership 对象（每次 fetchMe 替换 user 都会生成新对象 → 重复拉权限）
 watch(
-  [activeCid, () => auth.currentMembership],
+  [activeCid, () => auth.isAuthenticated],
   () => {
     void loadPermissions()
   },
@@ -323,6 +331,7 @@ watch(
 
 // 数据建模/动态数据写操作成功后会广播 resource:changed（data-model）
 useResourceRefresh(['data-model'], () => {
+  invalidateListTypesCache()
   void loadDynamicTypes()
 })
 

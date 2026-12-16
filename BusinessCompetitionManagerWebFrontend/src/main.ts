@@ -2,7 +2,49 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
+import {
+  ArrowDown,
+  Bell,
+  Box,
+  Calendar,
+  Camera,
+  Close,
+  CopyDocument,
+  DataAnalysis,
+  DataLine,
+  Document,
+  Edit,
+  Files,
+  Grid,
+  InfoFilled,
+  Key,
+  Link,
+  Location,
+  Lock,
+  MapLocation,
+  Medal,
+  Menu,
+  Monitor,
+  Notebook,
+  Odometer,
+  OfficeBuilding,
+  Plus,
+  Refresh,
+  School,
+  Search,
+  Setting,
+  SwitchButton,
+  Ticket,
+  Tickets,
+  TrendCharts,
+  Trophy,
+  TrophyBase,
+  UploadFilled,
+  User,
+  UserFilled,
+  VideoPlay,
+  WarningFilled,
+} from '@element-plus/icons-vue'
 import 'element-plus/dist/index.css'
 
 import App from './App.vue'
@@ -18,7 +60,14 @@ app.use(pinia)
 app.use(router)
 app.use(ElementPlus, { locale: zhCn })
 
-for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
+// 只全局注册模板里实际用到的图标（按需引入）：全量注册会把 293 个图标都打进首屏包
+const GLOBAL_ICONS = {
+  ArrowDown, Bell, Box, Calendar, Camera, Close, CopyDocument, DataAnalysis, DataLine, Document,
+  Edit, Files, Grid, InfoFilled, Key, Link, Location, Lock, MapLocation, Medal, Menu, Monitor,
+  Notebook, Odometer, OfficeBuilding, Plus, Refresh, School, Search, Setting, SwitchButton, Ticket,
+  Tickets, TrendCharts, Trophy, TrophyBase, UploadFilled, User, UserFilled, VideoPlay, WarningFilled,
+}
+for (const [key, component] of Object.entries(GLOBAL_ICONS)) {
   app.component(key, component)
 }
 

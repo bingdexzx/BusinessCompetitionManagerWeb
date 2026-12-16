@@ -5,12 +5,12 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { ElMessage } from 'element-plus'
 import { useListOptions } from '@/composables/useListOptions'
+import { loadFiscalYears } from '@/composables/useFiscalYears'
 import {
   createContract,
   getCompanies,
   getContractTypes,
   getContracts,
-  getFiscalYears,
 } from '@/api'
 import { subscribeCompetition, useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import type { Company, Contract, ContractType, FiscalYear } from '@/api/types'
@@ -153,7 +153,7 @@ const REFRESH_RESOURCES = ['contracts', 'companies', 'fiscal-years', 'basedata',
 useResourceRefresh(REFRESH_RESOURCES, () => {
   // 资源变更（含别处删除合同）→ 重拉当前页，保证删除也能同步到界面
   void loadPage(page.value)
-  void loadBaseData()
+  void loadBaseData(true)
 })
 
 function openDetail(row: Contract): void {
@@ -288,7 +288,7 @@ function onTypeChange(): void {
 function openCreate(): void {
   createErrors.value = {}
   // 每次打开都重拉基础数据：避免首屏加载失败/权限变化后参与方下拉一直「无数据」
-  void loadBaseData()
+  void loadBaseData(true)
   createTypeKey.value = ''
   createName.value = ''
   createIsBackfill.value = false
@@ -416,13 +416,13 @@ async function submitCreate(): Promise<void> {
   }
 }
 
-async function loadBaseData(): Promise<void> {
+async function loadBaseData(force = false): Promise<void> {
   try {
     const [types, comps, fys] = await Promise.all([
       getContractTypes(props.cid),
       // all=1：管理员/超管拿全部公司；无权限的角色后端自动退回其可见范围
       getCompanies(props.cid, { all: true }),
-      getFiscalYears(props.cid),
+      loadFiscalYears(props.cid, { force }),
     ])
     contractTypes.value = types
     companies.value = comps

@@ -545,7 +545,8 @@ class SyncView(APIView):
     """GET /stock/sync —— 快照 + 增量同步（核心性能项）。
 
     since 空 → snapshot（全量薄字段，仍按 limit 分页）；带 since → delta（keyset，limit 截断置 hasMore）。
-    游标永远用上一响应的 serverTime（规避客户端时钟偏差）；orders/holdings/accounts 只返回我的。
+    续拉游标用上一响应的 cursor（v2 复合 token，按各集合 (updated_at, id) keyset 推进；
+    serverTime 保留给展示与旧版 ISO 客户端）；orders/holdings/accounts 只返回我的。
     """
 
     permission_classes = [IsAuthenticated]

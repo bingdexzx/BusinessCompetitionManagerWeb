@@ -592,6 +592,17 @@ export function getCompanyTable(
   return http.get<CompanyTable>(`/competitions/${cid}/companies/${companyId}/tables/${table}`)
 }
 
+/** 批量公司数据表：一次返回当前用户可见的全部公司的某张表（仪表盘等聚合页用） */
+export async function getCompaniesTables(
+  cid: number | string,
+  table: 'entity' | 'finance',
+): Promise<CompanyTable[]> {
+  const res = await http.get<{ table?: string; items?: CompanyTable[] }>(
+    `/competitions/${cid}/companies/tables/${table}`,
+  )
+  return res?.items ?? []
+}
+
 /** 手工修改公司字段值（超级管理员；后端写入字段日志；公司有合同修改中时会拒绝） */
 export function updateCompanyField(
   cid: number | string,
@@ -872,7 +883,7 @@ export function getStockMarket(cid: number | string): Promise<StockMarketOvervie
   return http.get<StockMarketOverview>(`/competitions/${cid}/stock/market`)
 }
 
-// since 空 = snapshot 快照起步；带 since = delta 增量（游标永远用上一响应的 serverTime）
+// since 空 = snapshot 快照起步；带 since = delta 增量（续拉用上一响应的 cursor，缺省回退 serverTime）
 export async function syncStockMarket(
   cid: number | string,
   since = '',
@@ -884,6 +895,7 @@ export async function syncStockMarket(
   return {
     mode: res?.mode === 'delta' ? 'delta' : 'snapshot',
     serverTime: res?.serverTime ?? '',
+    cursor: res?.cursor ?? '',
     round: res?.round ?? 0,
     hasMore: Boolean(res?.hasMore),
     stocks: res?.stocks ?? [],
@@ -1011,6 +1023,19 @@ export function getRegionFieldValues(
   return http.get<RegionField[]>(
     `/competitions/${cid}/regions/by-name/${encodeURIComponent(regionName)}/field-values`,
   )
+}
+
+/** 批量获取多个区域的可见区域字段值（区域总览一次拉全，避免按区域 N+1 请求） */
+export async function getRegionFieldValuesBatch(
+  cid: number | string,
+  regionNames: string[],
+): Promise<Record<string, RegionField[]>> {
+  if (!regionNames.length) return {}
+  const res = await http.get<{ values?: Record<string, RegionField[]> }>(
+    `/competitions/${cid}/regions/field-values`,
+    { query: { names: JSON.stringify(regionNames) } },
+  )
+  return res?.values ?? {}
 }
 
 export function setRegionFieldValue(

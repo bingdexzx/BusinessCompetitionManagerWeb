@@ -6,7 +6,8 @@ import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
-import { getFiscalFieldSnapshots, getFiscalYears } from '@/api'
+import { getFiscalFieldSnapshots } from '@/api'
+import { loadFiscalYears } from '@/composables/useFiscalYears'
 import type {
   FiscalFieldSnapshotField,
   FiscalFieldSnapshotSubject,
@@ -129,11 +130,11 @@ function dataTableLabel(value: string): string {
   return DATA_TABLE_LABELS[value] ?? value
 }
 
-async function loadYears(): Promise<void> {
+async function loadYears(force = false): Promise<void> {
   const requestId = ++yearsRequest
   yearsLoading.value = true
   try {
-    const data = await getFiscalYears(props.cid)
+    const data = await loadFiscalYears(props.cid, { force })
     if (requestId !== yearsRequest) return
     years.value = data
     const selectedStillExists = data.some((year) => year.id === selectedYearId.value)
@@ -148,6 +149,8 @@ async function loadYears(): Promise<void> {
       keyword.value = ''
       currentPage.value = 1
     }
+    // 强制刷新（广播/手动刷新）不得复用刷新前发起、可能已过期的在飞快照请求
+    if (force) snapshotFlight = null
     await loadSnapshot()
   } catch (error) {
     if (requestId === yearsRequest) {
@@ -158,27 +161,37 @@ async function loadYears(): Promise<void> {
   }
 }
 
+// 并发去重：loadYears 主动拉快照与 el-select @change 可能同时触发同一 (财年, 阶段) 请求
+let snapshotFlight: { key: string; promise: Promise<void> } | null = null
+
 async function loadSnapshot(): Promise<void> {
-  if (selectedYearId.value == null) {
+  const yearId = selectedYearId.value
+  if (yearId == null) {
     snapshot.value = null
     return
   }
+  const key = `${props.cid}:${yearId}:${stage.value}`
+  if (snapshotFlight?.key === key) return snapshotFlight.promise
   const requestId = ++snapshotRequest
   snapshotLoading.value = true
-  try {
-    const data = await getFiscalFieldSnapshots(
-      props.cid,
-      selectedYearId.value,
-      stage.value,
-    )
-    if (requestId !== snapshotRequest) return
-    snapshot.value = data
-  } catch (error) {
-    if (requestId === snapshotRequest) {
-      ElMessage.error(errorMessage(error, '加载快照失败'))
+  const task = (async () => {
+    try {
+      const data = await getFiscalFieldSnapshots(props.cid, yearId, stage.value)
+      if (requestId !== snapshotRequest) return
+      snapshot.value = data
+    } catch (error) {
+      if (requestId === snapshotRequest) {
+        ElMessage.error(errorMessage(error, '加载快照失败'))
+      }
+    } finally {
+      if (requestId === snapshotRequest) snapshotLoading.value = false
     }
+  })()
+  snapshotFlight = { key, promise: task }
+  try {
+    await task
   } finally {
-    if (requestId === snapshotRequest) snapshotLoading.value = false
+    if (snapshotFlight?.promise === task) snapshotFlight = null
   }
 }
 
@@ -191,7 +204,7 @@ function onSelectionChange(): void {
 }
 
 function refresh(): void {
-  void loadYears()
+  void loadYears(true)
 }
 
 watch(scope, () => {
@@ -219,10 +232,10 @@ watch(
 
 // 财年开关、补录执行/修改/回滚后，后端会广播 fiscal-snapshots，自动重拉当前快照。
 useResourceRefresh(['fiscal-snapshots'], () => {
-  void loadYears()
+  void loadYears(true)
 })
 
-onMounted(loadYears)
+onMounted(() => void loadYears())
 </script>
 
 <template>

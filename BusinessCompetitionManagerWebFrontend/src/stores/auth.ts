@@ -12,6 +12,7 @@ import {
   tokenExpired,
 } from '@/api/client'
 import type { LoginResponse, Membership, RegisterPayload, UpdateMePayload, User } from '@/api/types'
+import { invalidateCompetitions } from '@/composables/useCompetitions'
 
 /** 只接受正整数 id；undefined/null/'NaN'/0 等一律归 null（防脏值污染比赛上下文） */
 function sanitizeId(id: number | string | null | undefined): number | null {
@@ -41,10 +42,13 @@ export const useAuthStore = defineStore('auth', () => {
     refreshToken.value = session.refresh
     setTokens(session.access, session.refresh)
     user.value = session.user
+    lastMeAt = Date.now()
+    invalidateCompetitions() // 换账号/重新登录后不沿用旧的比赛列表缓存
   }
 
   function applyUser(next: User): void {
     user.value = next
+    lastMeAt = Date.now()
     // 选中的比赛已不再属于我时，清掉上下文
     if (
       selectedCompetitionId.value !== null &&
@@ -63,8 +67,23 @@ export const useAuthStore = defineStore('auth', () => {
     return api.register(payload)
   }
 
+  // 最近一次成功拉取 /me 的时刻；并发调用共用同一请求，避免重复 /me 互相覆盖
+  let lastMeAt = 0
+  let mePromise: Promise<void> | null = null
+
   async function fetchMe(): Promise<void> {
-    applyUser(await api.getMe())
+    if (!mePromise) {
+      mePromise = api.getMe().then(applyUser).finally(() => {
+        mePromise = null
+      })
+    }
+    return mePromise
+  }
+
+  /** 进入比赛等场景的“按需刷新”：刚拉过（默认 5s 内）直接跳过，避免冷启动/切页重复请求 /me */
+  async function refreshMeIfStale(maxAgeMs = 5000): Promise<void> {
+    if (user.value && Date.now() - lastMeAt < maxAgeMs) return
+    await fetchMe()
   }
 
   async function init(): Promise<void> {
@@ -122,6 +141,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshToken.value = ''
     user.value = null
     clearTokens()
+    invalidateCompetitions()
   }
 
   function logout(): void {
@@ -143,6 +163,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     fetchMe,
+    refreshMeIfStale,
     init,
     ensureSession,
     updateProfile,
