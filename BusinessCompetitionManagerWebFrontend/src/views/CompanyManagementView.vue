@@ -8,7 +8,7 @@
           placeholder="搜索公司 / 队伍"
           clearable
         />
-        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
       </template>
     </PageHeader>
     <el-alert
@@ -21,12 +21,13 @@
     >
       <el-button size="small" @click="load">重试</el-button>
     </el-alert>
-    <div v-if="!isSuperuser" class="panel">
+    <el-card v-if="!isSuperuser" shadow="never">
       <el-empty description="仅超级管理员可查看公司管理"  :image-size="72" />
-    </div>
+    </el-card>
     <template v-else>
-      <div class="panel">
+      <el-card shadow="never">
         <el-table
+          v-if="!isPhone"
           v-loading="loading"
           :data="filteredCompanies"
           stripe
@@ -36,7 +37,13 @@
         <template #empty>
           <el-empty description="暂无已分配公司" :image-size="72" />
         </template>
-          <el-table-column prop="name" label="公司名称" min-width="160" show-overflow-tooltip />
+          <el-table-column prop="name" label="公司名称" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-button link type="primary" @click.stop="openCompany(row)">
+                {{ row.name }}
+              </el-button>
+            </template>
+          </el-table-column>
           <el-table-column label="产业" width="140">
             <template #default="{ row }">{{ industryLabel(row.industryKey) }}</template>
           </el-table-column>
@@ -59,7 +66,23 @@
             </template>
           </el-table-column>
         </el-table>
-      </div>
+        <MobileCards
+          v-else
+          :data="filteredCompanies"
+          :columns="mobileColumns"
+          :loading="loading"
+          :row-key="(row: Company) => row.id"
+          title-key="name"
+          empty-text="暂无已分配公司"
+        >
+          <template #status="{ row }">
+            <el-tag size="small" :type="statusTagType(row.status)">{{ statusLabel(row.status) }}</el-tag>
+          </template>
+          <template #actions="{ row }">
+            <el-button size="small" link type="primary" @click="openCompany(row)">查看字段</el-button>
+          </template>
+        </MobileCards>
+      </el-card>
       <el-drawer
         v-model="drawerVisible"
         :title="selected?.name || '公司详情'"
@@ -269,7 +292,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import * as api from '@/api'
 import type { Company, CompanyField, CompanyTable, FiscalYear, IndustryOption } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
@@ -280,6 +306,14 @@ const props = defineProps<{ cid: string }>()
 const auth = useAuthStore()
 const isSuperuser = computed(() => auth.isSuperuser)
 const companies = ref<Company[]>([])
+const { isPhone } = useBreakpoint()
+
+const mobileColumns = [
+  { label: '产业', formatter: (row: Company) => industryLabel(row.industryKey) },
+  { label: '队伍', formatter: (row: Company) => row.teamName || (row.teamId ? `#${row.teamId}` : '—') },
+  { label: '状态', slot: 'status' },
+  { label: '创建时间', formatter: (row: Company) => (row.createdAt ? formatDateTime(row.createdAt) : '—') },
+]
 const industries = ref<IndustryOption[]>([])
 const fiscalYears = ref<FiscalYear[]>([])
 const keyword = ref('')
@@ -568,17 +602,6 @@ useResourceRefresh(
 }
 .page-title {
   margin: 0;
-}
-.page-head-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-.search-input {
-  width: 220px;
 }
 .company-meta {
   margin-bottom: 12px;

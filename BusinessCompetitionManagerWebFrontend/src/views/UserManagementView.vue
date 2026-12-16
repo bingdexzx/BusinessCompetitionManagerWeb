@@ -3,7 +3,9 @@
 // 接口契约见 src/api/userAdminApi.ts；错误提示统一展示后端中文 message
 import { onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { createSchool, getSchools } from '@/api'
@@ -20,6 +22,17 @@ import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
 import { useResourceRefresh } from '@/composables/useNotifications'
 const PAGE_SIZE = 20
+const { isPhone } = useBreakpoint()
+
+// 移动端卡片列（MobileCards）：与桌面表格同源数据
+const mobileColumns = [
+  { label: '显示名', formatter: (row: UserAdminItem) => row.displayName || '—' },
+  { label: '邮箱', formatter: (row: UserAdminItem) => row.email || '—' },
+  { label: '学校', formatter: (row: UserAdminItem) => row.school?.name || '—' },
+  { label: '超级管理员', slot: 'superuser' },
+  { label: '状态', slot: 'status' },
+  { label: '创建时间', formatter: (row: UserAdminItem) => formatDateTime(row.createdAt) },
+]
 // ---------- 列表 ----------
 const items = ref<UserAdminItem[]>([])
 const total = ref(0)
@@ -284,11 +297,11 @@ onMounted(() => void loadUsers())
           @clear="search"
         />
         <el-button type="primary" :icon="Search" @click="search">查询</el-button>
-        <el-button type="success" :icon="Plus" @click="openCreate">新建账号</el-button>
-        <el-button :icon="Refresh" @click="loadUsers">刷新</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">新建账号</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="loadUsers">刷新</el-button>
       </div>
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-<el-table :data="items" v-loading="loading && hasLoaded" stripe size="small" border class="table--sticky-head" max-height="calc(100vh - 320px)">
+            <el-table v-if="!isPhone" :data="items" v-loading="loading && hasLoaded" stripe size="small" border class="table--sticky-head" max-height="calc(100vh - 320px)">
         <el-table-column label="用户名" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ row.username }}</template>
         </el-table-column>
@@ -314,6 +327,7 @@ onMounted(() => void loadUsers())
               active-text="启用"
               inactive-text="停用"
               inline-prompt
+              :aria-label="`启用或停用 ${row.username}`"
               @change="(val: boolean | string | number) => toggleActive(row, val)"
             />
           </template>
@@ -338,6 +352,39 @@ onMounted(() => void loadUsers())
           <el-empty description="暂无账号数据" :image-size="72" />
         </template>
       </el-table>
+      <MobileCards
+        v-else
+        :data="items"
+        :columns="mobileColumns"
+        :loading="loading && hasLoaded"
+        :row-key="(row: UserAdminItem) => row.id"
+        title-key="username"
+        empty-text="暂无账号数据"
+      >
+        <template #superuser="{ row }">
+          <el-tag v-if="row.isSuperuser" type="danger" size="small" effect="plain">超级管理员</el-tag>
+          <span v-else class="muted">—</span>
+        </template>
+        <template #status="{ row }">
+          <el-switch
+            :model-value="row.isActive"
+            active-text="启用"
+            inactive-text="停用"
+            inline-prompt
+            :aria-label="`启用或停用 ${row.username}`"
+            @change="(val: boolean | string | number) => toggleActive(row, val)"
+          />
+        </template>
+        <template #actions="{ row }">
+          <el-button link type="primary" @click="openEdit(row)" size="small">编辑</el-button>
+          <el-button link type="danger" class="op-muted" @click="openReset(row)" size="small">
+            重置密码
+          </el-button>
+          <el-button link type="danger" class="op-danger" @click="removeUser(row)" size="small">
+            删除
+          </el-button>
+        </template>
+      </MobileCards>
       <div class="pager">
         <el-pagination
           v-model:current-page="page"

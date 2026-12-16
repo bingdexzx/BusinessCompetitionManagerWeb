@@ -2,6 +2,7 @@
 // 字段日志检索：多条件过滤 + 分页 + 选中导出（JSON 下载）
 import { computed, onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage } from 'element-plus'
 import { Download, Refresh, Search } from '@element-plus/icons-vue'
@@ -15,6 +16,7 @@ import {
 import type { FieldLogCompanyOption, FieldLogItem, FieldLogQuery } from '@/api/types'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { formatDateTime, toDisplay, truncate } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
 import { opLabel } from '@/utils/fieldOps'
@@ -22,6 +24,21 @@ const props = defineProps<{ cid: string }>()
 // 字段键 → 中文名（筛选与列表都不显示 cash 这类键）
 const { fieldLabel, fieldOptions } = useCatalog(() => props.cid)
 const PAGE_SIZE = 20
+const { isPhone } = useBreakpoint()
+
+// 移动端卡片列：与桌面表格同字段（批量勾选仅桌面提供）
+const mobileColumns = [
+  { label: '时间', formatter: (row: FieldLogItem) => formatDateTime(row.occurredAt) },
+  { label: '公司', formatter: (row: FieldLogItem) => row.companyName || (row.regionName ? `区域·${row.regionName}` : '—') },
+  { label: '字段', formatter: (row: FieldLogItem) => fieldLabel(row.fieldKey) },
+  { label: '事件', slot: 'event' },
+  { label: '操作', slot: 'op' },
+  { label: '变更（前 → 后）', formatter: (row: FieldLogItem) => changeText(row) },
+  { label: '来源', formatter: (row: FieldLogItem) => row.sourceLabel || row.source },
+  { label: '操作人', formatter: (row: FieldLogItem) => row.operatorUsername || '—' },
+  { label: '轮次', formatter: (row: FieldLogItem) => row.roundNo ?? '—' },
+  { label: 'Trace ID', formatter: (row: FieldLogItem) => truncate(row.traceId, 12) },
+]
 const items = ref<FieldLogItem[]>([])
 const total = ref(0)
 const offset = ref(0)
@@ -176,7 +193,7 @@ onMounted(() => {
         <div class="card-head">
           <span class="card-title">字段日志检索</span>
           <div class="card-actions">
-            <el-button :icon="Refresh" @click="load">刷新</el-button>
+            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
             <el-button type="primary" :icon="Download" @click="exportLogs">
               导出{{ selectedIds.length > 0 ? `选中（${selectedIds.length} 条）` : '当前全部' }}
             </el-button>
@@ -204,7 +221,7 @@ onMounted(() => {
             filterable
             clearable
             placeholder="全部字段"
-            style="width: 180px"
+            class="filter-md"
           >
             <el-option
               v-for="opt in fieldOptions"
@@ -219,7 +236,7 @@ onMounted(() => {
             v-model="filters.contractId"
             placeholder="请输入数字"
             clearable
-            style="width: 110px"
+            class="filter-sm"
           />
         </el-form-item>
         <el-form-item label="操作人 ID">
@@ -227,11 +244,11 @@ onMounted(() => {
             v-model="filters.operatorId"
             placeholder="请输入数字"
             clearable
-            style="width: 110px"
+            class="filter-sm"
           />
         </el-form-item>
         <el-form-item label="来源">
-          <el-select v-model="filters.source" placeholder="全部" clearable style="width: 150px">
+          <el-select v-model="filters.source" placeholder="全部" clearable class="filter-md">
             <el-option
               v-for="opt in SOURCE_OPTIONS"
               :key="opt.value"
@@ -241,7 +258,7 @@ onMounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item label="事件">
-          <el-select v-model="filters.event" placeholder="全部" clearable style="width: 130px">
+          <el-select v-model="filters.event" placeholder="全部" clearable class="filter-md">
             <el-option
               v-for="opt in EVENT_OPTIONS"
               :key="opt.value"
@@ -260,7 +277,7 @@ onMounted(() => {
           />
         </el-form-item>
         <el-form-item label="Trace ID">
-          <el-input v-model="filters.traceId" clearable style="width: 190px" />
+          <el-input v-model="filters.traceId" clearable />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :icon="Search" @click="search">查询</el-button>
@@ -270,6 +287,7 @@ onMounted(() => {
       <!-- 结果表 -->
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
 <el-table
+        v-if="!isPhone"
         :data="items"
         v-loading="loading && hasLoaded"
         stripe
@@ -326,6 +344,24 @@ onMounted(() => {
           <el-empty description="暂无字段日志" :image-size="72" />
         </template>
       </el-table>
+      <MobileCards
+        v-else
+        :data="items"
+        :columns="mobileColumns"
+        :loading="loading && hasLoaded"
+        :row-key="(row: FieldLogItem) => row.id"
+        title-key="companyName"
+        empty-text="暂无字段日志"
+      >
+        <template #event="{ row }">
+          <el-tag :type="eventTagType(row.event)" size="small">
+            {{ EVENT_OPTIONS.find((o) => o.value === row.event)?.label ?? row.event }}
+          </el-tag>
+        </template>
+        <template #op="{ row }">
+          <el-tag size="small" effect="plain">{{ opLabel(row.op) }}</el-tag>
+        </template>
+      </MobileCards>
       <!-- 分页 -->
       <div class="pager">
         <el-pagination
@@ -391,4 +427,4 @@ onMounted(() => {
   justify-content: flex-end;
   margin-top: 14px;
 }
-</style>
+</style>

@@ -195,7 +195,7 @@ onMounted(() => void load())
       </PageHeader>
     </div>
     <!-- ===== 限流概况 ===== -->
-    <section class="panel settings-panel anim-fade-in-up">
+    <el-card shadow="never" class="settings-panel anim-fade-in-up">
       <h2 class="section-title">限流概况</h2>
       <div class="metric-grid">
         <div class="metric-card">
@@ -207,9 +207,9 @@ onMounted(() => void load())
           <div class="metric-value">{{ activeLocksShown }}<span class="metric-unit">个</span></div>
         </div>
       </div>
-    </section>
+    </el-card>
     <!-- ===== 登录限流 ===== -->
-    <section class="panel settings-panel anim-fade-in-up">
+    <el-card shadow="never" class="settings-panel anim-fade-in-up">
       <h2 class="section-title">登录限流</h2>
       <el-form label-width="96px" class="limit-form" @submit.prevent>
         <el-form-item label="失败次数上限">
@@ -243,12 +243,16 @@ onMounted(() => void load())
           <span class="form-tip">锁定期间即使密码正确也拒绝登录</span>
         </el-form-item>
       </el-form>
-    </section>
+    </el-card>
     <!-- ===== API 限流 ===== -->
-    <section class="panel settings-panel anim-fade-in-up">
+    <el-card shadow="never" class="settings-panel anim-fade-in-up">
       <h2 class="section-title">API 限流</h2>
       <div class="switch-row">
-        <el-switch v-model="form.api.enabled" active-text="启用 API 每分钟限流" />
+        <el-switch
+          v-model="form.api.enabled"
+          active-text="启用 API 每分钟限流"
+          aria-label="启用 API 每分钟限流"
+        />
       </div>
       <el-table :data="roleRows" stripe size="small" class="role-table" border>
         <el-table-column prop="label" label="角色" width="170" />
@@ -261,6 +265,7 @@ onMounted(() => void load())
               :precision="0"
               controls-position="right"
               :disabled="!form.api.enabled"
+              :aria-label="`${row.label}每分钟限额`"
               style="width: 180px"
               @update:model-value="setPerMinute(row, $event)"
             />
@@ -268,9 +273,9 @@ onMounted(() => void load())
         </el-table-column>
         <el-table-column prop="desc" label="说明" min-width="200" show-overflow-tooltip />
       </el-table>
-    </section>
+    </el-card>
     <!-- ===== 网络日志 ===== -->
-    <section class="panel settings-panel anim-fade-in-up">
+    <el-card shadow="never" class="settings-panel anim-fade-in-up">
       <h2 class="section-title">网络日志</h2>
       <div class="switch-row">
         <el-switch
@@ -278,6 +283,7 @@ onMounted(() => void load())
           :loading="savingNetworkLog"
           active-text="记录网络日志"
           inactive-text="已暂停记录"
+          aria-label="切换网络日志记录"
           @change="toggleNetworkLog"
         />
       </div>
@@ -285,7 +291,7 @@ onMounted(() => void load())
         关闭后不再写入新的网络日志（方法 / 路径 / 状态码 / 耗时 / IP 都不记录），历史日志仍可查询；
         压测或高并发下写日志拖慢业务时可临时关闭，排查完再打开。保存后最多几秒在各个 worker 生效。
       </p>
-    </section>
+    </el-card>
     <!-- ===== 操作（常驻底部，长页面滚动时也可达） ===== -->
     <div class="sticky-actions">
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
@@ -313,9 +319,6 @@ onMounted(() => void load())
   margin-bottom: 0;
 }
 /* 每个分区一张面板卡片，避免整页一长条 */
-.settings-panel {
-  padding: 18px 20px;
-}
 .settings-panel .section-title {
   margin-bottom: 14px;
 }

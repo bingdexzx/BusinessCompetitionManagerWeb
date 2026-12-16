@@ -452,9 +452,9 @@ onMounted(() => void load())
         </div>
       </div>
 
-      <div v-else-if="!loadError" class="panel empty-panel">
+      <el-card v-else-if="!loadError" shadow="never" class="empty-panel">
         <el-empty description="暂无队伍"  :image-size="72" />
-      </div>
+      </el-card>
     </template>
 
     <el-dialog v-model="showCreate" title="创建队伍" width="560px" destroy-on-close>

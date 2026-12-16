@@ -2,7 +2,9 @@
 // 网络日志中心（仅系统超级管理员）：网络日志查询/导出 + 登录设备管理
 import { onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage } from 'element-plus'
 import { Download, Refresh, Search } from '@element-plus/icons-vue'
 import { exportNetworkLogs, getAdminDevices, getNetworkLogs } from '@/api'
@@ -14,6 +16,22 @@ const activeTab = ref<'network' | 'devices'>('network')
 // ---------- 网络日志 ----------
 const PAGE_SIZE = 20
 const logs = ref<NetworkLogItem[]>([])
+const { isPhone } = useBreakpoint()
+
+// 移动端卡片列：明细（桌面为展开列）内联到卡片尾部；批量勾选仅桌面提供
+const mobileColumns = [
+  { label: '时间', formatter: (row: NetworkLogItem) => formatDateTime(row.occurredAt) },
+  { label: '方法', slot: 'method' },
+  { label: '路径', prop: 'path' },
+  { label: '状态', slot: 'status' },
+  { label: '耗时(ms)', formatter: (row: NetworkLogItem) => row.durationMs ?? '—' },
+  { label: 'IP', formatter: (row: NetworkLogItem) => row.ip || '—' },
+  { label: '用户', formatter: (row: NetworkLogItem) => row.username || (row.userId ? `用户 #${row.userId}` : '—') },
+  { label: '比赛', formatter: (row: NetworkLogItem) => row.competitionId ?? '—' },
+  { label: '设备', formatter: (row: NetworkLogItem) => truncate(deviceSummary(row.deviceSnapshot), 32) },
+  { label: 'Trace ID', formatter: (row: NetworkLogItem) => row.traceId || '—' },
+  { label: '明细', slot: 'detail' },
+]
 const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
@@ -168,7 +186,7 @@ onMounted(() => void loadLogs())
         <!-- ===== 网络日志 ===== -->
         <el-tab-pane label="网络日志" name="network">
           <div class="filter-bar query-toolbar">
-            <el-select v-model="filters.method" placeholder="方法" clearable style="width: 110px">
+            <el-select v-model="filters.method" placeholder="方法" clearable class="filter-sm">
               <el-option label="GET" value="GET" />
               <el-option label="POST" value="POST" />
               <el-option label="PATCH" value="PATCH" />
@@ -185,14 +203,14 @@ onMounted(() => void loadLogs())
               v-model="filters.status"
               placeholder="状态码，如 200"
               clearable
-              style="width: 130px"
+              class="filter-sm"
             />
-            <el-input v-model="filters.userId" placeholder="用户 ID" clearable style="width: 120px" />
+            <el-input v-model="filters.userId" placeholder="用户 ID" clearable class="filter-sm" />
             <el-input
               v-model="filters.traceId"
               placeholder="Trace ID"
               clearable
-              style="width: 190px"
+              class="filter-md"
             />
             <el-date-picker
               v-model="filters.range"
@@ -213,7 +231,7 @@ onMounted(() => void loadLogs())
             >
               导出{{ selectedRows.length > 0 ? `选中（${selectedRows.length} 条）` : '当前全部' }}
             </el-button>
-            <el-button :icon="Refresh" @click="loadLogs">刷新</el-button>
+            <el-button :icon="Refresh" :loading="loading" @click="loadLogs">刷新</el-button>
           </div>
                     <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
 <el-table
@@ -222,6 +240,7 @@ onMounted(() => void loadLogs())
             row-key="id"
             stripe
             size="small"
+            v-if="!isPhone"
             @selection-change="onSelectionChange"
            border>
             <el-table-column type="selection" width="42" />
@@ -300,6 +319,45 @@ onMounted(() => void loadLogs())
               <el-empty description="暂无日志数据" :image-size="72" />
             </template>
           </el-table>
+          <MobileCards
+            v-else
+            :data="logs"
+            :columns="mobileColumns"
+            :loading="loading && hasLoaded"
+            :row-key="(row: NetworkLogItem) => row.id"
+            title-key="path"
+            empty-text="暂无日志数据"
+          >
+            <template #method="{ row }">
+              <el-tag size="small" :type="methodTagType(row.method)">{{ row.method }}</el-tag>
+            </template>
+            <template #status="{ row }">
+              <el-tag size="small" :type="statusTagType(row.status)">{{ row.status }}</el-tag>
+            </template>
+            <template #detail="{ row }">
+              <div class="expand-body">
+                <div class="expand-row">
+                  <span class="expand-label">完整路径</span>
+                  <span class="mono">{{ row.path }}{{ row.query ? `?${row.query}` : '' }}</span>
+                </div>
+                <div class="expand-row">
+                  <span class="expand-label">设备快照</span>
+                  <span class="mono">{{ deviceSummary(row.deviceSnapshot) }}</span>
+                </div>
+                <div class="expand-row">
+                  <span class="expand-label">请求摘要</span>
+                  <pre class="digest" :class="{ 'digest--open': digestOpen[row.id] }">{{ row.payloadDigest || '—' }}</pre>
+                </div>
+                <div class="expand-row">
+                  <span class="expand-label">响应摘要</span>
+                  <pre class="digest" :class="{ 'digest--open': digestOpen[row.id] }">{{ row.responseDigest || '—' }}</pre>
+                </div>
+                <el-button link type="primary" size="small" @click="toggleDigest(row.id)">
+                  {{ digestOpen[row.id] ? '收起摘要' : '展开摘要全文' }}
+                </el-button>
+              </div>
+            </template>
+          </MobileCards>
           <div class="pager">
             <el-pagination
               v-model:current-page="page"
@@ -318,12 +376,12 @@ onMounted(() => void loadLogs())
               v-model="deviceUserId"
               placeholder="用户 ID，留空查全部"
               clearable
-              style="width: 180px"
+              class="filter-md"
               @keyup.enter="loadDevices"
             />
             <el-button type="primary" :icon="Search" @click="loadDevices">查询</el-button>
             <el-button @click="resetDeviceFilters">重置</el-button>
-            <el-button :icon="Refresh" @click="loadDevices">刷新</el-button>
+            <el-button :icon="Refresh" :loading="devicesLoading" @click="loadDevices">刷新</el-button>
           </div>
           <el-table :data="devices" v-loading="devicesLoading" stripe size="small" border>
             <el-table-column label="用户" min-width="130" show-overflow-tooltip>

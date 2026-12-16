@@ -219,7 +219,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
             我的纪念券
             <span class="count-tip value-num">共 {{ tickets.length }} 张</span>
           </h2>
-          <el-button :icon="Refresh" @click="loadTickets">刷新</el-button>
+          <el-button :icon="Refresh" :loading="ticketsLoading" @click="loadTickets">刷新</el-button>
         </div>
       </template>
       <div v-if="ticketsLoading && !tickets.length" class="ticket-grid">
@@ -255,7 +255,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
             参赛获奖记录
             <span class="count-tip value-num">共 {{ awards.length }} 项</span>
           </h2>
-          <el-button :icon="Refresh" @click="loadAwards">刷新</el-button>
+          <el-button :icon="Refresh" :loading="awardsLoading" @click="loadAwards">刷新</el-button>
         </div>
       </template>
       <!-- 奖项做成徽章卡片：一眼看到「什么奖 · 哪场比赛 · 有无电子奖牌」 -->

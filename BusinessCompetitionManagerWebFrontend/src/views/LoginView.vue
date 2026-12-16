@@ -49,7 +49,7 @@ async function handleLogin(): Promise<void> {
 </script>
 
 <template>
-  <div class="login-page">
+  <main class="login-page">
     <div class="login-card anim-fade-in-up">
       <!-- 品牌渐变头部 -->
       <div class="login-header">
@@ -72,8 +72,9 @@ async function handleLogin(): Promise<void> {
             <el-input
               v-model="form.username"
               placeholder="用户名"
+              aria-label="用户名"
               :prefix-icon="User"
-             
+
               autocomplete="username"
               @input="errorText = ''"
             />
@@ -83,8 +84,9 @@ async function handleLogin(): Promise<void> {
               v-model="form.password"
               type="password"
               placeholder="密码"
+              aria-label="密码"
               :prefix-icon="Lock"
-             
+
               show-password
               autocomplete="current-password"
               @input="errorText = ''"
@@ -116,7 +118,7 @@ async function handleLogin(): Promise<void> {
         <RouterLink to="/register">立即注册</RouterLink>
       </div>
     </div>
-  </div>
+  </main>
 </template>
 
 <style scoped>
@@ -126,7 +128,7 @@ async function handleLogin(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #eef1fe 0%, #f6f7fb 55%, #e9f6fb 100%);
+  background: linear-gradient(135deg, #eef1fe 0%, var(--color-bg) 55%, #e9f6fb 100%);
   position: relative;
   overflow-y: auto; /* 键盘弹起/小屏时允许滚动到登录卡片 */
   -webkit-overflow-scrolling: touch;
@@ -139,7 +141,7 @@ async function handleLogin(): Promise<void> {
   height: 540px;
   top: -180px;
   left: -140px;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.18), rgba(99, 102, 241, 0) 70%);
+  background: radial-gradient(circle, rgba(var(--color-brand-light-rgb),0.18), rgba(var(--color-brand-light-rgb),0) 70%);
 }
 .login-page::after {
   content: "";
@@ -148,7 +150,7 @@ async function handleLogin(): Promise<void> {
   height: 480px;
   bottom: -170px;
   right: -120px;
-  background: radial-gradient(circle, rgba(6, 182, 212, 0.16), rgba(6, 182, 212, 0) 70%);
+  background: radial-gradient(circle, rgba(var(--color-accent-2-rgb),0.16), rgba(var(--color-accent-2-rgb),0) 70%);
 }
 .login-card {
   position: relative;

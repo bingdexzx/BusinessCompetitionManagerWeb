@@ -2,7 +2,7 @@
   <div class="dashboard page">
     <PageHeader :title="layout?.title || '仪表盘'">
       <template #actions>
-        <el-button @click="load">刷新</el-button>
+        <el-button :icon="Refresh" @click="load">刷新</el-button>
       </template>
     </PageHeader>
     <el-alert
@@ -127,6 +127,7 @@ import type { DashboardComponent, DashboardLayout } from '@/api/dashboardApi'
 import type { Company, CompanyField, CompanyTable } from '@/api/types'
 import { errorMessage } from '@/utils/errors'
 import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import { subscribeCompetition, useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
 import { useCountUp, useFlash } from '@/composables/useMotion'
@@ -516,4 +517,4 @@ useResourceRefresh(
     grid-column: auto;
   }
 }
-</style>
+</style>

@@ -29,7 +29,7 @@
           <div class="section-head">
             <span class="section-title section-title--compact">消费者需求</span>
             <div class="section-actions">
-              <el-button v-if="canEdit" size="small" type="success" plain @click="openAddDemand(region)">
+              <el-button v-if="canEdit" size="small" type="primary" plain @click="openAddDemand(region)">
                 + 添加需求
               </el-button>
               <el-button v-if="canEdit" size="small" type="primary" plain @click="openAddFrame(region, 'top')">
@@ -45,8 +45,26 @@
               <div class="frame-top">
                 <span class="frame-name" :title="d.productName">{{ d.productName }}</span>
                 <div v-if="canEdit" class="frame-actions">
-                  <el-icon class="fa-edit" title="编辑" @click="openEditDemand(region, d)"><Edit /></el-icon>
-                  <el-icon class="fa-del" title="删除" @click="removeDemand(region, d)"><Close /></el-icon>
+                  <el-icon
+                    class="fa-edit"
+                    role="button"
+                    tabindex="0"
+                    title="编辑"
+                    aria-label="编辑"
+                    @click="openEditDemand(region, d)"
+                    @keydown.enter.prevent="openEditDemand(region, d)"
+                    @keydown.space.prevent="openEditDemand(region, d)"
+                  ><Edit /></el-icon>
+                  <el-icon
+                    class="fa-del"
+                    role="button"
+                    tabindex="0"
+                    title="删除"
+                    aria-label="删除"
+                    @click="removeDemand(region, d)"
+                    @keydown.enter.prevent="removeDemand(region, d)"
+                    @keydown.space.prevent="removeDemand(region, d)"
+                  ><Close /></el-icon>
                 </div>
               </div>
               <div class="frame-value value-num">
@@ -58,8 +76,26 @@
               <div class="frame-top">
                 <span class="frame-name" :title="card.displayName">{{ card.displayName }}</span>
                 <div v-if="canEdit" class="frame-actions">
-                  <el-icon class="fa-edit" title="编辑" @click="openEditFrame(region, card)"><Edit /></el-icon>
-                  <el-icon class="fa-del" title="移除" @click="removeFrame(region, card)"><Close /></el-icon>
+                  <el-icon
+                    class="fa-edit"
+                    role="button"
+                    tabindex="0"
+                    title="编辑"
+                    aria-label="编辑"
+                    @click="openEditFrame(region, card)"
+                    @keydown.enter.prevent="openEditFrame(region, card)"
+                    @keydown.space.prevent="openEditFrame(region, card)"
+                  ><Edit /></el-icon>
+                  <el-icon
+                    class="fa-del"
+                    role="button"
+                    tabindex="0"
+                    title="移除"
+                    aria-label="移除"
+                    @click="removeFrame(region, card)"
+                    @keydown.enter.prevent="removeFrame(region, card)"
+                    @keydown.space.prevent="removeFrame(region, card)"
+                  ><Close /></el-icon>
                 </div>
               </div>
               <div class="frame-value value-num">{{ formatValue(card) }}</div>
@@ -83,8 +119,26 @@
               <div class="frame-top">
                 <span class="frame-name" :title="card.displayName">{{ card.displayName }}</span>
                 <div v-if="canEdit" class="frame-actions">
-                  <el-icon class="fa-edit" title="编辑" @click="openEditFrame(region, card)"><Edit /></el-icon>
-                  <el-icon class="fa-del" title="移除" @click="removeFrame(region, card)"><Close /></el-icon>
+                  <el-icon
+                    class="fa-edit"
+                    role="button"
+                    tabindex="0"
+                    title="编辑"
+                    aria-label="编辑"
+                    @click="openEditFrame(region, card)"
+                    @keydown.enter.prevent="openEditFrame(region, card)"
+                    @keydown.space.prevent="openEditFrame(region, card)"
+                  ><Edit /></el-icon>
+                  <el-icon
+                    class="fa-del"
+                    role="button"
+                    tabindex="0"
+                    title="移除"
+                    aria-label="移除"
+                    @click="removeFrame(region, card)"
+                    @keydown.enter.prevent="removeFrame(region, card)"
+                    @keydown.space.prevent="removeFrame(region, card)"
+                  ><Close /></el-icon>
                 </div>
               </div>
               <div class="frame-value value-num">{{ formatValue(card) }}</div>
@@ -98,7 +152,16 @@
               <div class="frame-top">
                 <span class="frame-name" :title="f.name">{{ f.name }}</span>
                 <div v-if="canEdit" class="frame-actions">
-                  <el-icon class="fa-edit" title="修改值" @click="openRegionFieldValue(region, f)"><Edit /></el-icon>
+                  <el-icon
+                    class="fa-edit"
+                    role="button"
+                    tabindex="0"
+                    title="修改值"
+                    aria-label="修改值"
+                    @click="openRegionFieldValue(region, f)"
+                    @keydown.enter.prevent="openRegionFieldValue(region, f)"
+                    @keydown.space.prevent="openRegionFieldValue(region, f)"
+                  ><Edit /></el-icon>
                 </div>
               </div>
               <div class="frame-value value-num">{{ formatRegionFieldValue(f.value) }}</div>
@@ -180,7 +243,7 @@
       </el-form>
       <template #footer>
         <el-button @click="showDemand = false">取消</el-button>
-        <el-button type="success" :loading="savingDemand" @click="saveDemand">保存</el-button>
+        <el-button type="primary" :loading="savingDemand" @click="saveDemand">保存</el-button>
       </template>
     </el-dialog>
 
@@ -733,7 +796,7 @@ useResourceRefresh(
   background: var(--color-warning-soft);
   border: 1px solid rgba(var(--color-warning-soft-rgb), 0.3);
   border-radius: 6px;
-  color: #b45309;
+  color: var(--color-warning-soft-fg);
   font-size: 13px;
 }
 

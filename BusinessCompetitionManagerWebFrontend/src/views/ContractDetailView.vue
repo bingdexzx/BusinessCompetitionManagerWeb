@@ -824,7 +824,7 @@ async function terminate(): Promise<void> {
             </span>
           </div>
         </div>
-        <div v-if="canOperateContract" class="head-actions" role="group" aria-label="合同操作">
+        <div v-if="canOperateContract" class="page-actions" role="group" aria-label="合同操作">
           <template v-if="contract?.status === 'DRAFT'">
             <el-button :loading="actionLoading" @click="openDraftEdit">编辑草稿</el-button>
             <el-button type="primary" :loading="actionLoading" @click="doSubmit">提交</el-button>
@@ -1608,15 +1608,7 @@ async function terminate(): Promise<void> {
 .meta-muted {
   color: var(--color-text-tertiary);
 }
-.head-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-.head-actions .action-hint {
+.page-actions .action-hint {
   color: var(--color-text-secondary);
   font-size: var(--font-sm);
   order: -1;
@@ -2060,7 +2052,7 @@ async function terminate(): Promise<void> {
   .head-panel {
     padding: 14px 16px;
   }
-  .head-actions {
+  .page-actions {
     width: 100%;
     justify-content: flex-start;
   }

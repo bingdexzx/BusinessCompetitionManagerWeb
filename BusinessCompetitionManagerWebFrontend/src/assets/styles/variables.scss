@@ -3,7 +3,11 @@
   --color-primary: #4f46e5;
   --color-primary-rgb: 79, 70, 229;
   --color-accent: #8b5cf6;
+  --color-accent-rgb: 139, 92, 246;
   --color-accent-2: #06b6d4;
+  --color-accent-2-rgb: 6, 182, 212;
+  // 品牌渐变起点（#6366f1）：光晕/流光等需要带透明度场景的 rgb 三元组
+  --color-brand-light-rgb: 99, 102, 241;
 
   // Signature gradient (AI product look)
   --gradient-brand: linear-gradient(135deg, #6366f1 0%, #8b5cf6 45%, #06b6d4 100%);
@@ -23,6 +27,7 @@
 
   // ===== Status =====
   --color-success: #16a34a;
+  --color-success-rgb: 22, 163, 74;
   --color-warning: #f59e0b;
   --color-danger: #ef4444;
 

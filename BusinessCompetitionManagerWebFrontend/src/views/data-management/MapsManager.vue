@@ -2,9 +2,9 @@
   <div class="maps-manager page">
     <PageHeader :title="canEdit ? '地图管理' : '地图'">
       <template #actions>
-      <div class="mm-actions">
+        <el-button v-if="canEdit" type="primary" plain @click="openCreateDialog">新建节点</el-button>
         <el-button type="default" @click="fitCanvas">适应画布</el-button>
-        <el-button :loading="loading" @click="loadData">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
         <el-button
           v-if="canEdit"
           :type="connectMode ? 'warning' : 'default'"
@@ -29,7 +29,6 @@
           @click="toggleBgEditMode"
           >{{ bgEditMode ? "完成背景编辑" : "背景编辑" }}</el-button
         >
-      </div>
       </template>
     </PageHeader>
 
@@ -402,10 +401,15 @@
 
         <!-- 图例 / 图层开关：编辑者和只读用户都可按图层显示隐藏 -->
         <div class="mm-legend-panel" :class="{ collapsed: legendCollapsed }">
-          <div class="legend-header" @click="legendCollapsed = !legendCollapsed">
+          <button
+            type="button"
+            class="legend-header"
+            :aria-expanded="!legendCollapsed"
+            @click="legendCollapsed = !legendCollapsed"
+          >
             <span class="legend-title">图例</span>
             <span class="legend-caret">{{ legendCollapsed ? "展开" : "收起" }}</span>
-          </div>
+          </button>
           <div v-show="!legendCollapsed" class="legend-body">
             <div class="legend-section">
               <div class="legend-section-title">节点类型</div>
@@ -775,12 +779,16 @@
     <Teleport to="body">
       <div
         v-if="contextMenu.visible"
+        ref="contextMenuRef"
         class="context-menu"
+        role="menu"
+        aria-label="地图操作菜单"
         :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
+        @keydown.esc.prevent="contextMenu.visible = false"
       >
         <template v-if="contextMenu.type === 'stage'">
-          <div class="menu-item" @click="openCreateAtContext">在此新建节点</div>
-          <div class="menu-item" @click="contextMenu.visible = false">取消</div>
+          <button type="button" class="menu-item" role="menuitem" @click="openCreateAtContext">在此新建节点</button>
+          <button type="button" class="menu-item" role="menuitem" @click="contextMenu.visible = false">取消</button>
         </template>
       </div>
     </Teleport>
@@ -1003,7 +1011,8 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Upload } from "@element-plus/icons-vue";
+import { Refresh, Upload } from "@element-plus/icons-vue";
+import { UI_COLORS } from "@/utils/themeColors";
 import { createRegion, deleteRegion, getRegionMapOverview } from "@/api";
 import {
   getMapLayer,
@@ -1485,6 +1494,18 @@ const contextMenu = reactive({
   type: "" as "node" | "stage" | "",
   data: null as any,
 });
+const contextMenuRef = ref<HTMLElement | null>(null);
+
+// 右键菜单打开时把焦点交给第一个菜单项，键盘用户 Tab/Shift+Tab 即可操作，Esc 关闭
+watch(
+  () => contextMenu.visible,
+  (visible) => {
+    if (!visible) return;
+    void nextTick(() => {
+      contextMenuRef.value?.querySelector<HTMLButtonElement>("button.menu-item")?.focus();
+    });
+  },
+);
 
 const bottomTab = ref("nodeTypes");
 
@@ -1571,9 +1592,9 @@ function getNodeCircleConfig(node: MapNode) {
     radius: nodeRadius.value,
     fill: getNodeColor(node),
     stroke: isStart
-      ? "#16a34a"
+      ? UI_COLORS.success
       : isEnd
-        ? "#ef4444"
+        ? UI_COLORS.danger
         : selected
           ? "#1D2129"
           : isolated
@@ -2590,14 +2611,14 @@ function getRouteLineConfig(edge: MapEdge) {
   const isLand = edge.id <= -300000;
   return {
     points,
-    stroke: isLand ? "#16a34a" : isAccess ? "#9ca3af" : "#f59e0b",
+    stroke: isLand ? UI_COLORS.success : isAccess ? UI_COLORS.textTertiary : UI_COLORS.warning,
     strokeWidth: isLand ? 4 : isAccess ? 3 : 5,
     dash: isAccess && !isLand ? [7, 5] : undefined,
     opacity: isAccess ? 0.9 : 0.95,
     lineCap: "round",
     listening: false,
     perfectDrawEnabled: false,
-    shadowColor: isLand || !isAccess ? "#f59e0b" : "",
+    shadowColor: isLand || !isAccess ? UI_COLORS.warning : "",
     shadowBlur: isAccess && !isLand ? 0 : 5,
   };
 }
@@ -2691,7 +2712,7 @@ function getPolygonLabelConfig(
     y: sum.y / ring.length - 6,
     text: feature.name,
     fontSize: 10,
-    fill: "#374151",
+    fill: UI_COLORS.textRegular,
     opacity: 0.72,
     listening: false,
   };
@@ -3972,24 +3993,6 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
-.mm-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 0 12px;
-  flex-shrink: 0;
-}
-.mm-title {
-  margin: 0;
-}
-.mm-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
 
 .mm-body {
   flex: 1;
@@ -4109,7 +4112,7 @@ onBeforeUnmount(() => {
   border: 1px solid #dbe3ef;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.92);
-  color: #374151;
+  color: var(--el-text-color-regular);
   font-size: 12px;
   box-shadow: 0 2px 8px rgba(31, 41, 55, 0.08);
 }
@@ -4147,7 +4150,7 @@ onBeforeUnmount(() => {
 
 .nav-hint {
   margin: 4px 0 10px;
-  color: #9ca3af;
+  color: var(--color-text-tertiary);
   font-size: 12px;
 }
 
@@ -4166,12 +4169,12 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   border-radius: 50%;
 }
-.nav-dot-start { background: #16a34a; }
-.nav-dot-end { background: #ef4444; }
+.nav-dot-start { background: var(--color-success); }
+.nav-dot-end { background: var(--color-danger); }
 
 .nav-label {
   flex: 0 0 auto;
-  color: #6b7280;
+  color: var(--color-text-secondary);
 }
 
 .nav-name {
@@ -4208,12 +4211,12 @@ onBeforeUnmount(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  color: #f59e0b;
+  color: var(--color-warning);
   font-size: 16px;
 }
 
 .nav-result-line span {
-  color: #6b7280;
+  color: var(--color-text-secondary);
   font-size: 12px;
 }
 
@@ -4221,14 +4224,14 @@ onBeforeUnmount(() => {
   max-height: 150px;
   margin-top: 8px;
   overflow-y: auto;
-  color: #374151;
+  color: var(--el-text-color-regular);
   font-size: 12px;
   line-height: 1.7;
 }
 
 .nav-segments {
   margin-top: 6px;
-  color: #9ca3af;
+  color: var(--color-text-tertiary);
   font-size: 11px;
   line-height: 1.6;
 }
@@ -4241,7 +4244,7 @@ onBeforeUnmount(() => {
 
 .nav-summary-title {
   margin-bottom: 4px;
-  color: #6b7280;
+  color: var(--color-text-secondary);
   font-size: 11px;
 }
 
@@ -4371,12 +4374,15 @@ onBeforeUnmount(() => {
 }
 .legend-header {
   display: flex;
+  width: 100%;
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
   cursor: pointer;
   user-select: none;
+  font: inherit;
   background: #fafafa;
+  border: none;
   border-bottom: 1px solid var(--color-border-strong);
 }
 .legend-title {
@@ -4568,10 +4574,16 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border-strong);
 }
 .menu-item {
+  display: block;
+  width: 100%;
   padding: 8px 16px;
   font-size: 13px;
+  font-family: inherit;
+  text-align: left;
   cursor: pointer;
   color: var(--color-text-primary);
+  border: none;
+  background: none;
   transition: background 0.12s;
 }
 .menu-item:hover {
@@ -4588,7 +4600,7 @@ onBeforeUnmount(() => {
   background: var(--color-warning-soft);
   border: 1px solid rgba(var(--color-warning-soft-rgb), 0.3);
   border-radius: 6px;
-  color: #b45309;
+  color: var(--color-warning-soft-fg);
   font-size: 13px;
 }
 

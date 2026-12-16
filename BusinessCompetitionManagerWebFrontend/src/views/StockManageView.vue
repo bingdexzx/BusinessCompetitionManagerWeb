@@ -383,7 +383,6 @@ watch(
 
     <PageHeader title="交易管理">
       <template #actions>
-      <div class="mm-actions">
         <el-tag type="info" effect="plain">轮次：{{ roundReady ? round : '—' }}</el-tag>
         <el-tag v-if="lastSyncAt" type="success" effect="plain">
           同步于 {{ formatDateTime(lastSyncAt) }}
@@ -392,7 +391,6 @@ watch(
           <el-icon><Refresh /></el-icon>
           <span>同步</span>
         </el-button>
-      </div>
       </template>
     </PageHeader>
 
@@ -662,20 +660,6 @@ watch(
 </template>
 
 <style scoped lang="scss">
-.mm-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.mm-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
 
 .card-head {
   display: flex;

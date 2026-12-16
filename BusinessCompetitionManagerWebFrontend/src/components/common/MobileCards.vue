@@ -36,6 +36,7 @@ const props = withDefaults(
     loading?: boolean;
     rowKey?: (row: T) => string | number;
     titleKey?: string;
+    titleFormatter?: (row: T) => string;
     emptyText?: string;
   }>(),
   { loading: false, titleKey: "name", emptyText: "暂无记录" },
@@ -60,6 +61,10 @@ function colKey(col: MobileColumn): string {
 }
 
 function titleFor(row: T): string {
+  if (props.titleFormatter) {
+    const t = props.titleFormatter(row);
+    if (t) return t;
+  }
   const t = getNested(row, props.titleKey);
   if (t != null && t !== "") return String(t);
   const first = props.columns[0];

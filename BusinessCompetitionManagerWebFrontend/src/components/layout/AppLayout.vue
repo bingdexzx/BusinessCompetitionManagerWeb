@@ -12,11 +12,11 @@
     ></div>
     <div class="app-main">
       <TopBar :show-menu-toggle="isCompact" @toggle="mobileNavOpen = !mobileNavOpen" />
-      <div ref="contentRef" class="app-content">
+      <main ref="contentRef" class="app-content">
         <div class="route-wrap">
           <slot />
         </div>
-      </div>
+      </main>
     </div>
 
     <UpdateLogDialog />
@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
   right: -120px;
   width: 420px;
   height: 420px;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.08), rgba(6, 182, 212, 0) 70%);
+  background: radial-gradient(circle, rgba(var(--color-brand-light-rgb),0.08), rgba(var(--color-accent-2-rgb),0) 70%);
   pointer-events: none;
   z-index: 0;
   animation: glow-drift 20s ease-in-out infinite alternate;
@@ -173,7 +173,7 @@ onBeforeUnmount(() => {
   left: 200px;
   width: 380px;
   height: 380px;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.06), rgba(139, 92, 246, 0) 70%);
+  background: radial-gradient(circle, rgba(var(--color-accent-rgb),0.06), rgba(var(--color-accent-rgb),0) 70%);
   pointer-events: none;
   z-index: 0;
   animation: glow-drift 25s ease-in-out infinite alternate-reverse;

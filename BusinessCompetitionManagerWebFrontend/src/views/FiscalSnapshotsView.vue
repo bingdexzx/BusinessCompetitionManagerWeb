@@ -2,6 +2,8 @@
 // 财年字段快照查询：仅系统超级管理员可见（路由、侧栏、接口三层限制）
 import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { getFiscalFieldSnapshots, getFiscalYears } from '@/api'
@@ -58,6 +60,18 @@ const sortedYears = computed(() =>
   [...years.value].sort((left, right) => right.year - left.year),
 )
 const scopeLabel = computed(() => (scope.value === 'COMPANY' ? '公司' : '区域'))
+const { isPhone } = useBreakpoint()
+
+// 移动端卡片列：主体列按当前筛选条件出现
+const mobileColumns = computed(() => {
+  const cols: Array<{ label: string; prop?: string; slot?: string; formatter?: (row: SnapshotRow) => unknown }> = []
+  if (subjectId.value === null) cols.push({ label: scopeLabel.value, prop: 'subjectName' })
+  cols.push({ label: '字段', slot: 'field' })
+  cols.push({ label: '字段键', prop: 'key' })
+  if (scope.value === 'COMPANY') cols.push({ label: '数据表', formatter: (row: SnapshotRow) => dataTableLabel(row.dataTable) })
+  cols.push({ label: '快照值', formatter: (row: SnapshotRow) => toDisplay(row.value) })
+  return cols
+})
 const subjectGroups = computed<FiscalFieldSnapshotSubject[]>(() =>
   scope.value === 'COMPANY'
     ? snapshot.value?.companies ?? []
@@ -225,16 +239,18 @@ onMounted(loadYears)
       </template>
     </PageHeader>
 
-    <section class="panel snapshot-panel">
-      <div class="panel-head">
-        <div class="panel-heading">
-          <h2 class="section-title">{{ scopeLabel }}字段快照</h2>
-          <span class="count-tip value-num">共 {{ filteredRows.length }} 条</span>
+    <el-card shadow="never" class="snapshot-panel">
+      <template #header>
+        <div class="panel-head">
+          <div class="panel-heading">
+            <h2 class="section-title">{{ scopeLabel }}字段快照</h2>
+            <span class="count-tip value-num">共 {{ filteredRows.length }} 条</span>
+          </div>
+          <span v-if="snapshot?.capturedAt" class="capture-time">
+            生成时间 {{ formatDateTime(snapshot.capturedAt) }}
+          </span>
         </div>
-        <span v-if="snapshot?.capturedAt" class="capture-time">
-          生成时间 {{ formatDateTime(snapshot.capturedAt) }}
-        </span>
-      </div>
+      </template>
 
       <el-form
         :inline="true"
@@ -298,6 +314,7 @@ onMounted(loadYears)
       </el-form>
 
       <el-table
+        v-if="!isPhone"
         v-loading="snapshotLoading"
         :data="pagedRows"
         border
@@ -343,6 +360,22 @@ onMounted(loadYears)
           </template>
         </el-table-column>
       </el-table>
+      <MobileCards
+        v-else
+        :data="pagedRows"
+        :columns="mobileColumns"
+        :loading="snapshotLoading"
+        :row-key="(row: SnapshotRow) => `${row.subjectId}-${row.key}`"
+        title-key="name"
+        :empty-text="emptyDescription"
+      >
+        <template #field="{ row }">
+          <span class="field-name">{{ row.name }}</span>
+          <el-tag v-if="row.fieldType" size="small" effect="plain" class="field-type-tag">
+            {{ fieldTypeLabel(row.fieldType) }}
+          </el-tag>
+        </template>
+      </MobileCards>
 
       <div v-if="totalPages > 1" class="pager">
         <el-pagination
@@ -353,7 +386,7 @@ onMounted(loadYears)
           background
         />
       </div>
-    </section>
+    </el-card>
   </div>
 </template>
 
@@ -362,9 +395,6 @@ onMounted(loadYears)
   gap: 16px;
 }
 
-.snapshot-panel {
-  padding: 18px 20px;
-}
 
 .panel-head {
   display: flex;
@@ -372,9 +402,9 @@ onMounted(loadYears)
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin: 0 -20px 14px;
-  padding: 0 20px 12px;
-  border-bottom: 1px solid var(--color-border);
+}
+.panel-head .section-title {
+  margin-bottom: 0;
 }
 
 .panel-heading {

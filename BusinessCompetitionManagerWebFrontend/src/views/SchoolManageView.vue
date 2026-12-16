@@ -3,12 +3,19 @@
 // 删除学校不删账号（后端 User.school 为 SET_NULL，仅清空归属）。
 import { onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { createSchool, deleteSchool, getSchools, updateSchool } from '@/api'
 import type { School } from '@/api/types'
 import { errorMessage } from '@/utils/errors'
+
+const { isPhone } = useBreakpoint()
+const mobileColumns = [
+  { label: '地区', formatter: (row: School) => row.region || '—' },
+]
 import { useResourceRefresh } from '@/composables/useNotifications'
 const schools = ref<School[]>([])
 const loading = ref(false)
@@ -109,13 +116,13 @@ onMounted(() => void load())
               @clear="load"
             />
             <el-button type="primary" :icon="Search" @click="load">查询</el-button>
-            <el-button :icon="Refresh" @click="load">刷新</el-button>
+            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
             <el-button type="primary" :icon="Plus" @click="openCreate">新建学校</el-button>
           </div>
         </div>
       </template>
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-<el-table :data="schools" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
+<el-table v-if="!isPhone" :data="schools" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
         <el-table-column prop="name" label="学校名称" min-width="220" show-overflow-tooltip />
         <el-table-column label="地区" min-width="160">
           <template #default="{ row }">{{ row.region || '—' }}</template>
@@ -132,6 +139,22 @@ onMounted(() => void load())
           <el-empty description="暂无学校，点击「新建学校」创建" :image-size="72" />
         </template>
       </el-table>
+      <MobileCards
+        v-else
+        :data="schools"
+        :columns="mobileColumns"
+        :loading="loading && hasLoaded"
+        :row-key="(row: School) => row.id"
+        title-key="name"
+        empty-text="暂无学校，点击「新建学校」创建"
+      >
+        <template #actions="{ row }">
+          <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+          <el-button link type="danger" size="small" class="op-danger" @click="onDelete(row)">
+            删除
+          </el-button>
+        </template>
+      </MobileCards>
     </el-card>
     <el-dialog
       v-model="dialogVisible"
@@ -194,4 +217,4 @@ onMounted(() => void load())
   gap: 8px;
   flex-wrap: wrap;
 }
-</style>
+</style>

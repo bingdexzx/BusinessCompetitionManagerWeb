@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createJob, getFiscalYears, waitJob } from '@/api'
 import type { FiscalYear } from '@/api/types'
@@ -31,6 +33,13 @@ const canManage = computed(() => auth.isSuperuser)
 
 // ---------- 财年列表 ----------
 const years = ref<FiscalYear[]>([])
+const { isPhone } = useBreakpoint()
+
+const mobileColumns = [
+  { label: '状态', slot: 'status' },
+  { label: '开启时间', formatter: (row: FiscalYear) => formatDateTime(row.openedAt) },
+  { label: '结束时间', formatter: (row: FiscalYear) => formatDateTime(row.closedAt) },
+]
 const loading = ref(false)
 const acting = ref(false)
 
@@ -124,9 +133,10 @@ watch(() => props.cid, loadYears)
     </div>
 
     <!-- 财年列表 -->
-    <section class="panel">
+    <el-card shadow="never">
       <h2 class="section-title">财年一览</h2>
       <el-table
+        v-if="!isPhone"
         v-loading="loading"
         :data="years"
         row-key="id"
@@ -160,7 +170,22 @@ watch(() => props.cid, loadYears)
           </template>
         </el-table-column>
       </el-table>
-    </section>
+      <MobileCards
+        v-else
+        :data="years"
+        :columns="mobileColumns"
+        :loading="loading"
+        :row-key="(row: FiscalYear) => row.id"
+        :title-formatter="(row: FiscalYear) => `FY${row.year}`"
+        empty-text="暂无财年"
+      >
+        <template #status="{ row }">
+          <el-tag :type="statusMeta(row.status).type">
+            {{ row.statusLabel || statusMeta(row.status).label }}
+          </el-tag>
+        </template>
+      </MobileCards>
+    </el-card>
   </div>
 </template>
 
@@ -196,10 +221,6 @@ watch(() => props.cid, loadYears)
 
 .section-title {
   margin-bottom: 14px;
-}
-
-.panel {
-  padding: 20px 22px;
 }
 
 .fy-year {

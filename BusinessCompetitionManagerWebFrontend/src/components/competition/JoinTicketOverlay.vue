@@ -379,8 +379,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   overflow: hidden;
   background:
-    radial-gradient(65% 52% at 50% 26%, #eef0ff 0%, rgba(246, 247, 251, 0) 72%),
-    radial-gradient(45% 45% at 84% 78%, rgba(6, 182, 212, 0.1), transparent 74%),
+    radial-gradient(65% 52% at 50% 26%, #eef0ff 0%, rgba(var(--color-bg-rgb),0) 72%),
+    radial-gradient(45% 45% at 84% 78%, rgba(var(--color-accent-2-rgb),0.1), transparent 74%),
     var(--color-bg);
   color: var(--color-text-primary);
   font-family:
@@ -554,9 +554,9 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: -30%;
   background:
-    radial-gradient(34% 42% at 50% 34%, rgba(99, 102, 241, 0.16), transparent 72%),
-    radial-gradient(28% 34% at 18% 76%, rgba(139, 92, 246, 0.1), transparent 74%),
-    radial-gradient(30% 34% at 84% 18%, rgba(6, 182, 212, 0.1), transparent 74%);
+    radial-gradient(34% 42% at 50% 34%, rgba(var(--color-brand-light-rgb),0.16), transparent 72%),
+    radial-gradient(28% 34% at 18% 76%, rgba(var(--color-accent-rgb),0.1), transparent 74%),
+    radial-gradient(30% 34% at 84% 18%, rgba(var(--color-accent-2-rgb),0.1), transparent 74%);
   filter: blur(12px);
 }
 
@@ -564,8 +564,8 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(79, 70, 229, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(79, 70, 229, 0.05) 1px, transparent 1px);
+    linear-gradient(rgba(var(--color-primary-rgb),0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--color-primary-rgb),0.05) 1px, transparent 1px);
   background-size: 48px 48px;
   mask-image: radial-gradient(60% 60% at 50% 42%, #000 24%, transparent 100%);
   opacity: 0.75;
@@ -599,7 +599,7 @@ onBeforeUnmount(() => {
   padding: 5px 12px;
   border-radius: var(--radius-full);
   background: var(--color-success-soft);
-  color: #15803d;
+  color: var(--color-success-soft-fg);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -610,7 +610,7 @@ onBeforeUnmount(() => {
   height: 6px;
   border-radius: 50%;
   background: var(--color-success);
-  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.13);
+  box-shadow: 0 0 0 3px rgba(var(--color-success-rgb),0.13);
 }
 
 .jt-heading-title {
@@ -640,7 +640,7 @@ onBeforeUnmount(() => {
   width: min(480px, 76%);
   height: 26px;
   border-radius: 50%;
-  background: radial-gradient(ellipse, rgba(79, 70, 229, 0.22), transparent 70%);
+  background: radial-gradient(ellipse, rgba(var(--color-primary-rgb),0.22), transparent 70%);
   filter: blur(10px);
   opacity: 0;
   transform: translateX(-50%) scale(0.8);
@@ -765,7 +765,7 @@ onBeforeUnmount(() => {
   inset: 0;
   z-index: 4;
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(79, 70, 229, 0.08);
+  border: 1px solid rgba(var(--color-primary-rgb),0.08);
   pointer-events: none;
 }
 
@@ -778,7 +778,7 @@ onBeforeUnmount(() => {
   inset: 0;
   z-index: 1;
   border-radius: var(--radius-lg);
-  background: radial-gradient(70% 100% at 88% 0, rgba(99, 102, 241, 0.1), transparent 58%);
+  background: radial-gradient(70% 100% at 88% 0, rgba(var(--color-brand-light-rgb),0.1), transparent 58%);
   opacity: 0.9;
   pointer-events: none;
 }
@@ -806,7 +806,7 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
   background: repeating-linear-gradient(
     180deg,
-    rgba(79, 70, 229, 0.5) 0 6px,
+    rgba(var(--color-primary-rgb),0.5) 0 6px,
     transparent 6px 12px
   );
   opacity: 0;
@@ -910,7 +910,7 @@ onBeforeUnmount(() => {
 /* 没传纪念票图时：留白但加一点柔和底色，不至于像空白 */
 .jt-main:not(.has-image) {
   background-image:
-    radial-gradient(120% 90% at 18% 0%, rgba(99, 102, 241, 0.07), transparent 62%),
+    radial-gradient(120% 90% at 18% 0%, rgba(var(--color-brand-light-rgb),0.07), transparent 62%),
     linear-gradient(135deg, #ffffff 0%, #fdfdfe 56%, #f4f5ff 100%);
   background-position: center, center;
   background-size: cover, cover;
@@ -1053,9 +1053,9 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   flex-direction: column;
   gap: 3px;
-  border-left: 2px dashed rgba(79, 70, 229, 0.2);
+  border-left: 2px dashed rgba(var(--color-primary-rgb),0.2);
   border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
-  background: linear-gradient(160deg, rgba(99, 102, 241, 0.07), rgba(6, 182, 212, 0.05));
+  background: linear-gradient(160deg, rgba(var(--color-brand-light-rgb),0.07), rgba(var(--color-accent-2-rgb),0.05));
 }
 
 .jt-stub-label {
@@ -1103,7 +1103,7 @@ onBeforeUnmount(() => {
   height: 6px;
   border-radius: 50%;
   background: var(--color-primary);
-  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.12);
+  box-shadow: 0 0 0 4px rgba(var(--color-primary-rgb),0.12);
   animation: jt-pulse 1.2s ease-in-out infinite;
 }
 
@@ -1135,7 +1135,7 @@ onBeforeUnmount(() => {
 }
 
 .jt-btn:hover {
-  border-color: rgba(79, 70, 229, 0.38);
+  border-color: rgba(var(--color-primary-rgb),0.38);
   color: var(--color-primary);
   box-shadow: var(--shadow-sm);
 }

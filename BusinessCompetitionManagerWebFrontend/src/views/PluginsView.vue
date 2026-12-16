@@ -2,7 +2,9 @@
 // 插件管理（仅系统超级管理员）：随比赛包上传的不可变插件注册表 + 执行审计
 import { onMounted, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, Refresh, Search } from '@element-plus/icons-vue'
 import { dryRunContractPlugin, getPlugins } from '@/api'
@@ -19,6 +21,25 @@ const props = defineProps<{ cid: string }>()
 const kindFilter = ref<'' | PluginKind>('')
 const plugins = ref<PluginRecord[]>([])
 const loading = ref(false)
+const { isPhone } = useBreakpoint()
+
+// 移动端卡片列：审计明细（桌面为展开列）内联到卡片尾部
+const mobileColumns = [
+  { label: '类型', slot: 'kind' },
+  { label: '标识（key）', prop: 'key' },
+  { label: '版本', formatter: (row: PluginRecord) => row.version },
+  { label: 'SHA-256', formatter: (row: PluginRecord) => truncate(row.sha256, 12) },
+  { label: '文件名', prop: 'fileName' },
+  { label: '上传人', formatter: (row: PluginRecord) => row.uploadedByUsername || (row.uploadedBy ? `用户 #${row.uploadedBy}` : '—') },
+  { label: '上传时间', formatter: (row: PluginRecord) => formatDateTime(row.createdAt) },
+  { label: '审计明细', slot: 'audit' },
+]
+
+// 移动端审计明细展开状态（桌面表格为 type=expand 列）
+const auditOpenId = ref<number | null>(null)
+function toggleAudit(row: PluginRecord): void {
+  auditOpenId.value = auditOpenId.value === row.id ? null : row.id
+}
 /** 首屏骨架 → 之后刷新用 v-loading */
 const hasLoaded = ref(false);
 async function load(): Promise<void> {
@@ -101,12 +122,12 @@ onMounted(() => void load())
               <el-option label="产业插件（INDUSTRY）" value="INDUSTRY" />
             </el-select>
             <el-button type="primary" :icon="Search" @click="load">查询</el-button>
-            <el-button :icon="Refresh" @click="load">刷新</el-button>
+            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
           </div>
         </div>
       </template>
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-<el-table :data="plugins" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
+<el-table v-if="!isPhone" :data="plugins" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="audit-body">
@@ -174,6 +195,41 @@ onMounted(() => void load())
           <el-empty description="暂无插件" :image-size="72" />
         </template>
       </el-table>
+      <MobileCards
+        v-else
+        :data="plugins"
+        :columns="mobileColumns"
+        :loading="loading && hasLoaded"
+        :row-key="(row: PluginRecord) => row.id"
+        title-key="name"
+        empty-text="暂无插件"
+      >
+        <template #kind="{ row }">
+          <el-tag size="small" :type="row.kind === 'CONTRACT' ? 'primary' : 'success'">
+            {{ KIND_LABELS[row.kind as PluginKind] ?? row.kind }}
+          </el-tag>
+        </template>
+        <template #actions="{ row }">
+          <el-button v-if="row.kind === 'CONTRACT'" link type="primary" size="small" :loading="dryRunning" @click="runDryRun(row)">
+            试跑
+          </el-button>
+          <el-button link type="primary" size="small" @click="toggleAudit(row)">
+            审计（{{ row.auditTrail?.length ?? 0 }}）
+          </el-button>
+        </template>
+        <template #audit="{ row }">
+          <div v-if="auditOpenId === row.id" class="audit-body">
+            <el-empty v-if="!row.auditTrail?.length" description="暂无审计记录" :image-size="72" />
+            <div v-for="(entry, i) in row.auditTrail" :key="i" class="audit-item">
+              <div class="audit-head">
+                <el-tag size="small" type="info">{{ entry.event }}</el-tag>
+                <span class="audit-actor">{{ entry.actor }}</span>
+              </div>
+              <pre class="audit-detail">{{ prettyDetail(entry.detail) }}</pre>
+            </div>
+          </div>
+        </template>
+      </MobileCards>
     </el-card>
     <el-dialog v-model="dryRunVisible" :title="`插件试跑 · ${dryRunTitle}`" width="720px">
       <el-alert

@@ -47,11 +47,13 @@ const elapsed = computed(() => {
   return days > 0 ? `${days}天 ${clock}` : clock
 })
 
+// 可访问名必须包含可见文本（axe label-content-name-mismatch）：loading/空态/常规三种都拼入可见字样
 const ariaLabel = computed(() => {
-  if (!target.value) return '当前财年：暂无'
+  if (!loaded.value) return '财年加载中…'
+  if (!target.value) return '财年：暂无财年'
   return current.value
-    ? `当前财年 FY${target.value.year} 进行中，已进行 ${elapsed.value}`
-    : `当前财年 FY${target.value.year} ${stateLabel.value}`
+    ? `财年 FY${target.value.year} 进行中${elapsed.value ? `，已进行 ${elapsed.value}` : ''}`
+    : `财年 FY${target.value.year} ${stateLabel.value}`
 })
 
 async function load(): Promise<void> {

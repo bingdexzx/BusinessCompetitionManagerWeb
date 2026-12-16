@@ -2,6 +2,8 @@
 // 股票管理页：股票与资金账户的新增/编辑/删除（仅超级管理员可写，其余整页提示）
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import * as api from '@/api'
@@ -91,6 +93,24 @@ function num(value: number | string | null | undefined): number | undefined {
 
 // ---------- 股票列表（薄字段 + 详情补齐展示字段） ----------
 type StockRow = StockAdmin & { changePct?: number; updatedAt?: string }
+const { isPhone } = useBreakpoint()
+
+const stockMobileColumns = [
+  { label: '代码', formatter: (row: StockRow) => toDisplay(row.code) },
+  { label: '现价', formatter: (row: StockRow) => toDisplay(row.currentPrice) },
+  { label: '发行价', formatter: (row: StockRow) => toDisplay(row.initPrice) },
+  { label: '股本', formatter: (row: StockRow) => toDisplay(row.totalShares) },
+  { label: '净利润', formatter: (row: StockRow) => toDisplay(row.initNetProfit) },
+  { label: '轮次', formatter: (row: StockRow) => toDisplay(row.round) },
+]
+
+const accountMobileColumns = [
+  { label: '账户名', formatter: (row: StockAccount) => toDisplay(row.name) },
+  { label: '归属类型', formatter: (row: StockAccount) => ownerLabel(row.ownerType) },
+  { label: '关联公司或用户', formatter: (row: StockAccount) => (row.ownerType === 'USER' ? userName(row.userId) : companyName(row.companyId)) },
+  { label: '现金余额', formatter: (row: StockAccount) => toDisplay(row.cashBalance) },
+  { label: '绑定字段', formatter: (row: StockAccount) => fieldLabelById(row.bindFieldId) },
+]
 
 const stockRows = ref<StockRow[]>([])
 const stockLoading = ref(false)
@@ -676,7 +696,7 @@ watch(
         <div v-if="stockLoading && !stockRows.length" class="table-skeleton">
           <div v-for="i in 6" :key="i" class="skeleton skeleton-line" />
         </div>
-        <el-table v-else v-loading="stockLoading" :data="stockRows" border stripe size="small">
+        <el-table v-else-if="!isPhone" v-loading="stockLoading" :data="stockRows" border stripe size="small">
           <template #empty>
             <el-empty description="暂无股票数据" :image-size="72" />
           </template>
@@ -722,6 +742,22 @@ watch(
             </template>
           </el-table-column>
         </el-table>
+        <MobileCards
+          v-else
+          :data="stockRows"
+          :columns="stockMobileColumns"
+          :loading="stockLoading"
+          :row-key="(row: StockRow) => row.id ?? row.code"
+          title-key="name"
+          empty-text="暂无股票数据"
+        >
+          <template #actions="{ row }">
+            <el-button size="small" link type="primary" @click="openStockEdit(row)">编辑</el-button>
+            <el-button size="small" link type="danger" class="danger-op" @click="removeStock(row)">
+              删除
+            </el-button>
+          </template>
+        </MobileCards>
       </el-card>
 
       <!-- 资金账户管理 -->
@@ -744,7 +780,7 @@ watch(
         <div v-if="accountLoading && !accountRows.length" class="table-skeleton">
           <div v-for="i in 5" :key="i" class="skeleton skeleton-line" />
         </div>
-        <el-table v-else v-loading="accountLoading" :data="accountRows" border stripe size="small">
+        <el-table v-else-if="!isPhone" v-loading="accountLoading" :data="accountRows" border stripe size="small">
           <template #empty>
             <el-empty description="暂无资金账户" :image-size="72" />
           </template>
@@ -780,6 +816,22 @@ watch(
             </template>
           </el-table-column>
         </el-table>
+        <MobileCards
+          v-else
+          :data="accountRows"
+          :columns="accountMobileColumns"
+          :loading="accountLoading"
+          :row-key="(row: StockAccount) => row.id ?? row.name"
+          title-key="name"
+          empty-text="暂无资金账户"
+        >
+          <template #actions="{ row }">
+            <el-button size="small" link type="primary" @click="openAccountEdit(row)">编辑</el-button>
+            <el-button size="small" link type="danger" class="danger-op" @click="removeAccount(row)">
+              删除
+            </el-button>
+          </template>
+        </MobileCards>
       </el-card>
     </template>
 

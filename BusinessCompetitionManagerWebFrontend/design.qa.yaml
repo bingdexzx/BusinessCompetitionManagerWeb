@@ -1,0 +1,43 @@
+# 仅扫描配置（非设计契约）。DESIGN.md/SCREEN_SPEC.md 缺失，由 Design QA 报告声明。
+project:
+  name: BCM Frontend
+  outputDir: .design-qa
+  baseUrl: http://localhost:5173
+
+screens:
+  - name: login
+    app:
+      url: /login
+      waitForSelector: '.app-content, form, input'
+  - name: register
+    app:
+      url: /register
+      waitForSelector: '.app-content, form, input'
+
+code:
+  include:
+    - 'src/**/*.{vue,ts,js,scss,css}'
+  exclude:
+    - 'node_modules/**'
+    - 'dist/**'
+    - '.design-qa/**'
+    - '.design-qa-tmp/**'
+
+components:
+  libraryImportPatterns:
+    - 'element-plus'
+    - '@element-plus/icons-vue'
+  rawElementPolicy:
+    button: prefer-design-system
+    input: prefer-design-system
+    select: prefer-design-system
+    textarea: prefer-design-system
+    dialog: prefer-design-system
+    table: prefer-design-system
+  allowedRawElementFiles: []
+
+debt:
+  allowedColorValues:
+    - '#000000'
+    - '#ffffff'
+    - 'transparent'

@@ -232,12 +232,7 @@ body {
 // ===================== Page title unification (forced, beats scoped overrides) =====================
 // 各内容页常在 scoped 里把 font-weight/color 重写为 500/#1f1f1f，会盖过全局类。
 // 这里用 .app-content 前缀提升特异性 + !important 强制统一，避免逐页改 36 个文件。
-.app-content .page-title,
-.app-content .pm-title,
-.app-content .mm-title,
-.app-content .vm-title,
-.app-content .tt-title,
-.app-content .prm-title {
+.app-content .page-title {
   position: relative;
   font-size: var(--font-2xl);
   font-weight: 700 !important;
@@ -246,12 +241,7 @@ body {
   padding-left: 14px;
   margin: 0 0 16px;
 }
-.app-content .page-title::before,
-.app-content .pm-title::before,
-.app-content .mm-title::before,
-.app-content .vm-title::before,
-.app-content .tt-title::before,
-.app-content .prm-title::before {
+.app-content .page-title::before {
   content: "";
   position: absolute;
   left: 0;
@@ -272,15 +262,18 @@ body {
   width: 100%;
 }
 
-.app-content .page-actions .el-button + .el-button,
-.app-content .head-actions .el-button + .el-button,
-.app-content .page-head-actions .el-button + .el-button,
-.app-content .mm-actions .el-button + .el-button,
-.app-content .pm-actions .el-button + .el-button,
-.app-content .prm-actions .el-button + .el-button,
-.app-content .vm-actions .el-button + .el-button,
-.app-content .tt-actions .el-button + .el-button {
+.app-content .page-actions .el-button + .el-button {
   margin-left: 0;
+}
+
+// 操作区标准布局（PageHeader #actions 内部容器；此前各视图重复定义）
+.page-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 // ===================== Notice (unified info bar, replaces hard-coded warning triplets) =====================
@@ -297,22 +290,22 @@ body {
 .notice--info {
   background: var(--color-info-soft);
   border-color: rgba(var(--color-info-soft-rgb), 0.25);
-  color: #1d4ed8;
+  color: var(--color-info-soft-fg);
 }
 .notice--warning {
   background: var(--color-warning-soft);
   border-color: rgba(var(--color-warning-soft-rgb), 0.3);
-  color: #b45309;
+  color: var(--color-warning-soft-fg);
 }
 .notice--success {
   background: var(--color-success-soft);
   border-color: rgba(var(--color-success-soft-rgb), 0.25);
-  color: #15803d;
+  color: var(--color-success-soft-fg);
 }
 .notice--danger {
   background: var(--color-danger-soft);
   border-color: rgba(var(--color-danger-soft-rgb), 0.25);
-  color: #b91c1c;
+  color: var(--color-danger-soft-fg);
 }
 .notice__icon {
   flex-shrink: 0;
@@ -340,6 +333,31 @@ body {
 .filter-bar .el-input,
 .filter-bar .el-select {
   width: 200px;
+}
+
+// 搜索框约定：桌面 220 / 平板 180 / 手机满宽（此前 3 个视图各自重定义同值类）
+.search-input {
+  width: 220px;
+  max-width: 100%;
+}
+// 筛选控件宽度刻度：md=150px（常规下拉）、sm=120px（短输入/枚举）
+.filter-md {
+  width: 150px;
+}
+.filter-sm {
+  width: 120px;
+}
+@media (max-width: 1024px) {
+  .search-input {
+    width: 180px;
+  }
+}
+@media (max-width: 640px) {
+  .search-input,
+  .filter-md,
+  .filter-sm {
+    width: 100%;
+  }
 }
 
 .panel {
@@ -769,22 +787,22 @@ button:focus-visible,
 }
 .el-alert--warning.is-light {
   background: var(--color-warning-soft);
-  color: #b45309;
+  color: var(--color-warning-soft-fg);
 }
 .el-alert--warning.is-light .el-alert__title {
-  color: #b45309;
+  color: var(--color-warning-soft-fg);
 }
 .el-alert--info.is-light {
   background: var(--color-info-soft);
-  color: #1d4ed8;
+  color: var(--color-info-soft-fg);
 }
 .el-alert--success.is-light {
   background: var(--color-success-soft);
-  color: #15803d;
+  color: var(--color-success-soft-fg);
 }
 .el-alert--error.is-light {
   background: var(--color-danger-soft);
-  color: #b91c1c;
+  color: var(--color-danger-soft-fg);
 }
 
 // ===================== Descriptions =====================
@@ -881,38 +899,17 @@ button:focus-visible,
   // 标题可收缩省略，不挤压操作区。配合 SearchToggle 把搜索收成按钮，搜索栏不再占位。
   // 覆盖所有内容页工具栏前缀：mm / dm / pm / vm / tt / prm
   // 用 !important 压过各页 scoped 样式，确保标题单行 + 操作区同行（与 .app-content .x-title 既有 !important 惯例一致）
-  .app-content .mm-title,
-  .app-content .dm-title,
-  .app-content .pm-title,
-  .app-content .vm-title,
-  .app-content .tt-title,
-  .app-content .prm-title,
-  .mm-title,
-  .dm-title,
-  .pm-title,
-  .vm-title,
-  .tt-title,
-  .prm-title {
+  .app-content .page-title {
     flex: 1 1 auto !important;
     min-width: 0 !important;
     overflow: hidden !important;
     text-overflow: ellipsis !important;
     white-space: nowrap !important;
   }
-  .mm-actions,
-  .dm-actions,
-  .pm-actions,
-  .vm-actions,
-  .tt-actions,
-  .prm-actions {
+  .app-content .page-actions {
     flex-shrink: 0 !important;
   }
-  .mm-toolbar,
-  .dm-toolbar,
-  .pm-toolbar,
-  .vm-toolbar,
-  .tt-toolbar,
-  .prm-toolbar {
+  .app-content .page-toolbar {
     flex-wrap: nowrap !important;
   }
 }

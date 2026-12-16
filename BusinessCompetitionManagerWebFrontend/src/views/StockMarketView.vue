@@ -129,6 +129,13 @@ const noStocks = computed(
 
 const selectedPrice = computed(() => num(selectedStock.value?.currentPrice))
 const selectedPriceShown = useCountUp(selectedPrice, { precision: 2 })
+
+// K 线是 canvas，读屏无法感知：给容器一份文字摘要（现价/涨跌与头部展示一致）
+const chartAriaLabel = computed(() => {
+  const stock = selectedStock.value
+  if (!stock) return "K 线图"
+  return `${stock.name}（${stock.code}）K 线图，现价 ${selectedPriceShown.value.toFixed(2)} 元，涨跌幅 ${fmtPct(stock.changePct)}`
+})
 watch(selectedPrice, () => flashQuote())
 
 // K 线缓存：code -> (round -> candle)，按轮次增量去重
@@ -270,7 +277,7 @@ function renderChart(): void {
       ],
       axisPointer: {
         link: [{ xAxisIndex: [0, 1] }],
-        label: { backgroundColor: '#3a3a4e', color: '#fff', fontSize: 11 },
+        label: { backgroundColor: CHART_THEME.tooltipBg, color: '#fff', fontSize: 11 },
       },
       xAxis: [
         {
@@ -332,17 +339,17 @@ function renderChart(): void {
           height: 18,
           bottom: 6,
           borderColor: 'transparent',
-          backgroundColor: '#16162a',
+          backgroundColor: CHART_THEME.panelBg,
           fillerColor: 'rgba(100, 100, 180, 0.2)',
-          handleStyle: { color: '#4a4a6a', borderColor: '#4a4a6a' },
+          handleStyle: { color: CHART_THEME.handle, borderColor: CHART_THEME.handle },
           textStyle: { color: textColor, fontSize: 10 },
         },
       ],
       tooltip: {
         trigger: 'axis',
-        axisPointer: { type: 'cross', lineStyle: { color: '#555', type: 'dashed' } },
+        axisPointer: { type: 'cross', lineStyle: { color: CHART_THEME.pointerLine, type: 'dashed' } },
         backgroundColor: 'rgba(30, 30, 50, 0.95)',
-        borderColor: '#3a3a4e',
+        borderColor: CHART_THEME.tooltipBg,
         textStyle: { color: '#e0e0e0', fontSize: 12 },
         formatter: (params: unknown): string => {
           const list2 = Array.isArray(params) ? (params as AxisParam[]) : [params as AxisParam]
@@ -371,10 +378,10 @@ function renderChart(): void {
               ? `<div style="color:${maColor};font-size:11px;">${name}: ¥${fmtPrice(val)}</div>`
               : ''
           }
-          html += `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #3a3a4e;">`
-          html += maText('MA5', ma5, '#f5a623')
-          html += maText('MA10', ma10, '#4b83c1')
-          html += maText('MA20', ma20, '#e5484d')
+          html += `<div style="margin-top:6px;padding-top:6px;border-top:1px solid ${CHART_THEME.tooltipBg};">`
+          html += maText('MA5', ma5, CHART_THEME.ma5)
+          html += maText('MA10', ma10, CHART_THEME.ma10)
+          html += maText('MA20', ma20, CHART_THEME.ma20)
           html += `</div>`
           return html
         },
@@ -403,7 +410,7 @@ function renderChart(): void {
           yAxisIndex: 0,
           data: ma5,
           showSymbol: false,
-          lineStyle: { color: '#f5a623', width: 1 },
+          lineStyle: { color: CHART_THEME.ma5, width: 1 },
           smooth: true,
         },
         {
@@ -413,7 +420,7 @@ function renderChart(): void {
           yAxisIndex: 0,
           data: ma10,
           showSymbol: false,
-          lineStyle: { color: '#4b83c1', width: 1 },
+          lineStyle: { color: CHART_THEME.ma10, width: 1 },
           smooth: true,
         },
         {
@@ -423,7 +430,7 @@ function renderChart(): void {
           yAxisIndex: 0,
           data: ma20,
           showSymbol: false,
-          lineStyle: { color: '#e5484d', width: 1 },
+          lineStyle: { color: CHART_THEME.ma20, width: 1 },
           smooth: true,
         },
         {
@@ -551,7 +558,6 @@ watch(
 
     <PageHeader title="股票行情">
       <template #actions>
-      <div class="mm-actions">
         <el-tag type="info" effect="plain">
           轮次：{{ roundReady ? overviewRound : '—' }}
         </el-tag>
@@ -569,7 +575,6 @@ watch(
           <el-icon><VideoPlay /></el-icon>
           <span>推进轮次</span>
         </el-button>
-      </div>
       </template>
     </PageHeader>
 
@@ -607,7 +612,8 @@ watch(
             v-model="keyword"
             clearable
             placeholder="搜索代码 / 名称"
-            class="stock-search"
+            aria-label="搜索代码 / 名称"
+            class="search-input"
           />
         </div>
       </template>
@@ -630,7 +636,13 @@ watch(
           <el-empty description="暂无股票数据"  :image-size="72" />
         </template>
         <el-table-column prop="code" label="代码" width="110" />
-        <el-table-column prop="name" label="名称" min-width="150" />
+        <el-table-column prop="name" label="名称" min-width="150">
+          <template #default="{ row }">
+            <el-button link type="primary" @click.stop="selectStock(row)">
+              {{ row.name }}
+            </el-button>
+          </template>
+        </el-table-column>
         <el-table-column label="现价（元）" width="130" align="right">
           <template #default="{ row }">
             <span class="stock-price value-num">{{ fmtPrice(row.currentPrice) }}</span>
@@ -686,7 +698,13 @@ watch(
       </template>
 
       <template v-if="selectedStock">
-        <div v-loading="loadingCandles" ref="chartRef" class="kline-chart"></div>
+        <div
+          v-loading="loadingCandles"
+          ref="chartRef"
+          class="kline-chart"
+          role="img"
+          :aria-label="chartAriaLabel"
+        ></div>
         <div class="chart-hint">滚轮缩放 · 拖拽平移</div>
       </template>
       <div v-else class="chart-empty">
@@ -698,21 +716,6 @@ watch(
 </template>
 
 <style scoped lang="scss">
-.mm-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.mm-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
 .overview-grid {
   margin-bottom: 16px;
 }
@@ -740,10 +743,6 @@ watch(
   font-weight: 700;
   font-size: 15px;
 }
-.stock-search {
-  width: 220px;
-}
-
 .clickable-table :deep(.el-table__row) {
   cursor: pointer;
 }
@@ -869,9 +868,6 @@ watch(
 }
 
 @media (max-width: 640px) {
-  .stock-search {
-    width: 100%;
-  }
   .kline-chart {
     height: 300px;
   }

@@ -18,6 +18,7 @@
     <div class="topbar-right">
       <el-select
         class="competition-select"
+        aria-label="切换比赛"
         :model-value="auth.selectedCompetitionId"
         placeholder="选择比赛"
         filterable
@@ -209,8 +210,8 @@ const currentPageTitle = computed(() =>
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(99, 102, 241, 0.15) 30%,
-    rgba(139, 92, 246, 0.15) 70%,
+    rgba(var(--color-brand-light-rgb),0.15) 30%,
+    rgba(var(--color-accent-rgb),0.15) 70%,
     transparent 100%
   );
   pointer-events: none;

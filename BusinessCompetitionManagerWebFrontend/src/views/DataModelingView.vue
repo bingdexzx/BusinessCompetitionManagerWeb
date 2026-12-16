@@ -62,7 +62,13 @@
       <div v-if="!types.length" class="graph-empty">
         <el-empty :image-size="60" description="还没有数据类型，先新建类型" />
       </div>
-      <div v-show="types.length" ref="graphRef" class="schema-graph" />
+      <div
+        v-show="types.length"
+        ref="graphRef"
+        class="schema-graph"
+        role="img"
+        :aria-label="`数据类型关系图，共 ${types.length} 个类型，展示类型之间的引用关系`"
+      />
     </el-card>
 
     <div v-show="viewMode === 'design'" class="modeling-layout">
@@ -503,6 +509,7 @@ import * as echarts from 'echarts/core'
 import { GraphChart } from 'echarts/charts'
 import { LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { UI_COLORS } from '@/utils/themeColors'
 import { saveBlob } from '@/api'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useResourceRefresh } from '@/composables/useNotifications'
@@ -789,8 +796,8 @@ function renderGraph() {
     displayNames.set(item.key, label)
   }
   const categories = [
-    { name: '启用', itemStyle: { color: '#4f46e5' } },
-    { name: '已停用', itemStyle: { color: '#9ca3af' } },
+    { name: '启用', itemStyle: { color: UI_COLORS.primary } },
+    { name: '已停用', itemStyle: { color: UI_COLORS.textTertiary } },
   ]
   const nodes = types.value.map((item) => ({
     name: displayNames.get(item.key) || item.name,
@@ -803,7 +810,7 @@ function renderGraph() {
     symbol: 'roundRect',
     symbolSize: [Math.min(150, 80 + item.name.length * 10), 46],
     itemStyle: { borderColor: '#ffffff', borderWidth: 2, borderRadius: 8 },
-    label: { show: true, color: item.isActive ? '#ffffff' : '#6b7280', fontSize: 12, fontWeight: 600 },
+    label: { show: true, color: item.isActive ? '#ffffff' : UI_COLORS.textSecondary, fontSize: 12, fontWeight: 600 },
   }))
   const links = allRelations.value
     .filter(
@@ -852,7 +859,7 @@ function renderGraph() {
         bottom: 2,
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { color: '#9ca3af', fontSize: 11 },
+        textStyle: { color: UI_COLORS.textTertiary, fontSize: 11 },
         data: categories.map((item) => item.name),
       },
       series: [
@@ -1383,8 +1390,8 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 
 <style scoped>
 .data-modeling {
-  --dm-violet-soft: rgba(139, 92, 246, 0.12);
-  --dm-cyan-soft: rgba(6, 182, 212, 0.12);
+  --dm-violet-soft: rgba(var(--color-accent-rgb), 0.12);
+  --dm-cyan-soft: rgba(var(--color-accent-2-rgb), 0.12);
 }
 .card-head {
   display: flex;

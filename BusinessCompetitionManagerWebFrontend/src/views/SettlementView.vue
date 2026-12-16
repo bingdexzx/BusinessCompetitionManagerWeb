@@ -2,6 +2,8 @@
 // 结算只算得分与名次，不自动评奖；奖项由超级管理员定义后人工发放/撤销。
 import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
@@ -46,6 +48,41 @@ const auth = useAuthStore()
 // 仅系统超级管理员/本比赛超级管理员可见、可管理
 const canManage = computed(() => auth.isSuperuser)
 const canView = canManage
+const { isPhone } = useBreakpoint()
+
+// 移动端卡片列：准则表 + 发放记录表（与桌面表格同字段）
+type CriterionRow = NonNullable<ScoringConfig['criteria']>[number]
+const criterionColumns: Array<{ label: string; prop?: string; slot?: string; formatter?: (row: CriterionRow) => unknown }> = [
+  { label: '准则名称', prop: 'name' },
+  { label: '评分字段', formatter: (row) => fieldLabel(row.fieldKey) },
+  { label: '聚合方式', slot: 'agg' },
+  { label: '方向', formatter: (row) => DIRECTION_LABELS[row.direction] ?? row.direction },
+  { label: '权重', formatter: (row) => row.weight },
+  { label: '状态', slot: 'enabled' },
+]
+
+const grantColumns: Array<{ label: string; prop?: string; slot?: string; formatter?: (row: AwardGrant) => unknown }> = [
+  { label: '奖项', prop: 'awardName' },
+  { label: '类型', slot: 'kind' },
+  { label: '发放对象', slot: 'target' },
+  { label: '奖牌等级', formatter: (row) => row.medalLevel || '—' },
+  { label: '备注', formatter: (row) => row.note || '—' },
+  { label: '发放人', formatter: (row) => row.grantedByUsername || '—' },
+  { label: '发放时间', formatter: (row) => formatDateTime(row.grantedAt) },
+]
+
+const awardColumns: Array<{ label: string; prop?: string; slot?: string; formatter?: (row: { medalLevel?: string | null; description?: string | null }) => unknown }> = [
+  { label: '奖项名称', prop: 'name' },
+  { label: '类型', slot: 'kind' },
+  { label: '奖牌等级', formatter: (row) => row.medalLevel || '—' },
+  { label: '说明', formatter: (row) => row.description || '—' },
+]
+
+const resultColumns: Array<{ label: string; prop?: string; slot?: string; formatter?: (row: SettlementEntry) => unknown }> = [
+  { label: '名次', slot: 'rank' },
+  { label: '得分', formatter: (row) => fmtScore(row.score) },
+  { label: '指标明细', slot: 'detail' },
+]
 const config = ref<ScoringConfig | null>(null)
 const configLoading = ref(false)
 const AGG_LABELS: Record<string, string> = {
@@ -467,14 +504,14 @@ onMounted(() => {
         <div class="card-head">
           <span class="section-title">评分准则</span>
           <div class="card-actions">
-            <el-button :icon="Refresh" @click="loadConfig">刷新</el-button>
+            <el-button :icon="Refresh" :loading="configLoading" @click="loadConfig">刷新</el-button>
             <el-button v-if="canManage" type="primary" :icon="Plus" @click="openAdd('criterion')">
               新建准则
             </el-button>
           </div>
         </div>
       </template>
-      <el-table :data="config?.criteria ?? []" v-loading="configLoading" stripe size="small" border class="table--sticky-head" max-height="calc(100vh - 360px)">
+      <el-table v-if="!isPhone" :data="config?.criteria ?? []" v-loading="configLoading" stripe size="small" border class="table--sticky-head" max-height="calc(100vh - 360px)">
         <el-table-column prop="name" label="准则名称" min-width="150" show-overflow-tooltip />
         <el-table-column label="评分字段" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ fieldLabel(row.fieldKey) }}</template>
@@ -510,6 +547,29 @@ onMounted(() => {
         </el-table-column>
         <template #empty>暂无评分准则</template>
       </el-table>
+      <MobileCards
+        v-else
+        :data="config?.criteria ?? []"
+        :columns="criterionColumns"
+        :loading="configLoading"
+        :row-key="(row: { id: number }) => row.id"
+        title-key="name"
+        empty-text="暂无评分准则"
+      >
+        <template #agg="{ row }">
+          <el-tag size="small" effect="plain">{{ AGG_LABELS[row.aggregation] ?? row.aggregation }}</el-tag>
+        </template>
+        <template #enabled="{ row }">
+          <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
+            {{ row.enabled ? '启用' : '停用' }}
+          </el-tag>
+        </template>
+        <template v-if="canManage" #actions="{ row }">
+          <el-button type="danger" link size="small" class="danger-op" @click="removeCriterion(row)">
+            删除
+          </el-button>
+        </template>
+      </MobileCards>
     </el-card>
     <el-card shadow="never" class="section-card">
       <template #header>
@@ -522,7 +582,7 @@ onMounted(() => {
           </div>
         </div>
       </template>
-      <el-table :data="config?.awards ?? []" v-loading="configLoading" stripe size="small" border>
+      <el-table v-if="!isPhone" :data="config?.awards ?? []" v-loading="configLoading" stripe size="small" border>
         <el-table-column prop="name" label="奖项名称" min-width="150" show-overflow-tooltip />
         <el-table-column label="类型" width="110">
           <template #default="{ row }">
@@ -552,13 +612,33 @@ onMounted(() => {
         </el-table-column>
         <template #empty>暂无奖项，请先「新建奖项」</template>
       </el-table>
+      <MobileCards
+        v-else
+        :data="config?.awards ?? []"
+        :columns="awardColumns"
+        :loading="configLoading"
+        :row-key="(row: { id: number }) => row.id"
+        title-key="name"
+        empty-text="暂无奖项，请先「新建奖项」"
+      >
+        <template #kind="{ row }">
+          <el-tag size="small" :type="kindTagType(row.kind)">
+            {{ row.kindLabel || (row.kind === 'COLLECTIVE' ? '集体奖' : '个人奖') }}
+          </el-tag>
+        </template>
+        <template v-if="canManage" #actions="{ row }">
+          <el-button type="danger" link size="small" class="danger-op" @click="removeAward(row)">
+            删除
+          </el-button>
+        </template>
+      </MobileCards>
     </el-card>
     <el-card shadow="never" class="section-card">
       <template #header>
         <div class="card-head">
           <span class="section-title">结算结果</span>
           <div class="card-actions">
-            <el-button :icon="Refresh" @click="loadResult">刷新</el-button>
+            <el-button :icon="Refresh" :loading="resultLoading" @click="loadResult">刷新</el-button>
             <el-button
               v-if="canManage"
               :loading="previewing"
@@ -619,7 +699,7 @@ onMounted(() => {
               <div class="metric-value">{{ avgScoreShown.toFixed(2) }}</div>
             </div>
           </div>
-          <el-table :data="result.entries" stripe size="small" border>
+          <el-table v-if="!isPhone" :data="result.entries" stripe size="small" border>
             <el-table-column label="名次" width="90" align="center">
               <template #default="{ row }">
                 <span class="rank-badge value-num" :class="{ 'is-top': isTopRank(row.rank) }">
@@ -665,6 +745,48 @@ onMounted(() => {
             </el-table-column>
             <template #empty>暂无名次记录</template>
           </el-table>
+          <MobileCards
+            v-else
+            :data="result.entries"
+            :columns="resultColumns"
+            :row-key="(row: SettlementEntry) => row.companyId"
+            title-key="companyName"
+            empty-text="暂无名次记录"
+          >
+            <template #rank="{ row }">
+              <span class="rank-badge value-num" :class="{ 'is-top': isTopRank(row.rank) }">
+                {{ row.rank }}
+              </span>
+            </template>
+            <template #detail="{ row }">
+              <div class="detail-wrap">
+                <el-table :data="detailRows(row)" size="small" border>
+                  <el-table-column prop="key" label="指标" min-width="150" show-overflow-tooltip />
+                  <el-table-column label="原始值" width="100" align="right">
+                    <template #default="{ row: d }">
+                      <span class="value-num">{{ fmtScore(d.value) }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="归一化" width="90" align="right">
+                    <template #default="{ row: d }">
+                      <span class="value-num">{{ fmtScore(d.normalized) }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="权重" width="70" align="right">
+                    <template #default="{ row: d }">
+                      <span class="value-num">{{ d.weight }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="得分" width="90" align="right">
+                    <template #default="{ row: d }">
+                      <span class="value-num">{{ fmtScore(d.score) }}</span>
+                    </template>
+                  </el-table-column>
+                  <template #empty>暂无逐准则明细</template>
+                </el-table>
+              </div>
+            </template>
+          </MobileCards>
         </template>
         <el-empty v-else description="尚未执行结算"  :image-size="72" />
       </div>
@@ -674,7 +796,7 @@ onMounted(() => {
         <div class="card-head">
           <span class="section-title">奖项发放</span>
           <div class="card-actions">
-            <el-button :icon="Refresh" @click="loadGrants">刷新</el-button>
+            <el-button :icon="Refresh" :loading="grantsLoading" @click="loadGrants">刷新</el-button>
           </div>
         </div>
       </template>
@@ -757,7 +879,7 @@ onMounted(() => {
           </el-button>
         </div>
       </template>
-      <el-table :data="grants" v-loading="grantsLoading" stripe class="grant-table" size="small" border>
+      <el-table v-if="!isPhone" :data="grants" v-loading="grantsLoading" stripe class="grant-table" size="small" border>
         <el-table-column prop="awardName" label="奖项" min-width="140" show-overflow-tooltip />
         <el-table-column label="类型" width="100">
           <template #default="{ row }">
@@ -799,6 +921,30 @@ onMounted(() => {
         </el-table-column>
         <template #empty>暂无发放记录</template>
       </el-table>
+      <MobileCards
+        v-else
+        :data="grants"
+        :columns="grantColumns"
+        :loading="grantsLoading"
+        :row-key="(row: { id: number }) => row.id"
+        title-key="awardName"
+        empty-text="暂无发放记录"
+      >
+        <template #kind="{ row }">
+          <el-tag size="small" :type="kindTagType(row.kind)">
+            {{ row.kindLabel || (row.kind === 'COLLECTIVE' ? '集体奖' : '个人奖') }}
+          </el-tag>
+        </template>
+        <template #target="{ row }">
+          <span v-if="row.kind === 'INDIVIDUAL'">{{ row.userName || '—' }}</span>
+          <span v-else>{{ row.companyName || '—' }}（{{ row.recipientCount }} 人）</span>
+        </template>
+        <template v-if="canManage" #actions="{ row }">
+          <el-button type="danger" link size="small" class="danger-op" @click="revokeGrant(row)">
+            撤销
+          </el-button>
+        </template>
+      </MobileCards>
     </el-card>
     <el-dialog
       v-model="dialogVisible"
@@ -1031,4 +1177,4 @@ onMounted(() => {
 .grant-table {
   margin-top: 4px;
 }
-</style>
+</style>

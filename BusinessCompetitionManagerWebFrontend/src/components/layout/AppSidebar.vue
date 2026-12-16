@@ -1,5 +1,5 @@
 <template>
-  <div class="sidebar" :class="{ 'is-drawer': drawer, 'is-open': open }">
+  <aside class="sidebar" :class="{ 'is-drawer': drawer, 'is-open': open }">
     <div class="sidebar-brand">
       <div class="brand-text">
         <div class="brand-title-row">
@@ -39,7 +39,7 @@
         <span>比赛列表</span>
       </el-menu-item>
 
-      <el-menu-item-group v-if="hasCompetition" title="当前比赛" class="sidebar-group">
+      <el-menu-item-group v-if="hasCompetition" title="当前比赛" class="sidebar-group" role="group">
         <el-menu-item v-if="auth.isSuperuser" :index="`/competitions/${activeCid}`">
           <el-icon><InfoFilled /></el-icon>
           <span>比赛详情</span>
@@ -146,7 +146,7 @@
         </el-menu-item>
       </el-menu-item-group>
 
-      <el-menu-item-group title="个人中心" class="sidebar-group">
+      <el-menu-item-group title="个人中心" class="sidebar-group" role="group">
         <el-menu-item index="/messages">
           <el-icon><Bell /></el-icon>
           <span>消息中心</span>
@@ -157,7 +157,7 @@
         </el-menu-item>
       </el-menu-item-group>
 
-      <el-menu-item-group v-if="auth.isSuperuser" title="系统" class="sidebar-group">
+      <el-menu-item-group v-if="auth.isSuperuser" title="系统" class="sidebar-group" role="group">
         <el-menu-item index="/logs">
           <el-icon><Monitor /></el-icon>
           <span>网络日志</span>
@@ -180,7 +180,7 @@
         </el-menu-item>
       </el-menu-item-group>
     </el-menu>
-  </div>
+  </aside>
 </template>
 
 <script setup lang="ts">
@@ -526,7 +526,8 @@ watch(
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  color: var(--color-text-tertiary);
+  /* 11px 小字要过 4.5:1 对比度：#9ca3af 对白底只有 2.8:1，升到 --el-text-color-regular */
+  color: var(--el-text-color-regular);
   text-transform: uppercase;
 }
 .sidebar-menu :deep(.el-sub-menu__title),

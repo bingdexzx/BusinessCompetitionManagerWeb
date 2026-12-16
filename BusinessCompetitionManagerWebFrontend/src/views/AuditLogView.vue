@@ -217,16 +217,18 @@ onMounted(() => void load())
   <div class="audit-log-page page">
     <PageHeader title="审计流水" />
 
-    <section class="panel audit-panel anim-fade-in-up">
-      <div class="panel-head">
-        <div class="panel-heading">
-          <h2 class="section-title">审计流水</h2>
-          <span class="count-tip value-num">共 {{ items.length }} 条</span>
+    <el-card shadow="never" class="audit-panel anim-fade-in-up">
+      <template #header>
+        <div class="panel-head">
+          <div class="panel-heading">
+            <h2 class="section-title">审计流水</h2>
+            <span class="count-tip value-num">共 {{ items.length }} 条</span>
+          </div>
+          <div class="card-actions">
+            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+          </div>
         </div>
-        <div class="card-actions">
-          <el-button :icon="Refresh" @click="load">刷新</el-button>
-        </div>
-      </div>
+      </template>
 
       <div class="toolbar query-toolbar">
         <el-select
@@ -330,7 +332,7 @@ onMounted(() => void load())
           </ol>
         </section>
       </div>
-    </section>
+    </el-card>
   </div>
 </template>
 
@@ -341,9 +343,6 @@ onMounted(() => void load())
   gap: 16px;
 }
 
-.audit-panel {
-  padding: 18px 20px;
-}
 
 .panel-head {
   display: flex;
@@ -351,9 +350,9 @@ onMounted(() => void load())
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin: 0 -20px 14px;
-  padding: 0 20px 12px;
-  border-bottom: 1px solid var(--color-border);
+}
+.panel-head .section-title {
+  margin-bottom: 0;
 }
 
 .panel-heading {

@@ -36,3 +36,7 @@ skills/
 
 /tools/loadtest/reports/
 tools/package-studio/.venv/
+# 设计审查产物（审计脚本副本与可再生成报告不入库；评审报告 MD 与 DESIGN.md 保留）
+BusinessCompetitionManagerWebFrontend/.design-qa-tmp/
+BusinessCompetitionManagerWebFrontend/.design-qa/reports/
+BusinessCompetitionManagerWebFrontend/.design-qa/actual/

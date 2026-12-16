@@ -96,7 +96,7 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <div class="login-page">
+  <main class="login-page">
     <div class="login-card anim-fade-in-up">
       <!-- 品牌渐变头部 -->
       <div class="login-header">
@@ -120,7 +120,8 @@ async function onSubmit(): Promise<void> {
             <el-input
               v-model="form.username"
               placeholder="用户名（3-32 位）"
-             
+              aria-label="用户名"
+
               autocomplete="username"
               @input="errorText = ''"
             />
@@ -130,7 +131,8 @@ async function onSubmit(): Promise<void> {
               v-model="form.password"
               type="password"
               placeholder="密码（至少 8 位，避免常见密码/纯数字）"
-             
+              aria-label="密码"
+
               show-password
               autocomplete="new-password"
               @input="errorText = ''"
@@ -145,7 +147,8 @@ async function onSubmit(): Promise<void> {
               v-model="form.email"
               type="email"
               placeholder="邮箱"
-             
+              aria-label="邮箱"
+
               autocomplete="email"
               @input="errorText = ''"
             />
@@ -154,7 +157,8 @@ async function onSubmit(): Promise<void> {
             <el-input
               v-model="form.displayName"
               placeholder="真实姓名"
-             
+              aria-label="真实姓名"
+
               maxlength="100"
               autocomplete="name"
               @input="errorText = ''"
@@ -165,7 +169,8 @@ async function onSubmit(): Promise<void> {
               v-model="form.schoolId"
               class="school-select"
               placeholder="所在学校（可选，输入搜索）"
-             
+              aria-label="所在学校"
+
               filterable
               remote
               clearable
@@ -200,7 +205,7 @@ async function onSubmit(): Promise<void> {
         <RouterLink to="/login">返回登录</RouterLink>
       </div>
     </div>
-  </div>
+  </main>
 </template>
 
 <style scoped>
@@ -210,7 +215,7 @@ async function onSubmit(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #eef1fe 0%, #f6f7fb 55%, #e9f6fb 100%);
+  background: linear-gradient(135deg, #eef1fe 0%, var(--color-bg) 55%, #e9f6fb 100%);
   position: relative;
   overflow-y: auto; /* 键盘弹起/小屏时允许滚动到注册卡片 */
   -webkit-overflow-scrolling: touch;
@@ -224,7 +229,7 @@ async function onSubmit(): Promise<void> {
   height: 540px;
   top: -180px;
   left: -140px;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.18), rgba(99, 102, 241, 0) 70%);
+  background: radial-gradient(circle, rgba(var(--color-brand-light-rgb),0.18), rgba(var(--color-brand-light-rgb),0) 70%);
 }
 .login-page::after {
   content: "";
@@ -233,7 +238,7 @@ async function onSubmit(): Promise<void> {
   height: 480px;
   bottom: -170px;
   right: -120px;
-  background: radial-gradient(circle, rgba(6, 182, 212, 0.16), rgba(6, 182, 212, 0) 70%);
+  background: radial-gradient(circle, rgba(var(--color-accent-2-rgb),0.16), rgba(var(--color-accent-2-rgb),0) 70%);
 }
 .login-card {
   position: relative;

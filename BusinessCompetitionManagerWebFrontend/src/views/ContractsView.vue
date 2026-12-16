@@ -460,12 +460,14 @@ watch(
           v-model="keyword"
           clearable
           placeholder="搜索名称 / 统一编号"
-          class="filter-search"
+          aria-label="搜索名称 / 统一编号"
+          class="search-input"
         />
         <el-select
           v-model="statusFilter"
           clearable
           placeholder="按状态筛选"
+          aria-label="按状态筛选"
           class="filter-status"
         >
           <el-option
@@ -510,7 +512,14 @@ watch(
           </template>
           <el-table-column prop="name" label="合同名称" min-width="160">
             <template #default="{ row }">
-              <span class="contract-name">{{ row.name || `合同 #${row.id}` }}</span>
+              <el-button
+                link
+                type="primary"
+                class="contract-name"
+                @click.stop="openDetail(row)"
+              >
+                {{ row.name || `合同 #${row.id}` }}
+              </el-button>
             </template>
           </el-table-column>
           <el-table-column label="类型" min-width="118">
@@ -775,10 +784,6 @@ watch(
   flex-shrink: 0;
 }
 
-.filter-search {
-  width: 220px;
-}
-
 .filter-status {
   width: 150px;
 }
@@ -920,10 +925,6 @@ watch(
 
 
 @media (max-width: 1024px) {
-  .filter-search {
-    width: 180px;
-  }
-
   .filter-status {
     width: 130px;
   }
@@ -935,7 +936,6 @@ watch(
     justify-content: flex-start;
   }
 
-  .filter-search,
   .filter-status {
     width: 100%;
   }

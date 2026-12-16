@@ -8,14 +8,14 @@
             <span class="section-title">已发布更新</span>
             <span class="count-tip value-num">共 {{ logs.length }} 条</span>
           </div>
-          <div class="head-actions">
-            <el-button :icon="Refresh" @click="load">刷新</el-button>
+          <div class="page-actions">
+            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
             <el-button type="primary" :icon="Plus" @click="openCreate">发布更新</el-button>
           </div>
         </div>
       </template>
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-<el-table v-loading="loading && hasLoaded" :data="logs" stripe size="small" border>
+<el-table v-if="!isPhone" v-loading="loading && hasLoaded" :data="logs" stripe size="small" border>
         <template #empty>
           <el-empty description="暂无更新日志" :image-size="72" />
         </template>
@@ -37,6 +37,22 @@
           </template>
         </el-table-column>
       </el-table>
+      <MobileCards
+        v-else
+        :data="logs"
+        :columns="mobileColumns"
+        :loading="loading && hasLoaded"
+        :row-key="(row: UpdateLog) => row.id"
+        title-key="title"
+        empty-text="暂无更新日志"
+      >
+        <template #version="{ row }">
+          <el-tag size="small" effect="plain">{{ row.version }}</el-tag>
+        </template>
+        <template #content="{ row }">
+          <span class="log-preview">{{ row.content }}</span>
+        </template>
+      </MobileCards>
     </el-card>
     <el-dialog v-model="dialogVisible" title="发布更新" width="560px" destroy-on-close>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="96px">
@@ -67,6 +83,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -74,8 +91,17 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import { createUpdateLog, getUpdateLogs } from '@/api'
 import type { UpdateLog } from '@/api/types'
 import { useResourceRefresh } from '@/composables/useNotifications'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
+const { isPhone } = useBreakpoint()
+
+const mobileColumns = [
+  { label: '版本', slot: 'version' },
+  { label: '发布时间', formatter: (row: UpdateLog) => formatDateTime(row.publishedAt) },
+  { label: '发布人', formatter: (row: UpdateLog) => row.createdByUsername || '—' },
+  { label: '内容', slot: 'content' },
+]
 const logs = ref<UpdateLog[]>([])
 const loading = ref(false)
 /** 首屏骨架 → 之后刷新用 v-loading */
@@ -150,11 +176,6 @@ onMounted(() => void load())
 }
 .card-heading .section-title {
   margin-bottom: 0;
-}
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .log-preview {
   display: -webkit-box;
