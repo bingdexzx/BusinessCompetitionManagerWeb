@@ -10,7 +10,9 @@ from apps.competition.contracts.models import Contract
 from apps.competition.fiscal import services as fiscal_services
 from apps.competition.fiscal.models import FiscalFieldSnapshot, FiscalYearBackup
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
+from apps.competition.industries.services import recompute_company_fields
 from apps.competition.regions.models import Region, RegionField, RegionFieldValue
+from apps.competition.regions.services import recompute_region_formulas
 from apps.global_.competitions.models import Competition
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from plugins_runtime.api import Effect
@@ -63,8 +65,19 @@ class BackfillSnapshotRefreshTests(TestCase):
         IndustryField.objects.create(
             field_key='other', name='其他', field_type='NUMBER',
             data_table=IndustryField.DataTable.ENTITY)
+        IndustryField.objects.create(
+            field_key='cash_limit', name='现金额度', field_type='NUMBER',
+            data_table=IndustryField.DataTable.FINANCE,
+            formula='cash * 0.5', is_calculated=True)
+        IndustryField.objects.create(
+            field_key='stock_ratio', name='库存指标', field_type='NUMBER',
+            data_table=IndustryField.DataTable.ENTITY,
+            formula='stock * 2', is_calculated=True)
         RegionField.objects.create(
             field_key='population', name='人口', field_type='NUMBER')
+        RegionField.objects.create(
+            field_key='population_bonus', name='人口加成', field_type='NUMBER',
+            formula='population * 2')
 
         # 走真实的开/关财年流程生成 OPEN/CLOSE 快照与财年末备份。
         self.fy0 = fiscal_services.open_fiscal_year(user=self.user)
@@ -77,6 +90,9 @@ class BackfillSnapshotRefreshTests(TestCase):
             company=self.company, field_key='other', value=42, version=1)
         RegionFieldValue.objects.create(
             region=self.region, field_key='population', value=100, version=1)
+        recompute_company_fields(
+            self.company, fiscal_year=self.fy0, operator=self.user)
+        recompute_region_formulas(self.region.id)
         fiscal_services.close_fiscal_year(user=self.user)
 
         self._orig_load = engine.load_contract_module
@@ -121,6 +137,12 @@ class BackfillSnapshotRefreshTests(TestCase):
         self.assertEqual(self._snapshot(field_key='cash', company=True).value, 1000)
         self.assertEqual(self._snapshot(field_key='stock', company=True).value, 10)
         self.assertEqual(self._snapshot(field_key='population').value, 100)
+        self.assertEqual(
+            self._snapshot(field_key='cash_limit', company=True).value, 500)
+        self.assertEqual(
+            self._snapshot(field_key='stock_ratio', company=True).value, 20)
+        self.assertEqual(
+            self._snapshot(field_key='population_bonus').value, 200)
         backup = FiscalYearBackup.objects.get(
             fiscal_year=self.fy0, company=self.company).snapshot
         # 财年末备份原来应同时包含实体信息表与财务报表字段。
@@ -138,6 +160,13 @@ class BackfillSnapshotRefreshTests(TestCase):
         self.assertEqual(self._snapshot(field_key='stock', company=True).value, 15)
         self.assertEqual(self._snapshot(field_key='population').value, 105)
         self.assertEqual(self._snapshot(field_key='other', company=True).value, 42)
+        # 补录后按目标财年重算公司公式字段，并刷新对应快照。
+        self.assertEqual(
+            self._snapshot(field_key='cash_limit', company=True).value, 450)
+        self.assertEqual(
+            self._snapshot(field_key='stock_ratio', company=True).value, 30)
+        self.assertEqual(
+            self._snapshot(field_key='population_bonus').value, 210)
         self.assertEqual(
             self._snapshot(field_key='cash', company=True, stage='OPEN').value, 0)
         self.assertEqual(
@@ -158,3 +187,9 @@ class BackfillSnapshotRefreshTests(TestCase):
         self.assertEqual(self._snapshot(field_key='stock', company=True).value, 10)
         self.assertEqual(self._snapshot(field_key='population').value, 100)
         self.assertEqual(self._snapshot(field_key='other', company=True).value, 42)
+        self.assertEqual(
+            self._snapshot(field_key='cash_limit', company=True).value, 500)
+        self.assertEqual(
+            self._snapshot(field_key='stock_ratio', company=True).value, 20)
+        self.assertEqual(
+            self._snapshot(field_key='population_bonus').value, 200)

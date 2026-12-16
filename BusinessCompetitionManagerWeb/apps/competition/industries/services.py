@@ -538,12 +538,13 @@ def region_consumer_demand_total(region_id) -> float:
 
 
 def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
-                             operator=None, log_source=None):
+                             operator=None, log_source=None, changed_keys=None):
     """公式级联重算（插件 recompute / 字段 formula）：多轮传播至稳定。
 
     - 轮数按公式字段数自适应（链深 >3 也能算对）；
     - 状态重复即停止（循环公式不再空转到上限）；
     - 单个公式出错只跳过该字段并记日志，不让整次重算（乃至合同落账）失败。
+    - ``changed_keys`` 可选集合：回传本次新建或改值的公式字段键，供快照刷新使用。
     """
     defs = {
         f.field_key: f for f in IndustryField.objects.filter(is_calculated=True)
@@ -595,12 +596,16 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
                 defaults={'value': new_value, 'version': 1},
             )
             if _created:
+                if changed_keys is not None:
+                    changed_keys.add(key)
                 pass_changed += 1
             elif row.value != new_value:
                 old_value = row.value
                 row.value = new_value
                 row.version += 1
                 row.save(update_fields=['value', 'version', 'updated_at'])
+                if changed_keys is not None:
+                    changed_keys.add(key)
                 pass_changed += 1
                 if log_source:
                     FieldLog.objects.create(

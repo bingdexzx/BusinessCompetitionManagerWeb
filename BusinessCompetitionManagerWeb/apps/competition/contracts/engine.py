@@ -3,7 +3,8 @@
 主链：create(DRAFT) → submit(check) → 各方按序 confirm → 编号 → 自动 execute → 再次 check → 落账。
 修改链：回滚旧落账 → 重检查 → 重执行，驳回回 POSTED；执行 = apply 改写 + check + 落账。
 冻结：仅合同修改流程（申请中/修改中）期间冻结参与方公司全部资源，完成或驳回后解冻。
-补录：以所补录财年末备份快照为执行基准，落账后非财年定时器字段同步到当前值。
+补录：以所补录财年末备份快照为执行基准，落账后非财年定时器字段同步到当前值，
+并按目标财年重算公式字段。
 """
 
 from django.conf import settings
@@ -495,11 +496,14 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
             contract=contract, round_no=contract.round_no, operator=operator,
         )
 
-    # 回滚同样要重算：否则公式字段会停留在回滚前的值
+    # 回滚同样要重算公式（含补录目标财年），且补录需要同步刷新该财年快照。
+    changed_fields = {}
     recompute_contract_companies(
-        contract, operator=operator, log_source=FieldLog.Source.CONTRACT_ROLLBACK)
+        contract, operator=operator, log_source=FieldLog.Source.CONTRACT_ROLLBACK,
+        changed_fields=changed_fields)
     if contract.is_backfill:
-        _refresh_backfill_snapshots(contract, round_no=target_round)
+        _refresh_backfill_snapshots(
+            contract, round_no=target_round, changed_fields=changed_fields)
 
 
 def generate_unified_number(contract: Contract, competition) -> str:
@@ -1214,9 +1218,12 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     apply_effects(contract, effects, source=source, operator=operator, basis=basis)
     if contract.is_backfill:
         _backfill_sync(contract, effects, operator)
-        _refresh_backfill_snapshots(contract)
-    # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）实时重算
-    recompute_after_post(contract, operator=operator)
+    # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）实时重算；补录按目标财年重算
+    changed_fields = {}
+    recompute_after_post(
+        contract, operator=operator, changed_fields=changed_fields)
+    if contract.is_backfill:
+        _refresh_backfill_snapshots(contract, changed_fields=changed_fields)
 
     contract.status = Contract.Status.POSTED
     contract.posted_at = timezone.now()
@@ -1313,8 +1320,9 @@ def _backfill_sync(contract: Contract, effects, operator):
         )
 
 
-def _refresh_backfill_snapshots(contract: Contract, *, round_no=None):
-    """补录执行/回滚后，刷新所补录财年 CLOSE 快照中的受影响字段。"""
+def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
+                                changed_fields=None):
+    """补录执行/回滚后，刷新所补录财年 CLOSE 快照中的受影响字段与重算公式字段。"""
     if not (contract.is_backfill and contract.fiscal_year_id):
         return 0
     from apps.competition.fiscal.models import FiscalFieldSnapshot
@@ -1331,6 +1339,21 @@ def _refresh_backfill_snapshots(contract: Contract, *, round_no=None):
         (effect.region_id, effect.field_key)
         for effect in effects if effect.region_id is not None
     }
+    if changed_fields:
+        for company_id, keys in changed_fields.items():
+            for field_key in keys:
+                company_fields.add((int(company_id), str(field_key)))
+    if region_fields:
+        from apps.competition.regions.models import RegionField
+
+        region_ids = {region_id for region_id, _ in region_fields}
+        formula_keys = set(
+            RegionField.objects.exclude(formula='')
+            .values_list('field_key', flat=True))
+        region_fields.update(
+            (region_id, field_key)
+            for region_id in region_ids for field_key in formula_keys
+        )
     if not company_fields and not region_fields:
         return 0
     return refresh_field_snapshot_values(
@@ -1387,13 +1410,13 @@ def _terminate_contract(contract: Contract, *, user, reason: str = ''):
     return contract
 
 
-def recompute_contract_companies(contract: Contract, *, operator=None, log_source=None):
+def recompute_contract_companies(contract: Contract, *, operator=None,
+                                 log_source=None, changed_fields=None):
     """重算合同涉及公司的公式字段，有变化时通知前端刷新公司页。
 
-    补录是历史账，用当前值口径重算会污染历史，故不触发。
+    财年字段按合同财年读取/写入，实体字段则按无财年口径；补录同样重算，
+    并把实际变化的公式键回传给调用方用于刷新目标财年快照。
     """
-    if contract.is_backfill:
-        return 0
     from apps.common import context as ctx
 
     if ctx.get_competition_id() is None:
@@ -1411,9 +1434,12 @@ def recompute_contract_companies(contract: Contract, *, operator=None, log_sourc
         company = Company.objects.filter(pk=company_id).first()
         if company is None:
             continue
+        keys = None
+        if changed_fields is not None:
+            keys = changed_fields.setdefault(company_id, set())
         changed += recompute_company_fields(
             company, fiscal_year=contract.fiscal_year, operator=operator,
-            log_source=log_source or FieldLog.Source.CALC)
+            log_source=log_source or FieldLog.Source.CALC, changed_keys=keys)
     if changed:
         from apps.common import context as ctx
 
@@ -1434,9 +1460,11 @@ def _notify_companies_changed(competition_id):
             competition_id, 'companies', 'updated', {'reason': 'recompute'}))
 
 
-def recompute_after_post(contract: Contract, *, operator=None):
+def recompute_after_post(contract: Contract, *, operator=None,
+                         changed_fields=None):
     """落账后重算受影响公司的公式字段（公式实时重算，落账即自洽）。"""
-    return recompute_contract_companies(contract, operator=operator)
+    return recompute_contract_companies(
+        contract, operator=operator, changed_fields=changed_fields)
 
 
 def rollback_backfill_sync(contract: Contract, *, operator):

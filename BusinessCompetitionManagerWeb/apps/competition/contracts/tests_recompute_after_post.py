@@ -106,7 +106,7 @@ class RecomputeAfterPostTests(TestCase):
         contract = self._contract()
         with mock.patch.object(engine, 'load_contract_module', return_value=_FakeModule):
             engine.execute_and_post(contract, operator=self.user)
-        # 再落一次补录（历史账）不触发重算，值保持不变
+        # 公式字段只由重算写入，重复读取保持稳定
         self.assertEqual(float(CompanyFieldValue.objects.get(
             company=self.company, field_key='loan_limit',
             fiscal_year__isnull=True).value), 100.0)

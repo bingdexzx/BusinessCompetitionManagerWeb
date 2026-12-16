@@ -229,10 +229,10 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | GET | `.../fiscal-years/{id}/backups` | 备份快照（实体信息表+财务报表） |
 | GET | `.../fiscal-years/{id}/field-snapshots?stage=OPEN\|CLOSE` | 财年字段快照查询（公司实体/财务字段 + 区域字段；仅系统超级管理员） |
 
-财年字段快照存入 `fiscal_field_snapshots`：每次财年开始/结束，公司全部实体/财务字段和区域全部字段各记一行，可按财年、阶段（OPEN/CLOSE）、公司/区域、字段键读取。补录合同执行、修改、终止或删除后，仅刷新所补录财年 CLOSE 快照中被补录效果影响的字段（不重建 OPEN 快照、不改写其他财年；原财年末备份继续作为补录基准）；快照管理页通过 `fiscal-snapshots` 资源事件自动重拉。
+财年字段快照存入 `fiscal_field_snapshots`：每次财年开始/结束，公司全部实体/财务字段和区域全部字段各记一行，可按财年、阶段（OPEN/CLOSE）、公司/区域、字段键读取。补录合同执行、修改、终止或删除后，会按目标财年重算受影响的公式字段，并刷新所补录财年 CLOSE 快照中被补录效果及其重算公式影响的字段（不重建 OPEN 快照、不改写其他财年；原财年末备份继续作为补录基准）；快照管理页通过 `fiscal-snapshots` 资源事件自动重拉。
 
 补录合同：创建时 `isBackfill: true, fiscalYearId` → `BACKFILL_REVIEW` → 超管审核 → 正常确认链 →
-以**所补录财年末快照**为执行基准落账，**非财年定时器字段自动同步**（字段日志 source=BACKFILL_SYNC）。
+以**所补录财年末快照**为执行基准落账，**非财年定时器字段自动同步**（字段日志 source=BACKFILL_SYNC），并按目标财年重算受影响公司的公式字段。
 
 ## 8. 结算 / 获奖 / 奖牌（M5；2026-10 需求变更）
 
