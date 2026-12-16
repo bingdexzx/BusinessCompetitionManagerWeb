@@ -14,6 +14,7 @@ import type {
 } from '@/api/types'
 import { formatDateTime, toDisplay } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
+import { useResourceRefresh } from '@/composables/useNotifications'
 
 const props = defineProps<{ cid: string }>()
 
@@ -201,6 +202,11 @@ watch(
     void loadYears()
   },
 )
+
+// 财年开关、补录执行/修改/回滚后，后端会广播 fiscal-snapshots，自动重拉当前快照。
+useResourceRefresh(['fiscal-snapshots'], () => {
+  void loadYears()
+})
 
 onMounted(loadYears)
 </script>

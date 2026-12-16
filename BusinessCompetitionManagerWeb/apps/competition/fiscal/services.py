@@ -4,6 +4,7 @@
 - 财年开始：定时器执行后生成公司字段、区域字段的 OPEN 快照；
 - 结束财年：先执行 FY_END 定时器 → **自动备份一次各公司字段数据表** → 生成字段 CLOSE 快照
   → FiscalYear(CLOSED)；
+- 补录修改历史字段后，只刷新所补录财年 CLOSE 快照中的受影响字段；
 - 补录：以所补录财年末备份快照为执行基准（engine._backup_basis）。
 """
 
@@ -11,6 +12,7 @@ import copy
 import logging
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.common import context as ctx
@@ -31,6 +33,20 @@ def comp_atomic():
     return transaction.atomic(using=(ctx.get_competition_alias() or 'default'))
 
 
+def notify_field_snapshots_changed():
+    """提示当前比赛的字段快照发生变化，供快照管理页实时重拉。"""
+    competition_id = ctx.get_competition_id()
+    if not competition_id:
+        return
+    from apps.common.broadcast import emit_resource_changed
+
+    transaction.on_commit(
+        lambda: emit_resource_changed(
+            competition_id, 'fiscal-snapshots', 'updated', {}),
+        using=(ctx.get_competition_alias() or 'default'),
+    )
+
+
 def open_fiscal_year(*, user) -> FiscalYear:
     """开启财年（超级管理员）：触发 FY_START 财年定时器字段并生成 OPEN 字段快照。"""
     if FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).exists():
@@ -41,6 +57,7 @@ def open_fiscal_year(*, user) -> FiscalYear:
         fy = FiscalYear.objects.create(year=(last.year + 1) if last else 0)
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_START, user=user)
         _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.OPEN)
+        notify_field_snapshots_changed()
     _notify_fiscal_event(fy, event='FY_START')
     return fy
 
@@ -54,6 +71,7 @@ def close_fiscal_year(*, user) -> FiscalYear:
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_END, user=user)
         _backup_all(fy)
         _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.CLOSE)
+        notify_field_snapshots_changed()
         fy.status = FiscalYear.Status.CLOSED
         fy.closed_at = timezone.now()
         fy.save(update_fields=['status', 'closed_at'])
@@ -90,7 +108,8 @@ def _notify_fiscal_event(fy: FiscalYear, *, event: str):
 def _backup_all(fy: FiscalYear):
     for company in Company.objects.all():
         snapshot = {}
-        for row in CompanyFieldValue.objects.filter(company=company, fiscal_year__in=[fy, None]):
+        for row in CompanyFieldValue.objects.filter(
+                company=company).filter(Q(fiscal_year=fy) | Q(fiscal_year__isnull=True)):
             if row.fiscal_year_id == fy.id:
                 snapshot[row.field_key] = row.value
             else:
@@ -202,6 +221,138 @@ def _snapshot_all_fields(fy: FiscalYear, *, stage: str) -> int:
     if snapshots:
         FiscalFieldSnapshot.objects.bulk_create(snapshots, batch_size=1000)
     return len(snapshots)
+
+
+def refresh_field_snapshot_values(
+        fy: FiscalYear, *, company_fields=(), region_fields=(),
+        stage: str = FiscalFieldSnapshot.Stage.CLOSE) -> int:
+    """刷新指定财年快照中受影响字段的值（补录执行/修改/回滚时调用）。
+
+    只更新已有的快照行，不重建整份快照：补录只对历史账做局部修正，未受影响的字段
+    保持原快照值，避免把当时的历史值改写成当前值。
+    """
+    from apps.competition.regions.models import RegionField, RegionFieldValue
+
+    stage = str(stage or '').upper()
+    if stage not in FiscalFieldSnapshot.Stage.values:
+        raise FiscalError(f'不支持的字段快照阶段：{stage}')
+    company_fields = {
+        (int(company_id), str(field_key))
+        for company_id, field_key in company_fields
+    }
+    region_fields = {
+        (int(region_id), str(field_key))
+        for region_id, field_key in region_fields
+    }
+    if not company_fields and not region_fields:
+        return 0
+
+    def _company_snapshot(company_ids, field_keys):
+        return {
+            (row.company_id, row.field_key): row
+            for row in FiscalFieldSnapshot.objects.filter(
+                fiscal_year=fy, stage=stage,
+                scope=FiscalFieldSnapshot.Scope.COMPANY,
+                company_id__in=company_ids, field_key__in=field_keys,
+            )
+        }
+
+    def _region_snapshot(region_ids, field_keys):
+        return {
+            (row.region_id, row.field_key): row
+            for row in FiscalFieldSnapshot.objects.filter(
+                fiscal_year=fy, stage=stage,
+                scope=FiscalFieldSnapshot.Scope.REGION,
+                region_id__in=region_ids, field_key__in=field_keys,
+            )
+        }
+
+    changed = []
+    if company_fields:
+        company_ids = {company_id for company_id, _ in company_fields}
+        field_keys = {field_key for _, field_key in company_fields}
+        snapshots = _company_snapshot(company_ids, field_keys)
+        definitions = {
+            field.field_key: field
+            for field in IndustryField.objects.filter(field_key__in=field_keys)
+        }
+        current_values = {}
+        entity_values = {}
+        latest_values = {}
+        rows = (CompanyFieldValue.objects
+                .filter(company_id__in=company_ids, field_key__in=field_keys)
+                .select_related('fiscal_year'))
+        for row in rows:
+            key = (row.company_id, row.field_key)
+            if row.fiscal_year_id is None:
+                entity_values[key] = row.value
+                continue
+            if row.fiscal_year_id == fy.id:
+                current_values[key] = row.value
+            year = row.fiscal_year.year
+            if year <= fy.year:
+                previous = latest_values.get(key)
+                if previous is None or year > previous[0]:
+                    latest_values[key] = (year, row.value)
+        for key in company_fields:
+            snapshot = snapshots.get(key)
+            if snapshot is None:
+                continue
+            definition = definitions.get(key[1])
+            if definition is not None and (
+                    definition.data_table == IndustryField.DataTable.FINANCE):
+                if key in current_values:
+                    value = current_values[key]
+                elif key in latest_values:
+                    value = latest_values[key][1]
+                else:
+                    value = _timer_default(definition)
+            elif definition is not None:
+                value = entity_values[key] if key in entity_values else _timer_default(definition)
+            elif key in current_values:
+                value = current_values[key]
+            elif key in latest_values:
+                value = latest_values[key][1]
+            elif key in entity_values:
+                value = entity_values[key]
+            else:
+                continue
+            if snapshot.value != value:
+                snapshot.value = copy.deepcopy(value)
+                changed.append(snapshot)
+
+    if region_fields:
+        region_ids = {region_id for region_id, _ in region_fields}
+        field_keys = {field_key for _, field_key in region_fields}
+        snapshots = _region_snapshot(region_ids, field_keys)
+        definitions = {
+            field.field_key: field
+            for field in RegionField.objects.filter(field_key__in=field_keys)
+        }
+        values = {
+            (row.region_id, row.field_key): row.value
+            for row in RegionFieldValue.objects.filter(
+                region_id__in=region_ids, field_key__in=field_keys)
+        }
+        for key in region_fields:
+            snapshot = snapshots.get(key)
+            if snapshot is None:
+                continue
+            definition = definitions.get(key[1])
+            if key in values:
+                value = values[key]
+            elif definition is not None:
+                value = _timer_default(definition)
+            else:
+                continue
+            if snapshot.value != value:
+                snapshot.value = copy.deepcopy(value)
+                changed.append(snapshot)
+
+    if changed:
+        FiscalFieldSnapshot.objects.bulk_update(changed, ['value'])
+        notify_field_snapshots_changed()
+    return len(changed)
 
 
 def _run_timers(fy: FiscalYear, *, trigger, user):

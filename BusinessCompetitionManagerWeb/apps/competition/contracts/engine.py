@@ -498,6 +498,8 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
     # 回滚同样要重算：否则公式字段会停留在回滚前的值
     recompute_contract_companies(
         contract, operator=operator, log_source=FieldLog.Source.CONTRACT_ROLLBACK)
+    if contract.is_backfill:
+        _refresh_backfill_snapshots(contract, round_no=target_round)
 
 
 def generate_unified_number(contract: Contract, competition) -> str:
@@ -1212,6 +1214,7 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     apply_effects(contract, effects, source=source, operator=operator, basis=basis)
     if contract.is_backfill:
         _backfill_sync(contract, effects, operator)
+        _refresh_backfill_snapshots(contract)
     # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）实时重算
     recompute_after_post(contract, operator=operator)
 
@@ -1308,6 +1311,34 @@ def _backfill_sync(contract: Contract, effects, operator):
             before=current, after=after, source=FieldLog.Source.BACKFILL_SYNC,
             contract=contract, round_no=contract.round_no, operator=operator,
         )
+
+
+def _refresh_backfill_snapshots(contract: Contract, *, round_no=None):
+    """补录执行/回滚后，刷新所补录财年 CLOSE 快照中的受影响字段。"""
+    if not (contract.is_backfill and contract.fiscal_year_id):
+        return 0
+    from apps.competition.fiscal.models import FiscalFieldSnapshot
+    from apps.competition.fiscal.services import refresh_field_snapshot_values
+
+    target_round = contract.round_no if round_no is None else round_no
+    effects = ContractFieldEffect.objects.filter(
+        contract=contract, round_no=target_round)
+    company_fields = {
+        (effect.company_id, effect.field_key)
+        for effect in effects if effect.region_id is None
+    }
+    region_fields = {
+        (effect.region_id, effect.field_key)
+        for effect in effects if effect.region_id is not None
+    }
+    if not company_fields and not region_fields:
+        return 0
+    return refresh_field_snapshot_values(
+        contract.fiscal_year,
+        company_fields=company_fields,
+        region_fields=region_fields,
+        stage=FiscalFieldSnapshot.Stage.CLOSE,
+    )
 
 
 def terminate_contract(contract: Contract, *, user, reason: str = ''):
