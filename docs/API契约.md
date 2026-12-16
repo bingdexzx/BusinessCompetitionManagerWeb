@@ -216,7 +216,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 |------|------|------|
 | GET | `/competitions/{cid}/companies` | 公司列表（按可见性过滤；`?assigned=1` 仅已分配公司，`?all=1` 管理员/超管可取全部公司） |
 | GET | `.../companies/{id}/tables/{entity\|finance}` | 实体信息表 / 财务报表（字段 `values/versions` 按 fiscalYearId 展开） |
-| PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL；**仅系统超管**）→ `{fieldKey, value, version}` |
+| PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL；**仅系统超管**；实体字段禁止传财年、财务字段缺省落到当前进行中财年，财务字段修改同步刷新该财年 CLOSE 快照）→ `{fieldKey, value, version}` |
 | PATCH | `.../companies/{id}/region` | 指派/清除所属区域 `{regionId}`（空=清除；仅系统超管） |
 
 ## 7. 财年 / 补录（M4）

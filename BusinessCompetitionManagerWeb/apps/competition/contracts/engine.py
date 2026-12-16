@@ -1308,8 +1308,22 @@ def _auto_number_and_execute(contract: Contract):
 def _assert_backfill_backup(contract: Contract):
     from apps.competition.fiscal.models import FiscalYearBackup
 
-    if not FiscalYearBackup.objects.filter(fiscal_year_id=contract.fiscal_year_id).exists():
+    backup_company_ids = set(
+        FiscalYearBackup.objects
+        .filter(fiscal_year_id=contract.fiscal_year_id)
+        .values_list('company_id', flat=True)
+    )
+    if not backup_company_ids:
         raise ContractError('缺少财年末备份快照，无法执行补录')
+    party_company_ids = {
+        int(p.get('companyId')) for p in (contract.parties or [])
+        if p.get('companyId')
+    }
+    missing = party_company_ids - backup_company_ids
+    if missing:
+        raise ContractError(
+            f'财年末备份缺少 {len(missing)} 家参与公司，无法执行补录'
+        )
 
 
 def retry_execute(contract: Contract, *, user):

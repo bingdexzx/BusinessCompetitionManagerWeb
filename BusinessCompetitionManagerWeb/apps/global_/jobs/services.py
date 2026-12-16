@@ -1,7 +1,9 @@
 """后台任务服务：入队、消费、进度回报（不依赖 Redis/Celery）。"""
 
+from datetime import timedelta
 import logging
 
+from django.db import transaction
 from django.utils import timezone
 
 from apps.global_.jobs.models import BackgroundJob
@@ -9,29 +11,86 @@ from apps.global_.jobs.models import BackgroundJob
 logger = logging.getLogger(__name__)
 
 SUPPORTED_KINDS = {choice.value for choice in BackgroundJob.Kind}
+# worker 崩溃后任务会停在 RUNNING；超过该时长仍无结果则回收，避免阻塞同类型新任务。
+STALE_RUNNING_HOURS = 6
 
 
 class JobError(Exception):
     pass
 
 
-def enqueue(*, kind: str, competition_id: int, user=None, payload: dict | None = None):
-    """入队；同类型同比赛已有待执行/执行中的任务时直接复用（防重复点击）。"""
+def _recover_stale_running_jobs(now=None) -> int:
+    """回收超过阈值仍停在 RUNNING 的任务，并释放其占用的规则冻结。"""
+    from apps.global_.competitions.models import Competition
+    from apps.global_.packages.models import PackageChangeRequest
+
+    now = now or timezone.now()
+    cutoff = now - timedelta(hours=STALE_RUNNING_HOURS)
+    stale = list(
+        BackgroundJob.objects.using('default')
+        .filter(status=BackgroundJob.Status.RUNNING, started_at__lt=cutoff)
+    )
+    for job in stale:
+        error = f'任务超时未完成，已自动回收（超过 {STALE_RUNNING_HOURS} 小时）'
+        job.status = BackgroundJob.Status.FAILED
+        job.message = '执行超时'
+        job.error = error
+        job.finished_at = now
+        job.save(update_fields=['status', 'message', 'error', 'finished_at'])
+
+        if job.kind == BackgroundJob.Kind.PACKAGE_CHANGE_IMPORT:
+            request_id = int((job.payload or {}).get('requestId') or 0)
+            if request_id:
+                change = (PackageChangeRequest.objects.using('default')
+                          .filter(pk=request_id).first())
+                if change is not None and change.status == PackageChangeRequest.Status.APPROVED:
+                    change.status = PackageChangeRequest.Status.FAILED
+                    change.import_report = {
+                        **(change.import_report or {}),
+                        'errors': ['后台任务超时未完成，已自动标记失败'],
+                    }
+                    change.finished_at = now
+                    change.save(update_fields=['status', 'import_report', 'finished_at'])
+                    Competition.objects.using('default').filter(
+                        pk=change.competition_id, rules_frozen=True,
+                    ).update(rules_frozen=False, rules_frozen_at=None)
+                    try:
+                        from apps.common.broadcast import emit_resource_changed
+
+                        emit_resource_changed(
+                            change.competition_id, 'packages', 'updated',
+                            {'requestId': change.id, 'reason': 'job-stale'})
+                    except Exception:
+                        logger.debug('回收僵死任务广播失败', exc_info=True)
+    return len(stale)
+
+
+def enqueue(*, kind: str, competition_id: int, user=None, payload: dict | None = None,
+            dedupe: bool = True):
+    """入队；默认同类型同比赛已有待执行/执行中的任务时直接复用（防重复点击）。"""
     if kind not in SUPPORTED_KINDS:
         raise JobError(f'不支持的任务类型：{kind}')
-    existing = (BackgroundJob.objects.using('default')
-                .filter(kind=kind, competition_id=competition_id,
-                        status__in=[BackgroundJob.Status.PENDING,
-                                    BackgroundJob.Status.RUNNING])
-                .order_by('-id').first())
-    if existing is not None:
-        return existing
-    return BackgroundJob.objects.using('default').create(
-        kind=kind, competition_id=competition_id,
-        payload=payload or {},
-        created_by=getattr(user, 'id', None),
-        created_by_username=getattr(user, 'username', ''),
-    )
+    _recover_stale_running_jobs()
+    from apps.global_.competitions.models import Competition
+
+    with transaction.atomic(using='default'):
+        # 锁比赛行，串行化同一比赛的入队检查，避免并发点击建出重复任务。
+        Competition.objects.using('default').select_for_update().filter(
+            pk=competition_id).first()
+        if dedupe:
+            existing = (BackgroundJob.objects.using('default')
+                        .filter(kind=kind, competition_id=competition_id,
+                                status__in=[BackgroundJob.Status.PENDING,
+                                            BackgroundJob.Status.RUNNING])
+                        .order_by('-id').first())
+            if existing is not None:
+                return existing
+        return BackgroundJob.objects.using('default').create(
+            kind=kind, competition_id=competition_id,
+            payload=payload or {},
+            created_by=getattr(user, 'id', None),
+            created_by_username=getattr(user, 'username', ''),
+        )
 
 
 def serialize(job: BackgroundJob) -> dict:
@@ -260,7 +319,19 @@ def _emit_job_resource(competition_id, resource: str, job_id: int) -> None:
 
 def run_pending(*, limit: int = 5) -> list:
     """取一批待执行任务顺序跑（worker 命令调用）。"""
-    jobs = list(BackgroundJob.objects.using('default')
-                .filter(status=BackgroundJob.Status.PENDING)
-                .order_by('id')[:limit])
+    _recover_stale_running_jobs()
+    now = timezone.now()
+    with transaction.atomic(using='default'):
+        jobs = list(
+            BackgroundJob.objects.using('default')
+            .select_for_update(skip_locked=True)
+            .filter(status=BackgroundJob.Status.PENDING)
+            .order_by('id')[:limit]
+        )
+        for job in jobs:
+            job.status = BackgroundJob.Status.RUNNING
+            job.started_at = now
+            job.progress = 10
+            job.message = '准备执行'
+            job.save(update_fields=['status', 'started_at', 'progress', 'message'])
     return [run_job(job) for job in jobs]

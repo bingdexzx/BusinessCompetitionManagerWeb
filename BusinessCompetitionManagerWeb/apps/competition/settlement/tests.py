@@ -6,6 +6,8 @@
 - 撤销/删除奖项定义可回收档案记录。
 """
 
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -13,6 +15,7 @@ from rest_framework.test import APIClient
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.industries.models import CompanyFieldValue
+from apps.competition.settlement import services as settlement_services
 from apps.competition.settlement.models import (
     AwardDefinition, AwardGrant, ScoringCriterion, SettlementRun,
 )
@@ -232,6 +235,43 @@ class SettlementAwardTests(TestCase):
         self.assertEqual(AwardRecord.objects.count(), 0)
         self._refresh_ctx()  # 请求会清空线程内的比赛上下文
         self.assertFalse(AwardGrant.objects.exists())
+
+    def test_settlement_rolls_back_run_when_results_fail(self):
+        ScoringCriterion.objects.create(
+            name='营收', field_key='revenue', weight=1.0)
+        self._make_company_with_revenue('低营收', 100)
+        with mock.patch(
+                'apps.competition.settlement.services.AwardResult.objects.bulk_create',
+                side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                settlement_services.run_settlement(competition=self.competition)
+        self.assertFalse(SettlementRun.objects.exists())
+
+    def test_grant_profile_failure_leaves_no_grant(self):
+        award = AwardDefinition.objects.create(
+            name='最佳CEO', kind=AwardDefinition.Kind.INDIVIDUAL)
+        with mock.patch(
+                'apps.competition.settlement.services._write_profile_records',
+                side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                settlement_services.grant_award(
+                    competition=self.competition, award=award,
+                    target_user=self.player)
+        self.assertFalse(AwardGrant.objects.exists())
+
+    def test_revoke_restores_profiles_if_grant_delete_fails(self):
+        award = AwardDefinition.objects.create(
+            name='冠军团队', kind=AwardDefinition.Kind.COLLECTIVE)
+        grant = settlement_services.grant_award(
+            competition=self.competition, award=award, company=self.company)
+        self.assertEqual(AwardRecord.objects.filter(grant_id=grant.id).count(), 2)
+        with mock.patch.object(
+                AwardGrant, 'delete', side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                settlement_services.revoke_grant(
+                    grant=grant, competition_id=self.cid)
+        self.assertEqual(AwardRecord.objects.filter(grant_id=grant.id).count(), 2)
+        self.assertTrue(AwardGrant.objects.filter(pk=grant.id).exists())
 
     def test_kind_must_match_recipient(self):
         individual = AwardDefinition.objects.create(

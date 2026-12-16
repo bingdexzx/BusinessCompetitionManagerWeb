@@ -171,3 +171,16 @@ class BackfillCapacityScenarioTests(TestCase):
         probe = self._create_backfill(50)
         basis = engine._contract_basis(probe)
         self.assertEqual(basis[self.company.id]['capacity'], 200)
+
+    def test_backfill_requires_backup_for_every_party(self):
+        other = Company.objects.create(name='B公司')
+        probe = Contract.objects.create(
+            name='缺备份补录', contract_type_key='produce',
+            status=Contract.Status.BACKFILL_REVIEW,
+            parties=[{'role': 'buyer', 'companyId': other.id}],
+            inputs={'quantity': 10}, fiscal_year=self.fy0,
+            created_by=self.user.id, is_backfill=True,
+        )
+        with self.assertRaisesMessage(
+                engine.ContractError, '财年末备份缺少 1 家参与公司'):
+            engine._contract_basis(probe)

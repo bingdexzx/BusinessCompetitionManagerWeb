@@ -28,6 +28,22 @@ def _log_status(competition, *, from_status, to_status, action, actor, note=''):
     )
 
 
+def transition_competition(competition, target, *, actor=None, note=''):
+    """前向推进生命周期并写状态审计（加锁避免并发跳转）。"""
+    if target not in Competition.Status.values:
+        raise ValueError(f'未知状态：{target}')
+    with transaction.atomic():
+        locked = Competition.objects.select_for_update().get(pk=competition.pk)
+        current = locked.status
+        if not locked.can_transition_to(target):
+            raise ValueError(f'不允许从 {current} 转移到 {target}')
+        locked.status = target
+        locked.save(update_fields=['status', 'updated_at'])
+        _log_status(locked, from_status=current, to_status=target,
+                    action='TRANSITION', actor=actor, note=note)
+    return locked
+
+
 def rollback_competition(competition, target, *, actor, note=''):
     """受控回退到更早的状态（只允许向前状态列表中的前序状态），留审计。"""
     if target not in Competition.Status.values:

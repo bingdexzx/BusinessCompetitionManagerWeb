@@ -1,9 +1,11 @@
 """后台任务队列：入队 / 去重 / 执行 / 失败落库 / 接口权限。"""
 
+from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -52,6 +54,61 @@ class BackgroundJobTests(TestCase):
         second = job_services.enqueue(kind='SETTLEMENT', competition_id=self.cid)
         self.assertEqual(first.id, second.id)
         self.assertTrue(first.is_active)
+
+    def test_enqueue_can_allow_multiple_active_package_imports(self):
+        first = job_services.enqueue(
+            kind='PACKAGE_IMPORT', competition_id=self.cid,
+            payload={'storedPath': 'packages/pending/a.zip'})
+        second = job_services.enqueue(
+            kind='PACKAGE_IMPORT', competition_id=self.cid,
+            payload={'storedPath': 'packages/pending/b.zip'}, dedupe=False)
+        self.assertNotEqual(first.id, second.id)
+        self.assertTrue(first.is_active)
+        self.assertTrue(second.is_active)
+
+    def test_enqueue_recovers_stale_running_job(self):
+        stale = job_services.enqueue(kind='SETTLEMENT', competition_id=self.cid)
+        stale.status = BackgroundJob.Status.RUNNING
+        stale.started_at = timezone.now() - timedelta(
+            hours=job_services.STALE_RUNNING_HOURS + 1)
+        stale.save(update_fields=['status', 'started_at'])
+
+        fresh = job_services.enqueue(kind='SETTLEMENT', competition_id=self.cid)
+
+        self.assertNotEqual(fresh.id, stale.id)
+        stale.refresh_from_db()
+        self.assertEqual(stale.status, BackgroundJob.Status.FAILED)
+        self.assertIn('超时', stale.error)
+
+    def test_stale_package_change_job_releases_rule_freeze(self):
+        from apps.global_.packages.models import PackageChangeRequest
+
+        self.competition.status = Competition.Status.RUNNING
+        self.competition.rules_frozen = True
+        self.competition.save(update_fields=['status', 'rules_frozen'])
+        change = PackageChangeRequest.objects.create(
+            competition=self.competition, file_name='rules.zip',
+            file_path='packages/pending/rules.zip',
+            status=PackageChangeRequest.Status.APPROVED,
+        )
+        job = BackgroundJob.objects.create(
+            kind=BackgroundJob.Kind.PACKAGE_CHANGE_IMPORT,
+            competition_id=self.cid,
+            payload={'requestId': change.id},
+            status=BackgroundJob.Status.RUNNING,
+            started_at=timezone.now() - timedelta(
+                hours=job_services.STALE_RUNNING_HOURS + 1),
+        )
+
+        recovered = job_services._recover_stale_running_jobs()
+
+        self.assertEqual(recovered, 1)
+        job.refresh_from_db()
+        change.refresh_from_db()
+        self.competition.refresh_from_db()
+        self.assertEqual(job.status, BackgroundJob.Status.FAILED)
+        self.assertEqual(change.status, PackageChangeRequest.Status.FAILED)
+        self.assertFalse(self.competition.rules_frozen)
 
     def test_enqueue_rejects_unknown_kind(self):
         with self.assertRaises(job_services.JobError):

@@ -117,6 +117,7 @@ class PackageUploadView(APIView):
                 kind='PACKAGE_IMPORT', competition_id=competition.id,
                 user=request.user,
                 payload={'storedPath': stored, 'fileName': upload.name},
+                dedupe=False,
             )
             return Response({'job': job_services.serialize(job)}, status=status.HTTP_202_ACCEPTED)
 

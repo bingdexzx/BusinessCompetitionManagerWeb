@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.fieldlogs.models import FieldLog
+from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.industries.formula_graph import (
     find_formula_cycles,
@@ -16,6 +17,7 @@ from apps.competition.industries.services import (
     apply_industry_fields,
     evaluate_formula,
     flag_formula_cycles,
+    initialize_company_values,
     recompute_company_fields,
 )
 from apps.global_.competitions.models import Competition
@@ -100,6 +102,30 @@ class RecomputeTests(TestCase):
 
         recompute_company_fields(self.company)
         self.assertEqual(self._value('ok'), 14)
+
+    def test_initialize_finance_value_uses_given_fiscal_year(self):
+        fy = FiscalYear.objects.create(year=0)
+        IndustryField.objects.create(
+            field_key='init_cash', name='初始现金', field_type='NUMBER',
+            data_table=IndustryField.DataTable.FINANCE)
+        IndustryField.objects.create(
+            field_key='init_note', name='初始备注', field_type='TEXT',
+            data_table=IndustryField.DataTable.ENTITY)
+
+        created = initialize_company_values(
+            self.company, {'init_cash': 500, 'init_note': 'hello'},
+            fiscal_year=fy)
+
+        self.assertEqual(created, 2)
+        finance_row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='init_cash', fiscal_year=fy)
+        self.assertEqual(finance_row.value, 500)
+        self.assertFalse(CompanyFieldValue.objects.filter(
+            company=self.company, field_key='init_cash',
+            fiscal_year__isnull=True).exists())
+        entity_row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='init_note', fiscal_year__isnull=True)
+        self.assertEqual(entity_row.value, 'hello')
 
 
 class FormulaGraphTests(SimpleTestCase):

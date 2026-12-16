@@ -74,6 +74,10 @@ def open_fiscal_year(*, user) -> FiscalYear:
     with comp_atomic():
         # 财年从 0 开始：首个财年 year=0，之后 1、2…
         fy = FiscalYear.objects.create(year=(last.year + 1) if last else 0)
+        if last is None:
+            # 首个财年开启前建档/分配公司的财务初始值只能暂存在无财年行，
+            # 这里迁入 FY0，否则财务报表和快照永远看不到这些初始值。
+            _seed_first_year_finance_values(fy)
         _run_timers(fy, trigger=IndustryField.TimerTrigger.FY_START, user=user)
         _snapshot_all_fields(fy, stage=FiscalFieldSnapshot.Stage.OPEN)
         notify_field_snapshots_changed()
@@ -492,12 +496,40 @@ def _timer_base_value(company, field, fy, trigger):
                 fiscal_year=source_fy).first()
             if row is not None and row.value is not None:
                 return copy.deepcopy(row.value)
+        elif str(trigger) == 'FY_START':
+            # 首个财年没有往年行；若刚迁入了无财年初始值，则以它为基准。
+            row = CompanyFieldValue.objects.filter(
+                company=company, field_key=field.field_key,
+                fiscal_year=fy).first()
+            if row is not None and row.value is not None:
+                return copy.deepcopy(row.value)
     else:
         row = CompanyFieldValue.objects.filter(
             company=company, field_key=field.field_key, fiscal_year__isnull=True).first()
         if row is not None and row.value is not None:
             return copy.deepcopy(row.value)
     return _timer_default(field)
+
+
+def _seed_first_year_finance_values(fy: FiscalYear) -> int:
+    """将首个财年开启前暂存在无财年行的财务初始值迁入该财年。"""
+    from apps.competition.industries.models import CompanyFieldValue, IndustryField
+
+    finance_keys = list(
+        IndustryField.objects.filter(data_table=IndustryField.DataTable.FINANCE)
+        .values_list('field_key', flat=True))
+    if not finance_keys:
+        return 0
+    created = 0
+    for row in CompanyFieldValue.objects.filter(
+            fiscal_year__isnull=True, field_key__in=finance_keys):
+        _, was_created = CompanyFieldValue.objects.get_or_create(
+            company_id=row.company_id, field_key=row.field_key, fiscal_year=fy,
+            defaults={'value': row.value, 'version': 1},
+        )
+        if was_created:
+            created += 1
+    return created
 
 
 def _run_region_timers(*, trigger, user):

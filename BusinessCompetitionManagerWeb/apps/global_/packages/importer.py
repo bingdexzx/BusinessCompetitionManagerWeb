@@ -640,5 +640,10 @@ def _persist_package(competition, zip_path, file_name, user, report, plugins, st
             key=key, version=entry['version'],
         )
     if status == Package.Status.SUCCESS and competition.status == competition.Status.CREATED:
-        competition.transition_to(competition.Status.PACKAGE_IMPORTED)
+        from apps.global_.competitions import services as competition_services
+
+        updated = competition_services.transition_competition(
+            competition, competition.Status.PACKAGE_IMPORTED,
+            actor=user, note='比赛包导入成功')
+        competition.status = updated.status
     return package

@@ -327,7 +327,8 @@ def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
                 name=name, industry_key=team.industry_final, team_id=team.id,
             )
             initial = industry_services.industry_initial_values(competition, team.industry_final)
-            industry_services.initialize_company_values(company, initial)
+            industry_services.initialize_company_values(
+                company, initial, fiscal_year=fiscal_year)
             industry_services.recompute_company_fields(
                 company, fiscal_year=fiscal_year, log_source='CALC')
         else:
@@ -338,7 +339,8 @@ def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
             company.save()
             if old_key != team.industry_final:
                 initial = industry_services.industry_initial_values(competition, team.industry_final)
-                industry_services.initialize_company_values(company, initial)
+                industry_services.initialize_company_values(
+                    company, initial, fiscal_year=fiscal_year)
                 industry_services.recompute_company_fields(
                     company, fiscal_year=fiscal_year, log_source='CALC')
         team.company_id = company.id

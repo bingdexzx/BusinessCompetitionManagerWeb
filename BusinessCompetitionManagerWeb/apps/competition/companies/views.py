@@ -2,11 +2,12 @@
 
 from django.conf import settings
 
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.common import context as ctx
 from apps.common.authority import (
     can_act_for_company, can_manage_competition, can_view_company, user_company_ids,
 )
@@ -200,66 +201,136 @@ class CompanyFieldUpdateView(APIView):
         if type_error:
             return Response({'code': 400, 'message': type_error, 'details': ''}, status=400)
 
+        from apps.competition.fiscal.models import FiscalYear
+        from apps.competition.fiscal.services import current_open_fiscal_year
+
+        target_year = None
+        if fiscal_year_id not in (None, ''):
+            try:
+                fiscal_year_id = int(fiscal_year_id)
+            except (TypeError, ValueError):
+                return Response(
+                    {'code': 400, 'message': 'fiscalYearId 必须是财年 ID',
+                     'details': ''}, status=400)
+            target_year = FiscalYear.objects.filter(pk=fiscal_year_id).first()
+            if target_year is None:
+                return Response(
+                    {'code': 400, 'message': '指定财年不存在', 'details': ''}, status=400)
+        if definition.data_table == IndustryField.DataTable.FINANCE:
+            if target_year is None:
+                target_year = current_open_fiscal_year()
+                if target_year is None:
+                    return Response(
+                        {'code': 400, 'message': '财务字段必须指定财年，或先开启财年',
+                         'details': ''}, status=400)
+        elif target_year is not None:
+            return Response(
+                {'code': 400, 'message': '实体信息表字段不能指定财年', 'details': ''},
+                status=400)
+
+        expected = None
+        if expected_version not in (None, ''):
+            try:
+                expected = int(expected_version)
+            except (TypeError, ValueError):
+                return Response(
+                    {'code': 400, 'message': 'expectedVersion 非法', 'details': ''},
+                    status=400)
+
         try:
             assert_field_writable(company.id, field_key)
         except ContractError as exc:
             return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
 
-        row = CompanyFieldValue.objects.filter(
-            company=company, field_key=field_key, fiscal_year_id=fiscal_year_id or None,
-        ).first()
-        before = row.value if row is not None else None
-        if row is None:
-            # 首次填值：直接建行（并发建行由唯一约束 + 409 兜底）
-            try:
-                row = CompanyFieldValue.objects.create(
+        alias = ctx.get_competition_alias() or 'default'
+        changed_keys = set()
+        try:
+            with transaction.atomic(using=alias):
+                row = CompanyFieldValue.objects.filter(
                     company=company, field_key=field_key,
-                    fiscal_year_id=fiscal_year_id or None,
-                    value=value, version=1,
+                    fiscal_year_id=(target_year.pk if target_year else None),
+                ).first()
+                before = row.value if row is not None else None
+                if row is None:
+                    # 首次填值：直接建行（并发建行由唯一约束 + 409 兜底）
+                    row = CompanyFieldValue.objects.create(
+                        company=company, field_key=field_key,
+                        fiscal_year=target_year,
+                        value=value, version=1,
+                    )
+                else:
+                    if expected is not None and row.version != expected:
+                        return Response(
+                            {'code': 409, 'message': '该字段已被他人修改，请刷新后重试',
+                             'details': ''}, status=409)
+                    # 乐观锁 CAS：version 作为条件，被并发改过就 409（而不是静默覆盖）
+                    updated = CompanyFieldValue.objects.filter(
+                        pk=row.pk, version=row.version,
+                    ).update(value=value, version=row.version + 1)
+                    if not updated:
+                        return Response(
+                            {'code': 409, 'message': '该字段已被他人修改，请刷新后重试',
+                             'details': ''}, status=409)
+                    row.refresh_from_db()
+                snapshot = request.META.get('HTTP_X_DEVICE_SCREEN', '')
+                FieldLog.objects.create(
+                    company=company, field_key=field_key,
+                    data_table=definition.data_table if definition else '',
+                    event=FieldLog.Event.VALUE_CHANGE, op='SET',
+                    before_raw=before, after_raw=value,
+                    source=FieldLog.Source.MANUAL,
+                    operator_id=request.user.id, operator_username=request.user.username,
+                    device_snapshot={'screen': snapshot},
                 )
-            except IntegrityError:
-                return Response(
-                    {'code': 409, 'message': '该字段已被他人修改，请刷新后重试',
-                     'details': ''}, status=409)
-        else:
-            if expected_version is not None:
-                try:
-                    expected = int(expected_version)
-                except (TypeError, ValueError):
-                    return Response({'code': 400, 'message': 'expectedVersion 非法',
-                                     'details': ''}, status=400)
-                if row.version != expected:
-                    return Response(
-                        {'code': 409, 'message': '该字段已被他人修改，请刷新后重试',
-                         'details': ''}, status=409)
-            # 乐观锁 CAS：version 作为条件，被并发改过就 409（而不是静默覆盖）
-            updated = CompanyFieldValue.objects.filter(
-                pk=row.pk, version=row.version,
-            ).update(value=value, version=row.version + 1)
-            if not updated:
-                return Response(
-                    {'code': 409, 'message': '该字段已被他人修改，请刷新后重试',
-                     'details': ''}, status=409)
-            row.refresh_from_db()
-        snapshot = request.META.get('HTTP_X_DEVICE_SCREEN', '')
-        FieldLog.objects.create(
-            company=company, field_key=field_key,
-            data_table=definition.data_table if definition else '',
-            event=FieldLog.Event.VALUE_CHANGE, op='SET',
-            before_raw=before, after_raw=value,
-            source=FieldLog.Source.MANUAL,
-            operator_id=request.user.id, operator_username=request.user.username,
-            device_snapshot={'screen': snapshot},
-        )
-        # 手工改了基础字段 → 立刻重算依赖它的公式字段（不等下一次落账/财年）
-        from apps.competition.industries.services import recompute_company_fields
-        from apps.competition.fiscal.services import current_open_fiscal_year
+                # 手工改了基础字段 → 立刻重算依赖它的公式字段（不等下一次落账/财年）
+                from apps.competition.industries.services import recompute_company_fields
 
-        recompute_company_fields(
-            company,
-            fiscal_year=row.fiscal_year or current_open_fiscal_year(),
-            operator=request.user,
-            log_source=FieldLog.Source.CALC)
+                recompute_company_fields(
+                    company,
+                    fiscal_year=(
+                        target_year if definition.data_table == IndustryField.DataTable.FINANCE
+                        else current_open_fiscal_year()
+                    ),
+                    operator=request.user,
+                    log_source=FieldLog.Source.CALC,
+                    changed_keys=changed_keys,
+                )
+                # 财务字段的手工修正同步刷新该财年 CLOSE 快照（含受影响的财务公式）。
+                if target_year is not None:
+                    from apps.competition.fiscal.models import FiscalYearBackup
+                    from apps.competition.fiscal.services import (
+                        refresh_field_snapshot_values,
+                    )
+
+                    finance_keys = {field_key}
+                    if changed_keys:
+                        finance_keys.update(
+                            IndustryField.objects.filter(
+                                field_key__in=changed_keys,
+                                data_table=IndustryField.DataTable.FINANCE,
+                            ).values_list('field_key', flat=True)
+                        )
+                    refresh_field_snapshot_values(
+                        target_year,
+                        company_fields={(company.id, key) for key in finance_keys},
+                        stage='CLOSE',
+                    )
+                    backup = FiscalYearBackup.objects.filter(
+                        fiscal_year=target_year, company=company).first()
+                    if backup is not None:
+                        snapshot = dict(backup.snapshot or {})
+                        for key in finance_keys:
+                            row = CompanyFieldValue.objects.filter(
+                                company=company, field_key=key,
+                                fiscal_year=target_year).first()
+                            if row is not None:
+                                snapshot[key] = row.value
+                        backup.snapshot = snapshot
+                        backup.save(update_fields=['snapshot'])
+        except IntegrityError:
+            return Response(
+                {'code': 409, 'message': '该字段已被他人修改，请刷新后重试',
+                 'details': ''}, status=409)
         return Response({'fieldKey': field_key, 'value': value, 'version': row.version})
 
 

@@ -223,6 +223,35 @@ class FiscalYearTimerTests(TestCase):
             company=self.company, field_key='cash', fiscal_year=fy0)
         self.assertEqual(row.value, 7)
 
+    def test_first_fy_migrates_no_year_finance_initial_values(self):
+        self._field(
+            'cash', table='FINANCE', timer_enabled=False, timer_trigger='')
+        self._field(
+            'equity', table='FINANCE', timer_enabled=False, timer_trigger='')
+        self._value('cash', 100)
+        self._value('equity', 40)
+
+        fy0 = fiscal_services.open_fiscal_year(user=self.user)
+
+        cash = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year=fy0)
+        equity = CompanyFieldValue.objects.get(
+            company=self.company, field_key='equity', fiscal_year=fy0)
+        self.assertEqual(cash.value, 100)
+        self.assertEqual(equity.value, 40)
+
+    def test_first_fy_timer_uses_migrated_no_year_finance_base(self):
+        self._field(
+            'cash', table='FINANCE', default_value=0,
+            timer_op='ADD', timer_value=10)
+        self._value('cash', 100)
+
+        fy0 = fiscal_services.open_fiscal_year(user=self.user)
+
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year=fy0)
+        self.assertEqual(row.value, 110)
+
     def test_fy_start_set_from_other_company_field(self):
         self._field('source', timer_enabled=False, timer_trigger='')
         self._value('source', 42)

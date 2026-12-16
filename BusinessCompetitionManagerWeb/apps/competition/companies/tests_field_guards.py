@@ -6,7 +6,10 @@ from rest_framework.test import APIClient
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
-from apps.competition.fiscal.models import FiscalYear
+from apps.competition.fieldlogs.models import FieldLog
+from apps.competition.fiscal.models import (
+    FiscalFieldSnapshot, FiscalYear, FiscalYearBackup,
+)
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
@@ -52,6 +55,10 @@ class FieldUpdateGuardTests(TestCase):
             field_key='loan_limit', name='贷款额度', field_type=IndustryField.FieldType.NUMBER,
             data_table=IndustryField.DataTable.FINANCE,
             formula='cash * 0.5', is_calculated=True)
+        IndustryField.objects.create(
+            field_key='bank_balance', name='银行存款',
+            field_type=IndustryField.FieldType.NUMBER,
+            data_table=IndustryField.DataTable.FINANCE)
 
     def _patch(self, **payload):
         return self.client.patch(
@@ -116,3 +123,67 @@ class FieldUpdateGuardTests(TestCase):
         self.assertEqual(len(versions), 1, versions)
         self.assertEqual(list(versions.values())[0], 1)
         self.assertIsNone(fields['capacity']['min'])
+
+    def test_entity_field_rejects_fiscal_year(self):
+        fy = FiscalYear.objects.create(year=0, status=FiscalYear.Status.OPEN)
+        response = self._patch(fieldKey='cash', value=100, fiscalYearId=fy.id)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('实体', response.json()['message'])
+
+    def test_finance_field_defaults_to_open_fiscal_year(self):
+        fy = FiscalYear.objects.create(year=0, status=FiscalYear.Status.OPEN)
+        response = self._patch(fieldKey='bank_balance', value=300)
+        self.assertEqual(response.status_code, 200, response.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='bank_balance', fiscal_year=fy)
+        self.assertEqual(float(row.value), 300.0)
+        self.assertFalse(CompanyFieldValue.objects.filter(
+            company=self.company, field_key='bank_balance',
+            fiscal_year__isnull=True).exists())
+
+    def test_finance_field_rejects_unknown_and_missing_fiscal_year(self):
+        response = self._patch(
+            fieldKey='bank_balance', value=300, fiscalYearId=999999)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('财年不存在', response.json()['message'])
+        response = self._patch(fieldKey='bank_balance', value=300)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('开启财年', response.json()['message'])
+
+    def test_manual_finance_edit_refreshes_closed_snapshot(self):
+        fy = FiscalYear.objects.create(year=0, status=FiscalYear.Status.CLOSED)
+        ctx.set_competition_context(self.cid, ALIAS)
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='bank_balance', fiscal_year=fy,
+            value=100, version=1)
+        snapshot = FiscalFieldSnapshot.objects.create(
+            fiscal_year=fy, stage=FiscalFieldSnapshot.Stage.CLOSE,
+            scope=FiscalFieldSnapshot.Scope.COMPANY,
+            company=self.company, field_key='bank_balance', value=100)
+        backup = FiscalYearBackup.objects.create(
+            fiscal_year=fy, company=self.company,
+            snapshot={'bank_balance': 100})
+        response = self._patch(
+            fieldKey='bank_balance', value=200, fiscalYearId=fy.id)
+        self.assertEqual(response.status_code, 200, response.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        snapshot.refresh_from_db()
+        backup.refresh_from_db()
+        self.assertEqual(float(snapshot.value), 200.0)
+        self.assertEqual(backup.snapshot['bank_balance'], 200.0)
+
+    def test_manual_field_edit_is_transactional(self):
+        from unittest import mock
+
+        ctx.set_competition_context(self.cid, ALIAS)
+        with mock.patch(
+                'apps.competition.industries.services.recompute_company_fields',
+                side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                self._patch(fieldKey='cash', value=100)
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.assertFalse(CompanyFieldValue.objects.filter(
+            company=self.company, field_key='cash').exists())
+        self.assertFalse(FieldLog.objects.filter(
+            company=self.company, field_key='cash').exists())

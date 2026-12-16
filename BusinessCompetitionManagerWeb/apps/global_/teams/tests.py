@@ -4,6 +4,8 @@
 （apps.common.authority）。多库约定：比赛域模型走 comp_<id>，比赛库 alias 在导入期注册。
 """
 
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
@@ -12,7 +14,8 @@ from rest_framework.test import APIClient
 from apps.common import context as ctx
 from apps.common.authority import can_act_for_company, can_view_company
 from apps.competition.companies.models import Company
-from apps.competition.industries.models import IndustryField
+from apps.competition.fiscal.models import FiscalYear
+from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.packages.models import Package, PackagePlugin
@@ -117,6 +120,27 @@ class TeamCompanyAssignTests(TestCase):
         self.team.refresh_from_db()
         self.assertEqual(self.team.company_id, company.id)
         self.assertEqual(self.team.industry_final, 'industry1')
+
+    def test_assign_puts_finance_initial_values_in_open_fiscal_year(self):
+        FiscalYear.objects.create(year=0)
+        IndustryField.objects.create(
+            field_key='cash', name='现金', field_type=IndustryField.FieldType.NUMBER,
+            data_table=IndustryField.DataTable.FINANCE)
+        initial = {'cash': 500, 'yinhangzhanghu': 7}
+        with mock.patch(
+                'apps.competition.industries.services.industry_initial_values',
+                return_value=initial):
+            resp = self._assign()
+        self.assertEqual(resp.status_code, 200, resp.content)
+        company_id = resp.json()['companyId']
+        ctx.set_competition_context(self.cid, ALIAS)
+        finance_row = CompanyFieldValue.objects.get(
+            company_id=company_id, field_key='cash', fiscal_year__status='OPEN')
+        self.assertEqual(finance_row.value, 500)
+        entity_row = CompanyFieldValue.objects.get(
+            company_id=company_id, field_key='yinhangzhanghu',
+            fiscal_year__isnull=True)
+        self.assertEqual(entity_row.value, 7)
 
     def test_assign_requires_industry_and_company_name(self):
         self.assertEqual(self._assign(industryKey='').status_code, 400)

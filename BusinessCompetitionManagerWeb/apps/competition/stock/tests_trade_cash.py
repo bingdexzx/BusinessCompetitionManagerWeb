@@ -7,6 +7,8 @@ from django.test import TestCase
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
+from apps.competition.fieldlogs.models import FieldLog
+from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.stock import engine
 from apps.competition.stock.models import (
@@ -116,3 +118,29 @@ class TradeCashSettlementTests(TestCase):
                 funds_account=self.user_account, stock=self.stock).shares,
             Decimal('50'),
         )
+
+    def test_finance_bound_field_uses_open_fiscal_year_and_logs(self):
+        self.field.data_table = IndustryField.DataTable.FINANCE
+        self.field.save(update_fields=['data_table'])
+        fy = FiscalYear.objects.create(
+            year=0, status=FiscalYear.Status.OPEN)
+        CompanyFieldValue.objects.create(
+            company=self.company, field_key='cash', fiscal_year=fy,
+            value='50000', version=1)
+
+        self.assertEqual(self._field_value(), Decimal('50000'))
+        engine.write_field_value_in_tx(
+            self.company.id, self.field.id, '45000')
+
+        finance_row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year=fy)
+        self.assertEqual(str(finance_row.value), '45000')
+        legacy_row = CompanyFieldValue.objects.get(
+            company=self.company, field_key='cash', fiscal_year__isnull=True)
+        self.assertEqual(str(legacy_row.value), '100000')
+        log = FieldLog.objects.get(
+            company=self.company, field_key='cash',
+            source=FieldLog.Source.STOCK)
+        self.assertEqual(log.data_table, IndustryField.DataTable.FINANCE)
+        self.assertEqual(str(log.before_raw), '50000')
+        self.assertEqual(str(log.after_raw), '45000')

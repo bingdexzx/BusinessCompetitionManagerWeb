@@ -23,6 +23,7 @@ class FieldLog(models.Model):
         BACKFILL_SYNC = 'BACKFILL_SYNC', '补录同步'
         FY_TIMER = 'FY_TIMER', '财年定时器'
         CALC = 'CALC', '公式重算'
+        STOCK = 'STOCK', '股票结算'
         MANUAL = 'MANUAL', '手工修改'
         SCHEMA_MIGRATE = 'SCHEMA_MIGRATE', '结构迁移'
 

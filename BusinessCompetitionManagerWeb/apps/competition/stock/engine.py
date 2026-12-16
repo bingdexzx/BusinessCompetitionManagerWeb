@@ -374,7 +374,7 @@ def _parse_exact_number(text) -> "int | Decimal | None":
     return d if d.is_finite() else None
 
 
-_field_key_cache: dict[int, "str | None"] = {}
+_field_key_cache: dict[tuple[str, int], "str | None"] = {}
 
 
 def _field_key_of(industry_field_id) -> "str | None":
@@ -386,12 +386,13 @@ def _field_key_of(industry_field_id) -> "str | None":
         fid = int(industry_field_id)
     except (TypeError, ValueError):
         return None
-    if fid in _field_key_cache:
-        return _field_key_cache[fid]
+    cache_key = (get_competition_alias() or 'default', fid)
+    if cache_key in _field_key_cache:
+        return _field_key_cache[cache_key]
     from apps.competition.industries.models import IndustryField
 
     key = IndustryField.objects.filter(pk=fid).values_list("field_key", flat=True).first()
-    _field_key_cache[fid] = key
+    _field_key_cache[cache_key] = key
     return key
 
 
@@ -407,17 +408,30 @@ def resolve_field_value_or_default(
     field_key = _field_key_of(industry_field_id)
     if not field_key:
         return None
-    fv = CompanyFieldValue.objects.filter(
-        company_id=company_id, field_key=field_key, fiscal_year__isnull=True
-    ).first()
-    if fv is not None and fv.value is not None:
-        n = _parse_exact_number(fv.value)
-        if n is not None:
-            return n
     try:
         field = IndustryField.objects.get(pk=industry_field_id)
     except IndustryField.DoesNotExist:
         return None
+    fiscal_year = None
+    if field.data_table == IndustryField.DataTable.FINANCE:
+        from apps.competition.fiscal.services import current_open_fiscal_year
+
+        fiscal_year = current_open_fiscal_year()
+    if fiscal_year is not None:
+        fv = CompanyFieldValue.objects.filter(
+            company_id=company_id, field_key=field_key, fiscal_year=fiscal_year
+        ).first()
+    else:
+        fv = None
+    if fv is None or fv.value is None:
+        # 财报字段尚未写当前财年行时，兼容历史/初始的无财年值。
+        fv = CompanyFieldValue.objects.filter(
+            company_id=company_id, field_key=field_key, fiscal_year__isnull=True
+        ).first()
+    if fv is not None and fv.value is not None:
+        n = _parse_exact_number(fv.value)
+        if n is not None:
+            return n
     if field.default_value is not None:
         n = _parse_exact_number(field.default_value)
         if n is not None:
@@ -671,7 +685,8 @@ def write_field_value_in_tx(
     company_id: int, industry_field_id: int, value: str
 ) -> None:
     """事务内写入单个字段值（version 乐观锁 + 冲突重试一次）。"""
-    from apps.competition.industries.models import CompanyFieldValue
+    from apps.competition.fieldlogs.models import FieldLog
+    from apps.competition.industries.models import CompanyFieldValue, IndustryField
 
     field_key = _field_key_of(industry_field_id)
     if not field_key:
@@ -679,6 +694,18 @@ def write_field_value_in_tx(
             "[stock] write_field_value_in_tx 字段不存在 industry_field_id=%s", industry_field_id,
         )
         return
+    try:
+        field = IndustryField.objects.get(pk=industry_field_id)
+    except IndustryField.DoesNotExist:
+        logger.warning(
+            "[stock] write_field_value_in_tx 字段不存在 industry_field_id=%s", industry_field_id,
+        )
+        return
+    fiscal_year = None
+    if field.data_table == IndustryField.DataTable.FINANCE:
+        from apps.competition.fiscal.services import current_open_fiscal_year
+
+        fiscal_year = current_open_fiscal_year()
     # 冻结守卫：公司有合同处于修改流程时，股票结算也不许改字段（与手工修改同口径）
     from apps.competition.contracts.engine import ContractError, assert_field_writable
 
@@ -687,37 +714,49 @@ def write_field_value_in_tx(
     except ContractError as exc:
         raise StockError(str(exc)) from exc
 
-    fv = CompanyFieldValue.objects.filter(
-        company_id=company_id, field_key=field_key, fiscal_year__isnull=True
-    ).first()
+    def _lookup():
+        return CompanyFieldValue.objects.filter(
+            company_id=company_id, field_key=field_key, fiscal_year=fiscal_year
+        ).first()
+
+    fv = _lookup()
+    before = fv.value if fv is not None else None
     if fv is None:
         CompanyFieldValue.objects.create(
             company_id=company_id,
             field_key=field_key,
-            fiscal_year=None,
+            fiscal_year=fiscal_year,
             value=value,
             version=1,
         )
-        return
-    # 乐观锁：WHERE 含 version，避免并发写入被静默覆盖、version 写歪导致后续编辑永久 409。
-    updated = CompanyFieldValue.objects.filter(
-        pk=fv.pk, version=fv.version
-    ).update(value=value, version=fv.version + 1, updated_at=timezone.now())
-    if not updated:
-        # 版本冲突：重读最新版本后重试一次（并发写入优先）。
-        fv = CompanyFieldValue.objects.filter(
-            company_id=company_id, field_key=field_key, fiscal_year__isnull=True
-        ).first()
-        if fv is not None:
-            updated = CompanyFieldValue.objects.filter(
-                pk=fv.pk, version=fv.version
-            ).update(value=value, version=fv.version + 1, updated_at=timezone.now())
+    else:
+        # 乐观锁：WHERE 含 version，避免并发写入被静默覆盖、version 写歪导致后续编辑永久 409。
+        updated = CompanyFieldValue.objects.filter(
+            pk=fv.pk, version=fv.version
+        ).update(value=value, version=fv.version + 1, updated_at=timezone.now())
         if not updated:
-            # 极端情况下仍冲突：记录告警并跳过本次写入，避免静默覆盖也不阻断整轮推进
-            logger.warning(
-                "[stock] write_field_value_in_tx 乐观锁冲突重试失败 company=%s field=%s",
-                company_id, field_key,
-            )
+            # 版本冲突：重读最新版本后重试一次（并发写入优先）。
+            fv = _lookup()
+            if fv is not None:
+                before = fv.value
+                updated = CompanyFieldValue.objects.filter(
+                    pk=fv.pk, version=fv.version
+                ).update(value=value, version=fv.version + 1, updated_at=timezone.now())
+            if not updated:
+                # 极端情况下仍冲突：记录告警并跳过本次写入，避免静默覆盖也不阻断整轮推进
+                logger.warning(
+                    "[stock] write_field_value_in_tx 乐观锁冲突重试失败 company=%s field=%s",
+                    company_id, field_key,
+                )
+                return
+    if before is None or str(before) != str(value):
+        FieldLog.objects.create(
+            company_id=company_id, field_key=field_key,
+            data_table=field.data_table,
+            event=FieldLog.Event.VALUE_CHANGE, op='SET',
+            before_raw=before, after_raw=value,
+            source=FieldLog.Source.STOCK,
+        )
 
 
 def _recompute_calc_after_cash_write(company_ids) -> None:

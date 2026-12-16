@@ -3,14 +3,20 @@
 集体奖记队伍全员），落 AwardGrant + 按 grant_id 写全局 AwardRecord 以便精确回收。
 """
 
+import logging
+
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.industries.models import CompanyFieldValue
 from apps.competition.settlement.models import (
     AwardDefinition, AwardGrant, AwardResult, ScoringCriterion, SettlementRun,
 )
+
+logger = logging.getLogger(__name__)
 
 # 个人奖候选人单次返回上限（搜索框用，避免一次拉全量）
 CANDIDATE_LIMIT = 300
@@ -112,23 +118,28 @@ def run_settlement(*, competition, user=None) -> SettlementRun:
     """执行结算（只计算得分与名次）；返回 SettlementRun。须在比赛上下文中。"""
     criteria, scored = _compute_settlement()
 
-    run = SettlementRun.objects.create(
-        status=SettlementRun.Status.SUCCESS,
-        criteria_snapshot=[
-            {'id': c.id, 'name': c.name, 'fieldKey': c.field_key, 'aggregation': c.aggregation,
-             'direction': c.direction, 'weight': c.weight}
-            for c in criteria
-        ],
-        result={'entries': _entries_payload(scored)},
-        created_by=getattr(user, 'id', None),
-        created_by_username=getattr(user, 'username', ''),
-        finished_at=timezone.now(),
-    )
-    for r in scored:
-        AwardResult.objects.create(
-            settlement_run=run, company=r['company'], rank=r['rank'],
-            score=r['score'], detail=r['detail'],
+    alias = ctx.get_competition_alias() or 'default'
+    with transaction.atomic(using=alias):
+        run = SettlementRun.objects.create(
+            status=SettlementRun.Status.SUCCESS,
+            criteria_snapshot=[
+                {'id': c.id, 'name': c.name, 'fieldKey': c.field_key,
+                 'aggregation': c.aggregation,
+                 'direction': c.direction, 'weight': c.weight}
+                for c in criteria
+            ],
+            result={'entries': _entries_payload(scored)},
+            created_by=getattr(user, 'id', None),
+            created_by_username=getattr(user, 'username', ''),
+            finished_at=timezone.now(),
         )
+        AwardResult.objects.bulk_create([
+            AwardResult(
+                settlement_run=run, company=r['company'], rank=r['rank'],
+                score=r['score'], detail=r['detail'],
+            )
+            for r in scored
+        ])
     return run
 
 
@@ -234,13 +245,12 @@ def grant_award(*, competition, award: AwardDefinition, granted_by=None,
         if company is not None:
             raise AwardError('个人奖不能指定公司')
         recipients = [(target_user.id, target_user.username, '')]
-        grant = AwardGrant.objects.create(
-            award=award, kind=AwardGrant.Kind.INDIVIDUAL,
-            user_id=target_user.id, user_name=target_user.username,
-            recipient_count=1, note=note,
-            granted_by=getattr(granted_by, 'id', None),
-            granted_by_username=getattr(granted_by, 'username', ''),
-        )
+        grant_fields = {
+            'kind': AwardGrant.Kind.INDIVIDUAL,
+            'user_id': target_user.id,
+            'user_name': target_user.username,
+            'recipient_count': 1,
+        }
     else:
         if company is None:
             raise AwardError('集体奖必须指定公司')
@@ -251,17 +261,35 @@ def grant_award(*, competition, award: AwardDefinition, granted_by=None,
             raise AwardError(f'公司「{company.name}」没有对应队伍成员，无法发放集体奖')
         users = list(get_user_model().objects.filter(pk__in=user_ids))
         recipients = [(u.id, u.username, company.name) for u in users]
+        grant_fields = {
+            'kind': AwardGrant.Kind.COLLECTIVE,
+            'company': company,
+            'recipient_count': len(recipients),
+        }
+
+    medal = _medal_for(award)
+    alias = ctx.get_competition_alias() or 'default'
+    with transaction.atomic(using=alias):
         grant = AwardGrant.objects.create(
-            award=award, kind=AwardGrant.Kind.COLLECTIVE, company=company,
-            recipient_count=len(recipients), note=note,
+            award=award, note=note, **grant_fields,
             granted_by=getattr(granted_by, 'id', None),
             granted_by_username=getattr(granted_by, 'username', ''),
         )
-
-    medal = _medal_for(award)
-    grant.recipient_count = _write_profile_records(
-        grant=grant, award=award, competition=competition, medal=medal, recipients=recipients)
-    grant.save(update_fields=['recipient_count'])
+    try:
+        with transaction.atomic(using='default'):
+            recipient_count = _write_profile_records(
+                grant=grant, award=award, competition=competition,
+                medal=medal, recipients=recipients)
+    except Exception:
+        # 全局档案写入失败：撤回刚创建的发放记录，避免“有发放无档案”。
+        try:
+            AwardGrant.objects.using(alias).filter(pk=grant.pk).delete()
+        except Exception:
+            logger.exception('回滚奖项发放记录失败 grant=%s', grant.pk)
+        raise
+    if grant.recipient_count != recipient_count:
+        grant.recipient_count = recipient_count
+        grant.save(update_fields=['recipient_count'])
     return grant
 
 
@@ -277,16 +305,82 @@ def _delete_profile_records(competition_id: int, grant_ids: list) -> int:
 
 def revoke_grant(*, grant: AwardGrant, competition_id: int) -> int:
     """撤销一次发放：先回收档案记录，再删除发放记录。"""
-    removed = _delete_profile_records(competition_id, [grant.id])
-    grant.delete()
+    from apps.global_.profiles.models import AwardRecord
+
+    grant_id = grant.pk
+    records = list(AwardRecord.objects.filter(
+        competition_id=competition_id, grant_id=grant_id))
+    with transaction.atomic(using='default'):
+        removed = _delete_profile_records(competition_id, [grant_id])
+    alias = ctx.get_competition_alias() or 'default'
+    try:
+        with transaction.atomic(using=alias):
+            grant.delete()
+    except Exception:
+        # 比赛库删除失败时尽力恢复刚删掉的档案，避免两库状态进一步分叉。
+        try:
+            from apps.global_.competitions.models import Competition
+
+            live_grant = (AwardGrant.objects.using(alias)
+                          .select_related('award').filter(pk=grant_id).first())
+            if live_grant is not None:
+                competition = Competition.objects.using('default').get(pk=competition_id)
+                with transaction.atomic(using='default'):
+                    _write_profile_records(
+                        grant=live_grant, award=live_grant.award,
+                        competition=competition, medal=_medal_for(live_grant.award),
+                        recipients=[
+                            (row.user_id, '', row.team_name) for row in records
+                        ])
+        except Exception:
+            logger.exception('撤销奖项时恢复档案记录失败 grant=%s', grant_id)
+        raise
     return removed
 
 
 def revoke_award_definition(*, award: AwardDefinition, competition_id: int) -> int:
     """删除奖项定义前，先回收它所有已发放记录（避免档案里留下无主奖项）。"""
+    from apps.global_.profiles.models import AwardRecord
+
+    award_id = award.pk
+    grants = list(award.grants.select_related('award'))
+    for grant in grants:
+        grant.award = award
+    snapshots = [
+        (grant, list(AwardRecord.objects.filter(
+            competition_id=competition_id, grant_id=grant.id)))
+        for grant in grants
+    ]
     grant_ids = list(award.grants.values_list('id', flat=True))
-    removed = _delete_profile_records(competition_id, grant_ids)
-    award.delete()
+    with transaction.atomic(using='default'):
+        removed = _delete_profile_records(competition_id, grant_ids)
+    alias = ctx.get_competition_alias() or 'default'
+    try:
+        with transaction.atomic(using=alias):
+            award.delete()
+    except Exception:
+        # 删除奖项定义失败时，若定义仍存在，尽力恢复档案记录。
+        try:
+            from apps.global_.competitions.models import Competition
+
+            live_award = AwardDefinition.objects.using(alias).filter(pk=award_id).first()
+            if live_award is not None:
+                competition = Competition.objects.using('default').get(pk=competition_id)
+                for grant, records in snapshots:
+                    live_grant = (AwardGrant.objects.using(alias)
+                                  .filter(pk=grant.pk).first())
+                    if live_grant is None:
+                        continue
+                    with transaction.atomic(using='default'):
+                        _write_profile_records(
+                            grant=live_grant, award=live_award,
+                            competition=competition, medal=_medal_for(live_award),
+                            recipients=[
+                                (row.user_id, '', row.team_name) for row in records
+                            ])
+        except Exception:
+            logger.exception('删除奖项定义时恢复档案记录失败 award=%s', award_id)
+        raise
     return removed
 
 

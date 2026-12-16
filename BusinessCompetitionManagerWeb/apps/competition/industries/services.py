@@ -286,12 +286,24 @@ def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
     }
 
 
-def initialize_company_values(company, initial: dict):
-    """给公司回填初始值（entity/finance 字段都先写无财年行）。"""
+def initialize_company_values(company, initial: dict, *, fiscal_year=None):
+    """给公司回填初始值；财务字段落在当前财年行，实体字段仍写无财年行。"""
+    initial = initial or {}
+    definitions = {
+        field.field_key: field
+        for field in IndustryField.objects.filter(field_key__in=initial.keys())
+    }
     created = 0
-    for key, value in (initial or {}).items():
+    for key, value in initial.items():
+        definition = definitions.get(key)
+        target_fy = (
+            fiscal_year
+            if definition is not None
+            and definition.data_table == IndustryField.DataTable.FINANCE
+            else None
+        )
         _, was_created = CompanyFieldValue.objects.get_or_create(
-            company=company, field_key=key, fiscal_year=None,
+            company=company, field_key=key, fiscal_year=target_fy,
             defaults={'value': value, 'version': 1},
         )
         if was_created:

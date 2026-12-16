@@ -30,6 +30,21 @@ class StatusRollbackTests(TestCase):
         self.competition.refresh_from_db()
         self.assertEqual(self.competition.status, Competition.Status.RUNNING)
 
+    def test_forward_transition_writes_event(self):
+        competition = Competition.objects.create(
+            name='前向审计赛', code='FWD',
+            db_name='comp_status_forward_test',
+            status=Competition.Status.PACKAGE_IMPORTED)
+        updated = services.transition_competition(
+            competition, Competition.Status.ENROLLING,
+            actor=self.actor, note='开始报名')
+        self.assertEqual(updated.status, Competition.Status.ENROLLING)
+        event = updated.status_events.first()
+        self.assertEqual(event.action, 'TRANSITION')
+        self.assertEqual(event.from_status, Competition.Status.PACKAGE_IMPORTED)
+        self.assertEqual(event.to_status, Competition.Status.ENROLLING)
+        self.assertEqual(event.note, '开始报名')
+
     def test_cancel_sets_closed_and_writes_event(self):
         competition = services.cancel_competition(
             self.competition, actor=self.actor, note='场地取消')

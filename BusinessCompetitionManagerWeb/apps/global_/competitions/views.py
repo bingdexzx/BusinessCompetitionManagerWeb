@@ -186,7 +186,9 @@ class CompetitionTransitionView(APIView):
         competition = get_object_or_404(Competition, pk=cid)
         target = request.data.get('target') or ''
         try:
-            competition.transition_to(target)
+            competition = services.transition_competition(
+                competition, target, actor=request.user,
+                note=str(request.data.get('note') or '').strip())
         except ValueError as exc:
             return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
         return Response(_competition_data(competition))
