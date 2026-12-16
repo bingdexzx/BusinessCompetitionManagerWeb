@@ -70,6 +70,7 @@ def build_pe_field_options() -> list[dict]:
     """
     from apps.competition.companies.models import Company
     from apps.competition.industries.models import CompanyFieldValue, IndustryField
+    from apps.competition.industries.services import field_available_to_industry
 
     fields = [
         field for field in IndustryField.objects.all()
@@ -89,9 +90,10 @@ def build_pe_field_options() -> list[dict]:
     for company in companies:
         scoped = [
             field for field in fields
-            if company.industry_key and field.plugin_key == company.industry_key
+            if field_available_to_industry(
+                field, company.industry_key, legacy_shared=False)
         ]
-        for field in scoped or fields:
+        for field in scoped:
             value = _finite_number(
                 values.get((company.id, field.field_key), field.default_value)
             )

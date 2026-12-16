@@ -94,6 +94,13 @@ class CompanyTableView(APIView):
 
         data_table = 'FINANCE' if table == 'finance' else 'ENTITY'
         fields = active_fields(IndustryField.objects.filter(data_table=data_table))
+        if company.industry_key:
+            from apps.competition.industries.services import field_available_to_industry
+
+            fields = [
+                field for field in fields
+                if field_available_to_industry(field, company.industry_key)
+            ]
         rows, versions = {}, {}
         for row in CompanyFieldValue.objects.filter(
                 company=company, field_key__in=[f.field_key for f in fields]):
@@ -337,8 +344,8 @@ class CompanyFieldUpdateView(APIView):
 class CompanyIndustryFieldsView(APIView):
     """GET /api/competitions/{cid}/companies/{pk}/industry-fields：该公司可选的产业字段元数据。
 
-    区域总览「添加数据框」的字段下拉用它：优先该公司的产业插件字段；
-    公司没绑产业（或插件字段缺失）时退回全部字段，避免下拉为空。
+    区域总览「添加数据框」的字段下拉用它：按公司产业的专属/共享字段过滤；
+    公司没绑产业时返回全部字段。
     """
 
     permission_classes = [IsAuthenticated]
@@ -351,14 +358,17 @@ class CompanyIndustryFieldsView(APIView):
             return Response({'code': 404, 'message': '公司不存在', 'details': ''}, status=404)
 
         from apps.competition.industries.views import active_fields
+        from apps.competition.industries.services import field_available_to_industry
 
         qs = IndustryField.objects.all()
         if company.industry_key:
-            scoped = qs.filter(plugin_key=company.industry_key)
-            if scoped.exists():
-                qs = scoped
-        # active_fields 返回已按展示顺序排好的列表（不再支持链式 order_by）
-        rows = active_fields(qs)
+            rows = [
+                field for field in active_fields(qs)
+                if field_available_to_industry(field, company.industry_key)
+            ]
+        else:
+            # active_fields 返回已按展示顺序排好的列表（不再支持链式 order_by）
+            rows = active_fields(qs)
         return Response([
             {'id': f.id, 'key': f.field_key, 'name': f.name, 'fieldType': f.field_type}
             for f in rows

@@ -365,6 +365,7 @@ export interface IndustryFieldMeta {
   fieldType: string
   dataTable?: string
   pluginKey?: string
+  industryKeys?: string[]
   formula?: string
   isCalculated?: boolean
   timerEnabled?: boolean

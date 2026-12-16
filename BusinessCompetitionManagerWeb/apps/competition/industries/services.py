@@ -255,6 +255,14 @@ def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
             continue
         defaults = _field_defaults(spec, plugin_key, plugin_version)
         existing = IndustryField.objects.filter(field_key=key).first()
+        members = []
+        if existing is not None:
+            members = list(existing.industry_keys or [])
+            if not members and existing.plugin_key:
+                members = [existing.plugin_key]
+        if plugin_key and plugin_key not in members:
+            members.append(plugin_key)
+        defaults['industry_keys'] = sorted(set(members))
         obj, created = IndustryField.objects.update_or_create(field_key=key, defaults=defaults)
         if created:
             added += 1
@@ -286,6 +294,42 @@ def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
     }
 
 
+def rebuild_industry_field_memberships(competition) -> dict:
+    """按当前已导入产业插件回填字段归属；多产业共用的键会累积保留。"""
+    from apps.global_.packages.models import PackagePlugin
+
+    industry_keys = sorted(set(
+        PackagePlugin.objects
+        .filter(package__competition=competition, kind='INDUSTRY')
+        .values_list('key', flat=True)
+    ))
+    members_by_key: dict[str, set[str]] = {}
+    for industry_key in industry_keys:
+        module = get_industry_module(competition, industry_key)
+        if module is None:
+            continue
+        for spec in getattr(module, 'FIELDS', []) or []:
+            if not isinstance(spec, dict):
+                continue
+            key = spec.get('key')
+            if key:
+                members_by_key.setdefault(str(key), set()).add(industry_key)
+
+    updated = 0
+    for field in IndustryField.objects.all():
+        members = {str(key) for key in (field.industry_keys or []) if key}
+        members.update(members_by_key.get(field.field_key, set()))
+        if not members and field.plugin_key:
+            # 旧数据兜底：至少保留最后一次导入来源，等待再次导入补全共享归属。
+            members.add(field.plugin_key)
+        ordered = sorted(members)
+        if ordered != sorted(field.industry_keys or []):
+            field.industry_keys = ordered
+            field.save(update_fields=['industry_keys'])
+            updated += 1
+    return {'industries': industry_keys, 'updatedFields': updated}
+
+
 def initialize_company_values(company, initial: dict, *, fiscal_year=None):
     """给公司回填初始值；财务字段落在当前财年行，实体字段仍写无财年行。"""
     initial = initial or {}
@@ -309,6 +353,22 @@ def initialize_company_values(company, initial: dict, *, fiscal_year=None):
         if was_created:
             created += 1
     return created
+
+
+def field_available_to_industry(field, industry_key: str, *, legacy_shared: bool = True) -> bool:
+    """字段是否可用于该产业；空归属按旧数据兜底，多产业共用字段按并集放行。"""
+    if not industry_key:
+        return True
+    meta = field.meta if isinstance(field.meta, dict) else {}
+    if meta.get('isLocation'):
+        return True
+    keys = [str(key) for key in (field.industry_keys or []) if key]
+    if keys:
+        return str(industry_key) in keys
+    if legacy_shared:
+        # 历史数据尚未回填归属时保持原“全比赛可见”的兼容行为。
+        return True
+    return not field.plugin_key or field.plugin_key == industry_key
 
 
 # ---------------------------------------------------------------- 产业插件

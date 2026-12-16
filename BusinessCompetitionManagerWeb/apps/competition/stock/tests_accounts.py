@@ -83,6 +83,17 @@ class StockAccountBindFieldTests(TestCase):
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertIn('产业', resp.json()['message'])
 
+    def test_company_bind_field_allows_shared_field(self):
+        shared = IndustryField.objects.create(
+            field_key='shared_cash', name='共享现金',
+            field_type=IndustryField.FieldType.NUMBER, plugin_key='manufacturer',
+            industry_keys=['manufacturer', 'industry2'])
+        resp = self._create(
+            '共享账户', ownerType='COMPANY', companyId=self.company.id,
+            bindFieldId=shared.id)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(resp.json()['bindFieldId'], shared.id)
+
     def test_company_bind_field_must_be_plain_numeric(self):
         text_field = IndustryField.objects.create(
             field_key='cash_text', name='文本现金', field_type=IndustryField.FieldType.TEXT,

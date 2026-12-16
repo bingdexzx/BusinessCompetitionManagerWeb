@@ -50,6 +50,10 @@ class IndustryField(models.Model):
     timer_value = models.JSONField('定时器值', null=True, blank=True)
     timer_value_field = models.CharField('定时器引用字段', max_length=64, blank=True)
     industry_key = models.CharField('产业类型', max_length=64, blank=True)
+    industry_keys = models.JSONField(
+        '所属产业列表', default=list, blank=True,
+        help_text='定义该字段的产业插件键；多产业共用的字段会包含多个键，空表示旧数据/共享字段。',
+    )
     plugin_key = models.CharField('来源插件', max_length=64, blank=True)
     plugin_version = models.CharField('插件版本', max_length=32, blank=True)
     meta = models.JSONField('扩展元数据', default=dict, blank=True)

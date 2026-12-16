@@ -495,17 +495,24 @@ const accountForm = reactive<AccountForm>(emptyAccountForm())
 /** 所选公司（带 industryKey，用于限定可绑定的产业字段） */
 const accountCompany = computed(() => companies.value.find((c) => c.id === accountForm.companyId))
 
-/** 账户绑定字段候选：只能是该公司对应产业（pluginKey 相同）的字段 */
+/** 账户绑定字段候选：该公司产业专属字段，或多产业共享字段 */
 const accountFieldOptions = computed(() => {
   const company = accountCompany.value
   if (!company?.industryKey) return []
   return catalog.fields.value
     .filter(
-      (f) =>
-        (f.pluginKey || '') === company.industryKey &&
-        f.fieldType === 'NUMBER' &&
-        !f.isCalculated &&
-        !(f.formula || '').trim(),
+      (f) => {
+        const keys = f.industryKeys || []
+        const available = keys.length
+          ? keys.includes(company.industryKey)
+          : !f.pluginKey || f.pluginKey === company.industryKey
+        return (
+          available &&
+          f.fieldType === 'NUMBER' &&
+          !f.isCalculated &&
+          !(f.formula || '').trim()
+        )
+      },
     )
     .map((f) => ({
       id: f.id,

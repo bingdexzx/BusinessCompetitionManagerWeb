@@ -16,8 +16,10 @@ from apps.competition.industries.formula_graph import (
 from apps.competition.industries.services import (
     apply_industry_fields,
     evaluate_formula,
+    field_available_to_industry,
     flag_formula_cycles,
     initialize_company_values,
+    rebuild_industry_field_memberships,
     recompute_company_fields,
 )
 from apps.global_.competitions.models import Competition
@@ -126,6 +128,36 @@ class RecomputeTests(TestCase):
         entity_row = CompanyFieldValue.objects.get(
             company=self.company, field_key='init_note', fiscal_year__isnull=True)
         self.assertEqual(entity_row.value, 'hello')
+
+    def test_apply_industry_fields_tracks_shared_membership(self):
+        specs = [{'key': 'shared_metric', 'name': '共享指标', 'type': 'NUMBER'}]
+        apply_industry_fields(specs, plugin_key='industry_a', plugin_version='1')
+        apply_industry_fields(specs, plugin_key='industry_b', plugin_version='1')
+
+        field = IndustryField.objects.get(field_key='shared_metric')
+        self.assertEqual(field.industry_keys, ['industry_a', 'industry_b'])
+        self.assertTrue(field_available_to_industry(field, 'industry_a'))
+        self.assertTrue(field_available_to_industry(field, 'industry_b'))
+        self.assertFalse(field_available_to_industry(field, 'industry_c'))
+
+    def test_legacy_empty_membership_falls_back_to_plugin_key(self):
+        field = IndustryField.objects.create(
+            field_key='legacy_metric', name='旧字段', field_type='NUMBER',
+            plugin_key='industry_a')
+        self.assertTrue(
+            field_available_to_industry(field, 'industry_b', legacy_shared=True))
+        self.assertFalse(
+            field_available_to_industry(field, 'industry_b', legacy_shared=False))
+
+    def test_rebuild_memberships_seeds_legacy_plugin_key(self):
+        field = IndustryField.objects.create(
+            field_key='legacy_metric', name='旧字段', field_type='NUMBER',
+            plugin_key='industry_a')
+        result = rebuild_industry_field_memberships(self.competition)
+
+        field.refresh_from_db()
+        self.assertEqual(field.industry_keys, ['industry_a'])
+        self.assertEqual(result['updatedFields'], 1)
 
 
 class FormulaGraphTests(SimpleTestCase):

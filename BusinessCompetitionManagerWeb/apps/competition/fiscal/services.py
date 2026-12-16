@@ -388,15 +388,12 @@ def _run_timers(fy: FiscalYear, *, trigger, user):
 
     all_fields = list(IndustryField.objects.all().order_by('id'))
     fields_by_key = {field.field_key: field for field in all_fields}
-    field_types_by_plugin = {}
-    for field in all_fields:
-        field_types_by_plugin.setdefault(field.plugin_key, {})[field.field_key] = (
-            field.field_type)
+    field_types = {field.field_key: field.field_type for field in all_fields}
     fields = [
         field for field in IndustryField.objects.filter(
             timer_enabled=True, timer_trigger=trigger).order_by('id')
         if not timer_field_problem(
-            field, field_types=field_types_by_plugin.get(field.plugin_key, {}))
+            field, field_types=field_types)
     ]
     source_fields = {}
     for field in fields:

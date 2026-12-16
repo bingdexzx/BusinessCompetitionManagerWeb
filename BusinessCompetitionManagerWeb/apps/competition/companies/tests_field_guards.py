@@ -124,6 +124,33 @@ class FieldUpdateGuardTests(TestCase):
         self.assertEqual(list(versions.values())[0], 1)
         self.assertIsNone(fields['capacity']['min'])
 
+    def test_company_table_shows_shared_and_own_industry_fields_only(self):
+        self.company.industry_key = 'manufacturer'
+        self.company.save(update_fields=['industry_key'])
+        IndustryField.objects.create(
+            field_key='shared_output', name='共享产量', field_type='NUMBER',
+            industry_keys=['manufacturer', 'retail'])
+        IndustryField.objects.create(
+            field_key='retail_only', name='零售专属', field_type='NUMBER',
+            industry_keys=['retail'])
+
+        response = self.client.get(
+            f'/api/competitions/{self.cid}/companies/{self.company.id}/tables/entity',
+            HTTP_HOST='127.0.0.1')
+        self.assertEqual(response.status_code, 200, response.content)
+        keys = {field['key'] for field in response.json()['fields']}
+        self.assertIn('shared_output', keys)
+        self.assertIn('cash', keys)  # 旧字段无归属，按兼容口径保留
+        self.assertNotIn('retail_only', keys)
+
+        response = self.client.get(
+            f'/api/competitions/{self.cid}/companies/{self.company.id}/industry-fields',
+            HTTP_HOST='127.0.0.1')
+        self.assertEqual(response.status_code, 200, response.content)
+        keys = {field['key'] for field in response.json()}
+        self.assertIn('shared_output', keys)
+        self.assertNotIn('retail_only', keys)
+
     def test_entity_field_rejects_fiscal_year(self):
         fy = FiscalYear.objects.create(year=0, status=FiscalYear.Status.OPEN)
         response = self._patch(fieldKey='cash', value=100, fiscalYearId=fy.id)

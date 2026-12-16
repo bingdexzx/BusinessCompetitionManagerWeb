@@ -71,6 +71,7 @@ class IndustryFieldListView(APIView):
                 'fieldType': f.field_type,
                 'dataTable': f.data_table,
                 'pluginKey': f.plugin_key,
+                'industryKeys': list(f.industry_keys or []),
                 'formula': f.formula,
                 'isCalculated': f.is_calculated,
                 'timerEnabled': f.timer_enabled,
