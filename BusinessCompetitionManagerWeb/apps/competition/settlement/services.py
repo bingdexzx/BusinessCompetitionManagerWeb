@@ -249,6 +249,7 @@ def grant_award(*, competition, award: AwardDefinition, granted_by=None,
             'kind': AwardGrant.Kind.INDIVIDUAL,
             'user_id': target_user.id,
             'user_name': target_user.username,
+            'recipient_ids': [target_user.id],
             'recipient_count': 1,
         }
     else:
@@ -264,6 +265,7 @@ def grant_award(*, competition, award: AwardDefinition, granted_by=None,
         grant_fields = {
             'kind': AwardGrant.Kind.COLLECTIVE,
             'company': company,
+            'recipient_ids': [u.id for u in users],
             'recipient_count': len(recipients),
         }
 
@@ -382,6 +384,91 @@ def revoke_award_definition(*, award: AwardDefinition, competition_id: int) -> i
             logger.exception('删除奖项定义时恢复档案记录失败 award=%s', award_id)
         raise
     return removed
+
+
+def reconcile_award_records(competition_id: int, *, dry_run: bool = False) -> dict:
+    """以比赛库 AwardGrant 为权威，补建缺失档案并清理无主/多出的档案记录。"""
+    from apps.global_.competitions.models import Competition
+    from apps.global_.profiles.models import AwardRecord
+
+    competition = Competition.objects.using('default').filter(
+        pk=competition_id).first()
+    if competition is None:
+        raise AwardError(f'比赛 {competition_id} 不存在')
+    grants = list(
+        AwardGrant.objects.select_related('award', 'company').order_by('id'))
+    grant_ids = {grant.id for grant in grants}
+    records = list(
+        AwardRecord.objects.using('default')
+        .filter(competition_id=competition_id, grant_id__isnull=False)
+        .values('id', 'user_id', 'grant_id'))
+    by_grant = {}
+    for record in records:
+        by_grant.setdefault(record['grant_id'], []).append(record)
+
+    create_rows = []
+    remove_ids = []
+    for grant in grants:
+        grant_records = by_grant.get(grant.id, [])
+        expected_ids = []
+        for raw in (grant.recipient_ids or []):
+            try:
+                expected_ids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        if not expected_ids:
+            if grant.kind == AwardGrant.Kind.INDIVIDUAL and grant.user_id:
+                expected_ids = [grant.user_id]
+            elif grant_records:
+                expected_ids = sorted({row['user_id'] for row in grant_records})
+            elif grant.kind == AwardGrant.Kind.COLLECTIVE and grant.company_id:
+                expected_ids = company_recipient_ids(grant.company)
+        expected = set(expected_ids)
+        existing = {row['user_id'] for row in grant_records}
+        for row in grant_records:
+            if row['user_id'] not in expected:
+                remove_ids.append(row['id'])
+        for user_id in expected:
+            if user_id not in existing:
+                create_rows.append((grant, user_id))
+    for record in records:
+        if record['grant_id'] not in grant_ids:
+            remove_ids.append(record['id'])
+
+    if dry_run:
+        return {
+            'created': len(create_rows), 'removed': len(remove_ids),
+            'grants': len(grants),
+        }
+    with transaction.atomic(using='default'):
+        if remove_ids:
+            AwardRecord.objects.using('default').filter(
+                id__in=remove_ids).delete()
+        for grant, user_id in create_rows:
+            award = grant.award
+            AwardRecord.objects.using('default').get_or_create(
+                user_id=user_id, competition_id=competition_id,
+                grant_id=grant.id,
+                defaults={
+                    'competition_name': competition.name,
+                    'team_name': (
+                        grant.company.name
+                        if grant.kind == AwardGrant.Kind.COLLECTIVE
+                        and grant.company is not None else ''
+                    ),
+                    'award_name': award.name,
+                    'award_kind': award.kind,
+                    'medal': _medal_for(award),
+                    'detail': {
+                        'source': 'MANUAL', 'awardId': award.id,
+                        'note': grant.note,
+                    },
+                },
+            )
+    return {
+        'created': len(create_rows), 'removed': len(remove_ids),
+        'grants': len(grants),
+    }
 
 
 _MEDAL_COLORS = {

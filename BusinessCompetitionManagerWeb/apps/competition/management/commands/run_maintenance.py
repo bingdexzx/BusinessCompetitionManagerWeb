@@ -12,6 +12,7 @@ class Command(BaseCommand):
         parser.add_argument('--months', type=int, default=3, help='网络日志向后建几个月分区')
         parser.add_argument('--skip-prune', action='store_true', help='跳过日志清理')
         parser.add_argument('--skip-audit', action='store_true', help='跳过账本/慢请求报表')
+        parser.add_argument('--skip-awards', action='store_true', help='跳过奖项跨库对账')
 
     def handle(self, *args, **options):
         dry = bool(options.get('dry_run'))
@@ -32,4 +33,7 @@ class Command(BaseCommand):
             call_command('audit_cross_refs', limit=200)
             self.stdout.write('== 慢请求报表 ==')
             call_command('report_slow_requests', hours=24, top=20)
+        if not options.get('skip_awards'):
+            self.stdout.write('== 奖项跨库对账 ==')
+            call_command('reconcile_awards', dry_run=dry)
         self.stdout.write(self.style.SUCCESS('维护任务完成'))

@@ -406,3 +406,27 @@ class SettlementAwardTests(TestCase):
         self.assertEqual(rows[0]['awardKind'], 'INDIVIDUAL')
         self.assertEqual(rows[0]['awardKindLabel'], '个人奖')
         self.assertEqual(rows[0]['competitionName'], '结算测试赛')
+
+    def test_reconcile_rebuilds_missing_records_and_removes_orphans(self):
+        award = AwardDefinition.objects.create(
+            name='冠军团队', kind=AwardDefinition.Kind.COLLECTIVE)
+        grant = settlement_services.grant_award(
+            competition=self.competition, award=award, company=self.company)
+        self.assertEqual(
+            sorted(grant.recipient_ids), sorted([self.player.id, self.mate.id]))
+        AwardRecord.objects.filter(grant_id=grant.id).first().delete()
+        AwardRecord.objects.create(
+            user=self.outsider, competition_id=self.cid,
+            grant_id=999999, competition_name='结算测试赛',
+            award_name='孤儿奖', award_kind='INDIVIDUAL')
+
+        result = settlement_services.reconcile_award_records(self.cid)
+
+        self.assertEqual(result['created'], 1)
+        self.assertEqual(result['removed'], 1)
+        records = AwardRecord.objects.filter(grant_id=grant.id)
+        self.assertEqual(records.count(), 2)
+        self.assertEqual(
+            sorted(records.values_list('user_id', flat=True)),
+            sorted([self.player.id, self.mate.id]))
+        self.assertFalse(AwardRecord.objects.filter(grant_id=999999).exists())

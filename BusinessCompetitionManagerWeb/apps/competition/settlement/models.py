@@ -84,6 +84,10 @@ class AwardGrant(models.Model):
     company = models.ForeignKey(
         'companies.Company', verbose_name='获奖公司', null=True, blank=True,
         on_delete=models.CASCADE, related_name='award_grants')
+    recipient_ids = models.JSONField(
+        '受益用户 ID 列表', default=list, blank=True,
+        help_text='发放时确定的受益用户快照，供跨库档案对账/补建使用。',
+    )
     recipient_count = models.PositiveIntegerField('受益人数', default=0)
     note = models.TextField('备注', blank=True, default='')
     granted_by = models.BigIntegerField('发放人（全局库用户 ID）', null=True, blank=True)
