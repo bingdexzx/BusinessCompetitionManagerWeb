@@ -55,12 +55,14 @@ class Effect:
 
 
 class ContractContext:
-    """合同插件执行上下文：读取参与方、字段、基础数据与区域价格。"""
+    """合同插件执行上下文：读取参与方、公司字段/历史、区域、基础数据与财年元信息。"""
 
     def __init__(self, parties=None, inputs=None, fields=None, basedata=None,
                  industries=None, node_regions=None, node_cities=None,
                  material_prices=None, item_detail_provider=None,
-                 links_provider=None):
+                 links_provider=None, *, fiscal_year=None, is_backfill=False,
+                 contract_meta=None, field_years=None, company_meta=None,
+                 field_keys=None, company_provider=None, region_provider=None):
         self._parties = parties or {}
         self._inputs = inputs or {}
         self._fields = fields or {}
@@ -78,6 +80,29 @@ class ContractContext:
         # 动态数据关系：table, name -> 关联另一端原始记录（由引擎按需查询）
         self._links_provider = links_provider
         self._links_cache = {}
+        try:
+            self._fiscal_year = int(fiscal_year) if fiscal_year is not None else None
+        except (TypeError, ValueError):
+            self._fiscal_year = None
+        self._is_backfill = bool(is_backfill)
+        self._contract_meta = dict(contract_meta or {})
+        # 参与方公司的全财年字段历史：{(role, field_key): {财年序号|None: 值}}
+        self._field_years = {
+            key: dict(entries or {})
+            for key, entries in (field_years or {}).items()
+        }
+        # 参与方公司基础信息：{role: {id, name, industry, region, regions, status}}
+        self._company_meta = {
+            role: dict(info)
+            for role, info in (company_meta or {}).items()
+            if isinstance(info, dict)
+        }
+        self._field_keys = tuple(str(key) for key in (field_keys or ()))
+        # 全比赛公司/区域数据的懒加载数据源；插件真正查询时才访问数据库
+        self._company_provider = company_provider
+        self._region_provider = region_provider
+        self._company_cache = None
+        self._region_cache = None
 
     def party(self, role: str) -> str | None:
         """参与方角色 → 公司名；未分配返回 ``None``。
@@ -87,17 +112,208 @@ class ContractContext:
         """
         return self._parties.get(role)
 
-    def company_field(self, role: str, field: str, default=0):
-        """按参与方角色读取该公司的字段值（字段键来自产业插件 FIELDS）。
+    def parties(self) -> dict:
+        """所有参与方：``{role: 公司名}`` 的只读副本。"""
+        return dict(self._parties)
 
-        ``role`` 必须是插件 ``PARTY_ROLES`` 里的 ``role``（不支持传公司名）；
+    def fiscal_year(self):
+        """当前合同所属财年序号；未绑定财年时返回 ``None``。
+
+        补录合同返回所补录的目标财年，而不是当前开启财年。
+        """
+        return self._fiscal_year
+
+    def is_backfill(self) -> bool:
+        """当前合同是否为补录合同。"""
+        return self._is_backfill
+
+    def contract(self) -> dict:
+        """合同基础信息只读副本。
+
+        键：``id`` / ``name`` / ``contract_type`` / ``plugin_version`` / ``number`` /
+        ``round`` / ``status`` / ``is_backfill`` / ``fiscal_year``。
+        试跑场景没有真实合同，部分字段可能为空。
+        """
+        return dict(self._contract_meta)
+
+    def company_field(self, role, field: str, default=0, *, fiscal_year=None):
+        """读取公司字段值；字段键来自产业插件 FIELDS。
+
+        - 第一个参数可传参与方 role、公司名或公司 ID；同名公司按小 ID 优先；
+        - 不传 ``fiscal_year`` 时按合同执行口径读取：精确财年 → 最新财年 → 无财年 →
+          ``default``；参与方公司读取的是本合同的计算/检查基准；
+        - 传 ``fiscal_year``（财年序号）时读取该财年的历史值：精确财年 → 不晚于该财年
+          的最新财年 → 无财年实体字段 → ``default``，不会读到未来财年的值。
+
         字段不存在/未赋值返回 ``default``。
         """
-        return self._fields.get((role, field), default)
+        field = str(field or '').strip()
+        if not field:
+            return default
+        party_role = self._party_role(role)
+        if fiscal_year is None:
+            if party_role is not None:
+                return self._fields.get((party_role, field), default)
+            info = self._provider_company(role)
+            if info is None:
+                return default
+            entries = (info.get('fields') or {}).get(field, {})
+            return self._pick_current(entries, default)
+        return self._pick_year(self._field_entries(role, field), fiscal_year, default)
 
-    def company_industry(self, role: str):
-        """参与方公司所属产业 key（公司未设置产业时返回 None）。"""
-        return self._industries.get(role)
+    def company_fields(self, role, *, fiscal_year=None) -> dict:
+        """读取某公司全部字段的当前/指定财年值，返回 ``{字段键: 值}``。
+
+        第一个参数规则同 :meth:`company_field`；缺失的已定义字段按 ``0`` 返回。
+        传 ``fiscal_year`` 时同样只读取不晚于该财年的数据。
+        """
+        party_role = self._party_role(role)
+        if fiscal_year is None:
+            if party_role is not None:
+                return {
+                    key: value for (current_role, key), value
+                    in self._fields.items() if current_role == party_role
+                }
+            info = self._provider_company(role)
+            if info is None:
+                return {}
+            fields = info.get('fields') or {}
+            keys = set(self._field_keys) | set(fields)
+            return {
+                key: self._pick_current(fields.get(key) or {}, 0)
+                for key in sorted(keys)
+            }
+        keys = set(self._field_keys)
+        if party_role is not None:
+            keys.update(
+                key for (current_role, key) in self._field_years
+                if current_role == party_role
+            )
+        else:
+            info = self._provider_company(role)
+            if info is not None:
+                keys.update((info.get('fields') or {}).keys())
+        return {
+            key: self._pick_year(
+                self._field_entries(role, key), fiscal_year, 0)
+            for key in sorted(keys)
+        }
+
+    def company_field_history(self, role, field: str) -> list:
+        """读取公司字段的全部年份历史。
+
+        返回按财年升序的 ``[{'fiscalYear': 财年序号|None, 'value': 值}, ...]``；
+        实体字段没有财年维度时 ``fiscalYear`` 为 ``None``。没有记录返回空列表。
+        """
+        entries = self._field_entries(role, str(field or '').strip())
+        ordered = sorted(
+            entries.items(),
+            key=lambda item: (
+                item[0] is None,
+                item[0] if isinstance(item[0], int) else 0,
+            ),
+        )
+        return [
+            {'fiscalYear': year, 'value': value}
+            for year, value in ordered
+        ]
+
+    def company_industry(self, role):
+        """公司所属产业 key（参数可传参与方 role、公司名或公司 ID）；未设置返回 None。"""
+        party_role = self._party_role(role)
+        if party_role is not None:
+            return self._industries.get(party_role)
+        info = self._provider_company(role)
+        return info.get('industry') if info else None
+
+    def company_region(self, role, default: str = '') -> str:
+        """公司主区域名：优先 ``Company.region``，否则取「所在区域」字段中的第一个区域名。"""
+        info = self._company_info(role)
+        if not info:
+            return default
+        primary = (info.get('region') or '').strip()
+        if primary:
+            return primary
+        regions = info.get('regions') or []
+        return str(regions[0]) if regions else default
+
+    def company_regions(self, role) -> list:
+        """公司所属区域名列表：``Company.region`` 与「所在区域」多值字段的并集。"""
+        info = self._company_info(role)
+        if not info:
+            return []
+        regions = info.get('regions')
+        if regions:
+            return [str(name) for name in regions if str(name).strip()]
+        primary = (info.get('region') or '').strip()
+        return [primary] if primary else []
+
+    def companies(self) -> list:
+        """本场比赛全部公司的基础信息列表。
+
+        每项包含 ``id`` / ``name`` / ``industry`` / ``region`` / ``regions`` / ``status``；
+        需要按区域或产业筛选、跨公司汇总时使用。可通过 :meth:`company_field` 传入公司名/ID
+        读取对应公司字段。
+        """
+        rows = self._company_rows()
+        if not rows:
+            rows = list(self._company_meta.values())
+        return [self._public_company(info) for info in rows]
+
+    def company(self, role, default=None) -> dict | None:
+        """读取单个公司的基础信息（参数规则同 :meth:`company_field`）；查不到返回 ``default``。"""
+        info = self._company_info(role)
+        return self._public_company(info) if info else default
+
+    # ------------------------------------------------------------ 区域
+    def regions(self) -> list:
+        """本场比赛全部区域名（按区域 ID 排序）。"""
+        return [
+            str(info.get('name') or '').strip()
+            for info in self._region_rows()
+            if str(info.get('name') or '').strip()
+        ]
+
+    def region_fields(self, region) -> dict:
+        """区域全部字段值（含字段定义默认值）的只读副本；查不到区域返回空字典。
+
+        ``region`` 可传区域名或区域 ID。
+        """
+        info = self._find_region(region)
+        return dict(info.get('fields') or {}) if info else {}
+
+    def region_field(self, region, field: str, default=None):
+        """读取区域字段值；``region`` 可传区域名或 ID，缺失字段返回 ``default``。
+
+        区域字段没有财年维度；没有显式值的字段使用字段定义默认值（若定义也未给出默认值，
+        则为 ``None``）。
+        """
+        info = self._find_region(region)
+        if not info:
+            return default
+        return (info.get('fields') or {}).get(str(field or '').strip(), default)
+
+    def region_demand(self, region, product=None):
+        """区域消费者需求数量之和；``product`` 非空时只统计该产品名。
+
+        返回数值合计，没有需求或区域不存在返回 ``0``。
+        """
+        info = self._find_region(region)
+        if not info:
+            return 0
+        wanted = str(product).strip() if product is not None else None
+        total = 0
+        for item in info.get('demands') or []:
+            if wanted is not None and str(item.get('product') or '').strip() != wanted:
+                continue
+            quantity = item.get('quantity')
+            if isinstance(quantity, bool):
+                continue
+            try:
+                total += float(quantity)
+            except (TypeError, ValueError):
+                continue
+        return int(total) if float(total).is_integer() else total
 
     def input(self, key: str, default=None):
         """读取合同输入项。
@@ -174,6 +390,129 @@ class ContractContext:
         用于 ``ctx.item`` 覆盖不到的表；``table`` 同 ``items`` 的表名。
         """
         return self._basedata.get((table, code))
+
+    # ------------------------------------------------------------ 上下文取数辅助
+    def _party_role(self, role):
+        return role if isinstance(role, str) and role in self._parties else None
+
+    def _company_rows(self) -> list:
+        if self._company_cache is None:
+            try:
+                data = (self._company_provider() if self._company_provider else [])
+                rows = [dict(item) for item in (data or []) if isinstance(item, dict)]
+            except Exception:  # noqa: BLE001 —— 读取失败返回空，不拖垮合同检查
+                rows = []
+            self._company_cache = rows
+        return self._company_cache
+
+    def _provider_company(self, role):
+        if role is None or role == '':
+            return None
+        if isinstance(role, str) and role in self._parties:
+            role = self._parties[role]
+        wanted_id = role if isinstance(role, int) and not isinstance(role, bool) else None
+        wanted_name = str(role) if isinstance(role, str) else None
+        for info in self._company_rows():
+            if wanted_id is not None and info.get('id') == wanted_id:
+                return info
+            if wanted_name is not None and info.get('name') == wanted_name:
+                return info
+        return None
+
+    def _company_info(self, role) -> dict | None:
+        party_role = self._party_role(role)
+        if party_role is not None:
+            info = self._company_meta.get(party_role)
+            if info is not None:
+                return info
+            return self._provider_company(self._parties.get(party_role))
+        return self._provider_company(role)
+
+    @staticmethod
+    def _public_company(info: dict) -> dict:
+        out = {key: value for key, value in info.items() if key != 'fields'}
+        if 'regions' in out:
+            out['regions'] = list(out.get('regions') or [])
+        return out
+
+    def _field_entries(self, role, field: str) -> dict:
+        party_role = self._party_role(role)
+        if party_role is not None and (party_role, field) in self._field_years:
+            return self._field_years[(party_role, field)]
+        provider_ref = role
+        if party_role is not None:
+            info = self._company_meta.get(party_role) or {}
+            provider_ref = info.get('id') or self._parties.get(party_role)
+        info = self._provider_company(provider_ref)
+        if info is None:
+            return {}
+        return (info.get('fields') or {}).get(field, {}) or {}
+
+    def _pick_current(self, entries: dict, default):
+        if not entries:
+            return default
+        if self._fiscal_year is not None and self._fiscal_year in entries:
+            return entries[self._fiscal_year]
+        numeric_years = [
+            year for year in entries
+            if isinstance(year, int) and not isinstance(year, bool)
+        ]
+        if numeric_years:
+            return entries[max(numeric_years)]
+        if None in entries:
+            return entries[None]
+        return default
+
+    @staticmethod
+    def _pick_year(entries: dict, fiscal_year, default):
+        if not entries:
+            return default
+        try:
+            target = int(fiscal_year)
+        except (TypeError, ValueError):
+            return default
+        if target in entries:
+            return entries[target]
+        years = [
+            year for year in entries
+            if isinstance(year, int) and not isinstance(year, bool) and year <= target
+        ]
+        if years:
+            return entries[max(years)]
+        if None in entries:
+            return entries[None]
+        return default
+
+    def _region_rows(self) -> list:
+        if self._region_cache is None:
+            try:
+                data = (self._region_provider() if self._region_provider else [])
+                rows = [dict(item) for item in (data or []) if isinstance(item, dict)]
+            except Exception:  # noqa: BLE001 —— 读取失败返回空，不拖垮合同检查
+                rows = []
+            self._region_cache = rows
+        return self._region_cache
+
+    def _find_region(self, region) -> dict | None:
+        if region is None or region == '':
+            return None
+        rows = self._region_rows()
+        if isinstance(region, int) and not isinstance(region, bool):
+            for info in rows:
+                if info.get('id') == region:
+                    return info
+            return None
+        text = str(region).strip()
+        if not text:
+            return None
+        for info in rows:
+            if str(info.get('name') or '').strip() == text:
+                return info
+        if text.isdigit():
+            for info in rows:
+                if info.get('id') == int(text):
+                    return info
+        return None
 
     # ------------------------------------------------------------ 地图节点
     def node_region(self, node, default: str = ''):

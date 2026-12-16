@@ -80,7 +80,10 @@ def party_company_map(contract: Contract) -> dict:
     from apps.competition.companies.models import Company
 
     ids = [p.get('companyId') for p in contract.parties if p.get('companyId')]
-    companies = {c.id: c for c in Company.objects.filter(pk__in=ids)} if ids else {}
+    companies = {
+        c.id: c
+        for c in Company.objects.filter(pk__in=ids).select_related('region')
+    } if ids else {}
     out = {}
     for p in contract.parties:
         company = companies.get(p.get('companyId'))
@@ -252,12 +255,86 @@ def material_region_prices(regions: dict | None = None) -> dict:
     return prices
 
 
+def company_context_data() -> list:
+    """全比赛公司基础信息 + 全部字段历史（合同插件跨公司/历史字段查询的懒加载数据源）。
+
+    每家公司包含 ``id/name/industry/region/regions/status/fields``；``fields`` 为
+    ``{字段键: {财年序号|None: 值}}``（``None`` 表示实体字段的无财年行）。
+    """
+    from apps.competition.companies.models import Company
+    from apps.competition.industries.models import CompanyFieldValue
+    from apps.competition.regions.services import company_region_names
+
+    companies = list(Company.objects.select_related('region').order_by('id'))
+    fields_by_company = {}
+    if companies:
+        rows = (CompanyFieldValue.objects
+                .filter(company_id__in=[company.id for company in companies])
+                .select_related('fiscal_year'))
+        for row in rows:
+            year = row.fiscal_year.year if row.fiscal_year_id is not None else None
+            fields_by_company.setdefault(row.company_id, {}).setdefault(
+                row.field_key, {})[year] = row.value
+    out = []
+    for company in companies:
+        fields = fields_by_company.get(company.id, {})
+        location_value = (fields.get('location') or {}).get(None)
+        out.append({
+            'id': company.id,
+            'name': company.name,
+            'industry': company.industry_key or '',
+            'region': company.region.name if company.region_id else '',
+            'regions': company_region_names(company, location_value=location_value),
+            'status': company.status,
+            'fields': fields,
+        })
+    return out
+
+
+def region_context_data() -> list:
+    """全比赛区域基础信息 + 区域字段 + 消费者需求（合同插件区域查询的懒加载数据源）。"""
+    from apps.competition.regions.models import (
+        ConsumerDemand,
+        Region,
+        RegionField,
+        RegionFieldValue,
+    )
+
+    definitions = list(RegionField.objects.order_by('id'))
+    defaults = {
+        field.field_key: field.default_value for field in definitions
+    }
+    values = {}
+    for row in RegionFieldValue.objects.all().order_by('region_id', 'field_key'):
+        values.setdefault(row.region_id, {})[row.field_key] = row.value
+    demands = {}
+    for demand in ConsumerDemand.objects.all().order_by('region_id', 'id'):
+        demands.setdefault(demand.region_id, []).append({
+            'productId': demand.product_id,
+            'product': demand.product_name or '',
+            'quantity': demand.quantity,
+        })
+    out = []
+    for region in Region.objects.all().order_by('id'):
+        fields = dict(defaults)
+        fields.update(values.get(region.id, {}))
+        out.append({
+            'id': region.id,
+            'name': region.name,
+            'fields': fields,
+            'demands': demands.get(region.id, []),
+        })
+    return out
+
+
 def build_context(contract: Contract, *, basis=None, module=None):
     """构造插件 ctx：参与方解析、输入参数、公司字段读取，不暴露 ORM。
 
     批量预取（消 N+1）：产业字段全表一次、参与方公司字段值一次；取值优先级同 ``_read_value``。
+    跨公司目录/历史字段、区域字段与消费者需求通过懒加载数据源按需读取。
     """
     from plugins_runtime.api import ContractContext
+    from apps.competition.regions.services import company_region_names
 
     companies = party_company_map(contract)
     fiscal_year = contract.fiscal_year
@@ -277,14 +354,36 @@ def build_context(contract: Contract, *, basis=None, module=None):
         keys_by_company.setdefault(company_id, set()).add(key)
 
     fields = {}
+    field_years = {}
     for role, company in companies.items():
         keys = field_keys | keys_by_company.get(company.id, set())
         for key in keys:
+            entries = {}
+            for row in rows_by_key.get((company.id, key), []):
+                year = row.fiscal_year.year if row.fiscal_year_id is not None else None
+                entries[year] = row.value
+            field_years[(role, key)] = entries
             if basis is not None:
                 fields[(role, key)] = _basis_value(company, key, basis)
             else:
                 fields[(role, key)] = _pick_value(
                     rows_by_key.get((company.id, key), []), fiscal_year)
+
+    company_meta = {}
+    for role, company in companies.items():
+        location_rows = rows_by_key.get((company.id, 'location')) or []
+        location_value = (
+            _pick_value(location_rows, fiscal_year) if location_rows else None
+        )
+        company_meta[role] = {
+            'id': company.id,
+            'name': company.name,
+            'industry': company.industry_key or '',
+            'region': company.region.name if company.region_id else '',
+            'regions': company_region_names(
+                company, location_value=location_value),
+            'status': company.status,
+        }
 
     raw_inputs = contract.inputs or {}
     if module is None:
@@ -311,6 +410,24 @@ def build_context(contract: Contract, *, basis=None, module=None):
         # 基础数据条目的数值（价格/容量/用工数/前置科技…）：ctx.item_detail 按需查询
         item_detail_provider=basedata_item_details,
         links_provider=basedata_links,
+        fiscal_year=fiscal_year.year if fiscal_year else None,
+        is_backfill=bool(contract.is_backfill),
+        contract_meta={
+            'id': contract.id,
+            'name': contract.name,
+            'contract_type': contract.contract_type_key,
+            'plugin_version': contract.plugin_version,
+            'number': contract.unified_number,
+            'round': contract.round_no,
+            'status': contract.status,
+            'is_backfill': bool(contract.is_backfill),
+            'fiscal_year': fiscal_year.year if fiscal_year else None,
+        },
+        field_years=field_years,
+        company_meta=company_meta,
+        field_keys=sorted(field_keys),
+        company_provider=company_context_data,
+        region_provider=region_context_data,
     )
 
 

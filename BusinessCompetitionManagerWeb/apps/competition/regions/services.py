@@ -77,6 +77,27 @@ def company_belongs_to_region(company, region) -> bool:
     return (region.name or '').strip() in _location_tokens(location)
 
 
+_UNSET = object()
+
+
+def company_region_names(company, location_value=_UNSET) -> list[str]:
+    """公司所属区域名列表：``Company.region`` 优先，再补「所在区域」字段中的其他区域名。
+
+    ``location_value`` 可传预取到的字段值（``None`` 表示没有该值），避免批量读取时重复查询。
+    """
+    names: list[str] = []
+    if company.region_id:
+        primary = (company.region.name or '').strip()
+        if primary:
+            names.append(primary)
+    if location_value is _UNSET:
+        location_value = _company_field_value(company.id, LOCATION_FIELD_KEY)
+    for name in sorted(_location_tokens(location_value)):
+        if name not in names:
+            names.append(name)
+    return names
+
+
 def read_region_value(region_id: int, field_key: str, default=None):
     from apps.competition.regions.models import RegionFieldValue
 

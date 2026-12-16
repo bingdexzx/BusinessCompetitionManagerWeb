@@ -147,8 +147,16 @@ def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
             party_fields[(role.get('role'), key)] = value
 
     from apps.competition.contracts.engine import node_maps
+    from apps.competition.fiscal.models import FiscalYear
 
     node_maps = node_maps()
+    fiscal_year = (
+        FiscalYear.objects.filter(status=FiscalYear.Status.OPEN)
+        .order_by('-year').first()
+        or FiscalYear.objects.order_by('-year').first()
+    )
+    field_keys = sorted(
+        IndustryField.objects.values_list('field_key', flat=True))
     context_inputs = engine.enrich_context_inputs(module, run_inputs)
     context = ContractContext(parties=parties, inputs=context_inputs,
                               fields=party_fields, industries=industries,
@@ -157,7 +165,18 @@ def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
                               material_prices=engine.material_region_prices(
                                   node_maps['region']),
                               item_detail_provider=engine.basedata_item_details,
-                              links_provider=engine.basedata_links)
+                              links_provider=engine.basedata_links,
+                              fiscal_year=fiscal_year.year if fiscal_year else None,
+                              is_backfill=False,
+                              contract_meta={
+                                  'contract_type': contract_type_key,
+                                  'plugin_version': plugin_version,
+                                  'is_backfill': False,
+                                  'fiscal_year': fiscal_year.year if fiscal_year else None,
+                              },
+                              field_keys=field_keys,
+                              company_provider=engine.company_context_data,
+                              region_provider=engine.region_context_data)
 
     problems, error = [], ''
     try:
@@ -182,7 +201,7 @@ def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
             })
             company_name = parties.get(getattr(effect, 'company', '')) \
                 or getattr(effect, 'company', '')
-            known = set(IndustryField.objects.values_list('field_key', flat=True))
+            known = set(field_keys)
             if not getattr(effect, 'region', '') and getattr(effect, 'field', '') not in known:
                 warnings.append(
                     f'效果指向未定义字段「{getattr(effect, "field", "")}」'
