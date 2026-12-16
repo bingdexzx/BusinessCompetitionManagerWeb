@@ -37,14 +37,14 @@ class Region(models.Model):
 class ConsumerDemand(models.Model):
     """消费者需求（比赛级，按区域）。
 
-    product_name 冗余存储产品名：产品被删除后列表仍可展示与留痕。
+    product_name 冗余存储产品名：产品记录被删除后列表仍可展示与留痕。
     """
 
     region = models.ForeignKey(
         Region, verbose_name='区域', on_delete=models.CASCADE, related_name='demands')
-    product = models.ForeignKey(
-        'basedata.Product', verbose_name='产品', null=True, blank=True,
-        on_delete=models.SET_NULL, related_name='consumer_demands')
+    # 产品数据已迁入动态类型（basedata 动态类型 products）。
+    # 这里不建跨模型外键，只保存动态记录的整数 ID，产品名继续冗余留痕。
+    product_id = models.BigIntegerField('产品记录 ID', null=True, blank=True)
     product_name = models.CharField('产品名（冗余）', max_length=128, blank=True, default='')
     quantity = models.IntegerField('数量', default=0)
     note = models.TextField('备注', blank=True, default='')

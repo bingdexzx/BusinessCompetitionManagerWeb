@@ -13,7 +13,9 @@
           {{ connectMode ? "退出连线模式" : "连线模式" }}
         </el-button>
         <el-button v-if="canEdit" @click="openBgUrlDialog">导入背景</el-button>
-        <el-button v-if="canImport" type="default" plain @click="openMapImport">导入 QGIS 地图</el-button>
+        <el-button v-if="canImport" type="primary" :icon="Upload" @click="openMapImport">
+          导入 QGIS 地图
+        </el-button>
         <el-button
           v-if="canEdit"
           type="danger"
@@ -1001,6 +1003,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage, ElMessageBox } from "element-plus";
+import { Upload } from "@element-plus/icons-vue";
 import { createRegion, deleteRegion, getRegionMapOverview } from "@/api";
 import {
   getMapLayer,
@@ -3966,7 +3969,7 @@ onBeforeUnmount(() => {
   height: calc(100vh - 160px);
   height: calc(100dvh - 160px);
   min-height: 640px;
-  background: var(--surface-sunken);
+  background: transparent;
 }
 
 .mm-toolbar {
@@ -3995,9 +3998,9 @@ onBeforeUnmount(() => {
   min-height: 480px;
   overflow: hidden;
   background: var(--color-surface);
-  border-radius: 8px;
-  border: 1px solid var(--color-border-strong);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
 }
 
 .mm-left-panel {
@@ -4007,7 +4010,7 @@ onBeforeUnmount(() => {
   color: var(--surface-inverse-fg);
   display: flex;
   flex-direction: column;
-  border-radius: 8px 0 0 8px;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
   overflow: hidden;
 }
 .mm-left-panel .panel-header {
@@ -4091,7 +4094,7 @@ onBeforeUnmount(() => {
 .mm-canvas-wrapper {
   flex: 1;
   overflow: hidden;
-  background: #f0f2f5;
+  background: var(--surface-sunken);
   position: relative;
   /* 触屏：滚动手势不要抢，交给地图自己平移/缩放 */
   touch-action: none;

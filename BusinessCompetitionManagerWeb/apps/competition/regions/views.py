@@ -259,9 +259,11 @@ class RegionCardsByNameView(APIView):
 def _resolve_product_name(product_id) -> str:
     if not product_id:
         return ''
-    from apps.competition.basedata.models import Product
-    product = Product.objects.filter(pk=product_id).first()
-    return product.name if product else ''
+    from apps.competition.basedata.models import DataModelRecord
+
+    record = (DataModelRecord.objects.filter(
+        type__key='products', pk=product_id).only('name').first())
+    return record.name if record else ''
 
 
 class RegionListView(APIView):
@@ -417,7 +419,7 @@ class ConsumerDemandListView(APIView):
     def get(self, request, cid):
         if not _require_member(request.user, cid):
             return _err(403, '仅比赛成员可操作')
-        qs = ConsumerDemand.objects.select_related('region', 'product').all()
+        qs = ConsumerDemand.objects.select_related('region').all()
         region_id = request.query_params.get('regionId')
         if region_id and str(region_id).isdigit():
             qs = qs.filter(region_id=int(region_id))

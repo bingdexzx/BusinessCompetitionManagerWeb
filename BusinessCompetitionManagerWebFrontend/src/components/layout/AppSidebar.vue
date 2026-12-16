@@ -73,9 +73,12 @@
           </template>
           <el-menu-item
             v-for="item in dataManagementItems"
-            :key="item.type"
-            :index="`/competitions/${activeCid}/basedata?type=${item.type}`"
+            :key="item.key"
+            :index="item.index"
           >{{ item.label }}</el-menu-item>
+          <el-menu-item v-if="canManageComp" :index="`/competitions/${activeCid}/data-modeling`">
+            数据建模
+          </el-menu-item>
         </el-sub-menu>
         <el-sub-menu index="tools-group" class="sidebar-group">
           <template #title>
@@ -178,6 +181,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import * as api from '@/api'
 import { getCompetitionPermissions } from '@/api'
+import { dataModelApi, type DataModelType } from '@/api/dataModelApi'
 import { useAuthStore } from '@/stores/auth'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import FiscalYearBadge from '@/components/common/FiscalYearBadge.vue'
@@ -193,19 +197,69 @@ const auth = useAuthStore()
 type MenuHandle = { open?: (index: string) => void }
 const menuRef = ref<MenuHandle | null>(null)
 
-/** 数据管理的子菜单项（与 DataManagementView 的子模块一一对应） */
-const dataManagementItems = [
-  { type: 'materials', label: '原料' },
-  { type: 'parts', label: '零件' },
-  { type: 'products', label: '产品' },
-  { type: 'maps', label: '地图' },
-  { type: 'infrastructures', label: '基建' },
-  { type: 'tech-tree', label: '科技树' },
-  { type: 'fuels', label: '燃料' },
-  { type: 'vehicles', label: '载具' },
-  { type: 'warehouses', label: '仓库' },
-  { type: 'production-lines', label: '生产线' },
+/**
+ * 数据管理下拉项：地图固定，其余动态类型由数据建模里的类型自动扩充。
+ * 默认类型沿用旧菜单顺序，自定义类型排在后面；停用类型不显示。
+ */
+const BUILTIN_TYPE_ORDER = [
+  'materials', 'parts', 'products', 'infrastructures', 'tech_nodes',
+  'fuels', 'vehicles', 'warehouses', 'production_lines',
 ]
+const dynamicTypes = ref<DataModelType[]>([])
+let dynamicTypesSeq = 0
+
+async function loadDynamicTypes(): Promise<void> {
+  if (!activeCid.value || !auth.isAuthenticated) {
+    dynamicTypes.value = []
+    return
+  }
+  const seq = ++dynamicTypesSeq
+  try {
+    const data = await dataModelApi.listTypes(activeCid.value, { activeOnly: true })
+    if (seq !== dynamicTypesSeq) return
+    dynamicTypes.value = data.items
+  } catch {
+    if (seq === dynamicTypesSeq) dynamicTypes.value = []
+  }
+}
+
+const dataManagementItems = computed(() => {
+  const cid = activeCid.value
+  if (!cid) return []
+  const activeTypes = dynamicTypes.value
+    .filter((item) => item.isActive)
+    .map((item, index) => {
+      const preferred = BUILTIN_TYPE_ORDER.indexOf(item.key)
+      return {
+        type: item,
+        rank: preferred === -1 ? BUILTIN_TYPE_ORDER.length + index : preferred,
+        original: index,
+      }
+    })
+    .sort((a, b) => a.rank - b.rank || a.original - b.original)
+  const items: { key: string; label: string; index: string }[] = []
+  const mapItem = {
+    key: 'maps',
+    label: '地图',
+    index: `/competitions/${cid}/basedata?type=maps`,
+  }
+  let mapInserted = false
+  // 旧菜单顺序：产品之后是地图
+  const mapRank = BUILTIN_TYPE_ORDER.indexOf('infrastructures')
+  for (const entry of activeTypes) {
+    if (!mapInserted && entry.rank >= mapRank) {
+      items.push(mapItem)
+      mapInserted = true
+    }
+    items.push({
+      key: `dynamic:${entry.type.key}`,
+      label: entry.type.name,
+      index: `/competitions/${cid}/dynamic-data?type=${encodeURIComponent(entry.type.key)}`,
+    })
+  }
+  if (!mapInserted) items.push(mapItem)
+  return items
+})
 
 /** 当前比赛 id：路由 /competitions/:cid/... 优先，其次选中的比赛上下文 */
 const activeCid = computed(() => {
@@ -251,6 +305,19 @@ watch(
   },
   { immediate: true },
 )
+
+watch(
+  [activeCid, () => auth.isAuthenticated],
+  () => {
+    void loadDynamicTypes()
+  },
+  { immediate: true },
+)
+
+// 数据建模/动态数据写操作成功后会广播 resource:changed（data-model）
+useResourceRefresh(['data-model'], () => {
+  void loadDynamicTypes()
+})
 
 // 权限矩阵 / 成员身份变更后实时同步本人身份与菜单：推送到的是资源信号，这里按需重拉
 useResourceRefresh(['permissions', 'members'], async () => {
@@ -303,16 +370,32 @@ const activeMenu = computed(() => {
   }
   // 数据管理是按 ?type= 分子模块的，高亮要带上 query 才能对上子菜单项
   if (path.endsWith('/basedata')) {
-    const type = typeof route.query.type === 'string' ? route.query.type : 'materials'
-    return `${path}?type=${type}`
+    const type = typeof route.query.type === 'string' ? route.query.type : 'maps'
+    return `${path}?type=${encodeURIComponent(type)}`
+  }
+  if (path.endsWith('/dynamic-data')) {
+    const type = typeof route.query.type === 'string' ? route.query.type.trim() : ''
+    return type ? `${path}?type=${encodeURIComponent(type)}` : path
   }
   return path
 })
 
 /** 停留在数据管理时展开它的子菜单 */
-const onDataManagementRoute = computed(() => route.path.endsWith('/basedata'))
+const onDataManagementRoute = computed(
+  () =>
+    route.path.endsWith('/basedata') ||
+    route.path.endsWith('/dynamic-data') ||
+    route.path.endsWith('/data-modeling'),
+)
 const defaultOpeneds = computed(() =>
   onDataManagementRoute.value ? ['data-management'] : [],
+)
+// 没有实时广播/WebSocket 时，进入数据管理相关页面也刷新一次下拉项
+watch(
+  () => route.fullPath,
+  () => {
+    if (onDataManagementRoute.value) void loadDynamicTypes()
+  },
 )
 watch(
   onDataManagementRoute,

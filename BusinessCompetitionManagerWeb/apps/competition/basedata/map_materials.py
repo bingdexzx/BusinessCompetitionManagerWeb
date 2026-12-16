@@ -4,7 +4,7 @@
 - 原料名直接取矿点节点名（导入时矿点名 = 矿种，见 ``map_import.is_mine_type``）；
   所属地区取节点导入的 ``region``（QGIS「所属地区」等字段）；
 - 不再按坐标就近匹配城市，也不要求地区必须是「城市点位」节点；
-- 同一矿种只建一条原料（``Material.name`` 唯一），产地收集所有所属地区；
+- 同一矿种只建一条原料（动态类型 materials 中 name 唯一），产地收集所有所属地区；
 - 矿点名和**城市/区域**同名时视为「没取到矿种」：旧版把地名当矿种，这种矿点不计入原料；
 - 地区名能对上**非矿点**节点时，按该节点建空价（0），价格与碳排系数后续再填；
 - 幂等：已有原料补缺地区与空价；旧版就近生成的 0 价产地会清掉，
@@ -20,7 +20,8 @@ from django.db import transaction
 
 from apps.common.context import get_competition_alias
 
-from .models import MapNode, Material
+from . import dataschema as svc
+from .models import DataModelRecord, DataModelType, MapNode
 
 MINE_NODE_TYPE = '矿点'
 PLACE_NODE_TYPES = ('城市点位', '行政区域划分')
@@ -116,9 +117,13 @@ def plan_mine_materials() -> dict:
             'node_ids': {str(node.id) for node in nodes}}
 
 
+def _material_field(material, key: str, default=None):
+    return (material.data or {}).get(key, default)
+
+
 def _auto_origins(material) -> list[str] | None:
     """自动生成的产地是 JSON 数组；人工录入是纯文本 → 返回 None。"""
-    raw = str(material.origin or '').strip()
+    raw = str(_material_field(material, 'origin', '') or '').strip()
     if not raw.startswith('['):
         return None
     try:
@@ -130,17 +135,21 @@ def _auto_origins(material) -> list[str] | None:
     return [str(item) for item in parsed]
 
 
-def plan_stale_materials(keep_names: set[str]) -> list[Material]:
+def plan_stale_materials(keep_names: set[str]) -> list[DataModelRecord]:
     """旧版「矿点名 = 地名」留下的假原料：产地只有自己、没填过价、价格只挂在矿点/已删节点上。"""
     if not keep_names:
         return []
     node_types = {str(node.id): node.node_type.name
                   for node in MapNode.objects.select_related('node_type')}
     stale = []
-    for material in Material.objects.exclude(name__in=keep_names):
+    type_obj = DataModelType.objects.filter(key='materials').first()
+    if type_obj is None:
+        return []
+    for material in DataModelRecord.objects.filter(
+            type=type_obj).exclude(name__in=keep_names):
         if _auto_origins(material) != [material.name]:
             continue
-        prices = _load_prices(material.node_prices)
+        prices = _load_prices(_material_field(material, 'node_prices', ''))
         if not prices or any(_price_nonzero(value) for value in prices.values()):
             continue
         if any(node_types.get(key) not in (None, MINE_NODE_TYPE) for key in prices):
@@ -151,13 +160,25 @@ def plan_stale_materials(keep_names: set[str]) -> list[Material]:
 
 def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
     """按规划创建/补齐原料；apply=False 只算不写；prune=True 顺手清掉旧版地名假原料。"""
+    type_obj = DataModelType.objects.filter(key='materials').first()
+    if type_obj is None:
+        # 新比赛库由 provisioning 预置类型；测试库或被手动清理过的比赛库在这里兜底。
+        from .dataschema_seed import seed_default_schema
+
+        seed_default_schema(publish=True)
+        type_obj = DataModelType.objects.filter(key='materials').first()
+    if type_obj is None:
+        raise svc.DataSchemaError('原料动态类型 materials 尚未初始化，不能同步地图矿点')
     computed = plan_mine_materials()
     plan = computed['plan']
-    existing = {material.name: material for material in Material.objects.all()}
+    existing = {
+        material.name: material
+        for material in DataModelRecord.objects.filter(type=type_obj)
+    }
     stale = plan_stale_materials(set(plan)) if prune else []
 
-    to_create: list[Material] = []
-    to_update: list[Material] = []
+    to_create: list[dict] = []
+    to_update: list[tuple[DataModelRecord, dict]] = []
     unchanged = 0
     details = []
 
@@ -173,16 +194,16 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
             'exists': material is not None,
         })
         if material is None:
-            to_create.append(Material(
-                name=ore,
-                origin=json.dumps(origin_names, ensure_ascii=False),
-                node_prices=json.dumps({str(node_id): 0 for node_id in price_ids}),
-                carbon_emission_coefficient=0.0,
-            ))
+            to_create.append({
+                'name': ore,
+                'origin': json.dumps(origin_names, ensure_ascii=False),
+                'node_prices': json.dumps({str(node_id): 0 for node_id in price_ids}),
+                'carbon_emission_coefficient': 0.0,
+            })
             continue
 
-        origins = _load_origin(material.origin)
-        prices = _load_prices(material.node_prices)
+        origins = _load_origin(_material_field(material, 'origin', ''))
+        prices = _load_prices(_material_field(material, 'node_prices', ''))
         before_origins = set(origins)
         before_prices = dict(prices)
         # 地图重导后节点 id 会变：清掉指向已不存在节点的价格，避免脏数据越积越多
@@ -218,10 +239,14 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
         if not changed:
             unchanged += 1
             continue
-        material.origin = json.dumps(sorted(origins), ensure_ascii=False)
-        material.node_prices = json.dumps(
-            {key: prices[key] for key in sorted(prices)}, ensure_ascii=False)
-        to_update.append(material)
+        to_update.append((
+            material,
+            {
+                'origin': json.dumps(sorted(origins), ensure_ascii=False),
+                'node_prices': json.dumps(
+                    {key: prices[key] for key in sorted(prices)}, ensure_ascii=False),
+            },
+        ))
 
     report = {
         'applied': False,
@@ -242,11 +267,22 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
 
     alias = get_competition_alias() or 'default'
     with transaction.atomic(using=alias):
-        if to_create:
-            Material.objects.bulk_create(to_create)
-        for material in to_update:
-            material.save(update_fields=['origin', 'node_prices', 'updated_at'])
+        for item in to_create:
+            svc.create_record(
+                type_obj,
+                {
+                    'name': item['name'],
+                    'data': {
+                        'origin': item['origin'],
+                        'node_prices': item['node_prices'],
+                        'carbon_emission_coefficient': item['carbon_emission_coefficient'],
+                    },
+                },
+            )
+        for material, changed_data in to_update:
+            svc.update_record(material, {'data': changed_data})
         if stale:
-            Material.objects.filter(name__in=[material.name for material in stale]).delete()
+            for material in stale:
+                svc.delete_record(material)
     report['applied'] = True
     return report

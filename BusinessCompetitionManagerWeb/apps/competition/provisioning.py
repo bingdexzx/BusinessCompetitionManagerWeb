@@ -67,7 +67,30 @@ def create_competition_database(db_name: str) -> str:
     if not database_exists(db_name):
         raw_create_database(db_name)
     migrate_competition_db(db_name)
+    _seed_default_data_schema(db_name)
     return db_name
+
+
+def _seed_default_data_schema(db_name: str):
+    """新比赛库写入默认的动态数据模型定义。
+
+    种子完全来自静态 default_schema.json，不依赖旧固定基础表模型；对存量库执行
+    也是幂等补缺，不会覆盖已修改的类型/字段。
+    """
+    from apps.common import context as ctx
+    from apps.competition.basedata.dataschema_seed import seed_default_schema
+
+    previous_id = ctx.get_competition_id()
+    previous_alias = ctx.get_competition_alias()
+    try:
+        # 路由只依赖 alias；占位 id 不参与种子内容
+        ctx.set_competition_context(0, db_name)
+        seed_default_schema(publish=True)
+    finally:
+        if previous_alias:
+            ctx.set_competition_context(previous_id, previous_alias)
+        else:
+            ctx.clear_request_context()
 
 
 def provision_all_competitions() -> list:

@@ -132,15 +132,19 @@ def main():
     # ---------------------------------------------------------- 比赛库内数据核验（抽样）
     from apps.common import context as ctx
     from apps.competition import provisioning
-    from apps.competition.basedata.models import Fuel, ProductionLine
+    from apps.competition.basedata.models import DataModelRecord, DataModelType
     from apps.competition.fieldlogs.models import FieldLog
     from apps.competition.industries.models import IndustryField
     alias = provisioning.ensure_competition_db(db_name)
     ctx.set_competition_context(cid, alias)
     try:
-        check('基础数据不再随包导入（燃料为空）', Fuel.objects.count() == 0,
-              f'count={Fuel.objects.count()}')
-        check('基础数据改由数据管理页维护（生产线为空）', ProductionLine.objects.count() == 0)
+        check('动态数据类型已初始化', DataModelType.objects.filter(
+            key__in=['fuels', 'production_lines']).count() == 2)
+        check('基础数据不再随包导入（动态燃料记录为空）',
+              DataModelRecord.objects.filter(type__key='fuels').count() == 0,
+              f'count={DataModelRecord.objects.filter(type__key="fuels").count()}')
+        check('基础数据改由动态数据页维护（动态生产线记录为空）',
+              DataModelRecord.objects.filter(type__key='production_lines').count() == 0)
         fields = {f.field_key: f for f in IndustryField.objects.all()}
         check('产业字段迁移', set(fields) == {'cash', 'capacity', 'loan_limit'}, str(set(fields)))
         check('公式字段标记', fields.get('loan_limit') is not None and fields['loan_limit'].is_calculated)
@@ -166,7 +170,8 @@ def main():
     # 坏包未破坏既有数据
     ctx.set_competition_context(cid, provisioning.ensure_competition_db(db_name))
     try:
-        check('失败导入不影响既有数据', Fuel.objects.count() == 0
+        check('失败导入不影响既有数据',
+              DataModelRecord.objects.filter(type__key='fuels').count() == 0
               and IndustryField.objects.count() == 3)
     finally:
         ctx.clear_request_context()

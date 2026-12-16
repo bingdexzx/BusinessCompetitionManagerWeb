@@ -1,8 +1,17 @@
 <template>
   <div class="dm-hub page">
     <component :is="managerComponent" v-if="isManagerType" :cid="cid" :key="type" />
+    <el-card v-else-if="legacyType" shadow="never" class="legacy-card">
+      <el-empty :image-size="72" :description="legacyDescription">
+        <router-link
+          :to="{ name: 'competition-dynamic-data', params: { cid }, query: { type: legacyType.type } }"
+        >
+          <el-button type="primary">前往该类型数据</el-button>
+        </router-link>
+      </el-empty>
+    </el-card>
     <div v-else class="placeholder">
-      <PageHeader :title="title" hint="此模块正在开发中" />
+      <PageHeader :title="title" />
     </div>
   </div>
 </template>
@@ -19,41 +28,38 @@ defineProps<{ cid: string }>();
 const route = useRoute();
 
 const SUB_MODULE_TITLES: Record<string, string> = {
-  materials: "原料管理",
-  parts: "零件管理",
-  products: "产品管理",
   maps: "地图管理",
-  infrastructures: "基建管理",
-  "tech-tree": "科技树",
-  fuels: "燃料管理",
-  vehicles: "载具管理",
-  warehouses: "仓库管理",
-  "production-lines": "生产线管理",
+};
+
+/** 已迁入动态类型的旧入口：提示跳转，不再渲染旧固定表页面 */
+const LEGACY_PAGE_TYPES: Record<string, { type: string; label: string }> = {
+  materials: { type: "materials", label: "原料" },
+  parts: { type: "parts", label: "零件" },
+  products: { type: "products", label: "产品" },
+  infrastructures: { type: "infrastructures", label: "基建" },
+  "tech-tree": { type: "tech_nodes", label: "科技树" },
+  fuels: { type: "fuels", label: "燃料" },
+  vehicles: { type: "vehicles", label: "载具" },
+  warehouses: { type: "warehouses", label: "仓库" },
+  "production-lines": { type: "production_lines", label: "生产线" },
 };
 
 const type = computed(() => {
   const q = route.query?.type;
   const t = typeof q === "string" ? q : "";
-  return t || "materials";
+  return t || "maps";
 });
 const title = computed(
   () => SUB_MODULE_TITLES[type.value] || "数据管理",
 );
+const legacyType = computed(
+  () => LEGACY_PAGE_TYPES[type.value] || null,
+);
+const legacyDescription = computed(
+  () => `${legacyType.value?.label || "该数据"}已迁移为动态数据，请在左侧“数据管理”中选择对应类型维护`,
+);
 
 const MANAGER_COMPONENTS: Record<string, Component> = {
-  parts: defineAsyncComponent(() => import("./PartsManager.vue")),
-  products: defineAsyncComponent(() => import("./ProductsManager.vue")),
-  vehicles: defineAsyncComponent(() => import("./VehiclesManager.vue")),
-  "tech-tree": defineAsyncComponent(() => import("./TechTreeManager.vue")),
-  materials: defineAsyncComponent(() => import("./MaterialsManager.vue")),
-  warehouses: defineAsyncComponent(() => import("./WarehousesManager.vue")),
-  "production-lines": defineAsyncComponent(() =>
-    import("./ProductionLinesManager.vue"),
-  ),
-  infrastructures: defineAsyncComponent(() =>
-    import("./InfrastructureManager.vue"),
-  ),
-  fuels: defineAsyncComponent(() => import("./FuelManager.vue")),
   // 地图管理在枢纽内切换，保持顶部菜单常驻
   maps: defineAsyncComponent(() => import("./MapsManager.vue")),
 };
@@ -82,5 +88,8 @@ const managerComponent = computed(
 .placeholder p {
   font-size: var(--font-base);
   color: var(--color-text-secondary);
+}
+.legacy-card {
+  padding: 24px 0;
 }
 </style>

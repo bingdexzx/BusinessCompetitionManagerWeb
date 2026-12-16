@@ -1,0 +1,471 @@
+{
+  "version": 1,
+  "types": [
+    {
+      "key": "fuels",
+      "name": "燃料",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": [
+        {
+          "key": "price_per_liter",
+          "name": "每升价格",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 0
+        }
+      ]
+    },
+    {
+      "key": "warehouses",
+      "name": "仓库",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": [
+        {
+          "key": "capacity",
+          "name": "容量",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 0
+        },
+        {
+          "key": "price",
+          "name": "价格",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 1
+        },
+        {
+          "key": "type",
+          "name": "种类",
+          "fieldType": "ENUM",
+          "unit": "",
+          "required": true,
+          "options": [
+            "MATERIAL",
+            "PART",
+            "PRODUCT",
+            "FUEL"
+          ],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 2
+        }
+      ]
+    },
+    {
+      "key": "vehicles",
+      "name": "载具",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": [
+        {
+          "key": "fuel_consumption_per_km",
+          "name": "每公里油耗",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 0
+        },
+        {
+          "key": "max_material_cargo",
+          "name": "最大原料载货量",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 1
+        },
+        {
+          "key": "max_part_cargo",
+          "name": "最大零件载货量",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 2
+        },
+        {
+          "key": "max_product_cargo",
+          "name": "最大产品载货量",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 3
+        },
+        {
+          "key": "price",
+          "name": "价格",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 4
+        },
+        {
+          "key": "carbon_emission",
+          "name": "碳排放系数",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 5
+        },
+        {
+          "key": "path_type_ids",
+          "name": "可通过路径类型",
+          "fieldType": "LIST",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": [],
+          "description": "",
+          "sortOrder": 6
+        }
+      ]
+    },
+    {
+      "key": "materials",
+      "name": "原料",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": [
+        {
+          "key": "origin",
+          "name": "产地",
+          "fieldType": "TEXT",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 0
+        },
+        {
+          "key": "carbon_emission_coefficient",
+          "name": "碳排放系数",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 2
+        },
+        {
+          "key": "node_prices",
+          "name": "价格（按地点）",
+          "fieldType": "TEXT",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 1
+        }
+      ]
+    },
+    {
+      "key": "products",
+      "name": "产品",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": []
+    },
+    {
+      "key": "parts",
+      "name": "零件",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": []
+    },
+    {
+      "key": "infrastructures",
+      "name": "基建",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": [
+        {
+          "key": "footprint",
+          "name": "占地面积",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 0
+        },
+        {
+          "key": "employment_rate_bonus",
+          "name": "就业率加成",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 1
+        },
+        {
+          "key": "population_bonus",
+          "name": "人口加成",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 2
+        },
+        {
+          "key": "high_quality_population_bonus",
+          "name": "高素质人口加成",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 3
+        },
+        {
+          "key": "price",
+          "name": "价格",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 4
+        },
+        {
+          "key": "happiness_index_bonus",
+          "name": "幸福度加成",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 5
+        },
+        {
+          "key": "per_capita_income_bonus",
+          "name": "人均收益加成",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 6
+        },
+        {
+          "key": "carbon_reduction_bonus",
+          "name": "减碳排放加成",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 7
+        },
+        {
+          "key": "activation_price",
+          "name": "启用价格",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 8
+        }
+      ]
+    },
+    {
+      "key": "tech_nodes",
+      "name": "科技树",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": [
+        {
+          "key": "description",
+          "name": "描述",
+          "fieldType": "TEXT",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 0
+        },
+        {
+          "key": "research_cost",
+          "name": "研发费用",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": false,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 1
+        }
+      ]
+    },
+    {
+      "key": "production_lines",
+      "name": "生产线",
+      "description": "",
+      "icon": "",
+      "source": "LEGACY",
+      "fields": [
+        {
+          "key": "price",
+          "name": "价格",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 0
+        },
+        {
+          "key": "labor_count",
+          "name": "劳动力",
+          "fieldType": "INTEGER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 1
+        },
+        {
+          "key": "max_per_year",
+          "name": "年加工上限",
+          "fieldType": "NUMBER",
+          "unit": "",
+          "required": true,
+          "options": [],
+          "defaultValue": null,
+          "description": "",
+          "sortOrder": 2
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "key": "vehicles.fuel",
+      "name": "载具—燃料",
+      "fromTypeKey": "vehicles",
+      "toTypeKey": "fuels",
+      "cardinality": "many_to_one",
+      "attrsSchema": [],
+      "description": ""
+    },
+    {
+      "key": "products.parts",
+      "name": "产品—零件配比",
+      "fromTypeKey": "products",
+      "toTypeKey": "parts",
+      "cardinality": "many_to_many",
+      "attrsSchema": [
+        {
+          "key": "ratio",
+          "name": "配比",
+          "unit": "",
+          "options": [],
+          "required": true,
+          "fieldType": "NUMBER"
+        }
+      ],
+      "description": ""
+    },
+    {
+      "key": "products.techRequirements",
+      "name": "产品—所需技术",
+      "fromTypeKey": "products",
+      "toTypeKey": "tech_nodes",
+      "cardinality": "many_to_many",
+      "attrsSchema": [],
+      "description": ""
+    },
+    {
+      "key": "parts.materials",
+      "name": "零件—原料配比",
+      "fromTypeKey": "parts",
+      "toTypeKey": "materials",
+      "cardinality": "many_to_many",
+      "attrsSchema": [
+        {
+          "key": "ratio",
+          "name": "配比",
+          "unit": "",
+          "options": [],
+          "required": true,
+          "fieldType": "NUMBER"
+        }
+      ],
+      "description": ""
+    },
+    {
+      "key": "parts.techRequirements",
+      "name": "零件—所需技术",
+      "fromTypeKey": "parts",
+      "toTypeKey": "tech_nodes",
+      "cardinality": "many_to_many",
+      "attrsSchema": [],
+      "description": ""
+    },
+    {
+      "key": "tech_nodes.prerequisites",
+      "name": "技术—前置技术",
+      "fromTypeKey": "tech_nodes",
+      "toTypeKey": "tech_nodes",
+      "cardinality": "many_to_many",
+      "attrsSchema": [],
+      "description": ""
+    }
+  ]
+}

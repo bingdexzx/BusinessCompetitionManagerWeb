@@ -1,10 +1,10 @@
 """基础数据管理 API（数据管理页）。
 
 路由：/basedata/{table}（GET/POST）、/basedata/{table}/{id}（GET/PATCH/DELETE）、.../{id}/impact；
-table ∈ fuels|warehouses|vehicles|materials|products|parts|infrastructures|tech_nodes|
-production_lines|map_node_types|path_types|map_nodes|map_edges。
-行字段 camelCase（pricePerLiter、fuelConsumptionPerKm…），Decimal(60,4) 金额输出为数值；
-GET 带 relations，POST/PATCH 可提交嵌套 relations 整体替换（带 id 更新、无 id 新增、缺失删除）。
+此模块现在只维护地图四表（map_node_types|path_types|map_nodes|map_edges）。
+旧固定基础数据（原料/零件/产品/燃料等）改由动态数据接口维护；
+`/basedata/{旧表名}` 的兼容只读 GET 由 dynamic_compat 从动态类型组装，供工具箱和合同下拉继续使用。
+行字段 camelCase，Decimal(60,4) 金额输出为数值；GET 带 relations，POST/PATCH 可提交嵌套 relations 整体替换。
 权限：读=本比赛成员，写=can_manage_competition；错误响应 {code, message, details}。
 """
 
@@ -28,97 +28,6 @@ def _f(api, field, kind, **kw):
 
 
 TABLES = {
-    'fuels': {
-        'model': 'Fuel', 'label': '燃料',
-        'fields': [
-            _f('name', 'name', 'char'),
-            _f('pricePerLiter', 'price_per_liter', 'decimal'),
-        ],
-        'required': ['name', 'pricePerLiter'],
-    },
-    'warehouses': {
-        'model': 'Warehouse', 'label': '仓库',
-        'fields': [
-            _f('name', 'name', 'char'),
-            _f('capacity', 'capacity', 'decimal'),
-            _f('price', 'price', 'decimal'),
-            _f('type', 'type', 'char'),
-        ],
-        'required': ['name', 'capacity', 'price', 'type'],
-    },
-    'vehicles': {
-        'model': 'Vehicle', 'label': '载具',
-        'fields': [
-            _f('name', 'name', 'char'),
-            _f('fuelId', 'fuel', 'fk', target='Fuel'),
-            _f('fuelConsumptionPerKm', 'fuel_consumption_per_km', 'float'),
-            _f('maxMaterialCargo', 'max_material_cargo', 'float'),
-            _f('maxPartCargo', 'max_part_cargo', 'float'),
-            _f('maxProductCargo', 'max_product_cargo', 'float'),
-            _f('price', 'price', 'decimal'),
-            _f('carbonEmission', 'carbon_emission', 'float'),
-        ],
-        'required': ['name', 'fuelId', 'fuelConsumptionPerKm', 'price', 'carbonEmission'],
-    },
-    'materials': {
-        'model': 'Material', 'label': '原料',
-        'fields': [
-            _f('name', 'name', 'char'),
-            _f('origin', 'origin', 'char'),
-            _f('carbonEmissionCoefficient', 'carbon_emission_coefficient', 'float'),
-            _f('nodePrices', 'node_prices', 'text'),
-        ],
-        'required': ['name', 'origin', 'carbonEmissionCoefficient'],
-    },
-    'products': {
-        'model': 'Product', 'label': '产品',
-        'fields': [
-            _f('name', 'name', 'char'),
-        ],
-        'required': ['name'],
-    },
-    'parts': {
-        'model': 'Part', 'label': '零件',
-        'fields': [
-            _f('name', 'name', 'char'),
-        ],
-        'required': ['name'],
-    },
-    'infrastructures': {
-        'model': 'Infrastructure', 'label': '基建',
-        'fields': [
-            _f('name', 'name', 'char'),
-            _f('footprint', 'footprint', 'float'),
-            _f('employmentRateBonus', 'employment_rate_bonus', 'float'),
-            _f('populationBonus', 'population_bonus', 'float'),
-            _f('highQualityPopulationBonus', 'high_quality_population_bonus', 'float'),
-            _f('price', 'price', 'decimal'),
-            _f('happinessIndexBonus', 'happiness_index_bonus', 'float'),
-            _f('perCapitaIncomeBonus', 'per_capita_income_bonus', 'float'),
-            _f('carbonReductionBonus', 'carbon_reduction_bonus', 'float'),
-            _f('activationPrice', 'activation_price', 'decimal'),
-        ],
-        'required': ['name', 'footprint', 'price', 'activationPrice'],
-    },
-    'tech_nodes': {
-        'model': 'TechNode', 'label': '科技树',
-        'fields': [
-            _f('name', 'name', 'char'),
-            _f('description', 'description', 'text'),
-            _f('researchCost', 'research_cost', 'float'),
-        ],
-        'required': ['name'],
-    },
-    'production_lines': {
-        'model': 'ProductionLine', 'label': '生产线',
-        'fields': [
-            _f('name', 'name', 'char'),
-            _f('price', 'price', 'decimal'),
-            _f('laborCount', 'labor_count', 'int'),
-            _f('maxPerYear', 'max_per_year', 'decimal'),
-        ],
-        'required': ['name', 'price', 'laborCount', 'maxPerYear'],
-    },
     'map_node_types': {
         'model': 'MapNodeType', 'label': '地图节点类型',
         'fields': [
@@ -164,68 +73,13 @@ TABLES = {
 # 关联内嵌定义：assoc=关联模型，parent/target=指向本行/目标主数据的外键，
 # out=额外读出字段（ratio），names=目标主数据名称字段。
 RELATIONS = {
-    'products': {
-        'parts': {
-            'assoc': 'ProductPart', 'parent': 'product', 'target': 'part',
-            'target_model': 'Part', 'name_field': 'partName',
-            'writable': {'partId': 'part', 'ratio': 'ratio'},
-            'create_required': ['partId', 'ratio'], 'extra': ['ratio'],
-        },
-        'techRequirements': {
-            'assoc': 'ProductTechRequirement', 'parent': 'product', 'target': 'tech_node',
-            'target_model': 'TechNode', 'name_field': 'techNodeName',
-            'writable': {'techNodeId': 'tech_node'}, 'create_required': ['techNodeId'],
-            'extra': [],
-        },
-    },
-    'parts': {
-        'materials': {
-            'assoc': 'PartMaterial', 'parent': 'part', 'target': 'material',
-            'target_model': 'Material', 'name_field': 'materialName',
-            'writable': {'materialId': 'material', 'ratio': 'ratio'},
-            'create_required': ['materialId', 'ratio'], 'extra': ['ratio'],
-        },
-        'techRequirements': {
-            'assoc': 'PartTechRequirement', 'parent': 'part', 'target': 'tech_node',
-            'target_model': 'TechNode', 'name_field': 'techNodeName',
-            'writable': {'techNodeId': 'tech_node'}, 'create_required': ['techNodeId'],
-            'extra': [],
-        },
-    },
-    'tech_nodes': {
-        'prerequisites': {
-            'assoc': 'TechPrerequisite', 'parent': 'node', 'target': 'prerequisite',
-            'target_model': 'TechNode', 'name_field': 'prerequisiteName',
-            'writable': {'prerequisiteId': 'prerequisite'},
-            'create_required': ['prerequisiteId'], 'extra': [],
-        },
-    },
-    'vehicles': {
-        'pathTypes': {
-            'assoc': 'VehiclePathType', 'parent': 'vehicle', 'target': 'path_type',
-            'target_model': 'PathType', 'name_field': 'pathTypeName',
-            'writable': {'pathTypeId': 'path_type'}, 'create_required': ['pathTypeId'],
-            'extra': [],
-        },
-    },
     'map_nodes': {
         'edgesCount': {'kind': 'count'},
     },
 }
 
 # 删除影响：(kind, label, 取数函数, 是否外部引用)；外部引用即 removable=False，
-# 指引用行归属其他主数据（fuel←vehicles、part←products、map_node←map_edges）。
-
-
-def _impact_fuels(pk):
-    from .models import Vehicle
-    return [('vehicles', '关联的载具', Vehicle.objects.filter(fuel_id=pk).count(), True)]
-
-
-def _impact_vehicles(pk):
-    from .models import VehiclePathType
-    return [('vehicle_path_types', '支持的路径类型',
-             VehiclePathType.objects.filter(vehicle_id=pk).count(), False)]
+# 指引用行归属其他主数据（如 map_node 被 map_edges 引用）。
 
 
 def _impact_map_node_types(pk):
@@ -242,11 +96,9 @@ def _impact_map_node_types(pk):
 
 
 def _impact_path_types(pk):
-    from .models import MapEdge, VehiclePathType
+    from .models import MapEdge
     return [
         ('map_edges', '使用该类型的地图边', MapEdge.objects.filter(path_type_id=pk).count(), True),
-        ('vehicle_path_types', '载具通行配置',
-         VehiclePathType.objects.filter(path_type_id=pk).count(), True),
     ]
 
 
@@ -254,67 +106,6 @@ def _impact_map_nodes(pk):
     from .models import MapEdge
     return [('map_edges', '关联的地图边',
              MapEdge.objects.filter(Q(from_node_id=pk) | Q(to_node_id=pk)).count(), True)]
-
-
-def _impact_materials(pk):
-    from .models import PartMaterial
-    return [('part_materials', '关联的零件配比关系',
-             PartMaterial.objects.filter(material_id=pk).count(), True)]
-
-
-def _impact_products(pk):
-    from .models import ProductPart, ProductTechRequirement
-    return [
-        ('product_parts', '零件配比关系', ProductPart.objects.filter(product_id=pk).count(), False),
-        ('product_tech_requirements', '科技树需求关联',
-         ProductTechRequirement.objects.filter(product_id=pk).count(), False),
-    ]
-
-
-def _impact_parts(pk):
-    from .models import PartMaterial, PartTechRequirement, ProductPart
-    return [
-        ('part_materials', '原料配比关系', PartMaterial.objects.filter(part_id=pk).count(), False),
-        ('product_parts', '作为组件被产品引用', ProductPart.objects.filter(part_id=pk).count(), True),
-        ('part_tech_requirements', '科技树需求关联',
-         PartTechRequirement.objects.filter(part_id=pk).count(), False),
-    ]
-
-
-def _impact_tech_nodes(pk):
-    from .models import PartTechRequirement, ProductTechRequirement, TechPrerequisite
-    return [
-        ('part_tech_requirements', '零件科技需求',
-         PartTechRequirement.objects.filter(tech_node_id=pk).count(), True),
-        ('product_tech_requirements', '产品科技需求',
-         ProductTechRequirement.objects.filter(tech_node_id=pk).count(), True),
-        ('tech_prerequisites', '该节点的前提依赖关系',
-         TechPrerequisite.objects.filter(node_id=pk).count(), False),
-        ('tech_prerequisites', '以该科技为前提的科技关系',
-         TechPrerequisite.objects.filter(prerequisite_id=pk).count(), True),
-    ]
-
-
-IMPACTS = {
-    'fuels': _impact_fuels,
-    'warehouses': lambda pk: [],
-    'vehicles': _impact_vehicles,
-    'map_node_types': _impact_map_node_types,
-    'path_types': _impact_path_types,
-    'map_nodes': _impact_map_nodes,
-    'map_edges': lambda pk: [],
-    'materials': _impact_materials,
-    'products': _impact_products,
-    'parts': _impact_parts,
-    'infrastructures': lambda pk: [],
-    'tech_nodes': _impact_tech_nodes,
-    'production_lines': lambda pk: [],
-}
-
-# 列表检索字段（q 过滤；map_edges 无 name，按起终点名/ID 检索）
-SEARCH_FIELDS = {
-    'map_edges': ['from_node__name', 'to_node__name'],
-}
 
 
 def _error(message, code=400, details=''):

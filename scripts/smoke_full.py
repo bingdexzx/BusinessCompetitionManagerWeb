@@ -377,81 +377,94 @@ def main():
     else:
         check('电子奖牌在线展示（D12）', False, '无奖牌记录')
 
-    # ====== 数据管理（基础数据维护） ======
-    print('\n== 数据管理（基础数据维护） ==')
-    resp = post(client, f'/api/competitions/{cid}/basedata/fuels',
-                {'name': '测试燃料', 'pricePerLiter': 7.5}, admin, raw=True)
-    body = resp.json()
-    check('数据管理新增（燃料 name+pricePerLiter）', resp.status_code == 201
-          and body.get('pricePerLiter') == 7.5, f"{resp.status_code} {str(body)[:120]}")
+    # ====== 数据管理（动态类型 + 地图） ======
+    print('\n== 数据管理（动态数据 + 地图） ==')
+    types_resp = client.get(f'/api/competitions/{cid}/data-model/types', **admin)
+    types = {t.get('key'): t for t in (types_resp.json().get('items') or [])}
+    check('默认动态数据类型已初始化',
+          {'fuels', 'parts', 'products', 'vehicles', 'materials', 'tech_nodes'} <= set(types),
+          f'status={types_resp.status_code} keys={sorted(types)}')
+
+    fuel_type = types.get('fuels') or {}
+    resp = post(client,
+                f'/api/competitions/{cid}/data-model/types/{fuel_type.get("id")}/records',
+                {'name': '测试燃料', 'data': {'price_per_liter': 7.5}}, admin, raw=True)
+    check('动态数据新增燃料', resp.status_code == 201
+          and (resp.json().get('data') or {}).get('price_per_liter') == 7.5,
+          f'{resp.status_code} {str(resp.json())[:160]}')
+    fuel_record_id = resp.json().get('id')
     rows = client.get(f'/api/competitions/{cid}/basedata/fuels?q=测试燃料', **admin).json()
     target = next((r for r in rows.get('items', []) if r.get('name') == '测试燃料'), None)
-    check('数据管理列表检索', target is not None, str(rows.get('total')))
-    resp = client.delete(f"/api/competitions/{cid}/basedata/fuels/{target['id']}", **admin)
-    check('数据管理删除', resp.status_code == 200, str(resp.status_code))
+    check('兼容列表读取动态记录（camelCase 字段）',
+          target is not None and target.get('pricePerLiter') == 7.5,
+          str(target)[:200])
+    resp = client.delete(f'/api/competitions/{cid}/data-model/records/{fuel_record_id}', **admin)
+    check('动态数据删除', resp.status_code == 200, str(resp.status_code))
 
-    # products 带 parts relation（关联内嵌 upsert by id + 整体替换）
-    resp = post(client, f'/api/competitions/{cid}/basedata/parts',
+    # products.parts 关系：动态记录 + 关系链接，兼容接口仍聚合只读 relations
+    part_type = types.get('parts') or {}
+    product_type = types.get('products') or {}
+    resp = post(client,
+                f'/api/competitions/{cid}/data-model/types/{part_type.get("id")}/records',
                 {'name': '测试零件'}, admin, raw=True)
-    check('数据管理新增（零件）', resp.status_code == 201, str(resp.status_code))
     part_id = resp.json().get('id')
-    resp = post(client, f'/api/competitions/{cid}/basedata/products',
-                {'name': '测试产品',
-                 'relations': {'parts': [{'partId': part_id, 'ratio': 2.0}]}}, admin, raw=True)
-    body = resp.json()
+    check('动态数据新增零件', resp.status_code == 201, str(resp.status_code))
+    resp = post(client,
+                f'/api/competitions/{cid}/data-model/types/{product_type.get("id")}/records',
+                {'name': '测试产品'}, admin, raw=True)
+    product_id = resp.json().get('id')
+    check('动态数据新增产品', resp.status_code == 201, str(resp.status_code))
+    relations = client.get(f'/api/competitions/{cid}/data-model/relations', **admin).json()
+    rel = next((r for r in (relations.get('items') or [])
+                if r.get('key') == 'products.parts'), None)
+    resp = post(client,
+                f'/api/competitions/{cid}/data-model/relations/{(rel or {}).get("id")}/links',
+                {'fromRecordId': product_id, 'toRecordId': part_id, 'attrs': {'ratio': 2.0}},
+                admin, raw=True)
+    check('动态关系新增（products.parts ratio=2）', resp.status_code == 201,
+          f'{resp.status_code} {str(resp.json())[:160]}')
+    body = client.get(f'/api/competitions/{cid}/basedata/products/{product_id}', **admin).json()
     parts_rel = (body.get('relations') or {}).get('parts') or [{}]
-    check('产品新增（含 parts relation）', resp.status_code == 201
-          and parts_rel[0].get('partId') == part_id
-          and parts_rel[0].get('partName') == '测试零件' and parts_rel[0].get('ratio') == 2.0,
+    check('兼容只读接口读取动态关系',
+          parts_rel[0].get('partId') == part_id
+          and parts_rel[0].get('partName') == '测试零件'
+          and parts_rel[0].get('ratio') == 2.0,
           str(body)[:200])
-    product_id = body.get('id')
-    impact = client.get(f'/api/competitions/{cid}/basedata/parts/{part_id}/impact', **admin).json()
-    check('删除影响检查（零件被产品引用 → removable=false）',
-          impact.get('removable') is False
-          and any(r.get('kind') == 'product_parts' for r in impact.get('refs', [])),
-          str(impact)[:200])
-    resp = client.patch(f'/api/competitions/{cid}/basedata/products/{product_id}',
-                        data=json.dumps({'name': '测试产品改',
-                                         'relations': {'parts': [{'partId': part_id, 'ratio': 3.5}]}}),
-                        content_type='application/json', **admin)
-    body = resp.json()
-    parts_rel = (body.get('relations') or {}).get('parts') or [{}]
-    check('产品 PATCH（relations 整体替换改配比）', resp.status_code == 200
-          and body.get('name') == '测试产品改' and parts_rel[0].get('ratio') == 3.5,
-          str(body)[:200])
-    resp = client.patch(f'/api/competitions/{cid}/basedata/products/{product_id}',
-                        data=json.dumps({'relations': {'parts': []}}),
-                        content_type='application/json', **admin)
-    check('产品 relations 整体替换（清空）', resp.status_code == 200
-          and resp.json().get('relations', {}).get('parts') == [], str(resp.json())[:200])
 
-    # vehicles.pathTypes / tech_nodes.prerequisites / map_nodes 行字段（前端契约依赖项）
+    # vehicles.fuel 关系（动态记录连接）
+    fuel2_resp = post(client,
+                      f'/api/competitions/{cid}/data-model/types/{fuel_type.get("id")}/records',
+                      {'name': '载具燃料', 'data': {'price_per_liter': 6}}, admin, raw=True)
+    fuel2_id = fuel2_resp.json().get('id')
+    vehicle_type = types.get('vehicles') or {}
+    resp = post(client,
+                f'/api/competitions/{cid}/data-model/types/{vehicle_type.get("id")}/records',
+                {'name': '测试载具', 'data': {
+                    'fuel_consumption_per_km': 0.3, 'price': 100,
+                    'carbon_emission': 1.2}},
+                admin, raw=True)
+    vehicle_id = resp.json().get('id')
+    check('动态数据新增载具', resp.status_code == 201, str(resp.status_code))
+    rel = next((r for r in (relations.get('items') or [])
+                if r.get('key') == 'vehicles.fuel'), None)
+    resp = post(client,
+                f'/api/competitions/{cid}/data-model/relations/{(rel or {}).get("id")}/links',
+                {'fromRecordId': vehicle_id, 'toRecordId': fuel2_id, 'attrs': {}},
+                admin, raw=True)
+    check('动态关系新增（vehicles.fuel）', resp.status_code == 201,
+          f'{resp.status_code} {str(resp.json())[:160]}')
+    body = client.get(f'/api/competitions/{cid}/basedata/vehicles/{vehicle_id}', **admin).json()
+    check('兼容只读接口读取载具燃料关联', body.get('fuelId') == fuel2_id, str(body)[:200])
+
+    # 旧固定表写接口已关闭；动态数据由 data-model 接口写入
+    resp = post(client, f'/api/competitions/{cid}/basedata/fuels',
+                {'name': '旧接口写入', 'pricePerLiter': 1}, admin, raw=True)
+    check('旧基础数据写接口已关闭（410）', resp.status_code == 410, str(resp.status_code))
+
+    # 地图四表仍使用 basedata CRUD；节点行字段保持原口径
     resp = post(client, f'/api/competitions/{cid}/basedata/path_types',
                 {'name': '测试路径类型'}, admin, raw=True)
     path_type_id = resp.json().get('id')
-    resp = post(client, f'/api/competitions/{cid}/basedata/fuels',
-                {'name': '载具燃料', 'pricePerLiter': 6}, admin, raw=True)
-    fuel_id = resp.json().get('id')
-    resp = post(client, f'/api/competitions/{cid}/basedata/vehicles',
-                {'name': '测试载具', 'fuelId': fuel_id, 'fuelConsumptionPerKm': 0.3,
-                 'price': 100, 'carbonEmission': 1.2,
-                 'relations': {'pathTypes': [{'pathTypeId': path_type_id}]}}, admin, raw=True)
-    body = resp.json()
-    pt_rel = (body.get('relations') or {}).get('pathTypes') or [{}]
-    check('载具新增（含 pathTypes relation）', resp.status_code == 201
-          and pt_rel[0].get('pathTypeId') == path_type_id
-          and pt_rel[0].get('pathTypeName') == '测试路径类型', str(body)[:200])
-    resp = post(client, f'/api/competitions/{cid}/basedata/tech_nodes',
-                {'name': '前置科技', 'tier': 1, 'researchCost': 100}, admin, raw=True)
-    pre_id = resp.json().get('id')
-    resp = post(client, f'/api/competitions/{cid}/basedata/tech_nodes',
-                {'name': '后续科技', 'tier': 2,
-                 'relations': {'prerequisites': [{'prerequisiteId': pre_id}]}}, admin, raw=True)
-    body = resp.json()
-    pre_rel = (body.get('relations') or {}).get('prerequisites') or [{}]
-    check('科技节点（含 prerequisites relation）', resp.status_code == 201
-          and pre_rel[0].get('prerequisiteId') == pre_id
-          and pre_rel[0].get('prerequisiteName') == '前置科技', str(body)[:200])
     resp = post(client, f'/api/competitions/{cid}/basedata/map_node_types',
                 {'name': '测试节点类型'}, admin, raw=True)
     node_type_id = resp.json().get('id')
@@ -468,10 +481,10 @@ def main():
     check('地图节点列表（{id,name,region,x,y} 供原料产地编辑）',
           node_row is not None and all(k in node_row for k in ('id', 'name', 'region', 'x', 'y')),
           str(node_row)[:200])
-
-    resp = post(client, f'/api/competitions/{cid}/basedata/fuels',
-                {'name': 'x', 'pricePerLiter': 1}, p1, raw=True)
-    check('数据管理写入仅超管', resp.status_code == 403, str(resp.status_code))
+    resp = post(client,
+                f'/api/competitions/{cid}/data-model/types/{fuel_type.get("id")}/records',
+                {'name': 'x', 'data': {'price_per_liter': 1}}, p1, raw=True)
+    check('动态数据写入仅超管', resp.status_code == 403, str(resp.status_code))
 
     # ====== 股票管理（股票与资金账户维护） ======
     print('\n== 股票管理（股票与账户维护） ==')

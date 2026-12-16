@@ -94,6 +94,20 @@ const router = createRouter({
       props: true,
     },
     {
+      path: '/competitions/:cid/dynamic-data',
+      name: 'competition-dynamic-data',
+      component: () => import('../views/DynamicDataView.vue'),
+      props: true,
+    },
+    {
+      path: '/competitions/:cid/data-modeling',
+      name: 'competition-data-modeling',
+      component: () => import('../views/DataModelingView.vue'),
+      props: true,
+      // 结构建模仅系统超级管理员可见；动态数据的录入页对所有成员开放（只读）
+      meta: { manager: true },
+    },
+    {
       path: '/competitions/:cid/tools/material-price',
       name: 'tool-material-price',
       component: () => import('../views/tools/MaterialPriceTool.vue'),

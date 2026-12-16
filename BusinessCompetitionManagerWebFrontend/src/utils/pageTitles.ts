@@ -26,20 +26,27 @@ const SECTIONS: Record<string, string> = {
   'region-overview': '区域总览',
   plugins: '插件管理',
   dashboard: '仪表盘',
-  maps: '地图管理',
+  maps: '地图',
+  'data-modeling': '数据建模',
+}
+
+const DATA_TYPE_TITLES: Record<string, string> = {
+  materials: '原料',
+  parts: '零件',
+  products: '产品',
+  fuels: '燃料',
+  warehouses: '仓库',
+  vehicles: '载具',
+  infrastructures: '基建',
+  tech_nodes: '科技树',
+  production_lines: '生产线',
+  maps: '地图',
 }
 
 const BASEDATA_TYPES: Record<string, string> = {
-  materials: '原料管理',
-  parts: '零件管理',
-  products: '产品管理',
-  fuels: '燃料管理',
-  warehouses: '仓库管理',
-  vehicles: '载具管理',
-  infrastructures: '基建管理',
-  'production-lines': '生产线管理',
-  'tech-tree': '科技树管理',
-  maps: '地图管理',
+  ...DATA_TYPE_TITLES,
+  'production-lines': '生产线',
+  'tech-tree': '科技树',
 }
 
 const TOOLS: Record<string, string> = {
@@ -71,8 +78,12 @@ export function pageTitleOf(path: string, query: Record<string, unknown> = {}): 
     return '股票行情'
   }
   if (section === 'basedata') {
-    const type = String(query.type ?? 'materials')
+    const type = String(query.type ?? 'maps')
     return BASEDATA_TYPES[type] ?? '数据管理'
+  }
+  if (section === 'dynamic-data') {
+    const type = String(query.type ?? '')
+    return DATA_TYPE_TITLES[type] ?? '数据管理'
   }
   return SECTIONS[section] ?? ''
 }

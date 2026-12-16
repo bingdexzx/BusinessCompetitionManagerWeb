@@ -14,7 +14,8 @@ from apps.competition.basedata.map_import_qgis import (
     _city_of, _feature_name, _import_layers, _import_raster_background, _province_of,
     _read_layers,
 )
-from apps.competition.basedata.models import MapNode, Material
+from apps.competition.basedata.models import DataModelRecord, MapNode
+from apps.competition.basedata.testing import seed_schema
 from apps.global_.competitions.models import Competition
 from apps.global_.files.models import MapBackground
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
@@ -130,6 +131,7 @@ class MineLayerNamingTests(TestCase):
         self.competition = Competition.objects.create(
             name='矿点命名测试', code='MINENAME', db_name=ALIAS)
         ctx.set_competition_context(self.competition.id, ALIAS)
+        seed_schema()
 
     def tearDown(self):
         ctx.clear_request_context()
@@ -163,11 +165,12 @@ class MineLayerNamingTests(TestCase):
                             .filter(node_type__name='矿点')
                             .values_list('name', flat=True))
         self.assertEqual(mine_names, ['煤', '铁', '铁'])
-        self.assertEqual(sorted(Material.objects.values_list('name', flat=True)),
+        materials = DataModelRecord.objects.filter(type__key='materials')
+        self.assertEqual(sorted(materials.values_list('name', flat=True)),
                          ['煤', '铁'])
         city = MapNode.objects.get(node_type__name='城市点位', name='白沙')
-        iron = Material.objects.get(name='铁')
-        self.assertEqual(json.loads(iron.origin), ['白沙'])
+        iron = materials.get(name='铁')
+        self.assertEqual(json.loads(iron.data['origin']), ['白沙'])
         # 价格挂在地理节点（城市）上，不能挂到同名的矿点自己身上
-        self.assertEqual(json.loads(iron.node_prices), {str(city.id): 0})
+        self.assertEqual(json.loads(iron.data['node_prices']), {str(city.id): 0})
         self.assertEqual(report['materials']['pruned'], [])
