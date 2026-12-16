@@ -84,9 +84,11 @@ python -m bcm_plugin_sdk check --all plugins/
 **region-fields.json（可选）**
 
 - `fields[]` 的 `key` 只能是字母/数字/下划线，`name` 非空，`type ∈ NUMBER/TEXT/BOOL/DATE`；
-  可选 `visible`（布尔）控制是否在区域总览展示，`formula` 仅 `NUMBER` 可写；
+  可选 `visible`（布尔）控制是否在区域总览展示，`formula` 仅 `NUMBER` 可写，并校验公式语法、引用字段存在与循环引用；
   可选财年定时器 `timerEnabled/timerTrigger/timerOp/timerValue/timerValueField`（启用时必须有合法操作及固定值或引用字段，
-  引用字段必须是同文件内其它字段且类型一致，不能与公式同字段；区域字段值不分财年，财年开始/结束都作用于每个区域的当前值）；
+  引用字段必须是同文件内其它字段且类型一致，不能与公式同字段；区域字段值按区域×财年存储，定时器写入触发所在财年行）；
+
+> `check` 目前只校验 `manifest.yaml` 存在 `packageVersion`，未校验主版本为 1（导入器会校验）；以导入结果为准。
 
 **zip**
 

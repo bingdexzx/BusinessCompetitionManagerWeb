@@ -179,7 +179,7 @@ components:
   - 列表刷新（唯一形态）：`<el-button :icon="Refresh" :loading="<loading-ref>" @click="loadX">刷新</el-button>`。
   - 表格行内打开详情：`<el-button link type="primary" @click.stop="openDetail(row)">`。**禁止 el-link**（无 href 时不具备键盘语义）。
   - 危险操作：`type="danger"`；行内危险用 `link type="danger"`。
-  - 键盘焦点：全局 `:focus-visible` 焦点环（global.scss:433-443），自定义原语必须保留。
+  - 键盘焦点：全局 `:focus-visible` 焦点环（global.scss:451-461），自定义原语必须保留。
 - **筛选控件宽度刻度**：搜索框 `.search-input`（220/180/100% 随断点）、默认下拉 200px、`.filter-md` 150px、`.filter-sm` 120px。禁止内联 `style="width: xxxpx"` 与视图内重名类。
 - **表格**：桌面 el-table（`table--sticky-head` 按需）；≤640 用 `MobileCards`（列配置 `columns`、标题 `titleKey/titleFormatter`），数据源与桌面同源。选择列（批量操作）仅桌面提供。
 - **状态三件套**：加载（TableSkeleton / .skeleton / v-loading / .metrics-loading）、空（el-empty）、错误（catch → ElMessage + 页内 `.notice--danger` role=alert）。
@@ -205,9 +205,16 @@ components:
 - `needs-design-decision`：侧栏 el-menu-item-group ARIA 结构不符合 menu 语义（EP 上游限制）。
 - `needs-design-decision`：el-pagination 每页条数选择器无可访问名称（EP 不透传 aria）。
 - StockMarketView CSS 侧 MA 图例色仍为字面量（JS 侧已单源化）。
+- 实现偏差（2026-12-17 核对，待代码侧跟进）：
+  - 筛选行「查询」按钮在 UserManagementView / SchoolManageView / AuditLogView / LogsView / PluginsView / FieldLogsView 仍为 `type="primary"`，与「整页只保留一个 primary」不一致；
+  - 内联宽度：AuditLogView（170/180/320px）、UserManagementView（240px）、SchoolManageView（200px）等筛选控件未使用 `.search-input` / `.filter-*`；
+  - `MobileCards` 已接入 11 个列表视图；ContractsView / StockMarketView / StockManageView / SettingsView 仍为桌面表格（DynamicDataView 为明确豁免）；
+  - AppLayout.vue:54 与 MapsManager.vue:3946 仍自写 `matchMedia`；
+  - 刷新按钮：DashboardView 缺 `:loading`、RegionOverviewView 手工 el-icon；
+  - MapsManager（Konva）仍有字面量颜色未走 `UI_COLORS`。
 
 ## Drift Prevention
 
-- 扫描配置 `design.qa.yaml` + 审计脚本（.design-qa-tmp/）：design-debt / component-alignment / a11y 三报告入 `.design-qa/reports/`。
+- 扫描配置 `design.qa.yaml` + 审计脚本（.design-qa-tmp/）：设计债 / 组件一致性 / 无障碍 / DESIGN.md 审计 / 设计系统捕获报告入 `.design-qa/reports/`（design-debt / component-alignment / a11y / design-md-audit / design-system-capture）。
 - CI 建议项：grep 闸（禁止 `rgba(79, 70, 229`、`<el-link`、`style="width:` 于 views/）、axe 冒烟（登录页+注册页公开可扫）。
 - 键盘路径冒烟：合同列表 Tab→Enter 打开详情（Playwright 脚本可复用 .design-qa-tmp/verify2.mjs 模式）。

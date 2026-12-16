@@ -1,15 +1,22 @@
-# 《UI 设计与动效规范》v1.1
+# 《UI 设计与动效规范》v1.2
 
 > 2026-10 全量 UI 优化落地后形成的约定。目标：**信息按类型选展示方式**、**动效精致克制**、
 > 新增页面不必再从零发明样式。
 >
-> 最后核对：2026-12-10（v1.1 按当前前端代码核对更新）。
+> 最后核对：2026-12-17（按 2026-12-16 前端设计审查整改后的代码核对）。
+>
+> **设计契约**：`BusinessCompetitionManagerWebFrontend/DESIGN.md`（令牌、组件矩阵、响应式与已知偏差的唯一契约来源；
+> 本文与契约冲突时以 DESIGN.md 为准，并同步修正本文）。
 >
 > 相关文件：
+> - 设计契约：[`DESIGN.md`](../BusinessCompetitionManagerWebFrontend/DESIGN.md)
 > - 设计变量：[`variables.scss`](../BusinessCompetitionManagerWebFrontend/src/assets/styles/variables.scss)
 > - 全局原语：[`global.scss`](../BusinessCompetitionManagerWebFrontend/src/assets/styles/global.scss)
 > - 动效工具：[`useMotion.ts`](../BusinessCompetitionManagerWebFrontend/src/composables/useMotion.ts)
+> - 断点监听：[`useBreakpoint.ts`](../BusinessCompetitionManagerWebFrontend/src/composables/useBreakpoint.ts)
+> - 图表/画布颜色镜像：[`chartTheme.ts`](../BusinessCompetitionManagerWebFrontend/src/utils/chartTheme.ts)、[`themeColors.ts`](../BusinessCompetitionManagerWebFrontend/src/utils/themeColors.ts)
 > - 页面转场与滚动复位：[`App.vue`](../BusinessCompetitionManagerWebFrontend/src/App.vue)、[`AppLayout.vue`](../BusinessCompetitionManagerWebFrontend/src/components/layout/AppLayout.vue)
+> - 设计审查扫描配置：[`design.qa.yaml`](../BusinessCompetitionManagerWebFrontend/design.qa.yaml)
 
 ---
 
@@ -81,10 +88,13 @@ watch(() => row.value, flash)
 ## 4. 布局与无障碍
 
 - **滚动容器是 `.app-content` 而非 window**：页面内**不要**自己监听 `window.scroll`；需要滚动复位靠路由切换（已内置）。
-- 键盘可达：交互元素用 `<button>`/`el-button` 或加 `tabindex="0"` + 键盘事件；全局 `:focus-visible` 焦点环已提供。
+- 键盘可达：交互元素用 `<button>`/`el-button` 或加 `tabindex="0"` + 键盘事件；全局 `:focus-visible` 焦点环已提供（`global.scss:451-461`）。
+  表格行内打开详情用 `<el-button link type="primary">`（**禁止 `el-link`**，无 href 时不具备键盘语义）。
 - 颜色对比：语义色只用于表达状态（成功/警告/危险/信息），不要用颜色作为**唯一**信息通道（配文字或图标）。
-- 弹窗必须带 `append-to-body`（本项目布局含 `backdrop-filter`，会破坏 `position: fixed`）。
-- 手机断点：≤1024 平板（侧栏转抽屉）、≤640 手机；表格用 `MobileCards` 降级，保持 `SearchToggle` 收纳搜索。
+- 弹窗：渲染在包含 `backdrop-filter` 的容器（如 TopBar）内的弹窗必须带 `append-to-body`（否则 `position: fixed` 会相对该容器定位）。
+- 手机断点：≤1024 平板（侧栏转抽屉）、≤640 手机；JS 侧统一用 `useBreakpoint`（`isCompact`/`isPhone`），禁止自写 `matchMedia`。
+  列表页表格用 `MobileCards` 降级（未适配清单见 DESIGN.md Known Gaps）；搜索框用 `.search-input`（220 / 180 / 100% 随断点），
+  筛选下拉用 `.filter-md`（150px）/ `.filter-sm`（120px）宽度刻度，禁止内联 `style="width: …px"`。
 
 ---
 
@@ -125,8 +135,10 @@ watch(() => row.value, flash)
 - [ ] 关键数值用 `.metric-card` / `.value-num`，并考虑 `useCountUp`
 - [ ] 列表入场用 `.anim-stagger`，单块用 `.anim-fade-in-up`（**不要**给表格行加）
 - [ ] 可点击元素有 `.pressable` 或 `.hover-lift` 反馈
-- [ ] 弹窗带 `append-to-body`
-- [ ] 手机断点下表格降级为 `MobileCards`
+- [ ] 卡片用 `el-card shadow="never"`；icon-only 按钮带 `aria-label`；canvas/图表带 `role="img"` + 文字摘要
+- [ ] 弹窗渲染在含 `backdrop-filter` 的容器内时带 `append-to-body`
+- [ ] 手机断点下表格降级为 `MobileCards`（豁免见 DESIGN.md）
+- [ ] 不新增字面量颜色 / 内联宽度 / `el-link`；新令牌先改 `variables.scss` 与 `DESIGN.md`
 - [ ] `vue-tsc --build` 与 `vite build` 均通过
 
 
@@ -138,12 +150,16 @@ watch(() => row.value, flash)
 
 | 位置 | 约定 |
 | --- | --- |
-| 页面级操作 | 统一放 `PageHeader` 的 `#actions`（右上）；**整页只保留一个 `type="primary"`**，且放最右 |
+| 页面级操作 | 统一放 `PageHeader` 的 `#actions`（右上）；**整页只保留一个 `type="primary"`**，且放最右（筛选行的「查询」按钮应为默认按钮；当前少数视图仍为 primary，见 DESIGN.md Known Gaps） |
 | 列表工具条 | `搜索框 → 筛选 → 分隔线 → 次要按钮（同步/导出）→ 主按钮（新建）`，顺序固定 |
 | 表格行内操作 | `link` + `size="small"`，顺序 `详情 → 编辑 → 危险操作`；危险操作用 `type="danger"` |
 | 动态行（清单/需求/数据框等） | 用「移除」；实体记录（公司/合同/账号）用「删除」 |
 | 弹窗底部 | 右侧：`取消`（默认按钮）+ 动作按钮（`primary` 或 `danger`） |
 | 文案 | 动词开头，不带 `+`、`→`、`←` 等符号；需要图标用 `:icon` 传入 |
+
+> 卡片唯一原语是 `el-card shadow="never"`（`.panel` 仅剩骨架屏与 ContractDetailView 页面区域布局为合法用法）；
+> 列表刷新按钮统一 `<el-button :icon="Refresh" :loading="<loading-ref>">刷新</el-button>`；
+> 主操作（新建/创建/发布/开始结算）用 `type="primary"`，success 色只用于状态语义。详见 DESIGN.md Components。
 
 ### 10.2 提示分级
 

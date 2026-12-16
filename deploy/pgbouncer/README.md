@@ -36,8 +36,9 @@ $env:DATABASES_CONN_MAX_AGE = '60'
 $env:DATABASES_DISABLE_SERVER_SIDE_CURSORS = 'true'
 ```
 
-> `settings/base.py` 里已读取 `DATABASES_HOST/PORT/CONN_MAX_AGE`；服务端游标开关若尚未读取
-> 环境变量，需要在 `DATABASES['default']['DISABLE_SERVER_SIDE_CURSORS']` 显式设置。
+> `settings/databases.py` 已读取 `DATABASES_HOST/PORT/CONN_MAX_AGE` 与
+> `DATABASES_DISABLE_SERVER_SIDE_CURSORS`；部署脚本启用 PgBouncer 时会自动在 `.env` 写入
+> `DATABASES_DISABLE_SERVER_SIDE_CURSORS = 'true'`。手工切换时按上面设置环境变量即可。
 
 比赛库配置会克隆全局库配置（`competition_db_config`），所以只改全局库即可全部生效。
 
@@ -49,7 +50,7 @@ $env:DATABASES_DISABLE_SERVER_SIDE_CURSORS = 'true'
 | `default_pool_size` | 25–30 | 每库服务端连接；PG `max_connections` 可降到 100 |
 | `pool_mode` | `transaction` | session 模式会占住连接，不要用 |
 | `query_wait_timeout` | 15s | 池满时快速失败，避免请求无限排队 |
-| PG `max_connections` | 100（有 bouncer 后） | 8 worker × 8 线程 = 64 客户端连接，池化后服务端只需 30–50 |
+| PG `max_connections` | 100（有 bouncer 后） | 8 worker × 8 线程 = 64 线程；每线程最多同时占「全局库 + 比赛库」2 条客户端连接（上限 128），池化后服务端只需 30–50 |
 
 ## 5. 验证
 

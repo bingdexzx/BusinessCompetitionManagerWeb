@@ -63,7 +63,7 @@ sudo nginx -t && sudo systemctl reload nginx
 - [ ] 浏览器能收到 WebSocket 推送（改一条数据，另一个页签自动刷新）
 - [ ] 上传一个接近上限的文件能成功（验证 `client_max_body_size`）
 - [ ] 访问日志里**看不到** `/ws/...?token=`（token 泄露防护）
-- [ ] `https://` 下登录、改密、上传都正常（`COOKIE_SECURE`/CSRF 配置正确）
+- [ ] `https://` 下登录、改密、上传都正常（`SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE` 与 CSRF 受信源配置正确）
 
 ## 5. 常见问题
 

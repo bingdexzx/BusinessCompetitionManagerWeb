@@ -100,6 +100,7 @@ def apply(ctx: ContractContext) -> list[Effect]:
   插件里 `ctx.input_list(key)` 按同一顺序得到 `{id, name, quantity, data}` 列表，自行遍历聚合。
   不再有行内自定义字段，也没有自动汇总常量。
 - 表键可以是数据建模中的任意动态类型，或内置数据源（`cities` / `companies` / `regions` / `map_nodes`）。
+  其中 `regions` 仅用于 REF/LIST 输入项（`ctx.item('regions')` / `ctx.items('regions')` 不支持）。
   数据不随合同保存，每次 check/apply 按当前数据模型补齐 `data`。
 
 > 旧版的 `fields` / `list_sub_field` / 名称字符串输入形状已移除，不保留兼容层；旧合同数据需按新结构重新提交。
@@ -127,13 +128,15 @@ doc = region_fields_document([
 - `type` 只能是 `NUMBER | TEXT | BOOL | DATE`；
 - `formula`（可选，仅 `NUMBER`）：由引擎按同区域其它区域字段重算，引用写字段 key；
 - `visible=False` 写 `"visible": false`（不在区域总览「区域数据」展示），默认不写 = 展示；
-- `timer_enabled` / `timer_trigger` / `timer_op` / `timer_value`（可选）：财年定时器；区域字段值不分财年，
-  财年开始/结束都直接作用于每个区域的当前值，`SET` 支持所有类型，`ADD`/`SUB` 仅支持 `NUMBER`；
+- `timer_enabled` / `timer_trigger` / `timer_op` / `timer_value`（可选）：财年定时器；区域字段值按区域×财年存储，
+  开新财年时先带入上一财年（首个财年取无财年历史行）的值并重算公式，再执行 `FY_START` 定时器（写新财年行）；
+  `FY_END` 写入当前财年行。`SET` 支持所有类型，`ADD`/`SUB` 仅支持 `NUMBER`；
   公式字段不能同时配置定时器；只提供 `timer_op` / `timer_value` / `timer_value_field` 会自动启用定时器；
   旧的仅 `timer_enabled` 配置不会执行，导入/校验会提示。
 - `timer_value_field`（可选）：引用同区域其他区域字段 key，非空时优先于 `timer_value`，字段类型须一致且不能引用自身；
   同一财年边界内读取执行前的区域值快照。
-- 合同修改该区域字段时，只校验公司「所在区域」是否包含该区域名。
+- 合同修改该区域字段时校验公司归属该区域（`Company.region` 外键 ∪ `location` 多值），且目标字段不能是公式字段；
+  效果里 `region` 可传区域名或区域 ID。
 
 `table` 可以使用默认类型键，也可以使用「数据建模」中创建的任意动态类型键
 （小写字母/数字/下划线，如 `materials`、`parts` 或 `custom_ore`）：
@@ -161,6 +164,7 @@ python -m bcm_plugin_sdk check --all plugins/
 - 合同插件必须有的常量/函数：`CONTRACT_KEY/NAME/PARTY_ROLES/INPUT_SCHEMA` + `check(ctx)/apply(ctx)`；
 - 产业插件必须有的 `INDUSTRY_KEY/NAME/FIELDS`；
 - 角色重复、输入项 key 重复、`type` 是否合法、REF/LIST 数据表键格式是否合法；
+- 产业 `FIELDS`：字段 key 重复、`name`/`table`/`type` 合法性（`NUMBER/TEXT/BOOL/REF/DATE/DICT/LIST`）、仅 `NUMBER` 可写 `formula`、财年定时器的操作/值类型/引用字段一致性校验；
 - `check/apply` 必须只有一个 `ctx` 参数。
 
 也可以在代码里调用：
@@ -241,7 +245,7 @@ python tools/package-tools/package_tools.py test my_package --case cases.json
 
 - `ContractContext`：完整上下文 API；`IndustryContext`：当前产业字段读取（`field()`），均内置运行时副本与真实签名一致；
 - `Effect`：构造参数 + `add / sub / set` 简写；
-- `TableName` / `FieldType`：表名、输入项类型字面量；
+- `TableName` / `FieldType`：`str` 类型别名（表名/类型不再限定字面量，动态类型键由数据建模决定）；
 - `InputField` / `PartyRole` / `IndustryFieldSpec`：required 键必填、可选键 `NotRequired`，写错键会报。
 
 ## 5. 运行时说明

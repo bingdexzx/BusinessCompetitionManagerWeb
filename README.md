@@ -11,15 +11,15 @@
 - **前端**：Vue 3（Vite、Pinia、Element Plus）+ TypeScript，地图画布基于 Konva；
 - **实时**：HTTP 由 waitress 多进程/多线程承载，WebSocket 由 daphne 承载，
   跨进程推送使用 PostgreSQL 通道层；
-- **部署**：Debian 一键部署脚本（nginx + PostgreSQL，可选 PgBouncer），Web 端为 nginx 托管的静态站点。
+- **部署**：Debian 一键部署脚本（nginx + PostgreSQL，默认安装 PgBouncer，`--no-pgbouncer` 可关闭），Web 端为 nginx 托管的静态站点。
 
 ## 系统概览
 
 - **角色与权限**：系统超级管理员、管理员、参赛代表。页面与接口的权限判断统一收敛在
   `apps/common/authority.py`；管理员按所辖公司、所在队伍与本人创建的合同过滤可见数据。
 - **比赛生命周期**：已创建 → 已导入比赛包 → 报名中 → 进行中 → 结算中 → 已结束；
-  每一跳都通过状态机推进并记录状态变更审计。比赛可归档：先对整库做转储，再移除比赛库，
-  归档后仅保留只读访问。
+  每一跳都通过状态机推进并记录状态变更审计。比赛可归档：先对整库做转储（保留 dump 文件），
+  再移除比赛库；归档后比赛 API 返回 410（不可再访问）。
 - **实时同步**：写接口成功后广播 `resource:changed` 信号（推送只当信号，页面按资源重新拉取）；
   断线重连按 `seq` 重放，增量拉取支持 `hasMore` 续拉。实现见 `apps/common/broadcast.py` 与
   `apps/global_/accounts/consumers.py`。
@@ -109,8 +109,8 @@
 
 ### 请求链路
 
-- 中间件按“数据库背压 → gzip → 安全响应头 → 会话 → CORS → CSRF → 鉴权 → 比赛上下文 →
-  规则冻结 → 限流 → 网络日志 → 错误渲染”的顺序处理请求；
+- 中间件按“数据库背压 → gzip → 安全响应头 → 会话 → CORS → Common → CSRF → 鉴权（含 JWT 解析）→
+  messages / X-Frame-Options → 比赛上下文 → 规则冻结 → 限流 → 网络日志 → 错误渲染”的顺序处理请求；
 - 比赛上下文由 `CompetitionContextMiddleware` 解析并注册比赛库连接；
 - 权限判断统一走 `apps/common/authority.py`，比赛域读写按成员资格与公司归属收敛。
 
@@ -161,6 +161,7 @@ tools/package-tools/                      # 比赛包工程工具（init / check
 tools/package-studio/                     # 图形化比赛包制作工具（Python/Tkinter）
 tools/plugin-sdk/                         # 插件开发 SDK
 scripts/                                  # 冒烟 / 压测 / 维护脚本
+skills/                                   # 内部方法论文档（压测驱动的性能诊断与数据库/后端/前端优化）
 docs/                                     # 规范与设计文档（见文末索引）
 ```
 
@@ -175,6 +176,9 @@ docs/                                     # 规范与设计文档（见文末索
 | [docs/UI设计规范.md](docs/UI设计规范.md) | 版式、动效、按钮排布、提示分级、确认框、文案细则 |
 | [docs/多核并发与吞吐优化.md](docs/多核并发与吞吐优化.md) | prefork 多进程模型、通道层、吞吐与容量 |
 | [docs/安全修复部署.md](docs/安全修复部署.md) | 安全修复的上线步骤：迁移、真实 IP、端口收敛、HTTPS 与验证清单 |
+| [BusinessCompetitionManagerWebFrontend/README.md](BusinessCompetitionManagerWebFrontend/README.md) | 前端开发：脚本、开发代理、目录结构与设计文档索引 |
+| [BusinessCompetitionManagerWebFrontend/DESIGN.md](BusinessCompetitionManagerWebFrontend/DESIGN.md) | 前端设计契约：令牌、组件矩阵、响应式与已知偏差 |
+| [tools/loadtest/README.md](tools/loadtest/README.md) | 独立压测工具（单文件 .bat）：参数、三种压测模式与报告解读 |
 | [tools/plugin-sdk/README.md](tools/plugin-sdk/README.md) | 插件开发 SDK：ctx 补全、常量构造函数、插件源码静态校验 |
 | [tools/package-tools/README.md](tools/package-tools/README.md) | 比赛包工程：创建脚手架 / 校验 / 打包 |
 | [tools/package-studio/README.md](tools/package-studio/README.md) | 图形化比赛包工坊（Python/Tkinter）：manifest/插件/表格/仪表盘/区域字段编辑 + 校验打包 |

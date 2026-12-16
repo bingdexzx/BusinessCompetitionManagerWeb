@@ -1,4 +1,4 @@
-# 仅扫描配置（非设计契约）。DESIGN.md/SCREEN_SPEC.md 缺失，由 Design QA 报告声明。
+# 仅扫描配置（非设计契约）。设计契约见 DESIGN.md（SCREEN_SPEC.md 尚未建立）。
 project:
   name: BCM Frontend
   outputDir: .design-qa

@@ -35,7 +35,7 @@ python3 deploy/debian/deploy.py status
 | 1Panel / OpenResty / 旧服务占着 80 | **优先停旧服务保留 80**：nginx 只更新配置并 reload；OpenResty/其他旧服务会尝试停掉；拒绝或无法识别则报错，不会自动占用 8080 |
 | uv 的 Python 在 /root 下 | 固定装到 `/opt/uv-python`，并检测到旧 venv 指向 `/root` 时自动重建 |
 | 前端站点目录受限（1Panel） | `--site-dir` 自动 `rsync` dist 进去并 `chown www:www` |
-| 机器没有 Node.js | 询问后装 Node 20；`--no-frontend-build` 可跳过 |
+| 机器没有 Node.js | 询问后安装 Node 20（**注意**：前端 `package.json` 的 `engines` 为 `^22.18.0 \|\| >=24.12.0`，建议机器预装 Node 22 LTS/24；脚本仅在缺 Node 时走 NodeSource 20.x）；`--no-frontend-build` 可跳过 |
 | 小内存机器类型检查太慢 | 内存低于 3GB 默认跳过服务器端 `vue-tsc`；类型检查超时也继续 vite 构建并提示；`--type-check` 可强制 |
 | 数据库不存在 | 自动建库；无权限时提示去 1Panel 建库或 `ALTER ROLE ... CREATEDB` |
 | PgBouncer | **默认自动安装并启动**（127.0.0.1:6432，transaction pooling），应用自动改连 6432 |
@@ -53,7 +53,7 @@ python3 deploy/debian/deploy.py status
 | `--site-dir` | 把前端 dist 同步到该目录（1Panel 站点根目录） |
 | `--db-mode local\|existing` | 本机装 PostgreSQL / 使用已有库 |
 | `--db-name/--db-user/--db-password/--db-host/--db-port` | 数据库连接 |
-| `--nginx-mode system\|manage\|manual` | **默认 system（系统 nginx）**；manage=写现有 nginx；manual=只导出配置（1Panel） |
+| `--nginx-mode system\|manage\|manual\|auto` | **默认 auto（自动判断，常规落到 system 系统 nginx）**；manage=写现有 nginx；manual=只导出配置（1Panel） |
 | `--http-port` | nginx 端口，默认 80；被占用会停旧服务保留 80，无法处理则报错，不会自动换端口 |
 | `--stop-openresty` | 80 被 1Panel OpenResty 占用时停掉它 |
 | pgadmin4 保护 | 检测到 80/指定端口被 pgadmin4 占用时直接报错，不会停它 |
@@ -129,7 +129,7 @@ python3 deploy/debian/deploy.py status
      `npm ci` / `vite build` 均有 900s 超时，卡住会失败退出而不是无限等待；
 10. 写 systemd 服务并启动（waitress :8000 + daphne :8001，仅监听 127.0.0.1）；
     同时启用每日 04:30 的 `bcm-maintenance.timer`（`run_maintenance`：建未来日志分区、
-    DROP 整月过期日志分区、账本/跨库巡检、慢请求报表）；
+    网络日志/广播流水/0 股持仓清理、账本与跨库引用巡检、慢请求报表、奖项跨库对账）；
 11. 写 nginx 站点（SPA 回退、`/api`、`/ws`、上传上限、安全头）；
 12. **自动申请 HTTPS 证书**（域名模式默认开启：certbot + 自动续期 timer，失败回退 HTTP）
     与可选 ufw；
@@ -150,12 +150,14 @@ python3 deploy/debian/deploy.py status
 - `logs_networklog` 建 `pg_trgm` 路径搜索表达式索引，并删除未命中/被复合索引覆盖的冗余索引；
 - 地图配置 `layers_meta` / `region_names` 轻量摘要列新增并回填（`map-settings` / `map-overview` 不再读 MB 级几何 JSONB）；
 - 补建 `companies.region`、`map_nodes.region`、`industries_companyfieldvalue.field_key` 缺失索引，清理其余被复合索引覆盖的单列冗余索引；
-- 每日维护任务会把整月过期日志分区直接 `DROP TABLE`（瞬时释放磁盘，不再逐行 DELETE）。
+- 每日维护任务会把整月过期日志分区直接 `DROP TABLE`（瞬时释放磁盘，不再逐行 DELETE）；
+  边界月或超出 `--keep` 条数的部分仍分批 DELETE，清理后 `ANALYZE logs_networklog`。
 
 ## 体检（doctor）
 
 检查项：Debian/root/磁盘、`.env` 关键键、`bcm` 服务与 `/api/health`、8000/8001 监听、
-nginx 站点配置。退出码 `1` 表示有问题。
+PgBouncer（`.env` 端口为 6432 时检查 6432 监听与 `pgbouncer` 服务）、HTTPS 443（启用
+`SECURE_SSL_REDIRECT=true` 时）、nginx 站点配置。退出码 `1` 表示有问题。
 
 ## 状态（status）
 

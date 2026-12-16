@@ -14,7 +14,7 @@
       "description": "包内插件文件（合同/产业）",
       "items": {
         "type": "object",
-        "required": ["file", "kind", "key", "version", "sha256"],
+        "required": ["file", "kind", "key", "sha256"],
         "properties": {
           "file": {
             "type": "string",
@@ -27,12 +27,12 @@
           },
           "key": {
             "type": "string",
-            "pattern": "^[a-z0-9_]+$",
-            "description": "插件唯一键（小写字母/数字/下划线），如 purchase"
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "description": "插件唯一键（须为合法标识符，如 purchase），与插件内 CONTRACT_KEY / INDUSTRY_KEY 一致"
           },
           "name": {
             "type": "string",
-            "description": "插件中文显示名（界面展示；缺失会回退为 key）"
+            "description": "插件中文显示名（界面展示；缺失时先回退插件内置 INDUSTRY_NAME / CONTRACT_NAME，仍为空才回退 key）"
           },
           "version": {
             "type": "string",
