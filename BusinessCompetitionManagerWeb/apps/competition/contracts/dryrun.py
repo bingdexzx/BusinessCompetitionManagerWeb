@@ -8,7 +8,7 @@ import logging
 from apps.competition.contracts import engine
 from apps.competition.contracts.errors import ContractError
 from apps.competition.contracts.services import contract_module_for
-from apps.competition.industries.models import CompanyFieldValue, IndustryField
+from apps.competition.industries.models import CompanyFieldValue
 from plugins_runtime.api import ContractContext
 
 logger = logging.getLogger(__name__)
@@ -82,8 +82,9 @@ def _sample_selection(raw_type) -> dict | None:
         return None
 
 
-def _company_field_values(companies) -> dict:
+def _company_field_values(companies) -> tuple:
     """取公司字段值：优先无财年行，其次最新财年行（与引擎取数口径一致）。"""
+    from apps.competition.industries.services import company_industry_field_map
 
     rows = (CompanyFieldValue.objects
             .filter(company_id__in=[c.id for c in companies])
@@ -93,9 +94,17 @@ def _company_field_values(companies) -> dict:
         buckets.setdefault((row.company_id, row.field_key), []).append(row)
 
     values = {}
+    all_keys = set()
     for company in companies:
         snapshot = {}
-        for key in IndustryField.objects.values_list('field_key', flat=True):
+        definitions = company_industry_field_map(company)
+        keys = set(definitions)
+        if not keys:
+            keys = {
+                key for (company_id, key) in buckets if company_id == company.id
+            }
+        all_keys.update(keys)
+        for key in keys:
             candidates = buckets.get((company.id, key), [])
             if not candidates:
                 continue
@@ -106,7 +115,7 @@ def _company_field_values(companies) -> dict:
                 latest = max(candidates, key=lambda r: (r.fiscal_year.year if r.fiscal_year else 0))
                 snapshot[key] = latest.value
         values[company.id] = snapshot
-    return values
+    return values, all_keys
 
 
 def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
@@ -135,7 +144,7 @@ def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
     if not companies:
         raise ContractError('本比赛还没有公司，无法试跑')
 
-    fields = _company_field_values(companies)
+    fields, all_field_keys = _company_field_values(companies)
     party_fields, industries, parties = {}, {}, {}
     for index, role in enumerate(roles):
         if not companies:
@@ -155,8 +164,7 @@ def dry_run_contract_plugin(*, contract_type_key: str, plugin_version: str = '',
         .order_by('-year').first()
         or FiscalYear.objects.order_by('-year').first()
     )
-    field_keys = sorted(
-        IndustryField.objects.values_list('field_key', flat=True))
+    field_keys = sorted(all_field_keys)
     context_inputs = engine.enrich_context_inputs(module, run_inputs)
     context = ContractContext(parties=parties, inputs=context_inputs,
                               fields=party_fields, industries=industries,

@@ -364,6 +364,7 @@ export interface IndustryFieldMeta {
   name: string
   fieldType: string
   dataTable?: string
+  industryKey?: string
   pluginKey?: string
   industryKeys?: string[]
   formula?: string
@@ -636,6 +637,7 @@ export interface CompanyField {
   key: string
   name: string
   type: string
+  industryKey?: string
   isCalculated: boolean
   formula: string
   /** 展示分组（插件 FIELDS[].group）；空 = 其他 */

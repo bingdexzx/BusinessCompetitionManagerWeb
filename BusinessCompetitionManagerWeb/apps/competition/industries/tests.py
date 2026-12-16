@@ -1,6 +1,7 @@
 """字段治理：分组 / 排序 / 停用，仅超级管理员可改；停用字段不出现在公司字段表。"""
 
 from django.contrib.auth import get_user_model
+from django.apps import apps as django_apps
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
@@ -19,7 +20,6 @@ from apps.competition.industries.services import (
     field_available_to_industry,
     flag_formula_cycles,
     initialize_company_values,
-    rebuild_industry_field_memberships,
     recompute_company_fields,
 )
 from apps.global_.competitions.models import Competition
@@ -129,35 +129,120 @@ class RecomputeTests(TestCase):
             company=self.company, field_key='init_note', fiscal_year__isnull=True)
         self.assertEqual(entity_row.value, 'hello')
 
-    def test_apply_industry_fields_tracks_shared_membership(self):
-        specs = [{'key': 'shared_metric', 'name': '共享指标', 'type': 'NUMBER'}]
-        apply_industry_fields(specs, plugin_key='industry_a', plugin_version='1')
-        apply_industry_fields(specs, plugin_key='industry_b', plugin_version='1')
+    def test_same_key_is_isolated_by_industry(self):
+        specs_a = [{'key': 'shared_metric', 'name': 'A指标', 'type': 'NUMBER'}]
+        specs_b = [{'key': 'shared_metric', 'name': 'B指标', 'type': 'TEXT'}]
+        apply_industry_fields(specs_a, plugin_key='industry_a', plugin_version='1')
+        apply_industry_fields(specs_b, plugin_key='industry_b', plugin_version='1')
 
-        field = IndustryField.objects.get(field_key='shared_metric')
-        self.assertEqual(field.industry_keys, ['industry_a', 'industry_b'])
+        row_a = IndustryField.objects.get(
+            industry_key='industry_a', field_key='shared_metric')
+        row_b = IndustryField.objects.get(
+            industry_key='industry_b', field_key='shared_metric')
+        self.assertNotEqual(row_a.pk, row_b.pk)
+        self.assertEqual(row_a.name, 'A指标')
+        self.assertEqual(row_b.name, 'B指标')
+        self.assertNotEqual(row_a.field_type, row_b.field_type)
+        self.assertTrue(field_available_to_industry(row_a, 'industry_a'))
+        self.assertFalse(field_available_to_industry(row_a, 'industry_b'))
+        self.assertTrue(field_available_to_industry(row_b, 'industry_b'))
+        self.assertFalse(IndustryField.objects.filter(
+            field_key='shared_metric', industry_key='').exists())
+
+    def test_legacy_empty_ownership_falls_back_to_plugin_key(self):
+        field = IndustryField.objects.create(
+            field_key='legacy_metric', name='旧字段', field_type='NUMBER',
+            plugin_key='industry_a')
         self.assertTrue(field_available_to_industry(field, 'industry_a'))
-        self.assertTrue(field_available_to_industry(field, 'industry_b'))
-        self.assertFalse(field_available_to_industry(field, 'industry_c'))
+        self.assertFalse(field_available_to_industry(field, 'industry_b'))
 
-    def test_legacy_empty_membership_falls_back_to_plugin_key(self):
+    def test_same_key_formulas_use_company_industry(self):
+        company_a = Company.objects.create(
+            name='公式公司A', industry_key='industry_a')
+        company_b = Company.objects.create(
+            name='公式公司B', industry_key='industry_b')
+        for owner, factor in (('industry_a', 2), ('industry_b', 3)):
+            IndustryField.objects.create(
+                field_key='base', name='基数', field_type='NUMBER',
+                data_table=IndustryField.DataTable.FINANCE,
+                industry_key=owner, plugin_key=owner)
+            IndustryField.objects.create(
+                field_key='derived', name='派生', field_type='NUMBER',
+                data_table=IndustryField.DataTable.FINANCE,
+                industry_key=owner, plugin_key=owner,
+                is_calculated=True, formula=f'base * {factor}')
+            CompanyFieldValue.objects.create(
+                company=company_a if owner == 'industry_a' else company_b,
+                field_key='base', value=10, fiscal_year=None)
+
+        recompute_company_fields(company_a)
+        recompute_company_fields(company_b)
+
+        a_row = CompanyFieldValue.objects.get(
+            company=company_a, field_key='derived', fiscal_year=None)
+        b_row = CompanyFieldValue.objects.get(
+            company=company_b, field_key='derived', fiscal_year=None)
+        self.assertEqual(a_row.value, 20)
+        self.assertEqual(b_row.value, 30)
+
+
+class IndustryFieldIsolationMigrationTests(TestCase):
+    """存量共享字段拆分为产业定义，并同步股票/区域卡片里的字段 ID。"""
+
+    databases = {'default', ALIAS}
+
+    def test_split_legacy_shared_field_and_remap_references(self):
+        import importlib
+        from types import SimpleNamespace
+
+        from apps.competition.regions.models import Region
+        from apps.competition.stock.models import Stock, StockFundsAccount
+
+        competition = Competition.objects.create(
+            name='迁移拆分赛', code='SPLIT', db_name=ALIAS)
+        ctx.set_competition_context(competition.pk, ALIAS)
+        company_a = Company.objects.create(
+            name='拆分A', industry_key='industry_a')
+        company_b = Company.objects.create(
+            name='拆分B', industry_key='industry_b')
         field = IndustryField.objects.create(
-            field_key='legacy_metric', name='旧字段', field_type='NUMBER',
-            plugin_key='industry_a')
-        self.assertTrue(
-            field_available_to_industry(field, 'industry_b', legacy_shared=True))
-        self.assertFalse(
-            field_available_to_industry(field, 'industry_b', legacy_shared=False))
+            field_key='shared_cash', name='共享现金', field_type='NUMBER',
+            plugin_key='industry_a', industry_keys=['industry_a', 'industry_b'])
+        account = StockFundsAccount.objects.create(
+            name='拆分账户', owner_type='COMPANY', company_id=company_b.id,
+            bind_field_id=field.id)
+        stock = Stock.objects.create(
+            code='SPLIT1', name='拆分股票', total_shares=100, init_net_profit=10,
+            industry_pe=10, current_carbon=0, industry_avg_carbon=0,
+            happiness=0, init_price=1, current_price=1,
+            pe_field_refs=[{'companyId': company_b.id, 'fieldId': field.id}],
+        )
+        region = Region.objects.create(
+            name='拆分区域',
+            overview_cards=[{'companyId': company_b.id, 'industryFieldId': field.id}],
+        )
+        migration = importlib.import_module(
+            'apps.competition.industries.migrations.'
+            '0006_remove_industryfield_uniq_industry_field_key_and_more')
+        schema_editor = SimpleNamespace(
+            connection=SimpleNamespace(alias=ALIAS))
 
-    def test_rebuild_memberships_seeds_legacy_plugin_key(self):
-        field = IndustryField.objects.create(
-            field_key='legacy_metric', name='旧字段', field_type='NUMBER',
-            plugin_key='industry_a')
-        result = rebuild_industry_field_memberships(self.competition)
+        migration.isolate_industry_fields(django_apps, schema_editor)
 
-        field.refresh_from_db()
-        self.assertEqual(field.industry_keys, ['industry_a'])
-        self.assertEqual(result['updatedFields'], 1)
+        field_a = IndustryField.objects.get(
+            industry_key='industry_a', field_key='shared_cash')
+        field_b = IndustryField.objects.get(
+            industry_key='industry_b', field_key='shared_cash')
+        self.assertEqual(field_a.pk, field.id)
+        self.assertNotEqual(field_b.pk, field.id)
+        account.refresh_from_db()
+        stock.refresh_from_db()
+        region.refresh_from_db()
+        self.assertEqual(account.bind_field_id, field_b.id)
+        self.assertEqual(stock.pe_field_refs[0]['fieldId'], field_b.id)
+        self.assertEqual(
+            region.overview_cards[0]['industryFieldId'], field_b.id)
+        self.assertTrue(company_a.pk and company_b.pk)
 
 
 class FormulaGraphTests(SimpleTestCase):
@@ -347,3 +432,17 @@ class FieldSettingsTests(TestCase):
     def test_invalid_order_rejected(self):
         response = self._patch('cash', {'order': 'abc'})
         self.assertEqual(response.status_code, 400)
+
+    def test_duplicate_key_governance_requires_industry_key(self):
+        industry_field = IndustryField.objects.create(
+            field_key='cash', name='零售现金', field_type='NUMBER',
+            industry_key='retail', plugin_key='retail')
+        self.assertEqual(self._patch('cash', {'group': '零售'}).status_code, 400)
+        response = self._patch(
+            'cash', {'group': '零售', 'industryKey': 'retail'})
+        self.assertEqual(response.status_code, 200, response.content)
+        ctx.set_competition_context(self.cid, ALIAS)
+        industry_field.refresh_from_db()
+        self.cash.refresh_from_db()
+        self.assertEqual(industry_field.meta.get('group'), '零售')
+        self.assertNotEqual(self.cash.meta.get('group'), '零售')

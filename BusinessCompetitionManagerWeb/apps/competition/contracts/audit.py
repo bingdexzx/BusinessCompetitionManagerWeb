@@ -12,7 +12,15 @@ def write_field_log(*, company, field_key, op, before, after, source, contract,
     if region is not None:
         data_table = 'REGION'
     else:
-        definition = IndustryField.objects.filter(field_key=field_key).first()
+        definition = None
+        if company is not None:
+            from apps.competition.industries.services import company_industry_field_map
+
+            definition = company_industry_field_map(
+                company, IndustryField.objects.filter(field_key=field_key)
+            ).get(field_key)
+        else:
+            definition = IndustryField.objects.filter(field_key=field_key).first()
         data_table = definition.data_table if definition else ''
     snapshot = ctx.get_device_snapshot() or {}
     return FieldLog.objects.create(

@@ -83,16 +83,28 @@ class StockAccountBindFieldTests(TestCase):
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertIn('产业', resp.json()['message'])
 
-    def test_company_bind_field_allows_shared_field(self):
-        shared = IndustryField.objects.create(
-            field_key='shared_cash', name='共享现金',
-            field_type=IndustryField.FieldType.NUMBER, plugin_key='manufacturer',
-            industry_keys=['manufacturer', 'industry2'])
+    def test_company_bind_field_uses_own_industry_definition(self):
+        own = IndustryField.objects.create(
+            field_key='isolated_cash', name='制造业现金',
+            field_type=IndustryField.FieldType.NUMBER,
+            industry_key='manufacturer', plugin_key='manufacturer')
+        other = IndustryField.objects.create(
+            field_key='isolated_cash', name='其他产业现金',
+            field_type=IndustryField.FieldType.NUMBER,
+            industry_key='industry2', plugin_key='industry2')
         resp = self._create(
-            '共享账户', ownerType='COMPANY', companyId=self.company.id,
-            bindFieldId=shared.id)
+            '制造业账户', ownerType='COMPANY', companyId=self.company.id,
+            bindFieldId=own.id)
         self.assertEqual(resp.status_code, 201, resp.content)
-        self.assertEqual(resp.json()['bindFieldId'], shared.id)
+        self.assertEqual(resp.json()['bindFieldId'], own.id)
+        resp = self._create(
+            '其他产业账户', ownerType='COMPANY', companyId=self.other_company.id,
+            bindFieldId=other.id)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        resp = self._create(
+            '跨产业账户', ownerType='COMPANY', companyId=self.company.id,
+            bindFieldId=other.id)
+        self.assertEqual(resp.status_code, 400, resp.content)
 
     def test_company_bind_field_must_be_plain_numeric(self):
         text_field = IndustryField.objects.create(

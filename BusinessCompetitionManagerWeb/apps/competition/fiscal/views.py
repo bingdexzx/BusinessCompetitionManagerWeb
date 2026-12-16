@@ -116,8 +116,11 @@ class FiscalFieldSnapshotListView(APIView):
             return Response(
                 {'code': 404, 'message': '财年不存在', 'details': ''}, status=404)
 
+        from apps.competition.industries.services import company_industry_field_map
+
+        all_company_fields = list(IndustryField.objects.all().order_by('id'))
         company_meta = {}
-        for index, field in enumerate(IndustryField.objects.all().order_by('id')):
+        for index, field in enumerate(all_company_fields):
             company_meta[field.field_key] = {
                 'name': field.name or field.field_key,
                 'field_type': field.field_type,
@@ -127,6 +130,7 @@ class FiscalFieldSnapshotListView(APIView):
                     index,
                 ),
             }
+        company_defs_cache = {}
         region_meta = {}
         for index, field in enumerate(RegionField.objects.all().order_by('id')):
             region_meta[field.field_key] = {
@@ -153,7 +157,23 @@ class FiscalFieldSnapshotListView(APIView):
                 group = companies.setdefault(company.id, {
                     'id': company.id, 'name': company.name, 'fields': [],
                 })
-                meta = company_meta.get(row.field_key, {})
+                if company.id not in company_defs_cache:
+                    company_defs_cache[company.id] = company_industry_field_map(
+                        company, all_company_fields)
+                definition = company_defs_cache[company.id].get(row.field_key)
+                if definition is not None:
+                    meta = {
+                        'name': definition.name or definition.field_key,
+                        'field_type': definition.field_type,
+                        'data_table': definition.data_table,
+                        'order': (
+                            0 if definition.data_table == IndustryField.DataTable.ENTITY
+                            else 1,
+                            definition.id,
+                        ),
+                    }
+                else:
+                    meta = company_meta.get(row.field_key, {})
                 group['fields'].append({
                     'key': row.field_key,
                     'name': meta.get('name', row.field_key),

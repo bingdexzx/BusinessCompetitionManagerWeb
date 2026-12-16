@@ -197,11 +197,30 @@ def _timeline(contract: Contract, company_ids=None) -> list:
     value_logs = list(FieldLog.objects.filter(
         contract=contract, event=FieldLog.Event.VALUE_CHANGE,
         **({'company_id__in': company_ids} if company_ids is not None else {}))[:200])
-    field_names = {
-        f.field_key: (f.name or f.field_key)
-        for f in IndustryField.objects.filter(
-            field_key__in={log.field_key for log in value_logs})
-    }
+    from apps.competition.companies.models import Company
+    from apps.competition.industries.services import company_industry_field_map
+
+    all_fields = list(IndustryField.objects.filter(
+        field_key__in={log.field_key for log in value_logs}))
+    companies_by_id = Company.objects.in_bulk(
+        {log.company_id for log in value_logs if log.company_id is not None})
+    field_names = {}
+    for log in value_logs:
+        cache_key = (log.company_id, log.field_key)
+        if cache_key in field_names:
+            continue
+        company = companies_by_id.get(log.company_id)
+        definition = (
+            company_industry_field_map(company, all_fields).get(log.field_key)
+            if company is not None else None
+        )
+        if definition is None:
+            definition = next(
+                (f for f in all_fields if f.field_key == log.field_key), None)
+        field_names[cache_key] = (
+            definition.name or definition.field_key
+            if definition is not None else log.field_key
+        )
 
     mod_requests = list(contract.mod_requests.all())
     user_ids = {contract.created_by}
@@ -278,7 +297,7 @@ def _timeline(contract: Contract, company_ids=None) -> list:
     for log in value_logs:
         nodes.append({
             'type': 'FIELD', 'at': log.occurred_at.isoformat(),
-            'title': f'字段 {field_names.get(log.field_key, log.field_key)} {op_label(log.op)}',
+            'title': f'字段 {field_names.get((log.company_id, log.field_key), log.field_key)} {op_label(log.op)}',
             'actor': log.operator_username,
             'detail': f'{log.before_raw} → {log.after_raw}（{log.get_source_display()}）',
             'traceId': log.trace_id,

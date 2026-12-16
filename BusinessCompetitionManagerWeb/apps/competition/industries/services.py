@@ -89,6 +89,9 @@ def _field_defaults(spec: dict, plugin_key: str, plugin_version: str) -> dict:
         'timer_value': timer_value,
         'timer_value_field': timer_value_field,
         'meta': {'group': group} if group else {},
+        # 产业隔离：一个字段定义只属于导入它的产业。
+        'industry_key': plugin_key,
+        'industry_keys': [plugin_key] if plugin_key else [],
         'plugin_key': plugin_key,
         'plugin_version': plugin_version,
     }
@@ -213,12 +216,16 @@ LOCATION_FIELD_KEY = 'location'
 
 
 def ensure_location_field(*, plugin_key='', plugin_version='', operator=None):
-    """确保存在「所在地」字段（``field_key=location``）。
+    """确保该产业存在「所在地」字段（``industry_key + field_key=location``）。
 
     产业插件字段迁移时补建，否则区域总览的「区域内公司」匹配不到公司（数据框选不了公司）。
-    插件自己定义了 ``location`` 时不覆盖。
+    插件自己定义了 ``location`` 时不覆盖；产业隔离后每个产业各有一份定义。
     """
-    if IndustryField.objects.filter(field_key=LOCATION_FIELD_KEY).exists():
+    if plugin_key and IndustryField.objects.filter(
+            industry_key=plugin_key, field_key=LOCATION_FIELD_KEY).exists():
+        return None
+    if not plugin_key and IndustryField.objects.filter(
+            field_key=LOCATION_FIELD_KEY).exists():
         return None
     field = IndustryField.objects.create(
         field_key=LOCATION_FIELD_KEY,
@@ -226,6 +233,7 @@ def ensure_location_field(*, plugin_key='', plugin_version='', operator=None):
         field_type=IndustryField.FieldType.TEXT,
         data_table=IndustryField.DataTable.ENTITY,
         industry_key=plugin_key,
+        industry_keys=[plugin_key] if plugin_key else [],
         plugin_key=plugin_key,
         plugin_version=plugin_version,
         meta={'isLocation': True},
@@ -247,23 +255,20 @@ def ensure_location_field(*, plugin_key='', plugin_version='', operator=None):
 
 
 def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
-    """把产业插件 FIELDS 同步到本比赛库（须在比赛上下文中）。返回迁移摘要。"""
+    """把产业插件 FIELDS 同步到本比赛库（须在比赛上下文中）。
+
+    字段按 ``(industry_key, field_key)`` 定位：不同产业的同名键互不覆盖。
+    """
     added = updated = 0
     for spec in specs:
         key = spec.get('key')
         if not key:
             continue
         defaults = _field_defaults(spec, plugin_key, plugin_version)
-        existing = IndustryField.objects.filter(field_key=key).first()
-        members = []
-        if existing is not None:
-            members = list(existing.industry_keys or [])
-            if not members and existing.plugin_key:
-                members = [existing.plugin_key]
-        if plugin_key and plugin_key not in members:
-            members.append(plugin_key)
-        defaults['industry_keys'] = sorted(set(members))
-        obj, created = IndustryField.objects.update_or_create(field_key=key, defaults=defaults)
+        existing = IndustryField.objects.filter(
+            industry_key=plugin_key, field_key=key).first()
+        obj, created = IndustryField.objects.update_or_create(
+            industry_key=plugin_key, field_key=key, defaults=defaults)
         if created:
             added += 1
             before = None
@@ -294,49 +299,42 @@ def apply_industry_fields(specs, *, plugin_key, plugin_version, operator=None):
     }
 
 
-def rebuild_industry_field_memberships(competition) -> dict:
-    """按当前已导入产业插件回填字段归属；多产业共用的键会累积保留。"""
-    from apps.global_.packages.models import PackagePlugin
-
-    industry_keys = sorted(set(
-        PackagePlugin.objects
-        .filter(package__competition=competition, kind='INDUSTRY')
-        .values_list('key', flat=True)
-    ))
-    members_by_key: dict[str, set[str]] = {}
-    for industry_key in industry_keys:
-        module = get_industry_module(competition, industry_key)
-        if module is None:
-            continue
-        for spec in getattr(module, 'FIELDS', []) or []:
-            if not isinstance(spec, dict):
+def company_industry_field_map(company, queryset=None) -> dict:
+    """当前公司可见的字段定义：仅当前产业定义，空归属旧字段作兼容兜底。"""
+    fields = (queryset if queryset is not None else IndustryField.objects.all())
+    fields = fields.order_by('id') if hasattr(fields, 'order_by') else list(fields)
+    owner = str(getattr(company, 'industry_key', '') or '')
+    chosen = {}
+    if owner:
+        for field in fields:
+            if str(field.industry_key or '') == owner:
+                chosen[field.field_key] = field
+        for field in fields:
+            if (field.industry_key or '').strip():
                 continue
-            key = spec.get('key')
-            if key:
-                members_by_key.setdefault(str(key), set()).add(industry_key)
-
-    updated = 0
-    for field in IndustryField.objects.all():
-        members = {str(key) for key in (field.industry_keys or []) if key}
-        members.update(members_by_key.get(field.field_key, set()))
-        if not members and field.plugin_key:
-            # 旧数据兜底：至少保留最后一次导入来源，等待再次导入补全共享归属。
-            members.add(field.plugin_key)
-        ordered = sorted(members)
-        if ordered != sorted(field.industry_keys or []):
-            field.industry_keys = ordered
-            field.save(update_fields=['industry_keys'])
-            updated += 1
-    return {'industries': industry_keys, 'updatedFields': updated}
+            keys = [str(key) for key in (field.industry_keys or []) if key]
+            if keys:
+                if owner in keys:
+                    chosen.setdefault(field.field_key, field)
+                continue
+            plugin_key = str(field.plugin_key or '').strip()
+            if not plugin_key or plugin_key == owner:
+                chosen.setdefault(field.field_key, field)
+    else:
+        # 未分配产业的历史公司：保留旧行为，空归属优先，其次按 ID 取一个。
+        for field in fields:
+            if not (field.industry_key or '').strip():
+                chosen.setdefault(field.field_key, field)
+        for field in fields:
+            chosen.setdefault(field.field_key, field)
+    return chosen
 
 
 def initialize_company_values(company, initial: dict, *, fiscal_year=None):
     """给公司回填初始值；财务字段落在当前财年行，实体字段仍写无财年行。"""
     initial = initial or {}
-    definitions = {
-        field.field_key: field
-        for field in IndustryField.objects.filter(field_key__in=initial.keys())
-    }
+    definitions = company_industry_field_map(
+        company, IndustryField.objects.filter(field_key__in=initial.keys()))
     created = 0
     for key, value in initial.items():
         definition = definitions.get(key)
@@ -355,20 +353,19 @@ def initialize_company_values(company, initial: dict, *, fiscal_year=None):
     return created
 
 
-def field_available_to_industry(field, industry_key: str, *, legacy_shared: bool = True) -> bool:
-    """字段是否可用于该产业；空归属按旧数据兜底，多产业共用字段按并集放行。"""
+def field_available_to_industry(field, industry_key: str) -> bool:
+    """字段是否可用于该产业：按字段所属产业隔离，空归属旧字段兼容兜底。"""
     if not industry_key:
         return True
-    meta = field.meta if isinstance(field.meta, dict) else {}
-    if meta.get('isLocation'):
-        return True
+    owner = str(field.industry_key or '').strip()
+    if owner:
+        return owner == str(industry_key)
+    # 兼容尚未被产业隔离迁移拆分的旧共享行，以及历史遗留的空归属字段。
     keys = [str(key) for key in (field.industry_keys or []) if key]
     if keys:
         return str(industry_key) in keys
-    if legacy_shared:
-        # 历史数据尚未回填归属时保持原“全比赛可见”的兼容行为。
-        return True
-    return not field.plugin_key or field.plugin_key == industry_key
+    plugin_key = str(field.plugin_key or '').strip()
+    return not plugin_key or plugin_key == str(industry_key)
 
 
 # ---------------------------------------------------------------- 产业插件
@@ -566,18 +563,24 @@ def flag_formula_cycles() -> list:
     from .formula_graph import find_formula_cycles
 
     rows = list(IndustryField.objects.filter(is_calculated=True).exclude(formula=''))
-    formulas = {row.field_key: row.formula for row in rows}
-    cycles = find_formula_cycles(formulas)
-    members = {key for cycle in cycles for key in cycle}
+    by_industry = {}
     for row in rows:
-        meta = dict(row.meta or {})
-        flagged = row.field_key in members
-        if bool(meta.get('formulaCycle')) == flagged:
-            continue
-        meta['formulaCycle'] = flagged
-        row.meta = meta
-        row.save(update_fields=['meta'])
-    return cycles
+        by_industry.setdefault(str(row.industry_key or ''), []).append(row)
+    all_cycles = []
+    for group in by_industry.values():
+        formulas = {row.field_key: row.formula for row in group}
+        cycles = find_formula_cycles(formulas)
+        all_cycles.extend(cycles)
+        members = {key for cycle in cycles for key in cycle}
+        for row in group:
+            meta = dict(row.meta or {})
+            flagged = row.field_key in members
+            if bool(meta.get('formulaCycle')) == flagged:
+                continue
+            meta['formulaCycle'] = flagged
+            row.meta = meta
+            row.save(update_fields=['meta'])
+    return all_cycles
 
 
 def _consumer_demand_total(company) -> float:
@@ -619,10 +622,11 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
     - ``changed_keys`` 可选集合：回传本次新建或改值的公式字段键，供快照刷新使用。
     """
     defs = {
-        f.field_key: f for f in IndustryField.objects.filter(is_calculated=True)
-        if f.formula
-        and not (f.meta or {}).get('formulaCycle')   # 循环公式导入时已拒绝计算
-        and (only_keys is None or f.field_key in only_keys)
+        key: field for key, field in company_industry_field_map(
+            company, IndustryField.objects.filter(is_calculated=True)).items()
+        if field.formula
+        and not (field.meta or {}).get('formulaCycle')   # 循环公式导入时已拒绝计算
+        and (only_keys is None or key in only_keys)
     }
     if not defs:
         return 0
@@ -644,7 +648,8 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
     seen_states = set()
     max_passes = min(max(len(defs) + 1, 3), 25)
     for _pass in range(max_passes):
-        values = {f.field_key: _get(f.field_key) for f in IndustryField.objects.all()}
+        company_fields = company_industry_field_map(company)
+        values = {key: _get(key) for key in company_fields}
         # 特殊键 consumerDemand：该区域消费者需求总量（公式可直接引用；无区域/无需求时为 0）
         values['consumerDemand'] = _consumer_demand_total(company)
 

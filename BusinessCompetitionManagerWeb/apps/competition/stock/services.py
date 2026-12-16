@@ -90,8 +90,7 @@ def build_pe_field_options() -> list[dict]:
     for company in companies:
         scoped = [
             field for field in fields
-            if field_available_to_industry(
-                field, company.industry_key, legacy_shared=False)
+            if field_available_to_industry(field, company.industry_key)
         ]
         for field in scoped:
             value = _finite_number(

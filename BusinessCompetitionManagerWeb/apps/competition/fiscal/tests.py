@@ -197,6 +197,29 @@ class FiscalYearTimerTests(TestCase):
         self.assertEqual(log.before_raw, 0.0)
         self.assertEqual(log.after_raw, 7)
 
+    def test_same_key_timers_are_isolated_by_company_industry(self):
+        company_a = Company.objects.create(
+            name='定时器A', industry_key='industry_a')
+        company_b = Company.objects.create(
+            name='定时器B', industry_key='industry_b')
+        for owner, value in (('industry_a', 7), ('industry_b', 9)):
+            IndustryField.objects.create(
+                field_key='labor', name=f'{owner}劳动', field_type='NUMBER',
+                data_table=IndustryField.DataTable.ENTITY,
+                industry_key=owner, plugin_key=owner,
+                timer_enabled=True,
+                timer_trigger=IndustryField.TimerTrigger.FY_START,
+                timer_op='SET', timer_value=value,
+            )
+        fiscal_services.open_fiscal_year(user=self.user)
+
+        self.assertEqual(CompanyFieldValue.objects.get(
+            company=company_a, field_key='labor',
+            fiscal_year__isnull=True).value, 7)
+        self.assertEqual(CompanyFieldValue.objects.get(
+            company=company_b, field_key='labor',
+            fiscal_year__isnull=True).value, 9)
+
     def test_fy_start_add_entity_uses_current_value_and_recalculates_formula(self):
         self._field('base', timer_op='ADD', timer_value=10)
         self._value('base', 100)

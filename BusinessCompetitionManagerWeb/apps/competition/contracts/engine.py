@@ -332,12 +332,11 @@ def build_context(contract: Contract, *, basis=None, module=None):
     """
     from plugins_runtime.api import ContractContext
     from apps.competition.regions.services import company_region_names
+    from apps.competition.industries.services import company_industry_field_map
 
     companies = party_company_map(contract)
     fiscal_year = contract.fiscal_year
     field_keys = set()
-    if companies:
-        field_keys = set(IndustryField.objects.values_list('field_key', flat=True))
 
     rows_by_key = {}
     if companies:
@@ -353,7 +352,11 @@ def build_context(contract: Contract, *, basis=None, module=None):
     fields = {}
     field_years = {}
     for role, company in companies.items():
-        keys = field_keys | keys_by_company.get(company.id, set())
+        definitions = company_industry_field_map(company)
+        keys = set(definitions)
+        if not keys:
+            keys = set(keys_by_company.get(company.id, set()))
+        field_keys.update(keys)
         for key in keys:
             entries = {}
             for row in rows_by_key.get((company.id, key), []):
@@ -482,7 +485,11 @@ _effect_after = effect_after
 
 def _write_value(company, field_key, value, fiscal_year):
     """写字段值：财报写财年行、实体信息表写无财年行（version+1 供前端 CAS）；fiscal_year=None 时财报取最新财年行。"""
-    definition = IndustryField.objects.filter(field_key=field_key).first()
+    from apps.competition.industries.services import company_industry_field_map
+
+    definition = company_industry_field_map(
+        company, IndustryField.objects.filter(field_key=field_key)
+    ).get(field_key)
     if definition and definition.data_table == IndustryField.DataTable.FINANCE:
         if fiscal_year is not None:
             target_fy = fiscal_year
@@ -517,11 +524,16 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
     companies = party_company_map(contract)
     fiscal_year = contract.fiscal_year
     effects = list(effects)
-    effect_fields = {e.field for e in effects if not getattr(e, 'region', '')}
-    definitions = {
-        f.field_key: f
-        for f in IndustryField.objects.filter(field_key__in=effect_fields)
-    }
+    from apps.competition.industries.services import company_industry_field_map
+
+    definitions_by_company = {}
+
+    def definition_for(company, field_key):
+        if company.id not in definitions_by_company:
+            definitions_by_company[company.id] = company_industry_field_map(
+                company, IndustryField.objects.all())
+        return definitions_by_company[company.id].get(field_key)
+
     overrides = {}
     for effect in effects:
         if getattr(effect, 'region', ''):
@@ -529,7 +541,7 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
                 contract, effect, companies, source=source, operator=operator)
             continue
         company = resolve_effect_company(effect, companies)
-        definition = definitions.get(effect.field)
+        definition = definition_for(company, effect.field)
         ensure_numeric_effect(
             definition.field_type if definition else '',
             effect.op, effect.value,
@@ -1461,27 +1473,26 @@ def _contract_basis(contract: Contract):
 
 def _backfill_sync_bases(contract: Contract, effects) -> dict:
     """补录落账前读取「当前数据」基准：优先无财年行，否则取落账前最新财年值。"""
+    from apps.competition.industries.services import company_industry_field_map
+
     companies = party_company_map(contract)
-    effect_fields = {
-        effect.field for effect in effects
-        if not getattr(effect, 'region', '')
-    }
-    definitions = {
-        field.field_key: field
-        for field in IndustryField.objects.filter(field_key__in=effect_fields)
-    }
-    timer_keys = set(
-        IndustryField.objects.filter(timer_enabled=True)
-        .values_list('field_key', flat=True)
-    )
+    definitions_by_company = {}
+
+    def definition_for(company, field_key):
+        if company.id not in definitions_by_company:
+            definitions_by_company[company.id] = company_industry_field_map(
+                company, IndustryField.objects.all())
+        return definitions_by_company[company.id].get(field_key)
+
     bases = {}
     for effect in effects:
-        if getattr(effect, 'region', '') or effect.field in timer_keys:
-            continue
-        definition = definitions.get(effect.field)
-        if definition is None or definition.data_table != IndustryField.DataTable.FINANCE:
+        if getattr(effect, 'region', ''):
             continue
         company = resolve_effect_company(effect, companies)
+        definition = definition_for(company, effect.field)
+        if (definition is None or definition.timer_enabled
+                or definition.data_table != IndustryField.DataTable.FINANCE):
+            continue
         key = (company.id, effect.field)
         if key in bases:
             continue
@@ -1495,19 +1506,26 @@ def _backfill_sync_bases(contract: Contract, effects) -> dict:
 
 def _backfill_sync(contract: Contract, effects, operator, *, bases=None):
     """补录落账后：非财年定时器字段同步到当前数据（BACKFILL_SYNC）；财年定时器字段不向后同步。"""
+    from apps.competition.industries.services import company_industry_field_map
+
     companies = party_company_map(contract)
-    timer_keys = set(IndustryField.objects.filter(timer_enabled=True)
-                     .values_list('field_key', flat=True))
+    definitions_by_company = {}
+
+    def definition_for(company, field_key):
+        if company.id not in definitions_by_company:
+            definitions_by_company[company.id] = company_industry_field_map(
+                company, IndustryField.objects.all())
+        return definitions_by_company[company.id].get(field_key)
+
     state = dict(bases or {})
     for effect in effects:
         if getattr(effect, 'region', ''):
             continue  # 区域字段不参与财年定时器同步（只影响区域自身的值）
-        if effect.field in timer_keys:
-            continue
-        definition = IndustryField.objects.filter(field_key=effect.field).first()
-        if not definition or definition.data_table != IndustryField.DataTable.FINANCE:
-            continue
         company = resolve_effect_company(effect, companies)
+        definition = definition_for(company, effect.field)
+        if (not definition or definition.timer_enabled
+                or definition.data_table != IndustryField.DataTable.FINANCE):
+            continue
         key = (company.id, effect.field)
         current = (
             state[key] if key in state
@@ -1853,26 +1871,28 @@ def rollback_backfill_sync(contract: Contract, *, operator, round_no=None):
     if not (contract.is_backfill and contract.fiscal_year_id):
         return 0
     from apps.competition.fieldlogs.models import FieldLog
+    from apps.competition.industries.services import company_industry_field_map
 
     target_round = contract.round_no if round_no is None else round_no
     region_reverted = _rollback_backfill_region_sync(
         contract, operator=operator, target_round=target_round)
-    timer_keys = set(
-        IndustryField.objects.filter(timer_enabled=True).values_list('field_key', flat=True))
     effects = list(
         contract.effects.filter(round_no=target_round, region__isnull=True)
         .order_by('created_at', 'id'))
-    definitions = {
-        field.field_key: field
-        for field in IndustryField.objects.filter(
-            field_key__in={effect.field_key for effect in effects})
-    }
-    eligible = [
-        effect for effect in effects
-        if effect.field_key not in timer_keys
-        and definitions.get(effect.field_key) is not None
-        and definitions[effect.field_key].data_table == IndustryField.DataTable.FINANCE
-    ]
+    definitions_by_company = {}
+
+    def definition_for(company, field_key):
+        if company.id not in definitions_by_company:
+            definitions_by_company[company.id] = company_industry_field_map(
+                company, IndustryField.objects.all())
+        return definitions_by_company[company.id].get(field_key)
+
+    eligible = []
+    for effect in effects:
+        definition = definition_for(effect.company, effect.field_key)
+        if (definition is not None and not definition.timer_enabled
+                and definition.data_table == IndustryField.DataTable.FINANCE):
+            eligible.append(effect)
     sync_logs = list(
         FieldLog.objects.filter(
             contract=contract, round_no=target_round,
@@ -1915,10 +1935,11 @@ def rollback_backfill_sync(contract: Contract, *, operator, round_no=None):
 
     # 兼容改动前没有 BACKFILL_SYNC 日志的历史合同
     for effect in reversed(effects):
-        if effect.region_id or effect.field_key in timer_keys:
+        if effect.region_id:
             continue
-        definition = IndustryField.objects.filter(field_key=effect.field_key).first()
-        if definition is None or definition.data_table != IndustryField.DataTable.FINANCE:
+        definition = definition_for(effect.company, effect.field_key)
+        if (definition is None or definition.timer_enabled
+                or definition.data_table != IndustryField.DataTable.FINANCE):
             continue
         company = effect.company
         current = _read_value(company, effect.field_key, None)

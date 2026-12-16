@@ -676,9 +676,8 @@ def _validate_company_bind_field(company_id, bind_field_id):
         return '绑定字段不存在'
     from apps.competition.industries.services import field_available_to_industry
 
-    if not field_available_to_industry(
-            field, company.industry_key, legacy_shared=False):
-        return '绑定字段必须属于该公司对应的产业或为共享字段'
+    if not field_available_to_industry(field, company.industry_key):
+        return '绑定字段必须属于该公司对应的产业'
     if field.field_type != IndustryField.FieldType.NUMBER:
         return '绑定字段必须是数值字段'
     if field.is_calculated or (field.formula or '').strip():

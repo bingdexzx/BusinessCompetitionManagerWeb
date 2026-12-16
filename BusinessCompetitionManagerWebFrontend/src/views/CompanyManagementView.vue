@@ -475,7 +475,9 @@ async function submitGroupEdit(): Promise<void> {
   }
   groupSaving.value = true
   try {
-    await api.updateIndustryFieldGroup(props.cid, field.key, group)
+    await api.updateIndustryFieldGroup(
+      props.cid, field.key, group, field.industryKey,
+    )
     ElMessage.success('字段分组已更新')
     groupEditVisible.value = false
     await loadTables(company.id)

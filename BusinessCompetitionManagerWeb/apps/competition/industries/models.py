@@ -49,10 +49,10 @@ class IndustryField(models.Model):
     )
     timer_value = models.JSONField('定时器值', null=True, blank=True)
     timer_value_field = models.CharField('定时器引用字段', max_length=64, blank=True)
-    industry_key = models.CharField('产业类型', max_length=64, blank=True)
+    industry_key = models.CharField('所属产业', max_length=64, blank=True)
     industry_keys = models.JSONField(
-        '所属产业列表', default=list, blank=True,
-        help_text='定义该字段的产业插件键；多产业共用的字段会包含多个键，空表示旧数据/共享字段。',
+        '所属产业列表（兼容）', default=list, blank=True,
+        help_text='产业隔离后仅保存当前字段所属产业；保留该字段兼容旧数据与接口。',
     )
     plugin_key = models.CharField('来源插件', max_length=64, blank=True)
     plugin_version = models.CharField('插件版本', max_length=32, blank=True)
@@ -63,7 +63,9 @@ class IndustryField(models.Model):
         verbose_name = '产业字段'
         verbose_name_plural = '产业字段'
         constraints = [
-            models.UniqueConstraint(fields=['field_key'], name='uniq_industry_field_key'),
+            models.UniqueConstraint(
+                fields=['industry_key', 'field_key'],
+                name='uniq_industry_field_industry_key'),
         ]
 
     def __str__(self):

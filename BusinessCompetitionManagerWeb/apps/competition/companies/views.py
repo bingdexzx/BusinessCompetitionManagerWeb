@@ -91,16 +91,17 @@ class CompanyTableView(APIView):
             return Response({'code': 403, 'message': '无权查看该公司', 'details': ''}, status=403)
         company = Company.objects.get(pk=pk)
         from apps.competition.industries.views import active_fields
+        from apps.competition.industries.services import company_industry_field_map
 
         data_table = 'FINANCE' if table == 'finance' else 'ENTITY'
-        fields = active_fields(IndustryField.objects.filter(data_table=data_table))
-        if company.industry_key:
-            from apps.competition.industries.services import field_available_to_industry
-
-            fields = [
-                field for field in fields
-                if field_available_to_industry(field, company.industry_key)
-            ]
+        all_fields = IndustryField.objects.filter(data_table=data_table)
+        available = {
+            field.pk for field in company_industry_field_map(company, all_fields).values()
+        }
+        fields = [
+            field for field in active_fields(all_fields)
+            if field.pk in available
+        ]
         rows, versions = {}, {}
         for row in CompanyFieldValue.objects.filter(
                 company=company, field_key__in=[f.field_key for f in fields]):
@@ -112,6 +113,7 @@ class CompanyTableView(APIView):
             'fields': [
                 {
                     'key': f.field_key, 'name': f.name, 'type': f.field_type,
+                    'industryKey': f.industry_key,
                     'isCalculated': f.is_calculated, 'formula': f.formula,
                     'group': (f.meta or {}).get('group', '') if isinstance(f.meta, dict) else '',
                     'min': (f.meta or {}).get('min') if isinstance(f.meta, dict) else None,
@@ -196,7 +198,11 @@ class CompanyFieldUpdateView(APIView):
         if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
             return Response({'code': 400, 'message': '字段值必填', 'details': ''}, status=400)
 
-        definition = IndustryField.objects.filter(field_key=field_key).first()
+        from apps.competition.industries.services import company_industry_field_map
+
+        definition = company_industry_field_map(
+            company, IndustryField.objects.filter(field_key=field_key)
+        ).get(field_key)
         if definition is None:
             return Response({'code': 400, 'message': f'字段 {field_key} 未定义',
                              'details': ''}, status=400)
@@ -311,11 +317,13 @@ class CompanyFieldUpdateView(APIView):
 
                     finance_keys = {field_key}
                     if changed_keys:
+                        company_defs = company_industry_field_map(
+                            company,
+                            IndustryField.objects.filter(field_key__in=changed_keys),
+                        )
                         finance_keys.update(
-                            IndustryField.objects.filter(
-                                field_key__in=changed_keys,
-                                data_table=IndustryField.DataTable.FINANCE,
-                            ).values_list('field_key', flat=True)
+                            key for key, field in company_defs.items()
+                            if field.data_table == IndustryField.DataTable.FINANCE
                         )
                     refresh_field_snapshot_values(
                         target_year,
@@ -344,7 +352,7 @@ class CompanyFieldUpdateView(APIView):
 class CompanyIndustryFieldsView(APIView):
     """GET /api/competitions/{cid}/companies/{pk}/industry-fields：该公司可选的产业字段元数据。
 
-    区域总览「添加数据框」的字段下拉用它：按公司产业的专属/共享字段过滤；
+    区域总览「添加数据框」的字段下拉用它：按公司所属产业过滤；
     公司没绑产业时返回全部字段。
     """
 
@@ -358,17 +366,13 @@ class CompanyIndustryFieldsView(APIView):
             return Response({'code': 404, 'message': '公司不存在', 'details': ''}, status=404)
 
         from apps.competition.industries.views import active_fields
-        from apps.competition.industries.services import field_available_to_industry
+        from apps.competition.industries.services import company_industry_field_map
 
         qs = IndustryField.objects.all()
-        if company.industry_key:
-            rows = [
-                field for field in active_fields(qs)
-                if field_available_to_industry(field, company.industry_key)
-            ]
-        else:
-            # active_fields 返回已按展示顺序排好的列表（不再支持链式 order_by）
-            rows = active_fields(qs)
+        available = {
+            field.pk for field in company_industry_field_map(company, qs).values()
+        }
+        rows = [field for field in active_fields(qs) if field.pk in available]
         return Response([
             {'id': f.id, 'key': f.field_key, 'name': f.name, 'fieldType': f.field_type}
             for f in rows

@@ -88,9 +88,9 @@
 | PATCH | `/competitions/{cid}/teams/{tid}/industry` | **手动调整队伍产业** `{industryFinal, industryChoice?, industryAdjustAccepted?}`（系统超管）；同步创建/更新公司并回填产业初始值 |
 | POST | `/competitions/{cid}/teams/{tid}/company` | **分配/修改队伍公司** `{industryKey, companyName}`（系统超管）→ 建/改公司（一队一公司）并按产业回填初始字段值；产业须已导入；分配后公司由**所辖管理员**管理，参赛代表只读 |
 | GET | `/competitions/{cid}/industries` | 本比赛**已导入**的产业插件 `[{key, name, version}]`（分配公司选产业用；比赛成员可见） |
-| GET | `/competitions/{cid}/industry-fields` | 本比赛产业字段元数据（默认仅启用字段，`?includeInactive=1` 含停用）：`[{id, key, name, fieldType, dataTable, pluginKey, industryKeys, formula, isCalculated, timerEnabled, timerTrigger, timerOp, timerValue, timerValueField, group, order, active}]`（比赛成员可见） |
-| PATCH | `/competitions/{cid}/industry-fields/{key}` | 字段治理 `{group?, order?, active?}`（系统超管；写 `SCHEMA_CHANGE` 字段日志） |
-| POST | `/competitions/{cid}/industry-fields/reorder` | 按 `{keys: [...]}` 顺序重排字段（系统超管）→ `{ok, count}` |
+| GET | `/competitions/{cid}/industry-fields` | 本比赛产业字段元数据（默认仅启用字段，`?includeInactive=1` 含停用）：`[{id, key, name, fieldType, dataTable, industryKey, pluginKey, industryKeys, formula, isCalculated, timerEnabled, timerTrigger, timerOp, timerValue, timerValueField, group, order, active}]`（比赛成员可见；同名键按产业各自返回一行） |
+| PATCH | `/competitions/{cid}/industry-fields/{key}` | 字段治理 `{group?, order?, active?, industryKey?}`（系统超管；写 `SCHEMA_CHANGE` 字段日志；同名键在多个产业存在时必须带 `industryKey`） |
+| POST | `/competitions/{cid}/industry-fields/reorder` | 按 `{keys: [...]}` 或 `{items: [{industryKey,key}]}` 顺序重排字段（系统超管）→ `{ok, count}`；同名键需用 `items` |
 | GET/POST | `/competitions/{cid}/invites` | 激活码列表 / 生成 `{identity?, maxUses?, validDays?, note?}`（超管） |
 | POST | `/invites/redeem` | 凭激活码加入比赛 `{code}` → 获得比赛内身份 |
 
@@ -219,7 +219,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | PATCH | `.../companies/{id}/fields` | 手工修改 `{fieldKey, value, fiscalYearId?, expectedVersion?}`（冻结/公式字段拒绝，source=MANUAL；**仅系统超管**；实体字段禁止传财年且不回写历史快照、财务字段缺省落到当前进行中财年，财务字段修改同步刷新该财年 CLOSE 快照/财年末备份）→ `{fieldKey, value, version}` |
 | PATCH | `.../companies/{id}/region` | 指派/清除所属区域 `{regionId}`（空=清除；仅系统超管） |
 
-产业字段归属：多产业插件同名的字段按共享字段处理，`IndustryField.industryKeys` 记录定义该键的产业；公司表、公司产业字段下拉和股票绑定按「本产业专属 + 共享」过滤。旧比赛可用 `manage.py backfill_industry_field_memberships [--competition-id N]` 从当前比赛包回填归属。
+产业字段归属：字段按 `(industry_key, field_key)` 隔离，不同产业的同名键各自保存定义、公式、定时器和默认值，互不覆盖；公司表、公司产业字段下拉、股票绑定、合同落账、公式重算、财年定时器和快照都按公司所属产业取定义。`industryKeys` 为兼容字段，隔离后仅含当前字段所属产业；`migrate_competition_dbs.py` 会自动执行存量共享字段拆分，并同步重映射资金账户、股票 PE 绑定和区域总览卡片中的字段 ID。
 
 ## 7. 财年 / 补录（M4）
 
@@ -360,7 +360,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 |------|------|------|------|
 | **GET** | `/api/competitions/{cid}/regions/map-overview` | **区域总览数据源**：`[{id, region, companies:[{id,name,industryKey}], cards:[{id,displayName,companyId,industryFieldId,zone,value,valid,fieldType}]}]`（卡片由服务端算好当前值；`valid=false` 表示公司/字段已失效）。存在省份面数据时，从地图节点自动收集的区域只保留省份面名称（城市等文本不展示），显式新建的 Region 不受影响 | 读=成员 |
 | **PUT** | `/api/competitions/{cid}/regions/by-name/{区域名}/overview-cards` | **按区域名**保存卡片 `{cards:[{id,displayName,companyId,industryFieldId,zone}]}` → `{success:true}`（无 Region 行则补建；区域名需 URL 编码） | 写=系统超管 |
-| GET | `/api/competitions/{cid}/companies/{pk}/industry-fields` | 该公司可选的产业专属/共享字段 `[{id,key,name,fieldType}]`（数据框「产业字段」下拉） | 可查看该公司 |
+| GET | `/api/competitions/{cid}/companies/{pk}/industry-fields` | 该公司所属产业的字段（无产业归属的历史字段兼容兜底）`[{id,key,name,fieldType}]`（数据框「产业字段」下拉） | 可查看该公司 |
 | GET/POST | `/api/competitions/{cid}/regions` | 区域列表（`?q=` 按名过滤，含 demandCount）/ 新建 `{name, description?}`（名称唯一） | 读=成员；写=系统超管 |
 | GET/PATCH/DELETE | `/api/competitions/{cid}/regions/{id}` | 区域详情 / 改名、改描述 / 删除（区域下仍有地图节点时拒绝删除） | 读=成员；写=系统超管 |
 | GET/PUT/PATCH | `/api/competitions/{cid}/regions/{id}/overview-cards` | 按区域 id 读取/整表替换卡片（与 by-name 等价，保留兼容） | 读=成员；写=系统超管 |

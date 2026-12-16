@@ -70,6 +70,7 @@ class IndustryFieldListView(APIView):
                 'name': f.name or f.field_key,
                 'fieldType': f.field_type,
                 'dataTable': f.data_table,
+                'industryKey': f.industry_key,
                 'pluginKey': f.plugin_key,
                 'industryKeys': list(f.industry_keys or []),
                 'formula': f.formula,
@@ -99,7 +100,19 @@ class IndustryFieldGroupView(APIView):
     def patch(self, request, cid, key):
         if not can_manage_competition(request.user, cid):
             return _err(403, '仅超级管理员可操作')
-        field = IndustryField.objects.filter(field_key=key).first()
+        industry_key = (
+            request.data.get('industryKey') or request.query_params.get('industryKey')
+            or request.data.get('pluginKey') or ''
+        )
+        candidates = IndustryField.objects.filter(field_key=key)
+        if industry_key:
+            candidates = candidates.filter(industry_key=industry_key)
+        else:
+            rows = list(candidates[:2])
+            if len(rows) > 1:
+                return _err(
+                    400, '该字段键在多个产业中存在，请指定 industryKey')
+        field = candidates.first()
         if field is None:
             return _err(404, '字段不存在')
 
@@ -139,7 +152,8 @@ class IndustryFieldGroupView(APIView):
 
         if not changed_ops:
             return Response({'key': key, 'group': meta.get('group', ''),
-                             'order': meta.get('order'), 'active': _is_active(field)})
+                             'order': meta.get('order'), 'active': _is_active(field),
+                             'industryKey': field.industry_key})
 
         field.meta = meta
         field.save(update_fields=['meta'])
@@ -157,7 +171,8 @@ class IndustryFieldGroupView(APIView):
             operator_id=request.user.id, operator_username=request.user.username,
         )
         return Response({'key': key, 'group': meta.get('group', ''),
-                         'order': meta.get('order'), 'active': _is_active(field)})
+                         'order': meta.get('order'), 'active': _is_active(field),
+                         'industryKey': field.industry_key})
 
 
 class IndustryFieldReorderView(APIView):
@@ -168,19 +183,41 @@ class IndustryFieldReorderView(APIView):
     def post(self, request, cid):
         if not can_manage_competition(request.user, cid):
             return _err(403, '仅超级管理员可操作')
-        keys = request.data.get('keys')
-        if not isinstance(keys, list) or not keys:
-            return _err(400, '请提供字段顺序 keys')
-        fields = {f.field_key: f for f in IndustryField.objects.filter(field_key__in=keys)}
-        missing = [k for k in keys if k not in fields]
-        if missing:
-            return _err(400, f'未知字段：{", ".join(missing)}')
-        for index, key in enumerate(keys, start=1):
-            field = fields[key]
+        raw_items = request.data.get('items')
+        if raw_items is None:
+            keys = request.data.get('keys')
+            if not isinstance(keys, list) or not keys:
+                return _err(400, '请提供字段顺序 keys')
+            raw_items = [
+                {'key': key} for key in keys
+            ]
+        if not isinstance(raw_items, list) or not raw_items:
+            return _err(400, '请提供字段顺序 keys 或 items')
+        fields = []
+        for raw in raw_items:
+            if isinstance(raw, dict):
+                key = str(raw.get('key') or '')
+                industry_key = str(raw.get('industryKey') or '')
+            else:
+                key = str(raw or '')
+                industry_key = ''
+            if not key:
+                return _err(400, '字段 key 不能为空')
+            rows = list(IndustryField.objects.filter(field_key=key))
+            if industry_key:
+                rows = [row for row in rows if row.industry_key == industry_key]
+            if not rows:
+                return _err(400, f'未知字段：{key}')
+            if len(rows) > 1:
+                return _err(
+                    400,
+                    f'字段 {key} 在多个产业中存在，请提供 industryKey')
+            fields.append(rows[0])
+        for index, field in enumerate(fields, start=1):
             meta = dict(field.meta or {})
             if meta.get('order') == index:
                 continue
             meta['order'] = index
             field.meta = meta
             field.save(update_fields=['meta'])
-        return Response({'ok': True, 'count': len(keys)})
+        return Response({'ok': True, 'count': len(fields)})

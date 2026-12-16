@@ -310,8 +310,12 @@ export function updateIndustryFieldGroup(
   cid: number | string,
   fieldKey: string,
   group: string,
+  industryKey?: string,
 ): Promise<{ key: string; group: string }> {
-  return http.patch(`/competitions/${cid}/industry-fields/${fieldKey}`, { group })
+  return http.patch(`/competitions/${cid}/industry-fields/${fieldKey}`, {
+    group,
+    ...(industryKey ? { industryKey } : {}),
+  })
 }
 
 // 选产业 + 公司名；后端创建/更新公司并绑定，队长据此获得操作权

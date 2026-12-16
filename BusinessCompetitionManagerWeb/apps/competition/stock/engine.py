@@ -608,13 +608,13 @@ def _build_pe_value_map(refs: list[dict]) -> dict[tuple[int, int], float | None]
     field_ids = {field_id for _company_id, field_id in pairs}
     company_ids = {company_id for company_id, _field_id in pairs}
     key_of = {fid: _field_key_of(fid) for fid in field_ids}
-    default_map: dict[str, float] = {}
+    default_by_id: dict[int, float] = {}
     for field in IndustryField.objects.filter(pk__in=field_ids):
         if field.default_value is None:
             continue
         n = _finite_positive(field.default_value)
         if n is not None:
-            default_map[field.field_key] = n
+            default_by_id[field.id] = n
     field_keys = [key for key in key_of.values() if key]
     val_map: dict[tuple[int, str], float] = {}
     for fv in CompanyFieldValue.objects.filter(
@@ -628,8 +628,8 @@ def _build_pe_value_map(refs: list[dict]) -> dict[tuple[int, int], float | None]
         field_key = key_of.get(field_id)
         if field_key and (company_id, field_key) in val_map:
             result[(company_id, field_id)] = val_map[(company_id, field_key)]
-        elif field_key and field_key in default_map:
-            result[(company_id, field_id)] = default_map[field_key]
+        elif field_id in default_by_id:
+            result[(company_id, field_id)] = default_by_id[field_id]
         else:
             result[(company_id, field_id)] = None
     return result

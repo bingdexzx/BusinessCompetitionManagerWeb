@@ -124,23 +124,31 @@ class FieldUpdateGuardTests(TestCase):
         self.assertEqual(list(versions.values())[0], 1)
         self.assertIsNone(fields['capacity']['min'])
 
-    def test_company_table_shows_shared_and_own_industry_fields_only(self):
+    def test_company_table_shows_own_industry_fields_only(self):
         self.company.industry_key = 'manufacturer'
         self.company.save(update_fields=['industry_key'])
         IndustryField.objects.create(
-            field_key='shared_output', name='共享产量', field_type='NUMBER',
-            industry_keys=['manufacturer', 'retail'])
+            field_key='cash', name='零售现金', field_type='NUMBER',
+            industry_key='retail', industry_keys=['retail'],
+            plugin_key='retail')
+        IndustryField.objects.create(
+            field_key='manufacturer_output', name='制造业产量', field_type='NUMBER',
+            industry_key='manufacturer', industry_keys=['manufacturer'],
+            plugin_key='manufacturer')
         IndustryField.objects.create(
             field_key='retail_only', name='零售专属', field_type='NUMBER',
-            industry_keys=['retail'])
+            industry_key='retail', industry_keys=['retail'],
+            plugin_key='retail')
 
         response = self.client.get(
             f'/api/competitions/{self.cid}/companies/{self.company.id}/tables/entity',
             HTTP_HOST='127.0.0.1')
         self.assertEqual(response.status_code, 200, response.content)
-        keys = {field['key'] for field in response.json()['fields']}
-        self.assertIn('shared_output', keys)
+        rows = {field['key']: field for field in response.json()['fields']}
+        keys = set(rows)
+        self.assertIn('manufacturer_output', keys)
         self.assertIn('cash', keys)  # 旧字段无归属，按兼容口径保留
+        self.assertEqual(rows['cash']['name'], '现金')
         self.assertNotIn('retail_only', keys)
 
         response = self.client.get(
@@ -148,7 +156,7 @@ class FieldUpdateGuardTests(TestCase):
             HTTP_HOST='127.0.0.1')
         self.assertEqual(response.status_code, 200, response.content)
         keys = {field['key'] for field in response.json()}
-        self.assertIn('shared_output', keys)
+        self.assertIn('manufacturer_output', keys)
         self.assertNotIn('retail_only', keys)
 
     def test_entity_field_rejects_fiscal_year(self):

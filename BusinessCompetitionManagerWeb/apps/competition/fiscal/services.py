@@ -175,12 +175,13 @@ def _snapshot_all_fields(fy: FiscalYear, *, stage: str) -> int:
     方便后续按财年直接读取某个字段，而不必先判断“字段是否曾有值”。
     """
     from apps.competition.regions.models import Region, RegionField, RegionFieldValue
+    from apps.competition.industries.services import company_industry_field_map
 
     stage = str(stage or '').upper()
     if stage not in FiscalFieldSnapshot.Stage.values:
         raise FiscalError(f'不支持的字段快照阶段：{stage}')
 
-    company_fields = list(IndustryField.objects.all().order_by('id'))
+    all_company_fields = list(IndustryField.objects.all().order_by('id'))
     region_fields = list(RegionField.objects.all().order_by('id'))
     current_year = fy.year
 
@@ -195,6 +196,8 @@ def _snapshot_all_fields(fy: FiscalYear, *, stage: str) -> int:
 
     snapshots = []
     for company in Company.objects.all().order_by('id'):
+        company_fields = list(
+            company_industry_field_map(company, all_company_fields).values())
         entity_values = {}
         current_values = {}
         latest_values = {}
@@ -329,9 +332,13 @@ def refresh_field_snapshot_values(
         company_ids = {company_id for company_id, _ in company_fields}
         field_keys = {field_key for _, field_key in company_fields}
         snapshots = _company_snapshot(company_ids, field_keys)
-        definitions = {
-            field.field_key: field
-            for field in IndustryField.objects.filter(field_key__in=field_keys)
+        from apps.competition.industries.services import company_industry_field_map
+
+        companies_by_id = Company.objects.in_bulk(company_ids)
+        all_fields = list(IndustryField.objects.all())
+        definitions_by_company = {
+            company_id: company_industry_field_map(company, all_fields)
+            for company_id, company in companies_by_id.items()
         }
         current_values = {}
         entity_values = {}
@@ -355,7 +362,7 @@ def refresh_field_snapshot_values(
             snapshot = snapshots.get(key)
             if snapshot is None:
                 continue
-            definition = definitions.get(key[1])
+            definition = definitions_by_company.get(key[0], {}).get(key[1])
             if definition is not None and (
                     definition.data_table == IndustryField.DataTable.FINANCE):
                 if key in current_values:
@@ -421,75 +428,79 @@ def refresh_field_snapshot_values(
 def _run_timers(fy: FiscalYear, *, trigger, user):
     """按字段的 timerOp 与 timerValue/timerValueField 在财年开始/结束时设置或增减字段值。"""
     from apps.competition.industries.services import (
-        recompute_company_fields, timer_field_problem)
+        company_industry_field_map, recompute_company_fields,
+        timer_field_problem)
     from plugins_runtime import ops
 
     all_fields = list(IndustryField.objects.all().order_by('id'))
-    fields_by_key = {field.field_key: field for field in all_fields}
-    field_types = {field.field_key: field.field_type for field in all_fields}
-    fields = [
-        field for field in IndustryField.objects.filter(
-            timer_enabled=True, timer_trigger=trigger).order_by('id')
-        if not timer_field_problem(
-            field, field_types=field_types)
-    ]
-    source_fields = {}
-    for field in fields:
-        source_key = str(field.timer_value_field or '').strip()
-        if source_key:
-            source_fields[source_key] = fields_by_key[source_key]
     any_company_touched = False
-    if fields:
-        for company in Company.objects.all():
-            snapshot = {}
-            for field in fields:
-                snapshot[field.field_key] = _timer_base_value(
-                    company, field, fy, trigger)
-            for source_key, source_field in source_fields.items():
-                if source_key not in snapshot:
-                    snapshot[source_key] = _timer_base_value(
-                        company, source_field, fy, trigger)
-            touched = False
-            for field in fields:
-                target_fy = (fy if field.data_table == IndustryField.DataTable.FINANCE
-                             else None)
-                before = snapshot[field.field_key]
-                op = str(field.timer_op or '').upper()
-                source_key = str(field.timer_value_field or '').strip()
-                timer_value = snapshot[source_key] if source_key else field.timer_value
-                try:
-                    after = (copy.deepcopy(timer_value) if op == 'SET'
-                             else ops.apply(before, op, copy.deepcopy(timer_value)))
-                except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
-                    continue
-                row = CompanyFieldValue.objects.filter(
+    for company in Company.objects.all():
+        company_fields = company_industry_field_map(company, all_fields)
+        field_types = {
+            key: field.field_type for key, field in company_fields.items()
+        }
+        fields = [
+            field for field in company_fields.values()
+            if field.timer_enabled and field.timer_trigger == trigger
+            and not timer_field_problem(field, field_types=field_types)
+        ]
+        if not fields:
+            continue
+        source_fields = {}
+        for field in fields:
+            source_key = str(field.timer_value_field or '').strip()
+            source_field = company_fields.get(source_key) if source_key else None
+            if source_field is not None:
+                source_fields[source_key] = source_field
+        snapshot = {}
+        for field in fields:
+            snapshot[field.field_key] = _timer_base_value(
+                company, field, fy, trigger)
+        for source_key, source_field in source_fields.items():
+            if source_key not in snapshot:
+                snapshot[source_key] = _timer_base_value(
+                    company, source_field, fy, trigger)
+        touched = False
+        for field in fields:
+            target_fy = (fy if field.data_table == IndustryField.DataTable.FINANCE
+                         else None)
+            before = snapshot[field.field_key]
+            op = str(field.timer_op or '').upper()
+            source_key = str(field.timer_value_field or '').strip()
+            timer_value = snapshot[source_key] if source_key else field.timer_value
+            try:
+                after = (copy.deepcopy(timer_value) if op == 'SET'
+                         else ops.apply(before, op, copy.deepcopy(timer_value)))
+            except Exception:  # noqa: BLE001 - 非法配置已在导入时提示，运行时跳过
+                continue
+            row = CompanyFieldValue.objects.filter(
+                company=company, field_key=field.field_key,
+                fiscal_year=target_fy).first()
+            if row is None:
+                CompanyFieldValue.objects.create(
+                    company=company, field_key=field.field_key, fiscal_year=target_fy,
+                    value=after, version=1)
+            elif row.value != after:
+                row.value = after
+                row.version += 1
+                row.save(update_fields=['value', 'version', 'updated_at'])
+            else:
+                continue
+            touched = True
+            if after != before:
+                FieldLog.objects.create(
                     company=company, field_key=field.field_key,
-                    fiscal_year=target_fy).first()
-                if row is None:
-                    CompanyFieldValue.objects.create(
-                        company=company, field_key=field.field_key, fiscal_year=target_fy,
-                        value=after, version=1)
-                elif row.value != after:
-                    row.value = after
-                    row.version += 1
-                    row.save(update_fields=['value', 'version', 'updated_at'])
-                else:
-                    continue
-                touched = True
-                if after != before:
-                    FieldLog.objects.create(
-                        company=company, field_key=field.field_key,
-                        data_table=field.data_table, event=FieldLog.Event.VALUE_CHANGE,
-                        op=op, before_raw=before, after_raw=after,
-                        source=FieldLog.Source.FY_TIMER, round_no=0,
-                        operator_id=getattr(user, 'id', None),
-                        operator_username=getattr(user, 'username', ''),
-                    )
-            if touched:
-                any_company_touched = True
-                recompute_company_fields(
-                    company, fiscal_year=fy, operator=user,
-                    log_source=FieldLog.Source.CALC)
+                    data_table=field.data_table, event=FieldLog.Event.VALUE_CHANGE,
+                    op=op, before_raw=before, after_raw=after,
+                    source=FieldLog.Source.FY_TIMER, round_no=0,
+                    operator_id=getattr(user, 'id', None),
+                    operator_username=getattr(user, 'username', ''),
+                )
+        if touched:
+            any_company_touched = True
+            recompute_company_fields(
+                company, fiscal_year=fy, operator=user,
+                log_source=FieldLog.Source.CALC)
     if any_company_touched:
         from apps.common.broadcast import emit_resource_changed_after_commit
 
@@ -549,15 +560,21 @@ def _timer_base_value(company, field, fy, trigger):
 def _seed_first_year_finance_values(fy: FiscalYear) -> int:
     """将首个财年开启前暂存在无财年行的财务初始值迁入该财年。"""
     from apps.competition.industries.models import CompanyFieldValue, IndustryField
+    from apps.competition.industries.services import company_industry_field_map
 
-    finance_keys = list(
-        IndustryField.objects.filter(data_table=IndustryField.DataTable.FINANCE)
-        .values_list('field_key', flat=True))
-    if not finance_keys:
-        return 0
+    all_fields = list(IndustryField.objects.all())
+    companies = {company.id: company for company in Company.objects.all()}
     created = 0
     for row in CompanyFieldValue.objects.filter(
-            fiscal_year__isnull=True, field_key__in=finance_keys):
+            fiscal_year__isnull=True):
+        company = companies.get(row.company_id)
+        if company is None:
+            continue
+        definition = company_industry_field_map(
+            company, all_fields).get(row.field_key)
+        if (definition is None
+                or definition.data_table != IndustryField.DataTable.FINANCE):
+            continue
         _, was_created = CompanyFieldValue.objects.get_or_create(
             company_id=row.company_id, field_key=row.field_key, fiscal_year=fy,
             defaults={'value': row.value, 'version': 1},
