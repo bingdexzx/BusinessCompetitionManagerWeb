@@ -10,20 +10,20 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
 
+    # 文件名保留 squash 时的 0006 后缀（库中已记录该键，改名会让已建库重跑建表）；
+    # replaces 只列真正发布过的迁移，school → firm 的换算见 0002_user_firm
     replaces = [
         ('accounts', '0001_initial'),
         ('accounts', '0002_alter_user_email'),
         ('accounts', '0003_loginthrottle'),
         ('accounts', '0004_user_avatar'),
         ('accounts', '0005_user_update_log_seen_id_updatelog'),
-        ('accounts', '0006_user_firm'),
     ]
 
     initial = True
 
     dependencies = [
         ('auth', '0012_alter_user_first_name_max_length'),
-        ('firms', '0001_initial'),
     ]
 
     operations = [
@@ -60,7 +60,6 @@ class Migration(migrations.Migration):
                 ('avatar', models.TextField(blank=True, default='', verbose_name='头像 URL')),
                 ('token_version', models.PositiveIntegerField(default=0, verbose_name='令牌版本')),
                 ('update_log_seen_id', models.PositiveBigIntegerField(default=0, verbose_name='已读更新日志 ID')),
-                ('firm', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='users', to='firms.firm', verbose_name='所在商社')),
                 ('groups', models.ManyToManyField(blank=True, help_text='The groups this user belongs to. A user will get all permissions granted to each of their groups.', related_name='user_set', related_query_name='user', to='auth.group', verbose_name='groups')),
                 ('user_permissions', models.ManyToManyField(blank=True, help_text='Specific permissions for this user.', related_name='user_set', related_query_name='user', to='auth.permission', verbose_name='user permissions')),
             ],

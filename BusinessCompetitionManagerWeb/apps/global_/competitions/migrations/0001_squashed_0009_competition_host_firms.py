@@ -7,6 +7,8 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
 
+    # 同 accounts：文件名保留 0009 后缀，replaces 只列真正发布过的迁移，
+    # host_schools → host_firms 的换算见 0002_host_firms
     replaces = [
         ('competitions', '0001_initial'),
         ('competitions', '0002_competition_code'),
@@ -16,13 +18,11 @@ class Migration(migrations.Migration):
         ('competitions', '0006_role_permissions'),
         ('competitions', '0007_competition_rules_frozen'),
         ('competitions', '0008_competitionstatusevent'),
-        ('competitions', '0009_competition_host_firms'),
     ]
 
     initial = True
 
     dependencies = [
-        ('firms', '0001_initial'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -35,7 +35,6 @@ class Migration(migrations.Migration):
                 ('code', models.CharField(blank=True, max_length=32, unique=True, verbose_name='比赛代码（统一编号用，D13）')),
                 ('cover_image', models.TextField(blank=True, verbose_name='展示图片')),
                 ('ticket_image', models.TextField(blank=True, verbose_name='纪念票图')),
-                ('host_firms', models.ManyToManyField(blank=True, related_name='hosted_competitions', to='firms.firm', verbose_name='主办商社')),
                 ('location', models.CharField(blank=True, max_length=200, verbose_name='比赛地点')),
                 ('staffing_info', models.TextField(blank=True, verbose_name='人员安排信息')),
                 ('dashboard_layout', models.JSONField(blank=True, default=dict, verbose_name='仪表盘布局')),
