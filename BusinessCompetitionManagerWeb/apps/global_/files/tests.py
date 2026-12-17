@@ -89,6 +89,7 @@ class FileUploadTests(MediaRootTestCase):
         resp = self.client.get(data['url'])
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.headers.get('Content-Type'), 'image/png')
+        self.assertEqual(resp.headers.get('Cache-Control'), 'private, max-age=86400')
         self.assertEqual(b''.join(resp.streaming_content), content)
 
     def test_upload_rejects_bad_extension(self):

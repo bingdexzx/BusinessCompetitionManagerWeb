@@ -155,11 +155,14 @@ class ServeFileView(APIView):
         if not relative.startswith(ALLOWED_VIEW_DIRS):
             return _error(404, '文件不存在')
         content_type, _ = mimetypes.guess_type(str(target))
-        return FileResponse(
+        response = FileResponse(
             open(target, 'rb'),
             content_type=content_type or 'application/octet-stream',
             as_attachment=False,
         )
+        # 落盘文件名为 uuid/内容哈希，同一 URL 内容不可变：允许浏览器私有缓存，避免地图背景等大图重复拉取
+        response['Cache-Control'] = 'private, max-age=86400'
+        return response
 
 
 class MapBackgroundView(APIView):
