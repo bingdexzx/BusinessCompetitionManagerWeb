@@ -40,3 +40,4 @@ tools/package-studio/.venv/
 BusinessCompetitionManagerWebFrontend/.design-qa-tmp/
 BusinessCompetitionManagerWebFrontend/.design-qa/reports/
 BusinessCompetitionManagerWebFrontend/.design-qa/actual/
+.scratch/
