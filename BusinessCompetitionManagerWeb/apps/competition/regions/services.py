@@ -247,23 +247,39 @@ def _location_tokens(raw) -> set[str]:
     return {part.strip() for part in parts if part.strip()}
 
 
-def company_belongs_to_region(company, region) -> bool:
-    """公司是否属于该区域：``Company.region`` 指向它，或「所在区域」包含该区域名。
+def _tokens_to_region_names(tokens) -> list[str]:
+    """location 记号 → 区域名：命中地图节点名（城市点位等）时换成其所属 region（省），
+    未命中按原值保留（兼容直接写省名的旧数据与经管「所在省份」）。"""
+    tokens = [token for token in tokens if token]
+    if not tokens:
+        return []
+    from apps.competition.basedata.models import MapNode
 
-    所在区域支持多值：``"华东,华南"``、``"华东、华南"``、``["华东","华南"]`` 均可。
+    node_region = dict(
+        MapNode.objects.filter(name__in=tokens).exclude(region='')
+        .values_list('name', 'region'))
+    return [node_region.get(token, token) for token in tokens]
+
+
+def company_belongs_to_region(company, region) -> bool:
+    """公司是否属于该区域：``Company.region`` 指向它，或「所在区域」解析出的区域名包含它。
+
+    所在区域支持多值：``"华东,华南"``、``"华东、华南"``、``["华东","华南"]`` 均可；
+    记号命中地图节点名（城市点位）时按节点所属省份归属，否则按区域名本身归属。
     """
     if company.region_id and company.region_id == region.id:
         return True
     location = _company_field_value(company.id, LOCATION_FIELD_KEY)
-    return (region.name or '').strip() in _location_tokens(location)
+    return (region.name or '').strip() in _tokens_to_region_names(_location_tokens(location))
 
 
 _UNSET = object()
 
 
 def company_region_names(company, location_value=_UNSET) -> list[str]:
-    """公司所属区域名列表：``Company.region`` 优先，再补「所在区域」字段中的其他区域名。
+    """公司所属区域名列表：``Company.region`` 优先，再补「所在区域」解析出的其他区域名。
 
+    location 记号命中地图节点名（城市点位）时换成其所属省份；未命中按原值保留。
     ``location_value`` 可传预取到的字段值（``None`` 表示没有该值），避免批量读取时重复查询。
     """
     names: list[str] = []
@@ -273,7 +289,7 @@ def company_region_names(company, location_value=_UNSET) -> list[str]:
             names.append(primary)
     if location_value is _UNSET:
         location_value = _company_field_value(company.id, LOCATION_FIELD_KEY)
-    for name in sorted(_location_tokens(location_value)):
+    for name in _tokens_to_region_names(sorted(_location_tokens(location_value))):
         if name not in names:
             names.append(name)
     return names
