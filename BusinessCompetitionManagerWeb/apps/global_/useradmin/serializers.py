@@ -20,7 +20,7 @@ class MembershipSummarySerializer(serializers.Serializer):
 class UserSerializer(serializers.Serializer):
     """账号列表项 / 详情。
 
-    形状：id/username/displayName/email/school{id,name}/isSuperuser/isActive/
+    形状：id/username/displayName/email/firm{id,name}/isSuperuser/isActive/
     createdAt/memberships[]。
     """
 
@@ -28,16 +28,16 @@ class UserSerializer(serializers.Serializer):
     username = serializers.CharField(read_only=True)
     displayName = serializers.CharField(source='display_name', default='')
     email = serializers.EmailField(allow_null=True, default=None)
-    school = serializers.SerializerMethodField()
+    firm = serializers.SerializerMethodField()
     isSuperuser = serializers.BooleanField(source='is_superuser')
     isActive = serializers.BooleanField(source='is_active')
     createdAt = serializers.DateTimeField(source='date_joined')
     memberships = serializers.SerializerMethodField()
 
-    def get_school(self, obj):
-        if not obj.school_id:
+    def get_firm(self, obj):
+        if not obj.firm_id:
             return None
-        return {'id': obj.school_id, 'name': obj.school.name}
+        return {'id': obj.firm_id, 'name': obj.firm.name}
 
     def get_memberships(self, obj):
         # 列表批量序列化时由视图预取（context['memberships_by_user']），避免 N+1

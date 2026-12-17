@@ -240,7 +240,7 @@ def build_endpoints(cid: int | None, samples: dict | None = None) -> list[dict]:
         {'label': '发件箱', 'method': 'GET', 'path': '/api/messages/sent', 'scope': False},
         {'label': '通讯录', 'method': 'GET', 'path': '/api/messages/address-book',
          'scope': False},
-        {'label': '学校列表', 'method': 'GET', 'path': '/api/schools', 'scope': False},
+        {'label': '商社列表', 'method': 'GET', 'path': '/api/firms', 'scope': False},
         {'label': '用户列表', 'method': 'GET', 'path': '/api/users?page=1&pageSize=50',
          'scope': False},
         {'label': '插件注册表', 'method': 'GET', 'path': '/api/plugins', 'scope': False},

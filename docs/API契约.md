@@ -43,7 +43,8 @@
 | **补录** 结算试算 / 导出 | `POST /settlement/preview`、`GET /settlement/export`（xlsx）（`settlement/urls.py` L11-12） |
 | **补录** 地图配置 / QGIS 导入 | `GET /basedata/map-settings`、`POST /basedata/map-import`（`.zip` / `.qgz`）（`basedata/urls.py` L9-10） |
 | **补录** 股票模块 | `/competitions/{cid}/stock/*`（11 条路由：行情/交易/资金账户/同步），见 §12（`stock/urls.py`） |
-| **补录** 学校详情 / 我的纪念票 | `GET/PATCH/DELETE /schools/{id}`、`GET /me/tickets`（`schools/urls.py` L7、`profiles/urls.py` L7） |
+| **更名（2026-12-17）** 学校 → 商社 | 原「学校」概念全栈更名为「商社」：模型 `School`→`Firm`（应用 `firms`）、`User.school`→`User.firm`、`Competition.host_schools`→`Competition.host_firms`；接口 `/schools`→`/firms`、`schoolId`→`firmId`、`school`/`schoolName`→`firm`/`firmName`、`hostSchoolIds`/`hostSchoolNames`/`hostSchoolId`/`hostSchoolName`→`hostFirmIds`/`hostFirmNames`/`hostFirmId`/`hostFirmName`；原学校数据不迁移（商社记录与主办商社关系清空重建） |
+| **补录** 商社详情 / 我的纪念票 | `GET/PATCH/DELETE /firms/{id}`、`GET /me/tickets`（`firms/urls.py` L7、`profiles/urls.py` L7） |
 | **新增（2026-12-01）** 字段类型 | 产业字段新增 `DICT` / `LIST`；合同效果 `ADD/SUB` 支持字典/列表容器语义（提交 `7b54745`、`1d84299`） |
 | **新增（2026-12-16）** 规则冻结逃生口 | `POST /competitions/{cid}/package-requests/force-unfreeze`（仅系统超管；`{reason?}` → `{ok, unfrozen, failedJobs}`；未冻结返回 409）：解除 `rules_frozen`，卡住的 PENDING/RUNNING 导入任务与关联的已批准变更申请标 FAILED，并广播 `packages`（`packages/urls.py`、`global_/jobs/services.py`） |
 | **补充（2026-12-16）** 无财年合同落账 | 非补录且未绑定 `fiscalYearId` 的合同，落账时若存在进行中财年自动挂到该 OPEN 财年（效果、字段日志、公式重算一并跟随）；无进行中财年维持原行为（`contracts/engine.py`） |
@@ -57,25 +58,25 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/auth/register` | 注册 `{username, password, email, displayName, schoolId?}`——`displayName` 为**真实姓名，必填**（≤100，全站展示用）；密码 8–128 位并通过 Django 密码强度校验（常见密码/纯数字/与账号相似会被拒） |
+| POST | `/auth/register` | 注册 `{username, password, email, displayName, firmId?}`——`displayName` 为**真实姓名，必填**（≤100，全站展示用）；密码 8–128 位并通过 Django 密码强度校验（常见密码/纯数字/与账号相似会被拒） |
 | POST | `/auth/login` | 登录 `{username, password}` → `{access, refresh, user}` |
 | POST | `/auth/refresh` | 刷新 `{refresh}` → `{access}`（校验 tokenVersion；改密/停用后旧 refresh 失效） |
 | GET | `/me` | 个人信息（含 memberships：各比赛身份） |
-| PATCH | `/me` | 更新 `{displayName?, avatar?, email?, schoolId?}` → 用户信息（含 memberships） |
+| PATCH | `/me` | 更新 `{displayName?, avatar?, email?, firmId?}` → 用户信息（含 memberships） |
 | GET | `/me/devices` | 本人登录设备列表 |
 | GET/POST | `/update-logs` | 更新日志列表（最近 100 条）/ 发布 `{version, title, content}`（仅系统超管；版本号唯一） |
 | GET | `/update-logs/latest` | 当前账号是否需要看更新：`{log, shouldShow}`（按已读游标；无日志时 `log=null`） |
 | POST | `/update-logs/{id}/read` | 关闭更新弹窗后推进已读游标 `{seen}`（只前进不后退） |
 
-## 2. 学校 / 比赛 / 成员
+## 2. 商社 / 比赛 / 成员
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET/POST | `/schools` | 学校列表（GET 公开，`?q=`，最多 200 条）/ 创建 `{name, region?}`（系统超管） |
-| GET/PATCH/DELETE | `/schools/{id}` | 学校详情（公开）/ 改名、改地区 / 删除（写=系统超管；删除后账号的学校置空） |
-| GET/POST | `/competitions` | 比赛列表（系统超管全量；其他用户仅本人有身份的比赛）/ 创建 `{name, code?, coverImage?, ticketImage?, hostSchoolIds[]（必填，兼容 hostSchoolId）, location?, staffingInfo?}`（系统超管） |
+| GET/POST | `/firms` | 商社列表（GET 公开，`?q=`，最多 200 条）/ 创建 `{name, region?}`（系统超管） |
+| GET/PATCH/DELETE | `/firms/{id}` | 商社详情（公开）/ 改名、改地区 / 删除（写=系统超管；删除后账号的商社置空） |
+| GET/POST | `/competitions` | 比赛列表（系统超管全量；其他用户仅本人有身份的比赛）/ 创建 `{name, code?, coverImage?, ticketImage?, hostFirmIds[]（必填，兼容 hostFirmId）, location?, staffingInfo?}`（系统超管） |
 | GET | `/competitions/{cid}` | 比赛详情（含 code/status；非成员 403） |
-| PATCH | `/competitions/{cid}/meta` | 完善比赛信息 `{name?, code?, coverImage?, ticketImage?, hostSchoolIds?, location?, staffingInfo?}`（系统超管） |
+| PATCH | `/competitions/{cid}/meta` | 完善比赛信息 `{name?, code?, coverImage?, ticketImage?, hostFirmIds?, location?, staffingInfo?}`（系统超管） |
 | POST | `/competitions/{cid}/transition` | 生命周期 `{target}`：CREATED→PACKAGE_IMPORTED→ENROLLING→RUNNING→SETTLING→CLOSED（系统超管） |
 | POST | `/competitions/{cid}/rollback` | 受控回退到更早状态 `{target, note?}`（系统超管；写 `CompetitionStatusEvent` 审计） |
 | POST | `/competitions/{cid}/cancel` | 取消比赛 `{note?}`：状态置 CLOSED，审计 action=CANCEL（系统超管） |

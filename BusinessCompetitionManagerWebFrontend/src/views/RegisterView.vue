@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { WarningFilled } from '@element-plus/icons-vue'
 import * as api from '@/api'
-import type { School } from '@/api/types'
+import type { Firm } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 
@@ -22,7 +22,7 @@ const form = reactive({
   password: '',
   email: '',
   displayName: '',
-  schoolId: null as number | null,
+  firmId: null as number | null,
 })
 
 const rules: FormRules = {
@@ -35,8 +35,15 @@ const rules: FormRules = {
     { min: 8, max: 64, message: '密码长度需为 8-64 位', trigger: 'blur' },
   ],
   email: [
-    { required: true, message: '请输入邮箱', trigger: 'blur' },
-    { type: 'email', message: '请输入有效的邮箱地址', trigger: ['blur', 'change'] },
+    {
+      trigger: ['blur', 'change'],
+      validator: (_rule, value: string, callback: (error?: Error) => void) => {
+        const v = (value || '').trim()
+        if (!v) return callback() // 邮箱可选：留空不校验格式
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return callback(new Error('请输入有效的邮箱地址'))
+        callback()
+      },
+    },
   ],
   // 真实姓名（落库到 User.display_name）：必填，全站展示即用这个姓名
   displayName: [
@@ -45,25 +52,25 @@ const rules: FormRules = {
   ],
 }
 
-// ---------- 学校选择：远程搜索（仅搜索，不允许自建） ----------
-const schoolOptions = ref<School[]>([])
-const schoolsLoading = ref(false)
+// ---------- 商社选择：远程搜索（仅搜索，不允许自建） ----------
+const firmOptions = ref<Firm[]>([])
+const firmsLoading = ref(false)
 
-async function searchSchools(query: string): Promise<void> {
-  schoolsLoading.value = true
+async function searchFirms(query: string): Promise<void> {
+  firmsLoading.value = true
   try {
-    schoolOptions.value = await api.getSchools(query.trim() || undefined)
+    firmOptions.value = await api.getFirms(query.trim() || undefined)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '学校搜索失败'))
+    ElMessage.error(errorMessage(err, '商社搜索失败'))
   } finally {
-    schoolsLoading.value = false
+    firmsLoading.value = false
   }
 }
 
 // 下拉展开时补一次列表，避免初始为空
-function onSchoolVisibleChange(visible: boolean): void {
-  if (visible && schoolOptions.value.length === 0) {
-    void searchSchools('')
+function onFirmVisibleChange(visible: boolean): void {
+  if (visible && firmOptions.value.length === 0) {
+    void searchFirms('')
   }
 }
 
@@ -78,9 +85,9 @@ async function onSubmit(): Promise<void> {
     await api.register({
       username: form.username.trim(),
       password: form.password,
-      email: form.email.trim(),
+      email: form.email.trim() || null,
       displayName: form.displayName.trim(), // 真实姓名：必填
-      schoolId: form.schoolId,
+      firmId: form.firmId,
     })
     ElMessage.success('注册成功，正在登录…')
     // 注册成功后自动登录，进入比赛列表
@@ -147,7 +154,7 @@ async function onSubmit(): Promise<void> {
             <el-input
               v-model="form.email"
               type="email"
-              placeholder="邮箱"
+              placeholder="邮箱（可选）"
               aria-label="邮箱"
 
               autocomplete="email"
@@ -165,24 +172,24 @@ async function onSubmit(): Promise<void> {
               @input="errorText = ''"
             />
           </el-form-item>
-          <el-form-item prop="schoolId">
+          <el-form-item prop="firmId">
             <el-select
-              v-model="form.schoolId"
-              class="school-select"
-              placeholder="所在学校（可选，输入搜索）"
-              aria-label="所在学校"
+              v-model="form.firmId"
+              class="firm-select"
+              placeholder="所在商社（可选，输入搜索）"
+              aria-label="所在商社"
 
               filterable
               remote
               clearable
-              :remote-method="searchSchools"
-              :loading="schoolsLoading"
-              @visible-change="onSchoolVisibleChange"
+              :remote-method="searchFirms"
+              :loading="firmsLoading"
+              @visible-change="onFirmVisibleChange"
               @change="errorText = ''"
             >
-              <el-option v-for="school in schoolOptions" :key="school.id" :label="school.name" :value="school.id">
-                <span>{{ school.name }}</span>
-                <span class="school-region">{{ school.region }}</span>
+              <el-option v-for="firm in firmOptions" :key="firm.id" :label="firm.name" :value="firm.id">
+                <span>{{ firm.name }}</span>
+                <span class="firm-region">{{ firm.region }}</span>
               </el-option>
             </el-select>
           </el-form-item>
@@ -296,10 +303,10 @@ async function onSubmit(): Promise<void> {
 .login-error {
   margin-bottom: 16px;
 }
-.school-select {
+.firm-select {
   width: 100%;
 }
-.school-region {
+.firm-region {
   float: right;
   font-size: 12px;
   color: var(--color-text-tertiary);

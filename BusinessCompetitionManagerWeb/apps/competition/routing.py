@@ -8,7 +8,7 @@
 from apps.common.context import get_competition_alias
 
 GLOBAL_APPS = {
-    'accounts', 'useradmin', 'schools', 'competitions', 'memberships', 'logs',
+    'accounts', 'useradmin', 'firms', 'competitions', 'memberships', 'logs',
     'teams', 'invites', 'profiles', 'inmail', 'packages', 'plugins', 'jobs',
     'sysconfig', 'files',
     'admin', 'auth', 'contenttypes', 'sessions', 'messages', 'staticfiles',

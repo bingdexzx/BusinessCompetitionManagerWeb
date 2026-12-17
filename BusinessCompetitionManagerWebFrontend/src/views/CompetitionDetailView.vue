@@ -21,7 +21,7 @@ import {
   type MemberIdentity,
   type PackageChangeRequest,
   type PackageRecord,
-  type School,
+  type Firm,
 } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import { useCatalog } from '@/composables/useCatalog'
@@ -173,7 +173,7 @@ const editForm = ref({
   code: '',
   coverImage: '',
   ticketImage: '',
-  hostSchoolIds: [] as number[],
+  hostFirmIds: [] as number[],
   location: '',
 })
 const coverUploading = ref(false)
@@ -221,12 +221,12 @@ async function onCoverSelected(file: UploadFile): Promise<void> {
 }
 const editRules: FormRules = {
   name: [{ required: true, message: '请输入比赛名称', trigger: 'blur' }],
-  hostSchoolIds: [
-    { required: true, type: 'array', min: 1, message: '请选择至少一所办赛学校', trigger: 'change' },
+  hostFirmIds: [
+    { required: true, type: 'array', min: 1, message: '请选择至少一家主办商社', trigger: 'change' },
   ],
 }
-const schools = ref<School[]>([])
-const schoolsLoading = ref(false)
+const firms = ref<Firm[]>([])
+const firmsLoading = ref(false)
 async function openEdit(): Promise<void> {
   const comp = competition.value
   if (!comp) return
@@ -235,17 +235,17 @@ async function openEdit(): Promise<void> {
     code: comp.code,
     coverImage: comp.coverImage,
     ticketImage: comp.ticketImage ?? '',
-    hostSchoolIds: [...(comp.hostSchoolIds ?? [])],
+    hostFirmIds: [...(comp.hostFirmIds ?? [])],
     location: comp.location,
   }
   showEdit.value = true
-  schoolsLoading.value = true
+  firmsLoading.value = true
   try {
-    schools.value = await api.getSchools()
+    firms.value = await api.getFirms()
   } catch (err) {
     ElMessage.error(errorMessage(err, '保存失败'))
   } finally {
-    schoolsLoading.value = false
+    firmsLoading.value = false
   }
 }
 async function submitEdit(): Promise<void> {
@@ -261,7 +261,7 @@ async function submitEdit(): Promise<void> {
       code: editForm.value.code.trim() || undefined,
       coverImage: editForm.value.coverImage.trim(),
       ticketImage: editForm.value.ticketImage.trim(),
-      hostSchoolIds: editForm.value.hostSchoolIds,
+      hostFirmIds: editForm.value.hostFirmIds,
       location: editForm.value.location.trim() || undefined,
     })
     ElMessage.success('比赛信息已更新')
@@ -664,8 +664,8 @@ onMounted(() => {
           <el-tag :type="statusTagType(competition.status)">{{ competition.statusLabel }}</el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="地点">{{ competition.location || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="办赛学校">
-          {{ competition.hostSchoolNames?.join('、') || '—' }}
+        <el-descriptions-item label="主办商社">
+          {{ competition.hostFirmNames?.join('、') || '—' }}
         </el-descriptions-item>
         <el-descriptions-item label="创建时间" :span="2">
           {{ formatDateTime(competition.createdAt) }}
@@ -1155,17 +1155,17 @@ onMounted(() => {
             />
           </div>
         </el-form-item>
-        <el-form-item label="办赛学校" prop="hostSchoolIds">
+        <el-form-item label="主办商社" prop="hostFirmIds">
           <el-select
-            v-model="editForm.hostSchoolIds"
+            v-model="editForm.hostFirmIds"
             multiple
-            :loading="schoolsLoading"
+            :loading="firmsLoading"
             filterable
             clearable
-            placeholder="必选，至少选择一所办赛学校"
+            placeholder="必选，至少选择一家主办商社"
             style="width: 100%"
           >
-            <el-option v-for="s in schools" :key="s.id" :label="s.name" :value="s.id" />
+            <el-option v-for="s in firms" :key="s.id" :label="s.name" :value="s.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="地点">

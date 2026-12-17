@@ -170,7 +170,7 @@
     {
       "id": "global-apps",
       "label": "全局域应用（apps.global_）",
-      "subtitle": "账号、学校、比赛元数据、成员/队伍、日志、比赛包、系统配置等 15 个应用",
+      "subtitle": "账号、商社、比赛元数据、成员/队伍、日志、比赛包、系统配置等 15 个应用",
       "kind": "component",
       "module": "global-domain",
       "facts": [

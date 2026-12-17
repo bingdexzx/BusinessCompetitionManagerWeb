@@ -206,8 +206,8 @@ components:
 - `needs-design-decision`：el-pagination 每页条数选择器无可访问名称（EP 不透传 aria）。
 - StockMarketView CSS 侧 MA 图例色仍为字面量（JS 侧已单源化）。
 - 实现偏差（2026-12-17 核对，待代码侧跟进）：
-  - 筛选行「查询」按钮在 UserManagementView / SchoolManageView / AuditLogView / LogsView / PluginsView / FieldLogsView 仍为 `type="primary"`，与「整页只保留一个 primary」不一致；
-  - 内联宽度：AuditLogView（170/180/320px）、UserManagementView（240px）、SchoolManageView（200px）等筛选控件未使用 `.search-input` / `.filter-*`；
+  - 筛选行「查询」按钮在 UserManagementView / FirmManageView / AuditLogView / LogsView / PluginsView / FieldLogsView 仍为 `type="primary"`，与「整页只保留一个 primary」不一致；
+  - 内联宽度：AuditLogView（170/180/320px）、UserManagementView（240px）、FirmManageView（200px）等筛选控件未使用 `.search-input` / `.filter-*`；
   - `MobileCards` 已接入 11 个列表视图；ContractsView / StockMarketView / StockManageView / SettingsView 仍为桌面表格（DynamicDataView 为明确豁免）；
   - AppLayout.vue:54 与 MapsManager.vue:3946 仍自写 `matchMedia`；
   - 刷新按钮：DashboardView 缺 `:loading`、RegionOverviewView 手工 el-icon；

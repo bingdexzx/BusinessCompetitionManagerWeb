@@ -7,7 +7,7 @@
 > **第二轮（拿到测试账号 RICE 后，登录后页面渲染验证）**：
 > - 发现并修复 el-link 无 href 时不具备键盘语义（`<a>` 无 tabindex、Enter 不触发）——三处改用 `el-button link`（原生 button），实测：Tab 10 步可达合同按钮，Enter 成功导航至合同详情。blocker 彻底关闭。
 > - 修复共享层 a11y：TopBar 比赛切换器/合同/股票筛选控件与搜索框 aria-label、Settings 开关与表格内数字输入 aria-label、FiscalYearBadge 可见文本与可访问名一致、AppSidebar 组标题对比度（#9ca3af→--el-text-color-regular）、AppLayout 内容区改 `<main>`（所有登录后页面获得 main landmark）、AppSidebar 根改 `<aside>`、el-menu-item-group 加 `role="group"`。
-> - **Major 7 移动适配完成**：15 张表格 × 11 个视图接入 MobileCards/useBreakpoint（UserManagement、FieldLogs、Settlement×4、Logs、UpdateLogs、Plugins、SchoolManage、StockAdmin×2、FiscalSnapshots、CompanyManagement、Fiscal）；**DynamicDataView 例外**——列完全由数据模式动态生成（5 种特殊渲染+关系列），MobileCards 静态列模型不适配，按报告兜底方案保留横向滚动。375px 视口实测：有数据的 4 页正确渲染卡片（7/20/1/30 张），空数据页正确显示卡片空态；桌面端回归确认表格正常（1/1/1/3 张可见）。
+> - **Major 7 移动适配完成**：15 张表格 × 11 个视图接入 MobileCards/useBreakpoint（UserManagement、FieldLogs、Settlement×4、Logs、UpdateLogs、Plugins、FirmManage、StockAdmin×2、FiscalSnapshots、CompanyManagement、Fiscal）；**DynamicDataView 例外**——列完全由数据模式动态生成（5 种特殊渲染+关系列），MobileCards 静态列模型不适配，按报告兜底方案保留横向滚动。375px 视口实测：有数据的 4 页正确渲染卡片（7/20/1/30 张），空数据页正确显示卡片空态；桌面端回归确认表格正常（1/1/1/3 张可见）。
 > - 复验：vue-tsc / eslint / vitest 8 用例 / 桌面+移动双端截图。
 >
 > **遗留（needs-design-decision / Element Plus 上游限制）**：
@@ -49,7 +49,7 @@
 
 ### 2. 公开表单页输入缺少可访问名称（仅 placeholder）
 
-- Evidence: 登录页两个输入经 DOM 检查确认无 aria-label/labelledby/title（仅 `placeholder="用户名"/"密码"`，axe 在该页漏报）；注册页学校下拉被 axe 实锤 critical（[RegisterView.vue:163-179](../../src/views/RegisterView.vue) el-select 无 label），displayName 等同为无 label 仅 placeholder 模式（RegisterView.vue:153-161）。
+- Evidence: 登录页两个输入经 DOM 检查确认无 aria-label/labelledby/title（仅 `placeholder="用户名"/"密码"`，axe 在该页漏报）；注册页商社下拉被 axe 实锤 critical（[RegisterView.vue:163-179](../../src/views/RegisterView.vue) el-select 无 label），displayName 等同为无 label 仅 placeholder 模式（RegisterView.vue:153-161）。
 - 触发场景：读屏用户登录/注册时听到的是无名编辑框；placeholder 在输入后消失，明眼用户也会失去字段提示。
 - Recommended fix: el-form-item 加 `label` 属性（注册页可见 label 也是 UX 收益）；至少给 el-input/el-select 传 `aria-label`。
 
@@ -78,7 +78,7 @@
 
 ### 7. 11 个表格为主的列表页无移动端适配
 
-- Evidence（均含 el-table、无 @media/matchMedia/MobileCards）: UserManagementView、FieldLogsView、SettlementView、LogsView、UpdateLogsView、PluginsView、SchoolManageView、StockAdminView、FiscalSnapshotsView、CompanyManagementView、DynamicDataView。
+- Evidence（均含 el-table、无 @media/matchMedia/MobileCards）: UserManagementView、FieldLogsView、SettlementView、LogsView、UpdateLogsView、PluginsView、FirmManageView、StockAdminView、FiscalSnapshotsView、CompanyManagementView、DynamicDataView。
 - 背景矛盾：断点体系（useBreakpoint.ts + variables.scss 1024/640 + MobileCards 组件）已经建成，但 useBreakpoint 全项目仅 [SearchToggle.vue:44](../../src/components/common/SearchToggle.vue) 一处调用，MobileCards 仅 MapsManager 使用——**体系存在、推广失败**。
 - 触发场景：≤640px 手机上这些页面仍渲染横向滚动表格，且全局 640px 断点会对 el-form/el-dialog 做重排，交互可用性下降明显。
 - Recommended fix: 优先级从高（赛事管理员现场用手机高频页：UserManagementView、FieldLogsView）逐步接 MobileCards / useBreakpoint；其余页面至少接受横向滚动。

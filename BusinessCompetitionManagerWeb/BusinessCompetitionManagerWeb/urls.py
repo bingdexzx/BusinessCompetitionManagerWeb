@@ -37,7 +37,7 @@ urlpatterns = [
     # 全局域
     path('api/', include('apps.global_.accounts.urls')),
     path('api/', include('apps.global_.useradmin.urls')),  # 用户管理（仅系统超管）
-    path('api/', include('apps.global_.schools.urls')),
+    path('api/', include('apps.global_.firms.urls')),
     path('api/', include('apps.global_.competitions.urls')),
     path('api/', include('apps.global_.jobs.urls')),
     path('api/', include('apps.global_.memberships.urls')),

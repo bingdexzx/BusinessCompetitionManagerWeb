@@ -13,7 +13,7 @@ from rest_framework.views import APIView
 
 from apps.common.permissions import IsSystemSuperAdmin
 from apps.common.passwords import new_password_error
-from apps.global_.schools.models import School
+from apps.global_.firms.models import Firm
 from apps.global_.useradmin.serializers import UserSerializer, memberships_by_user
 from apps.common.errors import api_error
 
@@ -83,17 +83,17 @@ def _normalize_email(raw):
     return email, None
 
 
-def _normalize_school_id(raw):
-    """清洗 schoolId：空 → None（清空学校）；无效 → (None, 错误信息)。"""
+def _normalize_firm_id(raw):
+    """清洗 firmId：空 → None（清空商社）；无效 → (None, 错误信息)。"""
     if raw is None or raw == '':
         return None, None
     try:
-        school_id = int(raw)
+        firm_id = int(raw)
     except (TypeError, ValueError):
-        return None, '学校不存在'
-    if not School.objects.filter(pk=school_id).exists():
-        return None, '学校不存在'
-    return school_id, None
+        return None, '商社不存在'
+    if not Firm.objects.filter(pk=firm_id).exists():
+        return None, '商社不存在'
+    return firm_id, None
 
 
 def _normalize_bool(raw, label):
@@ -124,7 +124,7 @@ class UserListCreateView(APIView):
         )
         keyword = (request.query_params.get('q') or '').strip()
 
-        qs = User.objects.select_related('school').order_by('-date_joined', '-id')
+        qs = User.objects.select_related('firm').order_by('-date_joined', '-id')
         if keyword:
             qs = qs.filter(
                 Q(username__icontains=keyword)
@@ -149,7 +149,7 @@ class UserListCreateView(APIView):
         password = data.get('password')
         display_name = _clean_str(data, 'displayName')
         email_raw = data.get('email')
-        school_raw = data.get('schoolId')
+        firm_raw = data.get('firmId')
         superuser_raw = data.get('isSuperuser')
 
         if not username:
@@ -176,9 +176,9 @@ class UserListCreateView(APIView):
             if unique_error:
                 return _error(unique_error)
 
-        school_id, school_error = _normalize_school_id(school_raw)
-        if school_error:
-            return _error(school_error)
+        firm_id, firm_error = _normalize_firm_id(firm_raw)
+        if firm_error:
+            return _error(firm_error)
 
         is_superuser = False
         if superuser_raw is not None:
@@ -190,7 +190,7 @@ class UserListCreateView(APIView):
             username=username,
             display_name=display_name,
             email=email,
-            school_id=school_id,
+            firm_id=firm_id,
             is_superuser=is_superuser,
             is_staff=is_superuser,
         )
@@ -208,13 +208,13 @@ class UserDetailView(APIView):
     permission_classes = [IsSystemSuperAdmin]
 
     def get(self, request, pk):
-        user = User.objects.select_related('school').filter(pk=pk).first()
+        user = User.objects.select_related('firm').filter(pk=pk).first()
         if user is None:
             return _error('用户不存在', 404)
         return _user_detail(user)
 
     def patch(self, request, pk):
-        user = User.objects.select_related('school').filter(pk=pk).first()
+        user = User.objects.select_related('firm').filter(pk=pk).first()
         if user is None:
             return _error('用户不存在', 404)
         data = request.data or {}
@@ -239,11 +239,11 @@ class UserDetailView(APIView):
                     return _error(unique_error)
             user.email = email  # 空邮箱置空（None）
 
-        if 'schoolId' in data:
-            school_id, school_error = _normalize_school_id(data.get('schoolId'))
-            if school_error:
-                return _error(school_error)
-            user.school_id = school_id
+        if 'firmId' in data:
+            firm_id, firm_error = _normalize_firm_id(data.get('firmId'))
+            if firm_error:
+                return _error(firm_error)
+            user.firm_id = firm_id
 
         if 'isActive' in data:
             is_active, bool_error = _normalize_bool(data.get('isActive'), '是否启用')

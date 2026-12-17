@@ -39,8 +39,8 @@ export interface User {
   email: string | null
   displayName: string
   avatar: string
-  school: number | null
-  schoolName: string | null
+  firm: number | null
+  firmName: string | null
   isActive: boolean
   isSuperuser: boolean
   dateJoined: string
@@ -60,16 +60,16 @@ export interface RefreshResponse {
 export interface RegisterPayload {
   username: string
   password: string
-  email: string
+  email?: string | null
   displayName?: string
-  schoolId?: number | null
+  firmId?: number | null
 }
 
 export interface UpdateMePayload {
   displayName?: string
   avatar?: string
   email?: string
-  schoolId?: number | null
+  firmId?: number | null
 }
 
 export interface UpdateLog {
@@ -88,13 +88,13 @@ export interface UpdateLogLatest {
 
 
 
-export interface School {
+export interface Firm {
   id: number
   name: string
   region: string
 }
 
-export interface CreateSchoolPayload {
+export interface CreateFirmPayload {
   name: string
   region?: string
 }
@@ -137,11 +137,11 @@ export interface Competition {
   coverImage: string
   /** 纪念票图（加入比赛时的入场券背景） */
   ticketImage?: string
-  hostSchoolIds: number[]
-  hostSchoolNames: string[]
-  /** 兼容旧字段：第一所办赛学校 */
-  hostSchoolId: number | null
-  hostSchoolName: string | null
+  hostFirmIds: number[]
+  hostFirmNames: string[]
+  /** 兼容单值字段：首个主办商社 */
+  hostFirmId: number | null
+  hostFirmName: string | null
   location: string
   staffingInfo: string
   status: string
@@ -168,9 +168,9 @@ export interface CreateCompetitionPayload {
   coverImage?: string
   /** 纪念票图：铺在加入比赛时那张票的左侧主票上 */
   ticketImage?: string
-  hostSchoolIds?: number[]
+  hostFirmIds?: number[]
   /** 兼容旧调用方 */
-  hostSchoolId?: number | null
+  hostFirmId?: number | null
   location?: string
   staffingInfo?: string
 }

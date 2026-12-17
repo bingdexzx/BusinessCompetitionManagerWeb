@@ -22,17 +22,17 @@
 - Recommended fix: 收敛到 `page-actions` 一个类；PageHeader 的 `#actions` 插槽内部固定用 `page-actions`，逐步替换。
 
 ### [major] 「刷新」按钮三种形态
-- Evidence: `:icon="Refresh"`+文本（LogsView:234、FieldLogsView:196、PluginsView:125、SchoolManageView:119 等 8+ 处）；仅 `:loading` 无图标（CompanyManagementView:11、MapsManager:8）；无图标无 loading（DashboardView:5、UserManagementView 为 :icon 无 loading）。
+- Evidence: `:icon="Refresh"`+文本（LogsView:234、FieldLogsView:196、PluginsView:125、FirmManageView:119 等 8+ 处）；仅 `:loading` 无图标（CompanyManagementView:11、MapsManager:8）；无图标无 loading（DashboardView:5、UserManagementView 为 :icon 无 loading）。
 - Observed: 同一语义动作的图标、加载态、位置（标题行 vs 筛选行）三个维度均不一致。
 - Recommended fix: 统一规范：列表刷新 = `:icon="Refresh" :loading="loading"`，位置固定在 PageHeader actions（或筛选行末尾，二选一全局拍板）。
 
 ### [major] 新建按钮双色
-- Evidence: [UserManagementView.vue:300](../../src/views/UserManagementView.vue) `type="success"`（绿）vs [SchoolManageView.vue:120](../../src/views/SchoolManageView.vue) `type="primary"`（品牌渐变）。
-- Observed: 「新建账号」绿色、「新建学校」品牌色；CompetitionsView 创建比赛为渐变 primary。
+- Evidence: [UserManagementView.vue:300](../../src/views/UserManagementView.vue) `type="success"`（绿）vs [FirmManageView.vue:120](../../src/views/FirmManageView.vue) `type="primary"`（品牌渐变）。
+- Observed: 「新建账号」绿色、「新建商社」品牌色；CompetitionsView 创建比赛为渐变 primary。
 - Recommended fix: 全站创建类主按钮统一 `type="primary"`（品牌渐变）；success 色保留给状态语义。
 
 ### [major] 内容容器两套体系
-- Evidence: `el-card` 21 个视图 vs `.panel` 11 个视图；global.scss 同时维护两套外观覆盖（.el-card 59-79 与 .panel 345-350 值几乎相同）；卡片类名增殖：table-card/block-card/chart-card/section-card/log-card/school-card/plugin-card/audit-panel 全是一次性包装。
+- Evidence: `el-card` 21 个视图 vs `.panel` 11 个视图；global.scss 同时维护两套外观覆盖（.el-card 59-79 与 .panel 345-350 值几乎相同）；卡片类名增殖：table-card/block-card/chart-card/section-card/log-card/firm-card/plugin-card/audit-panel 全是一次性包装。
 - Recommended fix: 收敛到 el-card（组件能力更全），`.panel` 保留给纯展示区块；或反之，二选一。一次性包装类名归并为共享 variant。
 
 ### [debt] 搜索框两套宽度 + 三个重名类

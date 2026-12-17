@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// 学校管理（仅系统超级管理员）：学校主数据维护——账号的「学校」归属即从此处维护。
-// 删除学校不删账号（后端 User.school 为 SET_NULL，仅清空归属）。
+// 商社管理（仅系统超级管理员）：商社主数据维护——账号的「所在商社」归属即从此处维护。
+// 删除商社不删账号（后端 User.firm 为 SET_NULL，仅清空归属）。
 import { onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
@@ -8,16 +8,16 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { createSchool, deleteSchool, getSchools, updateSchool } from '@/api'
-import type { School } from '@/api/types'
+import { createFirm, deleteFirm, getFirms, updateFirm } from '@/api'
+import type { Firm } from '@/api/types'
 import { errorMessage } from '@/utils/errors'
 
 const { isPhone } = useBreakpoint()
 const mobileColumns = [
-  { label: '地区', formatter: (row: School) => row.region || '—' },
+  { label: '地区', formatter: (row: Firm) => row.region || '—' },
 ]
 import { useResourceRefresh } from '@/composables/useNotifications'
-const schools = ref<School[]>([])
+const firms = ref<Firm[]>([])
 const loading = ref(false)
 /** 首屏骨架 → 之后刷新用 v-loading */
 const hasLoaded = ref(false);
@@ -25,16 +25,16 @@ const keyword = ref('')
 async function load(): Promise<void> {
   loading.value = true
   try {
-    schools.value = await getSchools(keyword.value.trim() || undefined)
+    firms.value = await getFirms(keyword.value.trim() || undefined)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '学校加载失败'))
+    ElMessage.error(errorMessage(err, '商社加载失败'))
   } finally {
     loading.value = false;
   hasLoaded.value = true;
   }
 }
-// 实时同步：其他超级管理员增删改学校后自动刷新（400ms 去抖合并）
-useResourceRefresh(['schools'], load)
+// 实时同步：其他超级管理员增删改商社后自动刷新（400ms 去抖合并）
+useResourceRefresh(['firms'], load)
 // ---------- 新建 / 编辑 ----------
 const dialogVisible = ref(false)
 const submitting = ref(false)
@@ -46,7 +46,7 @@ function openCreate(): void {
   form.region = ''
   dialogVisible.value = true
 }
-function openEdit(row: School): void {
+function openEdit(row: Firm): void {
   editingId.value = row.id
   form.name = row.name
   form.region = row.region || ''
@@ -55,18 +55,18 @@ function openEdit(row: School): void {
 async function onSubmit(): Promise<void> {
   const name = form.name.trim()
   if (!name) {
-    ElMessage.warning('请输入学校名称')
+    ElMessage.warning('请输入商社名称')
     return
   }
   submitting.value = true
   try {
     const payload = { name, region: form.region.trim() }
     if (editingId.value === null) {
-      await createSchool(payload)
-      ElMessage.success('学校已创建')
+      await createFirm(payload)
+      ElMessage.success('商社已创建')
     } else {
-      await updateSchool(editingId.value, payload)
-      ElMessage.success('学校已更新')
+      await updateFirm(editingId.value, payload)
+      ElMessage.success('商社已更新')
     }
     dialogVisible.value = false
     await load()
@@ -76,19 +76,19 @@ async function onSubmit(): Promise<void> {
     submitting.value = false
   }
 }
-async function onDelete(row: School): Promise<void> {
+async function onDelete(row: Firm): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `确定删除学校「${row.name}」？该学校下的账号会保留，仅清空学校归属。`,
-      '删除学校',
+      `确定删除商社「${row.name}」？该商社下的账号会保留，仅清空商社归属。`,
+      '删除商社',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
   } catch {
     return // 用户取消
   }
   try {
-    await deleteSchool(row.id)
-    ElMessage.success('学校已删除')
+    await deleteFirm(row.id)
+    ElMessage.success('商社已删除')
     await load()
   } catch (err) {
     ElMessage.error(errorMessage(err, '删除失败'))
@@ -97,14 +97,14 @@ async function onDelete(row: School): Promise<void> {
 onMounted(() => void load())
 </script>
 <template>
-  <div class="school-view page">
-    <PageHeader title="学校管理" />
-    <el-card shadow="never" class="school-card anim-fade-in-up">
+  <div class="firm-view page">
+    <PageHeader title="商社管理" />
+    <el-card shadow="never" class="firm-card anim-fade-in-up">
       <template #header>
         <div class="card-head">
           <div class="card-heading">
-            <span class="section-title">学校列表</span>
-            <span class="count-tip value-num">共 {{ schools.length }} 所</span>
+            <span class="section-title">商社列表</span>
+            <span class="count-tip value-num">共 {{ firms.length }} 家</span>
           </div>
           <div class="filter-bar">
             <el-input
@@ -117,13 +117,13 @@ onMounted(() => void load())
             />
             <el-button type="primary" :icon="Search" @click="load">查询</el-button>
             <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-            <el-button type="primary" :icon="Plus" @click="openCreate">新建学校</el-button>
+            <el-button type="primary" :icon="Plus" @click="openCreate">新建商社</el-button>
           </div>
         </div>
       </template>
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-<el-table v-if="!isPhone" :data="schools" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
-        <el-table-column prop="name" label="学校名称" min-width="220" show-overflow-tooltip />
+<el-table v-if="!isPhone" :data="firms" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
+        <el-table-column prop="name" label="商社名称" min-width="220" show-overflow-tooltip />
         <el-table-column label="地区" min-width="160">
           <template #default="{ row }">{{ row.region || '—' }}</template>
         </el-table-column>
@@ -136,17 +136,17 @@ onMounted(() => void load())
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty description="暂无学校，点击「新建学校」创建" :image-size="72" />
+          <el-empty description="暂无商社，点击「新建商社」创建" :image-size="72" />
         </template>
       </el-table>
       <MobileCards
         v-else
-        :data="schools"
+        :data="firms"
         :columns="mobileColumns"
         :loading="loading && hasLoaded"
-        :row-key="(row: School) => row.id"
+        :row-key="(row: Firm) => row.id"
         title-key="name"
-        empty-text="暂无学校，点击「新建学校」创建"
+        empty-text="暂无商社，点击「新建商社」创建"
       >
         <template #actions="{ row }">
           <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
@@ -158,12 +158,12 @@ onMounted(() => void load())
     </el-card>
     <el-dialog
       v-model="dialogVisible"
-      :title="editingId === null ? '新建学校' : '编辑学校'"
+      :title="editingId === null ? '新建商社' : '编辑商社'"
       width="420px"
     >
       <el-form label-width="96px" @submit.prevent>
         <el-form-item label="名称" required>
-          <el-input v-model="form.name" maxlength="120" placeholder="学校名称（唯一）" />
+          <el-input v-model="form.name" maxlength="120" placeholder="商社名称（唯一）" />
         </el-form-item>
         <el-form-item label="地区">
           <el-input v-model="form.region" maxlength="120" placeholder="可选，如：华东" />
@@ -177,11 +177,11 @@ onMounted(() => void load())
   </div>
 </template>
 <style scoped>
-.school-view {
+.firm-view {
   display: flex;
   flex-direction: column;
 }
-.school-card {
+.firm-card {
   margin-bottom: 16px;
 }
 .card-head {

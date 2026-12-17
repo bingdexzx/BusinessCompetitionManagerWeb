@@ -4,8 +4,8 @@ import { http } from './client'
 
 // ---------- 类型 ----------
 
-/** 学校概要 */
-export interface UserAdminSchool {
+/** 商社概要 */
+export interface UserAdminFirm {
   id: number
   name: string
 }
@@ -23,7 +23,7 @@ export interface UserAdminItem {
   username: string
   displayName: string
   email: string | null
-  school: UserAdminSchool | null
+  firm: UserAdminFirm | null
   isSuperuser: boolean
   isActive: boolean
   createdAt: string
@@ -53,7 +53,7 @@ export interface CreateUserPayload {
   password: string
   displayName: string
   email?: string
-  schoolId?: number | null
+  firmId?: number | null
   isSuperuser?: boolean
 }
 
@@ -61,7 +61,7 @@ export interface CreateUserPayload {
 export interface UpdateUserPayload {
   displayName?: string
   email?: string | null
-  schoolId?: number | null
+  firmId?: number | null
   isActive?: boolean
   isSuperuser?: boolean
 }
@@ -87,7 +87,7 @@ export function createUser(payload: CreateUserPayload): Promise<UserAdminItem> {
   return http.post<UserAdminItem>('/users', payload)
 }
 
-/** PATCH /api/users/<id> 修改 displayName/email/schoolId/isActive/isSuperuser */
+/** PATCH /api/users/<id> 修改 displayName/email/firmId/isActive/isSuperuser */
 export function updateUser(id: number, payload: UpdateUserPayload): Promise<UserAdminItem> {
   return http.patch<UserAdminItem>(`/users/${id}`, payload)
 }

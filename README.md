@@ -32,10 +32,10 @@
 
 ### 比赛与身份
 
-- **比赛**：创建与配置、生命周期状态推进、封面与票据、主办学校、比赛归档；
+- **比赛**：创建与配置、生命周期状态推进、封面与票据、主办商社、比赛归档；
   报名/进行/结算期间重新导入比赛包先进入规则变更审批，批准后进入冻结窗口，
   除审批接口外的比赛写请求返回 423，导入完成自动解冻。
-- **账号与学校**：账号、学校、用户管理、注册与登录（JWT）、设备与登录记录、登录失败限流。
+- **账号与商社**：账号、商社、用户管理、注册与登录（JWT）、设备与登录记录、登录失败限流。
 - **成员与身份**：比赛成员及身份（管理员 / 参赛代表）、激活码、队伍与队长、公司分配。
 - **个人档案**：个人资料、参赛记录、纪念票。
 
@@ -101,7 +101,7 @@
 
 ### 多库与数据隔离
 
-- **全局库**：账号、学校、比赛元数据、身份、队伍、激活码、设备、网络日志、插件注册表、
+- **全局库**：账号、商社、比赛元数据、身份、队伍、激活码、设备、网络日志、插件注册表、
   比赛包、个人档案、后台任务、系统配置、上传文件索引；
 - **比赛库**：每场比赛一个独立库 `comp_<id>`，创建比赛或导入比赛包时自动建库并执行全套比赛域迁移；
 - 比赛域模型读写必须处于比赛上下文（URL `/api/competitions/{cid}/...` 或 `X-Competition-Id` 头），
@@ -142,7 +142,7 @@ BusinessCompetitionManagerWeb/            # 后端
   apps/
     common/                               # 比赛上下文、脱敏、中间件、权限、缓存、广播
     global_/                              # 全局域（全局库）
-      accounts/ useradmin/ schools/ competitions/ memberships/ teams/ invites/
+      accounts/ useradmin/ firms/ competitions/ memberships/ teams/ invites/
       logs/ plugins/ packages/ profiles/ messages/ jobs/ sysconfig/ files/
     competition/                          # 比赛域（每场一个 comp_<id> 库）
       routing.py provisioning.py

@@ -70,7 +70,7 @@ INSTALLED_APPS = [
     'daphne',
     'apps.global_.accounts',
     'apps.global_.useradmin',
-    'apps.global_.schools',
+    'apps.global_.firms',
     'apps.global_.competitions',
     'apps.global_.jobs',
     'apps.global_.memberships',
@@ -109,7 +109,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
 ]
 
-# 自定义用户模型：一账号一学校，比赛内身份在 membership
+# 自定义用户模型：一账号一商社，比赛内身份在 membership
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [

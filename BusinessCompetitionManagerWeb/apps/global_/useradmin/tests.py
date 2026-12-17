@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from apps.global_.schools.models import School
+from apps.global_.firms.models import Firm
 
 User = get_user_model()
 
@@ -33,18 +33,18 @@ def password_url(pk):
 
 @override_settings(ROOT_URLCONF=__name__)
 class UserAdminBaseTestCase(TestCase):
-    """公共夹具：系统超级管理员 admin、普通账号 member（带学校 + 比赛身份）。"""
+    """公共夹具：系统超级管理员 admin、普通账号 member（带商社 + 比赛身份）。"""
 
     @classmethod
     def setUpTestData(cls):
-        cls.school = School.objects.create(name='第一中学', region='华东')
-        cls.other_school = School.objects.create(name='第二中学', region='华北')
+        cls.firm = Firm.objects.create(name='第一商社', region='华东')
+        cls.other_firm = Firm.objects.create(name='第二商社', region='华北')
         cls.admin = User.objects.create_superuser(
             'admin', 'admin@example.com', 'adminpass123',
         )
         cls.member = User.objects.create_user(
             'member', 'member@example.com', 'memberpass123',
-            display_name='张三', school=cls.school,
+            display_name='张三', firm=cls.firm,
         )
         cls.competition = Competition.objects.create(name='春季商赛')
         cls.membership = CompetitionMembership.objects.create(
@@ -98,14 +98,14 @@ class UserListTests(UserAdminBaseTestCase):
         self.assertEqual(
             set(member_item.keys()),
             {
-                'id', 'username', 'displayName', 'email', 'school',
+                'id', 'username', 'displayName', 'email', 'firm',
                 'isSuperuser', 'isActive', 'createdAt', 'memberships',
             },
         )
         self.assertEqual(member_item['displayName'], '张三')
         self.assertEqual(member_item['email'], 'member@example.com')
         self.assertEqual(
-            member_item['school'], {'id': self.school.pk, 'name': '第一中学'},
+            member_item['firm'], {'id': self.firm.pk, 'name': '第一商社'},
         )
         self.assertFalse(member_item['isSuperuser'])
         self.assertTrue(member_item['isActive'])
@@ -118,9 +118,9 @@ class UserListTests(UserAdminBaseTestCase):
                 'managedCompanies': [7, 8],
             }],
         )
-        # 无学校的账号 school 为 null
+        # 无商社的账号 firm 为 null
         admin_item = next(item for item in items if item['username'] == 'admin')
-        self.assertIsNone(admin_item['school'])
+        self.assertIsNone(admin_item['firm'])
         self.assertEqual(admin_item['memberships'], [])
 
     def test_search_by_username_display_name_email(self):
@@ -159,7 +159,7 @@ class UserCreateTests(UserAdminBaseTestCase):
             'password': 'newpass1234',
             'displayName': '新用户',
             'email': 'new@example.com',
-            'schoolId': self.other_school.pk,
+            'firmId': self.other_firm.pk,
             'isSuperuser': True,
         }
         resp = self.client.post(LIST_URL, payload, format='json')
@@ -168,14 +168,14 @@ class UserCreateTests(UserAdminBaseTestCase):
         self.assertEqual(body['username'], 'newuser')
         self.assertEqual(body['displayName'], '新用户')
         self.assertEqual(body['email'], 'new@example.com')
-        self.assertEqual(body['school'], {'id': self.other_school.pk, 'name': '第二中学'})
+        self.assertEqual(body['firm'], {'id': self.other_firm.pk, 'name': '第二商社'})
         self.assertTrue(body['isSuperuser'])
         self.assertTrue(body['isActive'])
         self.assertEqual(body['memberships'], [])
 
         user = User.objects.get(username='newuser')
         self.assertTrue(user.check_password('newpass1234'))
-        self.assertEqual(user.school_id, self.other_school.pk)
+        self.assertEqual(user.firm_id, self.other_firm.pk)
 
     def test_create_optional_fields(self):
         resp = self.client.post(
@@ -186,7 +186,7 @@ class UserCreateTests(UserAdminBaseTestCase):
         self.assertEqual(resp.status_code, 201)
         body = resp.json()
         self.assertIsNone(body['email'])
-        self.assertIsNone(body['school'])
+        self.assertIsNone(body['firm'])
         self.assertFalse(body['isSuperuser'])
 
     def test_create_validation_errors(self):
@@ -201,7 +201,7 @@ class UserCreateTests(UserAdminBaseTestCase):
             ({'password': None}, '密码'),
             ({'displayName': ''}, '显示名'),
             ({'email': 'not-an-email'}, '邮箱格式'),
-            ({'schoolId': 999999}, '学校'),
+            ({'firmId': 999999}, '商社'),
         ]
         for override, keyword in cases:
             payload = {**base, **override}
@@ -247,7 +247,7 @@ class UserDetailTests(UserAdminBaseTestCase):
         self.assertEqual(
             set(body.keys()),
             {
-                'id', 'username', 'displayName', 'email', 'school',
+                'id', 'username', 'displayName', 'email', 'firm',
                 'isSuperuser', 'isActive', 'createdAt', 'memberships',
             },
         )
@@ -275,7 +275,7 @@ class UserUpdateTests(UserAdminBaseTestCase):
         payload = {
             'displayName': '改名后',
             'email': 'changed@example.com',
-            'schoolId': self.other_school.pk,
+            'firmId': self.other_firm.pk,
             'isActive': False,
             'isSuperuser': True,
         }
@@ -284,7 +284,7 @@ class UserUpdateTests(UserAdminBaseTestCase):
         body = resp.json()
         self.assertEqual(body['displayName'], '改名后')
         self.assertEqual(body['email'], 'changed@example.com')
-        self.assertEqual(body['school'], {'id': self.other_school.pk, 'name': '第二中学'})
+        self.assertEqual(body['firm'], {'id': self.other_firm.pk, 'name': '第二商社'})
         self.assertFalse(body['isActive'])
         self.assertTrue(body['isSuperuser'])
 
@@ -293,19 +293,19 @@ class UserUpdateTests(UserAdminBaseTestCase):
         self.assertFalse(self.member.is_active)
         self.assertTrue(self.member.is_superuser)
 
-    def test_patch_partial_and_clear_email_school(self):
+    def test_patch_partial_and_clear_email_firm(self):
         resp = self.client.patch(
             detail_url(self.member.pk),
-            {'email': None, 'schoolId': None},
+            {'email': None, 'firmId': None},
             format='json',
         )
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertIsNone(body['email'])
-        self.assertIsNone(body['school'])
+        self.assertIsNone(body['firm'])
         self.member.refresh_from_db()
         self.assertIsNone(self.member.email)
-        self.assertIsNone(self.member.school_id)
+        self.assertIsNone(self.member.firm_id)
 
     def test_patch_email_conflict(self):
         resp = self.client.patch(
@@ -317,7 +317,7 @@ class UserUpdateTests(UserAdminBaseTestCase):
     def test_patch_invalid_values(self):
         cases = [
             ({'email': 'bad-email'}, '邮箱格式'),
-            ({'schoolId': 999999}, '学校'),
+            ({'firmId': 999999}, '商社'),
             ({'isActive': 'yes'}, '是否启用'),
             ({'isSuperuser': 1}, '是否超级管理员'),
         ]

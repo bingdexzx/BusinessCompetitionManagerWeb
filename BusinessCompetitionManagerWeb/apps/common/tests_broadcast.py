@@ -107,11 +107,11 @@ class BroadcastTests(TestCase):
         client = APIClient()
         client.force_authenticate(user)
 
-        resp = client.post('/api/schools', {'name': '带比赛头的学校'},
+        resp = client.post('/api/firms', {'name': '带比赛头的商社'},
                            format='json', HTTP_X_COMPETITION_ID='7')
         self.assertIn(resp.status_code, (200, 201), resp.content)
         row = BroadcastEvent.objects.order_by('-seq').first()
-        self.assertEqual(row.resource, 'schools')
+        self.assertEqual(row.resource, 'firms')
         self.assertIsNone(row.competition_id)  # 全局库资源：不进 comp_7
 
     def test_middleware_broadcasts_on_successful_write(self):
@@ -123,15 +123,15 @@ class BroadcastTests(TestCase):
         client.force_authenticate(user)
 
         before = BroadcastEvent.objects.count()
-        resp = client.post('/api/schools', {'name': '广播测试学校'}, format='json')
+        resp = client.post('/api/firms', {'name': '广播测试商社'}, format='json')
         self.assertIn(resp.status_code, (200, 201), resp.content)
         events = BroadcastEvent.objects.all()
         self.assertEqual(events.count(), before + 1)
-        self.assertEqual(events.first().resource, 'schools')
+        self.assertEqual(events.first().resource, 'firms')
         self.assertEqual(events.first().action, 'created')
 
         # 读请求不广播
-        resp = client.get('/api/schools')
+        resp = client.get('/api/firms')
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(BroadcastEvent.objects.count(), before + 1)
 
@@ -143,6 +143,6 @@ class BroadcastTests(TestCase):
         client = APIClient()
         client.force_authenticate(user)
         before = BroadcastEvent.objects.count()
-        resp = client.post('/api/schools', {'name': ''}, format='json')  # 非法请求
+        resp = client.post('/api/firms', {'name': ''}, format='json')  # 非法请求
         self.assertGreaterEqual(resp.status_code, 400)
         self.assertEqual(BroadcastEvent.objects.count(), before)

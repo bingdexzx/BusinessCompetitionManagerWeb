@@ -11,9 +11,10 @@ import type {
   CompetitionStatusEvent,
   ContractType,
   CreateCompetitionPayload,
+  CreateFirmPayload,
   CreateInvitePayload,
-  CreateSchoolPayload,
   CreateTeamPayload,
+  Firm,
   IndustryFieldMeta,
   IndustryOption,
   InviteCode,
@@ -23,30 +24,29 @@ import type {
   PackageRecord,
   PluginKind,
   PluginRecord,
-  School,
   Team,
   TeamJoinCode,
   UpdateMemberPayload,
 } from './types'
 
-export function getSchools(q?: string): Promise<School[]> {
+export function getFirms(q?: string): Promise<Firm[]> {
   // 公开接口但 optionalAuth：已登录带 token 计入本人额度；匿名则共用按 IP 额度，几处搜索易 429
-  return http.get<School[]>('/schools', { query: { q }, optionalAuth: true })
+  return http.get<Firm[]>('/firms', { query: { q }, optionalAuth: true })
 }
 
-export function createSchool(payload: CreateSchoolPayload): Promise<School> {
-  return http.post<School>('/schools', payload)
+export function createFirm(payload: CreateFirmPayload): Promise<Firm> {
+  return http.post<Firm>('/firms', payload)
 }
 
-export function updateSchool(
+export function updateFirm(
   id: number,
-  payload: Partial<CreateSchoolPayload>,
-): Promise<School> {
-  return http.patch<School>(`/schools/${id}`, payload)
+  payload: Partial<CreateFirmPayload>,
+): Promise<Firm> {
+  return http.patch<Firm>(`/firms/${id}`, payload)
 }
 
-export function deleteSchool(id: number): Promise<{ ok: boolean }> {
-  return http.delete<{ ok: boolean }>(`/schools/${id}`)
+export function deleteFirm(id: number): Promise<{ ok: boolean }> {
+  return http.delete<{ ok: boolean }>(`/firms/${id}`)
 }
 
 export function getCompetitions(): Promise<Competition[]> {

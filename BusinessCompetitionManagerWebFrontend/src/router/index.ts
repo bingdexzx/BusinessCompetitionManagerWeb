@@ -230,9 +230,9 @@ const router = createRouter({
       meta: { superuser: true },
     },
     {
-      path: '/schools',
-      name: 'schools',
-      component: () => import('../views/SchoolManageView.vue'),
+      path: '/firms',
+      name: 'firms',
+      component: () => import('../views/FirmManageView.vue'),
       meta: { superuser: true },
     },
     {

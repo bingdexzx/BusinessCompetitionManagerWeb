@@ -5,10 +5,10 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage } from 'element-plus'
 import { Edit, Medal, Refresh } from '@element-plus/icons-vue'
-import { getMedal, getMyAwards, getMyTickets, getSchools } from '@/api'
+import { getMedal, getMyAwards, getMyTickets, getFirms } from '@/api'
 import JoinTicketOverlay from '@/components/competition/JoinTicketOverlay.vue'
 import { uploadFile } from '@/api/filesApi'
-import type { AwardRecord, MedalAsset, MyTicket, School } from '@/api/types'
+import type { AwardRecord, MedalAsset, MyTicket, Firm } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
@@ -41,7 +41,7 @@ const form = reactive({
   displayName: '',
   avatar: '',
   email: '',
-  schoolId: null as number | null,
+  firmId: null as number | null,
 })
 const formAvatarSrc = useAuthedImage(() => form.avatar)
 const avatarInitial = computed(
@@ -51,25 +51,25 @@ const avatarInitial = computed(
       .charAt(0)
       .toUpperCase() || '?',
 )
-const schools = ref<School[]>([])
-const schoolsLoading = ref(false)
-async function loadSchools(q: string): Promise<void> {
-  schoolsLoading.value = true
+const firms = ref<Firm[]>([])
+const firmsLoading = ref(false)
+async function loadFirms(q: string): Promise<void> {
+  firmsLoading.value = true
   try {
-    schools.value = await getSchools(q || undefined)
+    firms.value = await getFirms(q || undefined)
   } catch (err) {
     ElMessage.error(errorMessage(err, '加载失败'))
   } finally {
-    schoolsLoading.value = false
+    firmsLoading.value = false
   }
 }
 function openEdit(): void {
   form.displayName = user.value?.displayName ?? ''
   form.avatar = user.value?.avatar ?? ''
   form.email = user.value?.email ?? ''
-  form.schoolId = user.value?.school ?? null
+  form.firmId = user.value?.firm ?? null
   editVisible.value = true
-  if (schools.value.length === 0) void loadSchools('')
+  if (firms.value.length === 0) void loadFirms('')
 }
 function pickAvatar(): void {
   avatarInputRef.value?.click()
@@ -110,7 +110,7 @@ async function saveProfile(): Promise<void> {
       displayName: form.displayName.trim(),
       avatar: form.avatar,
       email,
-      schoolId: form.schoolId,
+      firmId: form.firmId,
     })
     ElMessage.success('个人信息已保存')
     editVisible.value = false
@@ -197,7 +197,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
           <h2 class="profile-name">{{ user?.displayName || user?.username || '用户' }}</h2>
           <p class="profile-sub">
             @{{ user?.username || '—' }}
-            <span v-if="user?.schoolName"> · {{ user.schoolName }}</span>
+            <span v-if="user?.firmName"> · {{ user.firmName }}</span>
           </p>
         </div>
       </div>
@@ -205,7 +205,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
         <el-descriptions-item label="用户名">{{ user?.username ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="显示名">{{ user?.displayName || '—' }}</el-descriptions-item>
         <el-descriptions-item label="邮箱">{{ user?.email || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="学校">{{ user?.schoolName || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="所在商社">{{ user?.firmName || '—' }}</el-descriptions-item>
         <el-descriptions-item label="注册时间">
           <span class="value-num">{{ formatDateTime(user?.dateJoined) }}</span>
         </el-descriptions-item>
@@ -333,18 +333,18 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
         <el-form-item label="邮箱">
           <el-input v-model="form.email" placeholder="name@example.com" />
         </el-form-item>
-        <el-form-item label="学校">
+        <el-form-item label="所在商社">
           <el-select
-            v-model="form.schoolId"
+            v-model="form.firmId"
             filterable
             remote
             clearable
-            :remote-method="loadSchools"
-            :loading="schoolsLoading"
-            placeholder="输入搜索学校"
+            :remote-method="loadFirms"
+            :loading="firmsLoading"
+            placeholder="输入搜索商社"
             style="width: 100%"
           >
-            <el-option v-for="s in schools" :key="s.id" :label="s.name" :value="s.id" />
+            <el-option v-for="f in firms" :key="f.id" :label="f.name" :value="f.id" />
           </el-select>
         </el-form-item>
       </el-form>

@@ -59,8 +59,8 @@ function findSubscription(resource: string) {
 const COMPONENT_STUBS = Object.fromEntries(
   [
     'el-icon', 'el-menu', 'el-menu-item', 'el-menu-item-group', 'el-sub-menu', 'el-tag',
-    'Bell', 'Box', 'Calendar', 'DataLine', 'Document', 'Files', 'Grid', 'InfoFilled',
-    'MapLocation', 'Monitor', 'Notebook', 'Odometer', 'OfficeBuilding', 'Record', 'School',
+    'Bell', 'Box', 'Briefcase', 'Calendar', 'DataLine', 'Document', 'Files', 'Grid', 'InfoFilled',
+    'MapLocation', 'Monitor', 'Notebook', 'Odometer', 'OfficeBuilding', 'Record',
     'Setting', 'TrendCharts', 'Trophy', 'TrophyBase', 'User', 'UserFilled',
     'router-link', 'RouterLink',
   ].map((name) => [name, true]),

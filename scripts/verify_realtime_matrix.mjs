@@ -6,7 +6,7 @@
 //   环境变量：HTTP_BASE / WS_BASE / SYNC_USER / SYNC_PASSWORD / SYNC_CID
 //             PROBE_USER_TOKEN（可选：另一用户的 access，验证站内信定向推送）
 //
-// 说明：探针数据（用户/学校/区域/需求/燃料/准则）创建后删除，失败也会清理。
+// 说明：探针数据（用户/商社/区域/需求/燃料/准则）创建后删除，失败也会清理。
 // 合同 DELETE 为软删除（deleted_at），列表已过滤；
 // 彻底清除用清理脚本或 ORM 按 name 前缀 rt_contract_ 删除。
 
@@ -146,10 +146,10 @@ try {
     return r
   })
 
-  // 2) 系统级 schools
-  await expectEvent('系统级 schools', 'schools', null, async () => {
-    const r = await api('/api/schools', { method: 'POST', token, body: { name: `实时探针学校_${stamp}` } })
-    if (r.status < 300 && r.json?.id) cleanup.push(() => api(`/api/schools/${r.json.id}`, { method: 'DELETE', token }))
+  // 2) 系统级 firms
+  await expectEvent('系统级 firms', 'firms', null, async () => {
+    const r = await api('/api/firms', { method: 'POST', token, body: { name: `实时探针商社_${stamp}` } })
+    if (r.status < 300 && r.json?.id) cleanup.push(() => api(`/api/firms/${r.json.id}`, { method: 'DELETE', token }))
     return r
   })
 
@@ -321,7 +321,7 @@ try {
 } catch (err) {
   bad('建连/执行', err.message)
 } finally {
-  // 清理：合同/准则/燃料/需求/区域/学校/用户
+  // 清理：合同/准则/燃料/需求/区域/商社/用户
   for (const fn of cleanup.reverse()) {
     try {
       await fn()

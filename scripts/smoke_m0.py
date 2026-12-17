@@ -1,4 +1,4 @@
-"""冒烟验证（对着开发库跑）：引导系统超管 → 登录（JWT + 设备登记）→ 注册用户、建学校 →
+"""冒烟验证（对着开发库跑）：引导系统超管 → 登录（JWT + 设备登记）→ 注册用户、建商社 →
 创建比赛（自动建库，校验比赛域表齐备、无全局域表）→ 指派比赛超管 → 网络日志脱敏校验 → 清理冒烟数据。
 
 运行：.venv\\Scripts\\python.exe scripts\\smoke_m0.py
@@ -43,18 +43,18 @@ def main():
     token = resp.json().get('access', '')
     auth = {'HTTP_AUTHORIZATION': f'Bearer {token}'}
 
-    # ------------------------------------------------------------ 学校
-    resp = client.post('/api/schools', data=json.dumps({'name': '冒烟大学', 'region': '测试区'}),
+    # ------------------------------------------------------------ 商社
+    resp = client.post('/api/firms', data=json.dumps({'name': '冒烟商社', 'region': '测试区'}),
                        content_type='application/json', **auth)
-    check('创建学校', resp.status_code in (200, 201), f'status={resp.status_code}')
-    school_id = resp.json().get('id')
+    check('创建商社', resp.status_code in (200, 201), f'status={resp.status_code}')
+    firm_id = resp.json().get('id')
 
     # 注册普通用户
     resp = client.post('/api/auth/register', data=json.dumps(
         {'username': 'smoke_player', 'password': 'Player12345!', 'email': 'smoke_player@example.com',
-         'displayName': '选手甲', 'schoolId': school_id}),
+         'displayName': '选手甲', 'firmId': firm_id}),
         content_type='application/json')
-    check('注册用户（邮箱+选学校）', resp.status_code == 201, f'status={resp.status_code}')
+    check('注册用户（邮箱+选商社）', resp.status_code == 201, f'status={resp.status_code}')
 
     # 重复邮箱应被拒绝
     resp = client.post('/api/auth/register', data=json.dumps(
@@ -66,7 +66,7 @@ def main():
     # ------------------------------------------------------------ 创建比赛 + 自动建库
     resp = client.post('/api/competitions', data=json.dumps({
         'name': 'M0冒烟测试赛', 'location': '线上', 'staffingInfo': '工作人员3人',
-        'hostSchoolId': school_id, 'coverImage': 'https://example.com/cover.png',
+        'hostFirmId': firm_id, 'coverImage': 'https://example.com/cover.png',
     }), content_type='application/json', **auth)
     ok = resp.status_code == 201
     check('创建比赛（自动建库）', ok, f'status={resp.status_code}')

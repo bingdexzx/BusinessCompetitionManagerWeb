@@ -10,7 +10,7 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
-        ('competitions', '0002_competition_code'),
+        ('competitions', '0001_squashed_0009_competition_host_firms'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

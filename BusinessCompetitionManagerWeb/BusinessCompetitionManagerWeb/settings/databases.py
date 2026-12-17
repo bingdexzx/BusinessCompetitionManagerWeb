@@ -1,6 +1,6 @@
 """数据库拓扑：全局库 + 每场比赛独立库。
 
-``default`` 全局库（.env 的 DATABASES_NAME，默认 gipfel_global）：账号、学校、比赛元数据、
+``default`` 全局库（.env 的 DATABASES_NAME，默认 gipfel_global）：账号、商社、比赛元数据、
 身份、设备、网络日志等；``comp_<id>`` 比赛库：导入/创建比赛时动态 ``CREATE DATABASE`` +
 ``migrate``，承载公司/产业字段/合同/财年/字段日志等比赛域数据。"""
 

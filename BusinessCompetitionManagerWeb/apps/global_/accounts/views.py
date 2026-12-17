@@ -177,12 +177,12 @@ class MeView(APIView):
                 if exists:
                     return api_error('该邮箱已被使用')
             user.email = email or None
-        if 'schoolId' in request.data:
-            school_id = request.data.get('schoolId')
-            from apps.global_.schools.models import School
-            if school_id is not None and not School.objects.filter(pk=school_id).exists():
-                return api_error('学校不存在')
-            user.school_id = school_id
+        if 'firmId' in request.data:
+            firm_id = request.data.get('firmId')
+            from apps.global_.firms.models import Firm
+            if firm_id is not None and not Firm.objects.filter(pk=firm_id).exists():
+                return api_error('商社不存在')
+            user.firm_id = firm_id
         user.save()
         return Response(UserSerializer(user).data)
 

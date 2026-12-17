@@ -5,10 +5,10 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules, UploadFile } from 'element-plus'
-import { Key, Location, Plus, School as SchoolIcon, Ticket, WarningFilled } from '@element-plus/icons-vue'
+import { Briefcase, Key, Location, Plus, Ticket, WarningFilled } from '@element-plus/icons-vue'
 import * as api from '@/api'
 import { uploadFile as uploadFileApi } from '@/api/filesApi'
-import type { Competition, School } from '@/api/types'
+import type { Competition, Firm } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
@@ -35,7 +35,7 @@ const createForm = ref({
   code: '',
   coverImage: '',
   ticketImage: '',
-  hostSchoolIds: [] as number[],
+  hostFirmIds: [] as number[],
   location: '',
 })
 const coverUploading = ref(false)
@@ -86,12 +86,12 @@ async function onCoverSelected(file: UploadFile): Promise<void> {
 
 const createRules: FormRules = {
   name: [{ required: true, message: '请输入比赛名称', trigger: 'blur' }],
-  hostSchoolIds: [
-    { required: true, type: 'array', min: 1, message: '请选择至少一所办赛学校', trigger: 'change' },
+  hostFirmIds: [
+    { required: true, type: 'array', min: 1, message: '请选择至少一家主办商社', trigger: 'change' },
   ],
 }
-const schools = ref<School[]>([])
-const schoolsLoading = ref(false)
+const firms = ref<Firm[]>([])
+const firmsLoading = ref(false)
 
 // ---------- 激活码加入比赛 ----------
 const showJoin = ref(false)
@@ -139,21 +139,21 @@ async function load(force = false): Promise<void> {
   }
 }
 
-// 实时刷新：比赛 / 学校 变更广播（400ms 去抖合并）后重拉列表，保留当前筛选与滚动状态
-useResourceRefresh(['competitions', 'schools'], () => {
+// 实时刷新：比赛 / 商社 变更广播（400ms 去抖合并）后重拉列表，保留当前筛选与滚动状态
+useResourceRefresh(['competitions', 'firms'], () => {
   void load(true)
 })
 
-/** 打开创建弹窗前加载学校选项 */
+/** 打开创建弹窗前加载商社选项 */
 async function openCreate(): Promise<void> {
   showCreate.value = true
-  schoolsLoading.value = true
+  firmsLoading.value = true
   try {
-    schools.value = await api.getSchools()
+    firms.value = await api.getFirms()
   } catch (err) {
     ElMessage.error(errorMessage(err, '保存失败'))
   } finally {
-    schoolsLoading.value = false
+    firmsLoading.value = false
   }
 }
 
@@ -170,7 +170,7 @@ async function submitCreate(): Promise<void> {
       code: createForm.value.code.trim() || undefined,
       coverImage: createForm.value.coverImage.trim(),
       ticketImage: createForm.value.ticketImage.trim(),
-      hostSchoolIds: createForm.value.hostSchoolIds,
+      hostFirmIds: createForm.value.hostFirmIds,
       location: createForm.value.location.trim() || undefined,
     })
     ElMessage.success('比赛已创建')
@@ -292,9 +292,9 @@ onMounted(() => void load())
             <span class="comp-meta-value">{{ comp.location || '—' }}</span>
           </div>
           <div class="comp-meta-row">
-            <el-icon class="comp-meta-icon"><SchoolIcon /></el-icon>
-            <span class="comp-meta-label">办赛学校</span>
-            <span class="comp-meta-value">{{ comp.hostSchoolNames?.join('、') || '—' }}</span>
+            <el-icon class="comp-meta-icon"><Briefcase /></el-icon>
+            <span class="comp-meta-label">主办商社</span>
+            <span class="comp-meta-value">{{ comp.hostFirmNames?.join('、') || '—' }}</span>
           </div>
         </div>
 
@@ -379,24 +379,24 @@ onMounted(() => void load())
             />
           </div>
         </el-form-item>
-        <el-form-item label="办赛学校" prop="hostSchoolIds">
+        <el-form-item label="主办商社" prop="hostFirmIds">
           <el-select
-            v-model="createForm.hostSchoolIds"
+            v-model="createForm.hostFirmIds"
             multiple
-            :loading="schoolsLoading"
+            :loading="firmsLoading"
             filterable
             clearable
-            placeholder="必选，至少选择一所办赛学校"
+            placeholder="必选，至少选择一家主办商社"
             style="width: 100%"
           >
             <el-option
-              v-for="s in schools"
+              v-for="s in firms"
               :key="s.id"
               :label="s.name"
               :value="s.id"
             >
               <span>{{ s.name }}</span>
-              <span class="school-region">{{ s.region }}</span>
+              <span class="firm-region">{{ s.region }}</span>
             </el-option>
           </el-select>
         </el-form-item>
@@ -606,7 +606,7 @@ onMounted(() => void load())
   color: var(--color-text-secondary);
 }
 
-.school-region {
+.firm-region {
   float: right;
   font-size: var(--font-xs);
   color: var(--color-text-tertiary);

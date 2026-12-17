@@ -8,7 +8,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { createSchool, getSchools } from '@/api'
+import { createFirm, getFirms } from '@/api'
 import {
   createUser,
   deleteUser,
@@ -17,7 +17,7 @@ import {
   updateUser,
 } from '@/api/userAdminApi'
 import type { UserAdminItem, UserMembershipSummary } from '@/api/userAdminApi'
-import type { School } from '@/api/types'
+import type { Firm } from '@/api/types'
 import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
 import { useResourceRefresh } from '@/composables/useNotifications'
@@ -28,7 +28,7 @@ const { isPhone } = useBreakpoint()
 const mobileColumns = [
   { label: '显示名', formatter: (row: UserAdminItem) => row.displayName || '—' },
   { label: '邮箱', formatter: (row: UserAdminItem) => row.email || '—' },
-  { label: '学校', formatter: (row: UserAdminItem) => row.school?.name || '—' },
+  { label: '所在商社', formatter: (row: UserAdminItem) => row.firm?.name || '—' },
   { label: '超级管理员', slot: 'superuser' },
   { label: '状态', slot: 'status' },
   { label: '创建时间', formatter: (row: UserAdminItem) => formatDateTime(row.createdAt) },
@@ -58,34 +58,34 @@ async function loadUsers(): Promise<void> {
   hasLoaded.value = true;
   }
 }
-// 实时刷新：账号 / 学校 / 比赛成员身份 变更广播（400ms 去抖合并）后重拉当前页，保留页码与搜索词
-useResourceRefresh(['users', 'schools', 'members'], loadUsers)
+// 实时刷新：账号 / 商社 / 比赛成员身份 变更广播（400ms 去抖合并）后重拉当前页，保留页码与搜索词
+useResourceRefresh(['users', 'firms', 'members'], loadUsers)
 function search(): void {
   page.value = 1
   void loadUsers()
 }
-// ---------- 学校选择（远程搜索） ----------
-const schoolOptions = ref<School[]>([])
-const schoolLoading = ref(false)
-async function searchSchools(q: string): Promise<void> {
-  schoolLoading.value = true
+// ---------- 商社选择（远程搜索） ----------
+const firmOptions = ref<Firm[]>([])
+const firmLoading = ref(false)
+async function searchFirms(q: string): Promise<void> {
+  firmLoading.value = true
   try {
-    schoolOptions.value = await getSchools(q || undefined)
+    firmOptions.value = await getFirms(q || undefined)
   } catch {
-    schoolOptions.value = []
+    firmOptions.value = []
   } finally {
-    schoolLoading.value = false
+    firmLoading.value = false
   }
 }
-/** 就地新增学校（系统超级管理员）：建好后自动选中，省去切到「学校管理」页再回来 */
-async function createSchoolInline(): Promise<void> {
+/** 就地新增商社（系统超级管理员）：建好后自动选中，省去切到「商社管理」页再回来 */
+async function createFirmInline(): Promise<void> {
   let name = ''
   try {
-    const { value } = await ElMessageBox.prompt('请输入学校名称', '新增学校', {
+    const { value } = await ElMessageBox.prompt('请输入商社名称', '新增商社', {
       confirmButtonText: '创建',
       cancelButtonText: '取消',
-      inputPlaceholder: '学校名称（唯一）',
-      inputValidator: (v: string) => (v && v.trim() ? true : '请输入学校名称'),
+      inputPlaceholder: '商社名称（唯一）',
+      inputValidator: (v: string) => (v && v.trim() ? true : '请输入商社名称'),
     })
     name = String(value || '').trim()
   } catch {
@@ -93,12 +93,12 @@ async function createSchoolInline(): Promise<void> {
   }
   if (!name) return
   try {
-    const created = await createSchool({ name })
-    schoolOptions.value = [created, ...schoolOptions.value.filter((s) => s.id !== created.id)]
-    form.schoolId = created.id
-    ElMessage.success('学校已新增并选中')
+    const created = await createFirm({ name })
+    firmOptions.value = [created, ...firmOptions.value.filter((s) => s.id !== created.id)]
+    form.firmId = created.id
+    ElMessage.success('商社已新增并选中')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '新增学校失败'))
+    ElMessage.error(errorMessage(err, '新增商社失败'))
   }
 }
 // ---------- 新建 / 编辑 ----------
@@ -112,7 +112,7 @@ const form = reactive({
   password: '',
   displayName: '',
   email: '',
-  schoolId: null as number | null,
+  firmId: null as number | null,
   isSuperuser: false,
   isActive: true,
 })
@@ -147,7 +147,7 @@ function resetForm(): void {
   form.password = ''
   form.displayName = ''
   form.email = ''
-  form.schoolId = null
+  form.firmId = null
   form.isSuperuser = false
   form.isActive = true
 }
@@ -156,7 +156,7 @@ function openCreate(): void {
   editingMemberships.value = []
   resetForm()
   dialogVisible.value = true
-  void searchSchools('')
+  void searchFirms('')
   formRef.value?.clearValidate()
 }
 function openEdit(row: UserAdminItem): void {
@@ -166,11 +166,11 @@ function openEdit(row: UserAdminItem): void {
   form.username = row.username
   form.displayName = row.displayName
   form.email = row.email ?? ''
-  form.schoolId = row.school?.id ?? null
+  form.firmId = row.firm?.id ?? null
   form.isSuperuser = row.isSuperuser
   form.isActive = row.isActive
   dialogVisible.value = true
-  void searchSchools('')
+  void searchFirms('')
   formRef.value?.clearValidate()
 }
 async function submit(): Promise<void> {
@@ -189,7 +189,7 @@ async function submit(): Promise<void> {
         password: form.password,
         displayName: form.displayName.trim(),
         email: form.email.trim() || undefined,
-        schoolId: form.schoolId ?? undefined,
+        firmId: form.firmId ?? undefined,
         isSuperuser: form.isSuperuser,
       })
       ElMessage.success('账号已创建')
@@ -197,7 +197,7 @@ async function submit(): Promise<void> {
       await updateUser(editingId.value, {
         displayName: form.displayName.trim(),
         email: form.email.trim() || null,
-        schoolId: form.schoolId ?? null,
+        firmId: form.firmId ?? null,
         isActive: form.isActive,
         isSuperuser: form.isSuperuser,
       })
@@ -311,8 +311,8 @@ onMounted(() => void loadUsers())
         <el-table-column label="邮箱" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ row.email || '—' }}</template>
         </el-table-column>
-        <el-table-column label="学校" min-width="130" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.school?.name || '—' }}</template>
+        <el-table-column label="所在商社" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.firm?.name || '—' }}</template>
         </el-table-column>
         <el-table-column label="超级管理员" width="80">
           <template #default="{ row }">
@@ -432,20 +432,20 @@ onMounted(() => void loadUsers())
         <el-form-item label="邮箱" prop="email">
           <el-input v-model="form.email" maxlength="254" placeholder="可选（唯一）" />
         </el-form-item>
-        <el-form-item label="学校" prop="schoolId">
-          <div class="school-picker">
+        <el-form-item label="所在商社" prop="firmId">
+          <div class="firm-picker">
             <el-select
-              v-model="form.schoolId"
+              v-model="form.firmId"
               filterable
               remote
               clearable
-              placeholder="搜索学校（可留空）"
-              :remote-method="searchSchools"
-              :loading="schoolLoading"
+              placeholder="搜索商社（可留空）"
+              :remote-method="searchFirms"
+              :loading="firmLoading"
             >
-              <el-option v-for="s in schoolOptions" :key="s.id" :label="s.name" :value="s.id" />
+              <el-option v-for="s in firmOptions" :key="s.id" :label="s.name" :value="s.id" />
             </el-select>
-            <el-button :icon="Plus" @click="createSchoolInline">新增学校</el-button>
+            <el-button :icon="Plus" @click="createFirmInline">新增商社</el-button>
           </div>
         </el-form-item>
         <el-form-item label="超级管理员">
@@ -551,14 +551,14 @@ onMounted(() => void loadUsers())
   gap: 6px;
   align-items: center;
 }
-/* 学校选择 + 就地新增学校 */
-.school-picker {
+/* 商社选择 + 就地新增商社 */
+.firm-picker {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
 }
-.school-picker :deep(.el-select) {
+.firm-picker :deep(.el-select) {
   flex: 1;
   min-width: 0;
 }

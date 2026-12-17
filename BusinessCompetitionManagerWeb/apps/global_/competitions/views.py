@@ -1,4 +1,4 @@
-"""比赛 API：创建比赛（图片/名称/办赛学校/地点/人员安排）、meta、生命周期。"""
+"""比赛 API：创建比赛（图片/名称/主办商社/地点/人员安排）、meta、生命周期。"""
 
 from django.conf import settings
 from django.core.cache import cache
@@ -15,15 +15,15 @@ from apps.common.permissions import (
 )
 from apps.global_.competitions import services
 from apps.global_.competitions.models import Competition
-from apps.global_.schools.models import School
+from apps.global_.firms.models import Firm
 from apps.common.errors import api_error
 
 
-def _school_ids_from(data) -> list:
-    """办赛学校 ID 列表：优先 hostSchoolIds（数组），兼容单值 hostSchoolId。"""
-    raw = data.get('hostSchoolIds')
+def _firm_ids_from(data) -> list:
+    """主办商社 ID 列表：优先 hostFirmIds（数组），兼容单值 hostFirmId。"""
+    raw = data.get('hostFirmIds')
     if raw is None:
-        raw = data.get('hostSchoolId')
+        raw = data.get('hostFirmId')
         if raw in (None, ''):
             return []
         raw = [raw]
@@ -37,18 +37,18 @@ def _school_ids_from(data) -> list:
 
 
 def _competition_data(c: Competition) -> dict:
-    schools = list(c.host_schools.all())
+    firms = list(c.host_firms.all())
     return {
         'id': c.id,
         'name': c.name,
         'code': c.code,
         'coverImage': c.cover_image,
         'ticketImage': c.ticket_image,
-        'hostSchoolIds': [s.id for s in schools],
-        'hostSchoolNames': [s.name for s in schools],
-        # 兼容旧字段（单校）
-        'hostSchoolId': schools[0].id if schools else None,
-        'hostSchoolName': schools[0].name if schools else None,
+        'hostFirmIds': [f.id for f in firms],
+        'hostFirmNames': [f.name for f in firms],
+        # 兼容单值字段（首个主办商社）
+        'hostFirmId': firms[0].id if firms else None,
+        'hostFirmName': firms[0].name if firms else None,
         'location': c.location,
         'staffingInfo': c.staffing_info,
         'status': c.status,
@@ -93,12 +93,12 @@ class CompetitionListCreateView(APIView):
         name = (request.data.get('name') or '').strip()
         if not name:
             return api_error('比赛名称必填')
-        school_ids = _school_ids_from(request.data)
-        if not school_ids:
-            return api_error('请选择办赛学校')
-        schools = list(School.objects.filter(pk__in=school_ids))
-        if len(schools) != len(set(school_ids)):
-            return api_error('办赛学校不存在')
+        firm_ids = _firm_ids_from(request.data)
+        if not firm_ids:
+            return api_error('请选择主办商社')
+        firms = list(Firm.objects.filter(pk__in=firm_ids))
+        if len(firms) != len(set(firm_ids)):
+            return api_error('主办商社不存在')
         code = (request.data.get('code') or '').strip()
         if code and Competition.objects.filter(code=code).exists():
             return api_error('比赛代码已存在')
@@ -108,7 +108,7 @@ class CompetitionListCreateView(APIView):
                 created_by=request.user,
                 cover_image=request.data.get('coverImage', '') or '',
                 ticket_image=request.data.get('ticketImage', '') or '',
-                host_schools=schools,
+                host_firms=firms,
                 location=request.data.get('location', '') or '',
                 staffing_info=request.data.get('staffingInfo', '') or '',
                 code=code,
@@ -163,14 +163,14 @@ class CompetitionMetaView(APIView):
                            ('staffing_info', 'staffingInfo')):
             if key in request.data:
                 setattr(competition, field, request.data.get(key) or '')
-        if 'hostSchoolIds' in request.data or 'hostSchoolId' in request.data:
-            school_ids = _school_ids_from(request.data)
-            if not school_ids:
-                return api_error('请选择办赛学校')
-            schools = list(School.objects.filter(pk__in=school_ids))
-            if len(schools) != len(set(school_ids)):
-                return api_error('办赛学校不存在')
-            competition.host_schools.set(schools)
+        if 'hostFirmIds' in request.data or 'hostFirmId' in request.data:
+            firm_ids = _firm_ids_from(request.data)
+            if not firm_ids:
+                return api_error('请选择主办商社')
+            firms = list(Firm.objects.filter(pk__in=firm_ids))
+            if len(firms) != len(set(firm_ids)):
+                return api_error('主办商社不存在')
+            competition.host_firms.set(firms)
         competition.save()
         return Response(_competition_data(competition))
 

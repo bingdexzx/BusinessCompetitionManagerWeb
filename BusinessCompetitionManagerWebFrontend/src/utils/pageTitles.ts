@@ -10,7 +10,7 @@ const STANDALONE: Record<string, string> = {
   '/logs': '网络日志中心',
   '/plugins': '插件管理',
   '/users': '账号管理',
-  '/schools': '学校管理',
+  '/firms': '商社管理',
   '/settings': '系统设置',
   '/update-logs': '更新日志',
 }

@@ -7,7 +7,7 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
-        ('competitions', '0001_initial'),
+        ('competitions', '0001_squashed_0009_competition_host_firms'),
     ]
 
     operations = [

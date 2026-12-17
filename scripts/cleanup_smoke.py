@@ -1,4 +1,4 @@
-"""清理冒烟测试残留：名称含「冒烟」的比赛、smoke_*/m0_*/m1_* 用户、冒烟大学、游离 comp_* 库。
+"""清理冒烟测试残留：名称含「冒烟」的比赛、smoke_*/m0_*/m1_* 用户、冒烟商社、游离 comp_* 库。
 
 仅用于开发环境重置冒烟数据，不触碰其他比赛与账号。
 """
@@ -17,7 +17,7 @@ from django.conf import settings  # noqa: E402
 from django.contrib.auth import get_user_model  # noqa: E402
 
 from apps.global_.competitions.models import Competition  # noqa: E402
-from apps.global_.schools.models import School  # noqa: E402
+from apps.global_.firms.models import Firm  # noqa: E402
 
 User = get_user_model()
 
@@ -28,7 +28,7 @@ smoke.delete()
 deleted_users, _ = User.objects.filter(
     username__regex=r'^(smoke_|m0_|m1_)'
 ).delete()
-School.objects.filter(name='冒烟大学').delete()
+Firm.objects.filter(name='冒烟商社').delete()
 
 cfg = settings.DATABASES['default']
 conn = psycopg2.connect(dbname='postgres', user=cfg['USER'], password=cfg['PASSWORD'],

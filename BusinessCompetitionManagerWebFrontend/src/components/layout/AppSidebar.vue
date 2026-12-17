@@ -170,9 +170,9 @@
           <el-icon><User /></el-icon>
           <span>账号管理</span>
         </el-menu-item>
-        <el-menu-item index="/schools">
-          <el-icon><School /></el-icon>
-          <span>学校管理</span>
+        <el-menu-item index="/firms">
+          <el-icon><Briefcase /></el-icon>
+          <span>商社管理</span>
         </el-menu-item>
         <el-menu-item index="/settings">
           <el-icon><Setting /></el-icon>
@@ -194,8 +194,8 @@ import { useResourceRefresh } from '@/composables/useNotifications'
 import { getDataModelTypes, invalidateListTypesCache } from '@/composables/useListOptions'
 import FiscalYearBadge from '@/components/common/FiscalYearBadge.vue'
 import {
-  Bell, Box, Calendar, Camera, DataLine, Document, Files, Grid, InfoFilled,
-  MapLocation, Monitor, Notebook, Odometer, OfficeBuilding, School, Setting,
+  Bell, Box, Briefcase, Calendar, Camera, DataLine, Document, Files, Grid, InfoFilled,
+  MapLocation, Monitor, Notebook, Odometer, OfficeBuilding, Setting,
   TrendCharts, Trophy, TrophyBase, User, UserFilled,
 } from '@element-plus/icons-vue'
 

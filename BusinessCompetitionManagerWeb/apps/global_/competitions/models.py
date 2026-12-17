@@ -1,6 +1,6 @@
 """比赛元数据与生命周期状态机。
 
-详情页展示：图片、名称、办赛学校、地点、人员安排。
+详情页展示：图片、名称、主办商社、地点、人员安排。
 """
 
 from django.conf import settings
@@ -32,8 +32,8 @@ class Competition(models.Model):
     cover_image = models.TextField('展示图片', blank=True)
     # 加入比赛时播放的纪念票：图片铺在票面左侧主票上
     ticket_image = models.TextField('纪念票图', blank=True)
-    host_schools = models.ManyToManyField(
-        'schools.School', verbose_name='办赛学校', blank=True,
+    host_firms = models.ManyToManyField(
+        'firms.Firm', verbose_name='主办商社', blank=True,
         related_name='hosted_competitions',
     )
     location = models.CharField('比赛地点', max_length=200, blank=True)

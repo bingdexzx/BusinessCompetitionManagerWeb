@@ -84,13 +84,13 @@ def main():
 
     # ================================================== M2：组队 / 激活码
     print('\n== M2 账号与组队 ==')
-    resp = client.post('/api/schools', data=json.dumps({'name': '冒烟大学'}),
+    resp = client.post('/api/firms', data=json.dumps({'name': '冒烟商社'}),
                        content_type='application/json', **admin)
-    school_id = resp.json().get('id')
-    check('创建学校', resp.status_code in (200, 201), f'id={school_id}')
+    firm_id = resp.json().get('id')
+    check('创建商社', resp.status_code in (200, 201), f'id={firm_id}')
 
     resp = client.post('/api/competitions', data=json.dumps(
-        {'name': '全流程冒烟赛', 'code': 'SMOKE', 'location': '线上'}),
+        {'name': '全流程冒烟赛', 'code': 'SMOKE', 'location': '线上', 'hostFirmIds': [firm_id]}),
         content_type='application/json', **admin)
     cid = resp.json().get('id')
     check('创建比赛（含比赛代码）', resp.status_code == 201 and resp.json().get('code') == 'SMOKE')

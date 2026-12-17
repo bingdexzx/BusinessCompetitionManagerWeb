@@ -1,9 +1,9 @@
 from django.contrib import admin
 
-from .models import School
+from .models import Firm
 
 
-@admin.register(School)
-class SchoolAdmin(admin.ModelAdmin):
+@admin.register(Firm)
+class FirmAdmin(admin.ModelAdmin):
     list_display = ('id', 'name', 'region', 'created_at')
     search_fields = ('name', 'region')

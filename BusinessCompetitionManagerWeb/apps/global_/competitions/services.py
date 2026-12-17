@@ -81,7 +81,7 @@ def cancel_competition(competition, *, actor, note=''):
 
 
 @transaction.atomic
-def create_competition(*, name, created_by, cover_image='', host_schools=None,
+def create_competition(*, name, created_by, cover_image='', host_firms=None,
                        location='', staffing_info='', code='',
                        ticket_image='') -> Competition:
     """创建比赛记录并自动创建该比赛专属数据库。"""
@@ -95,8 +95,8 @@ def create_competition(*, name, created_by, cover_image='', host_schools=None,
         created_by=created_by,
     )
     competition.save()
-    if host_schools:
-        competition.host_schools.set(host_schools)
+    if host_firms:
+        competition.host_firms.set(host_firms)
     competition.db_name = provisioning.competition_db_name(competition.pk)
     competition.save(update_fields=['db_name'])
     provisioning.create_competition_database(competition.db_name)

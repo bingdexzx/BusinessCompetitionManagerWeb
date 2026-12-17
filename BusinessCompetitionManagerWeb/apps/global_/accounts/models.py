@@ -1,4 +1,4 @@
-"""系统用户：username 唯一、邮箱唯一、一账号一学校。
+"""系统用户：username 唯一、邮箱唯一、一账号一商社。
 
 不带 role：比赛内身份（选手/管理员等）在 CompetitionMembership 中。
 """
@@ -12,9 +12,9 @@ class User(AbstractUser):
     display_name = models.CharField('显示名', max_length=100, blank=True)
     avatar = models.TextField('头像 URL', blank=True, default='')
     email = models.EmailField('邮箱', unique=True, null=True, blank=True)
-    school = models.ForeignKey(
-        'schools.School',
-        verbose_name='学校',
+    firm = models.ForeignKey(
+        'firms.Firm',
+        verbose_name='所在商社',
         null=True,
         blank=True,
         on_delete=models.SET_NULL,

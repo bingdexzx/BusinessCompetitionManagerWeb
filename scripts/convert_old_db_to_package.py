@@ -480,7 +480,6 @@ def main():
         'competition': {
             'name': PKG_NAME,
             'coverImage': '',
-            'hostSchool': '',
             'location': '',
             'staffingInfo': '',
         },

@@ -19,7 +19,7 @@ def backfill_ticket_no(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('competitions', '0005_add_ticket_image'),
+        ('competitions', '0001_squashed_0009_competition_host_firms'),
         ('memberships', '0003_restore_admin_identity'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
