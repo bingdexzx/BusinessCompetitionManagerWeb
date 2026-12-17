@@ -4,6 +4,8 @@ import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
 import vueDevTools from 'vite-plugin-vue-devtools'
+import Components from 'unplugin-vue-components/vite'
+import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
 // https://vite.dev/config/
 // 开发代理目标可用 env 覆盖（默认本机 8000/8001），见 .env.example：
@@ -19,6 +21,14 @@ export default defineConfig(({ mode }) => {
     vue(),
     vueJsx(),
     vueDevTools(),
+    // Element Plus 按需引入：模板里的 el-* 组件自动按 SFC 引入（JS 按需 + tree-shaking）。
+    // 样式统一在 src/plugins/element-plus-styles.ts 显式引入（固定在 global.scss 之前），
+    // 因此这里关闭 importStyle，避免异步路由 chunk 的组件样式晚于全局覆盖规则加载。
+    Components({
+      dts: false,
+      dirs: [],
+      resolvers: [ElementPlusResolver({ importStyle: false, directives: false })],
+    }),
   ],
   resolve: {
     alias: {

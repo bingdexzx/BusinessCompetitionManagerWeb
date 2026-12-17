@@ -125,14 +125,17 @@ function switchCid(next: string): void {
 
 async function syncOnce(full: boolean): Promise<void> {
   const targetCid = boundCid
+  // 首次载入（游标为空）与强制重拉都是 snapshot 起步：整轮续拉都用快照上限，避免 500/页串行拉十几趟
+  const snapshot = full || !cursor
   if (full) {
     cursor = '' // 游标作废 → since 空 = snapshot
     clearLocal()
   }
-  let since = full ? '' : cursor
+  let since = snapshot ? '' : cursor
+  const pageLimit = snapshot ? SNAPSHOT_LIMIT : SYNC_LIMIT
   for (let i = 0; i < MAX_PAGES_PER_SYNC; i++) {
     // 快照一次拉足（limit 用服务端上限）；增量按 500 分批，hasMore 用响应 cursor 续拉
-    const page = await syncStockMarket(targetCid, since, full ? SNAPSHOT_LIMIT : SYNC_LIMIT)
+    const page = await syncStockMarket(targetCid, since, pageLimit)
     if (targetCid !== boundCid) return // 比赛已切换：丢弃过期响应
     applyPage(page)
     const nextCursor = page.cursor || page.serverTime

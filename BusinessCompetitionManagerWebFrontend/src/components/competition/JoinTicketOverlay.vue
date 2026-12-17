@@ -134,7 +134,6 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { toPng } from 'html-to-image'
 import { useAuthedImage } from '@/composables/useAuthedImage'
 
 const props = withDefaults(
@@ -306,6 +305,8 @@ function onKeydown(event: KeyboardEvent): void {
 async function downloadTicket(): Promise<void> {
   const node = ticketRef.value
   if (!node) return
+  // 截图库体积较大且只有点击导出时用到：按需加载，避免进入比赛列表首屏包
+  const { toPng } = await import('html-to-image')
   const box = node.getBoundingClientRect()
   // 3~4 倍图：小票面也能印得清楚；上限 4 倍，避免超大画布
   const ratio = Math.min(4, Math.max(3, Math.round((window.devicePixelRatio || 1) * 2)))

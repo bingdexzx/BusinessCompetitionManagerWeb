@@ -5,6 +5,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules, UploadFile } from 'element-plus'
+import { Key, Location, Plus, School as SchoolIcon, Ticket, WarningFilled } from '@element-plus/icons-vue'
 import * as api from '@/api'
 import { uploadFile as uploadFileApi } from '@/api/filesApi'
 import type { Competition, School } from '@/api/types'
@@ -306,7 +307,7 @@ onMounted(() => void load())
             <span class="comp-meta-value">{{ comp.location || '—' }}</span>
           </div>
           <div class="comp-meta-row">
-            <el-icon class="comp-meta-icon"><School /></el-icon>
+            <el-icon class="comp-meta-icon"><SchoolIcon /></el-icon>
             <span class="comp-meta-label">办赛学校</span>
             <span class="comp-meta-value">{{ comp.hostSchoolNames?.join('、') || '—' }}</span>
           </div>

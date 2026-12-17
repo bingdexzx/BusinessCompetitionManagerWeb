@@ -1,56 +1,15 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import { ElLoading, ElMessage, provideGlobalConfig } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import {
-  ArrowDown,
-  Bell,
-  Box,
-  Calendar,
-  Camera,
-  Close,
-  CopyDocument,
-  DataAnalysis,
-  DataLine,
-  Document,
-  Edit,
-  Files,
-  Grid,
-  InfoFilled,
-  Key,
-  Link,
-  Location,
-  Lock,
-  MapLocation,
-  Medal,
-  Menu,
-  Monitor,
-  Notebook,
-  Odometer,
-  OfficeBuilding,
-  Plus,
-  Refresh,
-  School,
-  Search,
-  Setting,
-  SwitchButton,
-  Ticket,
-  Tickets,
-  TrendCharts,
-  Trophy,
-  TrophyBase,
-  UploadFilled,
-  User,
-  UserFilled,
-  VideoPlay,
-  WarningFilled,
-} from '@element-plus/icons-vue'
-import 'element-plus/dist/index.css'
 
+// Element Plus 按需样式：必须先于 global.scss 进入首屏 CSS，保证全局覆盖规则在后生效
+import './plugins/element-plus-styles'
 import App from './App.vue'
 import router from './router'
 import { setUnauthorizedHandler } from './api/client'
 import { useAuthStore } from './stores/auth'
+import { errorMessage } from './utils/errors'
 import './assets/styles/global.scss'
 
 const app = createApp(App)
@@ -58,18 +17,10 @@ const pinia = createPinia()
 
 app.use(pinia)
 app.use(router)
-app.use(ElementPlus, { locale: zhCn })
-
-// 只全局注册模板里实际用到的图标（按需引入）：全量注册会把 293 个图标都打进首屏包
-const GLOBAL_ICONS = {
-  ArrowDown, Bell, Box, Calendar, Camera, Close, CopyDocument, DataAnalysis, DataLine, Document,
-  Edit, Files, Grid, InfoFilled, Key, Link, Location, Lock, MapLocation, Medal, Menu, Monitor,
-  Notebook, Odometer, OfficeBuilding, Plus, Refresh, School, Search, Setting, SwitchButton, Ticket,
-  Tickets, TrendCharts, Trophy, TrophyBase, UploadFilled, User, UserFilled, VideoPlay, WarningFilled,
-}
-for (const [key, component] of Object.entries(GLOBAL_ICONS)) {
-  app.component(key, component)
-}
+// Element Plus 按需引入：模板组件由 unplugin-vue-components 自动引入；
+// 语言包（含 ElMessage/ElMessageBox 等命令式组件）与 v-loading 指令仍走官方全局入口
+provideGlobalConfig({ locale: zhCn }, app, true)
+app.use(ElLoading)
 
 // 401 且 refresh 失败：清空会话并跳转登录页（中文提示原因，避免“突然跳走”）
 setUnauthorizedHandler(() => {
@@ -90,9 +41,6 @@ void useAuthStore(pinia).ensureSession()
 
 // ---------- 全局异常兜底（中文提示 + 防刷屏） ----------
 // 未捕获的渲染/生命周期/侦听器异常与 Promise 拒绝统一中文提示，原始错误进控制台；5 秒内只弹一次。
-import { ElMessage } from 'element-plus'
-import { errorMessage } from './utils/errors'
-
 let lastGlobalErrorAt = 0
 function showGlobalError(err: unknown, fallback: string): void {
   console.error('[全局异常]', err)

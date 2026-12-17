@@ -15,7 +15,7 @@ import {
   warehousesApi,
 } from '@/api/basedataApi'
 import { http } from '@/api/client'
-import { dataModelApi } from '@/api/dataModelApi'
+import { dataModelApi, type DataModelType } from '@/api/dataModelApi'
 
 /**
  * 合同 REF/LIST 数据模型输入的条目选项（按 `REF:<table>` / `LIST:<table>` 的引用表取数据）。
@@ -29,15 +29,15 @@ export interface ListOption {
   label?: string
 }
 
-// 动态类型「键 → id」映射：按比赛跨组件共享一次请求（多个 useListOptions 实例不再各拉一遍）
-const sharedTypesCache = new Map<number, Promise<{ key: string; id: number }[]>>()
+// 动态类型列表：按比赛跨组件共享一次请求（侧栏菜单、REF/LIST 选项、数据建模等多处共用同一份）
+const sharedTypesCache = new Map<number, Promise<DataModelType[]>>()
 
-function dynamicTypesOf(cid: number): Promise<{ key: string; id: number }[]> {
+export function getDataModelTypes(cid: number): Promise<DataModelType[]> {
   let pending = sharedTypesCache.get(cid)
   if (!pending) {
     pending = dataModelApi
       .listTypes(cid, { activeOnly: true })
-      .then((res) => res.items.map((item) => ({ key: item.key, id: item.id })))
+      .then((res) => res.items)
       .catch((err) => {
         sharedTypesCache.delete(cid) // 失败不缓存，下次调用可重试
         throw err
@@ -45,6 +45,12 @@ function dynamicTypesOf(cid: number): Promise<{ key: string; id: number }[]> {
     sharedTypesCache.set(cid, pending)
   }
   return pending
+}
+
+function dynamicTypesOf(cid: number): Promise<{ key: string; id: number }[]> {
+  return getDataModelTypes(cid).then((items) =>
+    items.map((item) => ({ key: item.key, id: item.id })),
+  )
 }
 
 /** 清空动态类型键缓存（data-model 广播后调用，让各页面重新拿到最新类型） */

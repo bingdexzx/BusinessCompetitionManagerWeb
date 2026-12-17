@@ -95,7 +95,7 @@
             >
               <div class="comp-title">{{ comp.title }}</div>
               <div v-if="comp.type === 'text'" class="text-body">{{ comp.text }}</div>
-              <el-table v-else :data="tableRows(comp)" size="small" border stripe>
+              <el-table v-else :data="panelRows.get(comp) ?? []" size="small" border stripe>
         <template #empty>
           <el-empty description="暂无可操作公司" :image-size="72" />
         </template>
@@ -257,7 +257,7 @@ function fieldValue(table: CompanyTable | undefined, fieldKey: string): number |
   const field = table?.fields.find((f) => f.key === fieldKey)
   return newestValue(field)
 }
-function aggregate(comp: DashboardComponent): number | null {
+function computeAggregate(comp: DashboardComponent): number | null {
   const bind = comp.bind
   if (!bind) return null
   const nums: number[] = []
@@ -277,6 +277,19 @@ function aggregate(comp: DashboardComponent): number | null {
       return nums.reduce((a, b) => a + b, 0)
   }
 }
+// 指标聚合按数据版本缓存：模板里数值/精度/仪表盘百分比多处取用，避免每次都重扫全部公司
+const aggregateCache = computed(() => {
+  const map = new Map<DashboardComponent, number | null>()
+  for (const section of sections.value) {
+    for (const comp of section.metrics) map.set(comp, computeAggregate(comp))
+  }
+  return map
+})
+function aggregate(comp: DashboardComponent): number | null {
+  const cached = aggregateCache.value
+  if (cached.has(comp)) return cached.get(comp) ?? null
+  return computeAggregate(comp)
+}
 // 金额 2 位；计数整数 0 位，非整数 2 位
 function precisionOf(comp: DashboardComponent): number {
   const suffix = comp.suffix || ''
@@ -291,7 +304,8 @@ function gaugePercent(comp: DashboardComponent): number {
   const max = comp.bind?.max || 100
   return Math.max(0, Math.min(100, Math.round((value / max) * 100)))
 }
-function tableRows(comp: DashboardComponent): Array<{ company: string; industry: string; value: string }> {
+type DashboardTableRow = { company: string; industry: string; value: string }
+function computeTableRows(comp: DashboardComponent): DashboardTableRow[] {
   const bind = comp.bind
   if (!bind) return []
   return scopedCompanies.value.map((company) => {
@@ -304,6 +318,16 @@ function tableRows(comp: DashboardComponent): Array<{ company: string; industry:
     }
   })
 }
+// 表格行按数据版本缓存：避免父级重渲染（如切页签外的状态变化）时反复生成新数组触发整表重绘
+const panelRows = computed(() => {
+  const map = new Map<DashboardComponent, DashboardTableRow[]>()
+  for (const section of sections.value) {
+    for (const comp of section.panels) {
+      if (comp.type !== 'text') map.set(comp, computeTableRows(comp))
+    }
+  }
+  return map
+})
 /** 布局组件实际绑定到的数据表集合（全部区 + 各产业分屏，去重）：未绑定的表不拉 */
 function dashboardTables(current: DashboardLayout | null): Array<'entity' | 'finance'> {
   const tables = new Set<'entity' | 'finance'>()

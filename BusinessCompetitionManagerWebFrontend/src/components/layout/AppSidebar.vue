@@ -188,11 +188,16 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import * as api from '@/api'
 import { getCompetitionPermissions } from '@/api'
-import { dataModelApi, type DataModelType } from '@/api/dataModelApi'
+import { type DataModelType } from '@/api/dataModelApi'
 import { useAuthStore } from '@/stores/auth'
 import { useResourceRefresh } from '@/composables/useNotifications'
-import { invalidateListTypesCache } from '@/composables/useListOptions'
+import { getDataModelTypes, invalidateListTypesCache } from '@/composables/useListOptions'
 import FiscalYearBadge from '@/components/common/FiscalYearBadge.vue'
+import {
+  Bell, Box, Calendar, Camera, DataLine, Document, Files, Grid, InfoFilled,
+  MapLocation, Monitor, Notebook, Odometer, OfficeBuilding, School, Setting,
+  TrendCharts, Trophy, TrophyBase, User, UserFilled,
+} from '@element-plus/icons-vue'
 
 defineProps<{
   drawer?: boolean
@@ -223,9 +228,9 @@ async function loadDynamicTypes(): Promise<void> {
   }
   const seq = ++dynamicTypesSeq
   try {
-    const data = await dataModelApi.listTypes(activeCid.value, { activeOnly: true })
+    const items = await getDataModelTypes(Number(activeCid.value))
     if (seq !== dynamicTypesSeq) return
-    dynamicTypes.value = data.items
+    dynamicTypes.value = items
   } catch {
     if (seq === dynamicTypesSeq) dynamicTypes.value = []
   }

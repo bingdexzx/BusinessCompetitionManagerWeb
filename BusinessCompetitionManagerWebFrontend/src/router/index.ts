@@ -296,4 +296,66 @@ router.beforeEach(async (to) => {
   return true
 })
 
+// ---------- 空闲预取：首屏渲染完成后利用浏览器空闲时间拉取常用业务页 chunk ----------
+// 只下载路由异步组件（JS/CSS），不执行页面逻辑；用户站内切页时无需再等待下载。
+const PREFETCH_BASE_ROUTES = [
+  'competitions',
+  'competition-dashboard',
+  'competition-contracts',
+  'competition-region-overview',
+]
+const PREFETCH_MANAGER_ROUTES = [
+  'competition-companies',
+  'competition-basedata',
+  'competition-fiscal',
+  'competition-settlement',
+]
+const prefetchedRoutes = new Set<string>()
+let prefetchScheduled = false
+
+function idleSchedule(callback: () => void): void {
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(callback, { timeout: 3000 })
+  } else {
+    window.setTimeout(callback, 300)
+  }
+}
+
+function prefetchRouteChunk(name: string): void {
+  if (prefetchedRoutes.has(name)) return
+  const record = router.getRoutes().find((item) => item.name === name)
+  const loader = record?.components?.default
+  if (typeof loader !== 'function') return
+  prefetchedRoutes.add(name)
+  ;(loader as () => Promise<unknown>)().catch(() => {
+    prefetchedRoutes.delete(name)
+  })
+}
+
+/** 登录后的业务布局挂载时调用一次；按空闲时间切片逐个预取，失败静默交给正常导航回退 */
+function scheduleRoutePrefetch(includeManagerRoutes: boolean): void {
+  if (prefetchScheduled || typeof window === 'undefined') return
+  prefetchScheduled = true
+  const names = includeManagerRoutes
+    ? [...PREFETCH_BASE_ROUTES, ...PREFETCH_MANAGER_ROUTES]
+    : PREFETCH_BASE_ROUTES
+  let index = 0
+  const step = (): void => {
+    if (index >= names.length) return
+    prefetchRouteChunk(names[index++]!)
+    idleSchedule(step)
+  }
+  idleSchedule(step)
+}
+
+// 首次进入业务页（非公开页）后，等首屏接口/渲染稳定再安排一次空闲预取（公开页不预取）
+let prefetchTimer: number | undefined
+router.afterEach((to) => {
+  if (to.meta.public || prefetchScheduled || prefetchTimer !== undefined) return
+  prefetchTimer = window.setTimeout(() => {
+    prefetchTimer = undefined
+    scheduleRoutePrefetch(useAuthStore().isSuperuser)
+  }, 2500)
+})
+
 export default router

@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import { cancelStockOrder, placeStockOrder } from '@/api'
 import type { StockOrder, StockOrderSide, StockOrderStatus } from '@/api/types'
 import { useStockSync } from '@/composables/useStockSync'

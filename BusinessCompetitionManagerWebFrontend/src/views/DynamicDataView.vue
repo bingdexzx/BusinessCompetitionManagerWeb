@@ -404,7 +404,7 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const searchText = ref('')
-let searchTimer: ReturnType<typeof setTimeout> | undefined
+let searchTimer: number | undefined
 const mapNodes = ref<{ id: number; name: string; region: string }[]>([])
 let mapNodesLoaded = false
 let mapNodesSeq = 0

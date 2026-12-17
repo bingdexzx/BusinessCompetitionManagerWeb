@@ -79,6 +79,7 @@ import { useCompetitions } from '@/composables/useCompetitions'
 import { errorMessage } from '@/utils/errors'
 import { pageTitleOf } from '@/utils/pageTitles'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
+import { ArrowDown, Bell, Lock, Menu, SwitchButton, UserFilled } from '@element-plus/icons-vue'
 
 const { unreadCount, setUnread } = useNotifications()
 

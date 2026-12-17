@@ -4,6 +4,9 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules, UploadFile } from 'element-plus'
+import {
+  Calendar, CopyDocument, DataAnalysis, Document, Edit, Plus, Tickets, UploadFilled, User,
+} from '@element-plus/icons-vue'
 import * as api from '@/api'
 import { uploadFile as uploadFileApi } from '@/api/filesApi'
 import { ApiError } from '@/api/client'

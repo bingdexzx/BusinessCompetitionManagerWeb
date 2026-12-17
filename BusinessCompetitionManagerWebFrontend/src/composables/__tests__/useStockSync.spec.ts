@@ -75,4 +75,40 @@ describe('useStockSync', () => {
     expect(mocked).toHaveBeenNthCalledWith(2, '42', 'v2.token-1', 2000)
     expect(sync.lastSyncAt.value).toBe('2026-12-10T10:00:01Z')
   })
+
+  it('首次载入（游标为空）按快照上限分页续拉，而不是 500/页', async () => {
+    const { syncStockMarket } = await import('@/api')
+    const mocked = vi.mocked(syncStockMarket)
+    mocked.mockResolvedValueOnce({
+      stocks: [],
+      candles: [],
+      orders: [],
+      accounts: [],
+      holdings: [],
+      round: 1,
+      serverTime: '2026-12-10T10:00:00Z',
+      cursor: 'v2.token-1',
+      hasMore: true,
+      mode: 'snapshot',
+    } as never)
+    mocked.mockResolvedValueOnce({
+      stocks: [],
+      candles: [],
+      orders: [],
+      accounts: [],
+      holdings: [],
+      round: 1,
+      serverTime: '2026-12-10T10:00:01Z',
+      cursor: 'v2.token-2',
+      hasMore: false,
+      mode: 'delta',
+    } as never)
+
+    const { useStockSync } = await import('../useStockSync')
+    const sync = useStockSync(() => '42')
+    await sync.syncNow(false)
+
+    expect(mocked).toHaveBeenNthCalledWith(1, '42', '', 2000)
+    expect(mocked).toHaveBeenNthCalledWith(2, '42', 'v2.token-1', 2000)
+  })
 })
