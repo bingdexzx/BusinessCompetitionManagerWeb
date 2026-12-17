@@ -76,7 +76,13 @@ export interface RequestOptions {
   /** 公开接口有 token 就带上：计入本人额度而非同机共享的匿名（按 IP）额度；token 失效降级匿名重试，不报错也不登出 */
   optionalAuth?: boolean
   skipRefresh?: boolean
+  /** 单次请求超时（毫秒）；缺省普通请求 60s、FormData 上传 300s。超时抛 ApiError(408) */
+  timeoutMs?: number
 }
+
+const DEFAULT_TIMEOUT_MS = 60_000
+const UPLOAD_TIMEOUT_MS = 300_000
+const TIMEOUT_MESSAGE = '请求超时，请稍后重试'
 
 function buildQuery(query: RequestOptions['query']): string {
   if (!query) return ''
@@ -241,41 +247,56 @@ async function requestOnce<T>(path: string, options: RequestOptions, retried: bo
     }
   }
 
-  const res = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
-    method,
-    headers,
-    body: payload,
-  })
+  const isUpload = typeof FormData !== 'undefined' && options.body instanceof FormData
+  const timeoutMs = Math.max(1, options.timeoutMs ?? (isUpload ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS))
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
+  try {
+    const res = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
+      method,
+      headers,
+      body: payload,
+      signal: controller?.signal,
+    })
 
-  // 公开接口带了失效 token：降级为匿名重试（不刷新、不登出），保证注册页/档案页仍可用
-  if (res.status === 401 && options.optionalAuth && !options.skipAuth && !retried) {
-    return requestOnce<T>(path, { ...options, skipAuth: true }, true)
-  }
+    // 公开接口带了失效 token：降级为匿名重试（不刷新、不登出），保证注册页/档案页仍可用
+    if (res.status === 401 && options.optionalAuth && !options.skipAuth && !retried) {
+      return requestOnce<T>(path, { ...options, skipAuth: true }, true)
+    }
 
-  if (res.status === 401 && !options.skipRefresh && !retried && !options.skipAuth) {
-    // 从未登录（没有 access/refresh）：401 只是未认证接口，交给路由守卫/调用方，不提示“登录已过期”
-    const hadSession = Boolean(token) || Boolean(getRefreshToken())
-    if (!hadSession) {
+    if (res.status === 401 && !options.skipRefresh && !retried && !options.skipAuth) {
+      // 从未登录（没有 access/refresh）：401 只是未认证接口，交给路由守卫/调用方，不提示“登录已过期”
+      const hadSession = Boolean(token) || Boolean(getRefreshToken())
+      if (!hadSession) {
+        const body = await parseBody(res)
+        throw toApiError(res, body)
+      }
+      const refreshed = await refreshAccessToken()
+      if (refreshed) {
+        return requestOnce<T>(path, options, true)
+      }
+      const notify = !unauthorizedNotified
+      unauthorizedNotified = true
+      clearTokens()
+      if (notify) unauthorizedHandler?.()
       const body = await parseBody(res)
       throw toApiError(res, body)
     }
-    const refreshed = await refreshAccessToken()
-    if (refreshed) {
-      return requestOnce<T>(path, options, true)
-    }
-    const notify = !unauthorizedNotified
-    unauthorizedNotified = true
-    clearTokens()
-    if (notify) unauthorizedHandler?.()
-    const body = await parseBody(res)
-    throw toApiError(res, body)
-  }
 
-  const body = await parseBody(res)
-  if (!res.ok) {
-    throw toApiError(res, body)
+    const body = await parseBody(res)
+    if (!res.ok) {
+      throw toApiError(res, body)
+    }
+    return body as T
+  } catch (err) {
+    // 超时（AbortController）：把悬挂请求转成明确的超时错误，避免调用方 loading 永远不结束
+    if (controller?.signal.aborted && !(err instanceof ApiError)) {
+      throw new ApiError(TIMEOUT_MESSAGE, 408, 408)
+    }
+    throw err
+  } finally {
+    if (timer) clearTimeout(timer)
   }
-  return body as T
 }
 
 export function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
