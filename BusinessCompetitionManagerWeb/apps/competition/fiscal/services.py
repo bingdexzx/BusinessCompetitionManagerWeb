@@ -579,13 +579,21 @@ def _timer_base_value(company, field, fy, trigger):
 
 
 def _seed_first_year_finance_values(fy: FiscalYear) -> int:
-    """将首个财年开启前暂存在无财年行的财务初始值迁入该财年。"""
+    """将首个财年开启前暂存在无财年行的财务初始值迁入该财年。
+
+    迁入后立即重算受影响公司的公式字段（按该财年），
+    避免初始字段载入后公式字段要等后续落账/改值才出值。
+    """
+    from apps.competition.companies.models import Company
+    from apps.competition.fieldlogs.models import FieldLog
     from apps.competition.industries.models import CompanyFieldValue, IndustryField
-    from apps.competition.industries.services import company_industry_field_map
+    from apps.competition.industries.services import (
+        company_industry_field_map, recompute_company_fields)
 
     all_fields = list(IndustryField.objects.all())
     companies = {company.id: company for company in Company.objects.all()}
     created = 0
+    touched: set[int] = set()
     for row in CompanyFieldValue.objects.filter(
             fiscal_year__isnull=True):
         company = companies.get(row.company_id)
@@ -602,6 +610,10 @@ def _seed_first_year_finance_values(fy: FiscalYear) -> int:
         )
         if was_created:
             created += 1
+            touched.add(row.company_id)
+    for company_id in sorted(touched):
+        recompute_company_fields(
+            companies[company_id], fiscal_year=fy, log_source=FieldLog.Source.CALC)
     return created
 
 

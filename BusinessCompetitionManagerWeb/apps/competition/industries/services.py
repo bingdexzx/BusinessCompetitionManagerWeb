@@ -335,13 +335,19 @@ def company_industry_field_map(company, queryset=None) -> dict:
 
 
 def initialize_company_values(company, initial: dict, *, fiscal_year=None):
-    """给公司回填初始值；财务字段落在当前财年行，实体字段仍写无财年行。"""
+    """给公司回填初始值；财务字段落在当前财年行，实体字段仍写无财年行。
+
+    公式字段不写初始值（由重算生成）；回填完成后立即重算公式字段，
+    调用方无需再手动触发（重算幂等，重复调用无副作用）。
+    """
     initial = initial or {}
     definitions = company_industry_field_map(
         company, IndustryField.objects.filter(field_key__in=initial.keys()))
     created = 0
     for key, value in initial.items():
         definition = definitions.get(key)
+        if definition is not None and definition.is_calculated:
+            continue
         target_fy = (
             fiscal_year
             if definition is not None
@@ -354,6 +360,9 @@ def initialize_company_values(company, initial: dict, *, fiscal_year=None):
         )
         if was_created:
             created += 1
+    if created:
+        recompute_company_fields(
+            company, fiscal_year=fiscal_year, log_source=FieldLog.Source.CALC)
     return created
 
 
