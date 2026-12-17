@@ -505,6 +505,31 @@ def _build_context(module, case):
             out.append(dict(item))
         return out
 
+    # 公司基础信息（company_region / company_industry 等读取用）：
+    # 产业来自 industries，区域来自 case.company_regions（role/公司名 → 区域名），
+    # 未给时回退读该参与方 fields 里的 location 字段。
+    raw_region_map = case.get('company_regions') or {}
+    if not isinstance(raw_region_map, dict):
+        raw_region_map = {}
+    company_meta = {}
+    for role, company in parties.items():
+        region = str(raw_region_map.get(role) or raw_region_map.get(company) or '').strip()
+        if not region:
+            loc = (raw_fields.get(role) or {}).get('location')
+            if loc in (None, ''):
+                loc = (raw_fields.get(company) or {}).get('location')
+            region = str(loc or '').strip()
+        info = {
+            'name': company,
+            'industry': industries.get(role, ''),
+            'region': region,
+            'regions': [region] if region else [],
+            'status': 'ACTIVE',
+        }
+        company_meta[role] = info
+        if company and company != role:
+            company_meta.setdefault(company, info)
+
     context = ContractContext(
         parties=parties,
         inputs=inputs,
@@ -516,6 +541,8 @@ def _build_context(module, case):
         material_prices=case.get('material_prices') or {},
         item_detail_provider=item_provider,
         links_provider=links_provider,
+        fiscal_year=case.get('fiscal_year'),
+        company_meta=company_meta,
     )
     return context, parties, raw_fields, name_to_role
 
