@@ -178,7 +178,7 @@ docs/                                     # 规范与设计文档（见文末索
 | [docs/安全修复部署.md](docs/安全修复部署.md) | 安全修复的上线步骤：迁移、真实 IP、端口收敛、HTTPS 与验证清单 |
 | [BusinessCompetitionManagerWebFrontend/README.md](BusinessCompetitionManagerWebFrontend/README.md) | 前端开发：脚本、开发代理、目录结构与设计文档索引 |
 | [BusinessCompetitionManagerWebFrontend/DESIGN.md](BusinessCompetitionManagerWebFrontend/DESIGN.md) | 前端设计契约：令牌、组件矩阵、响应式与已知偏差 |
-| [tools/loadtest/README.md](tools/loadtest/README.md) | 独立压测工具（单文件 .bat）：参数、三种压测模式与报告解读 |
+| [tools/loadtest/README.md](tools/loadtest/README.md) | 独立压测工具（单文件 .bat + 图形界面）：行为流、阶段曲线、自动阶梯、日志画像、四种模式与报告解读 |
 | [tools/plugin-sdk/README.md](tools/plugin-sdk/README.md) | 插件开发 SDK：ctx 补全、常量构造函数、插件源码静态校验 |
 | [tools/package-tools/README.md](tools/package-tools/README.md) | 比赛包工程：创建脚手架 / 校验 / 打包 |
 | [tools/package-studio/README.md](tools/package-studio/README.md) | 图形化比赛包工坊（Python/Tkinter）：manifest/插件/表格/仪表盘/区域字段编辑 + 校验打包 |

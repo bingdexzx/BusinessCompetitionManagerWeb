@@ -294,7 +294,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/logs/network` | 网络日志（仅系统超管；`?userId&competitionId&deviceId&traceId&status&method&path&from&to&limit&offset`，limit 默认 50/上限 200，返回 `{total, items}`；总数缓存 10s） |
+| GET | `/logs/network` | 网络日志（仅系统超管；`?userId&competitionId&deviceId&traceId&status&method&path&from&to&hasUa&excludeUa&limit&offset`，`hasUa=1` 仅带 UA 的请求、`excludeUa=xxx` 排除 UA 含该子串的请求（供压测日志画像排除压测流量）；limit 默认 50/上限 200，返回 `{total, items}`；总数缓存 10s） |
 | POST | `/logs/network/export` | 导出网络日志（仅系统超管；`{ids?}`，缺省最近 1000 条，返回 JSON） |
 | GET | `/logs/devices` | 设备管理（仅系统超管；`?userId`，最多 200 条） |
 | GET | `/competitions/{cid}/logs/fields` | 字段日志（由 `view.fieldlogs` 能力控制，默认仅系统超管；`?companyId&fieldKey&contractId&operatorId&source&event&traceId&from&to&limit&offset` → `{total, items}`） |

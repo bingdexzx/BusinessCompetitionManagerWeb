@@ -8,6 +8,8 @@ import hashlib
 import json
 
 from django.core.cache import cache
+from django.db.models import Q
+from django.db.models.fields.json import KeyTextTransform
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -46,6 +48,17 @@ class NetworkLogListView(APIView):
                 {'code': 400, 'message': '查询参数无效', 'details': ''},
                 status=400)
 
+        # 设备快照 UA 过滤：hasUa=1 只看带 UA 的请求（浏览器真实访问）；
+        # excludeUa=xxx 排除 UA 含该子串的请求（例如压测客户端 BCM-LoadTest）。
+        has_ua = str(params.get('hasUa') or '').strip().lower() in ('1', 'true', 'yes')
+        exclude_ua = (params.get('excludeUa') or '').strip()
+        if has_ua or exclude_ua:
+            qs = qs.annotate(_device_ua=KeyTextTransform('ua', 'device_snapshot'))
+        if has_ua:
+            qs = qs.filter(_device_ua__isnull=False).exclude(_device_ua='')
+        if exclude_ua:
+            qs = qs.filter(Q(_device_ua__isnull=True) | ~Q(_device_ua__icontains=exclude_ua))
+
         try:
             limit = min(int(params.get('limit', 50) or 50), 200)
             offset = max(0, int(params.get('offset', 0) or 0))
@@ -57,7 +70,7 @@ class NetworkLogListView(APIView):
         filter_key = {
             key: params.get(key) for key in (
                 'userId', 'competitionId', 'deviceId', 'traceId', 'status',
-                'method', 'path', 'from', 'to',
+                'method', 'path', 'from', 'to', 'hasUa', 'excludeUa',
             ) if params.get(key)
         }
         cache_key = 'netlog:total:' + hashlib.sha256(
