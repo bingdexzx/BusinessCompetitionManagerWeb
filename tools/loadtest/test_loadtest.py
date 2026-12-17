@@ -91,6 +91,10 @@ class MockHandler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         self.server.requests.append(path)
+        if self.server.fail_after is not None:
+            self.server.served += 1
+            if self.server.served > self.server.fail_after:
+                return self._send(503, {'detail': 'simulated overload'})
         if path == '/api/competitions':
             return self._send(200, {'items': [{'id': 1, 'status': 'PACKAGE_IMPORTED'}]})
         if path == '/api/competitions/1/companies':
@@ -324,10 +328,47 @@ class CoreHelperTests(unittest.TestCase):
              'stop_reason': 'P95 1500ms 超过阈值 1000ms'},
         ]
         notes = lt.verdict(summary(), steps=steps)
-        self.assertTrue(any('容量拐点约 40 RPS' in n for n in notes))
+        self.assertTrue(any('服务器性能上限约 40 RPS' in n for n in notes))
+        self.assertTrue(any('建议日常按 ≤ 32 RPS' in n for n in notes))
         failed_first = [dict(steps[2], target_rps=10)]
         notes = lt.verdict(summary(), steps=failed_first)
         self.assertTrue(any('首档 10 RPS 即未通过' in n for n in notes))
+
+    def test_capacity_summary_users_and_refine(self):
+        steps = [
+            {'kind': 'coarse', 'dimension': 'users', 'target_users': 10, 'target': 10,
+             'qps': 30.0, 'p95': 40.0, 'passed': True, 'stop_reason': None},
+            {'kind': 'coarse', 'dimension': 'users', 'target_users': 20, 'target': 20,
+             'qps': 55.0, 'p95': 70.0, 'passed': True, 'stop_reason': None},
+            {'kind': 'coarse', 'dimension': 'users', 'target_users': 40, 'target': 40,
+             'qps': 56.0, 'p95': 90.0, 'passed': False,
+             'stop_reason': '吞吐进入平台期（QPS 较上一档仅提升 1.8%）'},
+            {'kind': 'refine', 'dimension': 'users', 'target_users': 30, 'target': 30,
+             'qps': 58.0, 'p95': 85.0, 'passed': True, 'stop_reason': None},
+            {'kind': 'refine', 'dimension': 'users', 'target_users': 35, 'target': 35,
+             'qps': 57.0, 'p95': 110.0, 'passed': False,
+             'stop_reason': 'P95 110ms 超过阈值 100ms'},
+        ]
+        cap = lt.capacity_summary(steps, {'mode': 'auto'})
+        self.assertTrue(cap['supported'])
+        self.assertEqual(cap['dimension'], 'users')
+        self.assertEqual(cap['best_target'], 30)
+        self.assertEqual(cap['limit_target'], 35)
+        self.assertEqual(cap['safe_target'], 24)
+        self.assertIn('延迟超出 SLO', cap['bottleneck'])
+        self.assertEqual(lt.step_target_label(steps[-1]), '35 用户')
+        notes = lt.verdict(
+            {'duration': 1, 'total': 10, 'qps': 10, 'errors': 0, 'error_rate': 0,
+             'p50': 1, 'p95': 2, 'p99': 3, 'rows': [], 'timeline': []},
+            steps=steps, capacity=cap)
+        self.assertTrue(any('服务器性能上限约 30 并发用户' in n for n in notes))
+        self.assertTrue(any('下一档 35 并发用户 未通过' in n for n in notes))
+        self.assertTrue(any('建议日常按 ≤ 24 并发用户' in n for n in notes))
+        # 首档失败
+        first_fail = [dict(steps[2], target_users=5)]
+        cap_fail = lt.capacity_summary(first_fail, {'mode': 'auto'})
+        self.assertFalse(cap_fail['supported'])
+        self.assertIn('首档 5 并发用户 即未通过', cap_fail['reason'])
 
     def test_render_reports(self):
         config = {
@@ -357,6 +398,13 @@ class CoreHelperTests(unittest.TestCase):
                           'requests': ['合同列表', '合同类型']}],
             'endpoints': [{'label': '合同列表'}, {'label': '合同类型'}],
             'notes': ['整体 P95 = 40ms，处于健康区间（<200ms）。'],
+            'capacity': {
+                'dimension': 'rps', 'supported': True, 'best_target': 10,
+                'best_qps': 10.0, 'best_p95': 40.0, 'limit_target': 20,
+                'limit_reason': 'P95 1500ms 超过阈值 1000ms',
+                'bottleneck': '延迟超出 SLO（响应变慢/排队）',
+                'safe_target': 8.0, 'stages_total': 1, 'reached_max': False,
+            },
             'compare': lt.compare_with_baseline(
                 summary, config, None,
                 {'config': {'mode': 'duration', 'started_at': 't0'},
@@ -364,12 +412,14 @@ class CoreHelperTests(unittest.TestCase):
         }
         md = lt.render_markdown(ctx)
         html = lt.render_html(ctx)
-        for needle in ('# 压测报告', '## 阶梯结果', '## 流量模型', '## 与上次对比', '阶段曲线'):
+        for needle in ('# 压测报告', '## 阶梯结果', '## 容量探测结论', '## 流量模型',
+                       '## 与上次对比', '阶段曲线', '约 10 RPS', '≤ 8 RPS'):
             self.assertIn(needle, md)
         self.assertIn('<svg', html)
         self.assertIn('吞吐时序图', html)
         self.assertIn('延迟时序图', html)
         self.assertIn('阶梯结果', html)
+        self.assertIn('容量探测结论', html)
         self.assertIn('与上次对比', html)
 
 
@@ -381,6 +431,8 @@ class MockServerTests(unittest.TestCase):
         cls.server.daemon_threads = True
         cls.server.requests = []
         cls.server.log_rows = list(DEFAULT_LOG_ROWS)
+        cls.server.fail_after = None
+        cls.server.served = 0
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base_url = f'http://127.0.0.1:{cls.server.server_address[1]}'
@@ -393,6 +445,8 @@ class MockServerTests(unittest.TestCase):
     def setUp(self):
         self.server.log_rows = list(DEFAULT_LOG_ROWS)
         self.server.requests.clear()
+        self.server.fail_after = None
+        self.server.served = 0
 
     def _run(self, *argv, report_dir=None):
         tmp = None
@@ -448,25 +502,98 @@ class MockServerTests(unittest.TestCase):
         _, result, info, _ = self._run(
             '--mode', 'auto', '--users', '20', '--auto-start', '10',
             '--auto-factor', '2', '--auto-max', '40', '--auto-step-seconds', '0.35',
+            '--auto-warmup-seconds', '0', '--auto-refine', '2',
             '--slo-p95', '5000', '--slo-error-rate', '10', '--no-compare')
         steps = result['steps']
         self.assertEqual([s['target_rps'] for s in steps], [10, 20, 40])
         self.assertTrue(all(s['passed'] for s in steps))
+        self.assertTrue(all(s['kind'] == 'coarse' for s in steps))
         self.assertTrue(steps[-1].get('reached_max'))
-        self.assertTrue(any('容量拐点' in n for n in info['verdict']))
+        self.assertTrue(any('服务器性能上限约 40 RPS' in n for n in info['verdict']))
+        self.assertTrue(info['capacity']['supported'])
+        self.assertEqual(info['capacity']['best_target'], 40)
+        self.assertTrue(info['capacity']['reached_max'])
         saved = json.loads(Path(info['paths']['json']).read_text(encoding='utf-8'))
         self.assertEqual(len(saved['steps']), 3)
+        self.assertEqual(saved['capacity']['best_target'], 40)
+        md = Path(info['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertIn('## 容量探测结论', md)
+        self.assertIn('容量探测', md)
 
     def test_auto_mode_stops_on_threshold(self):
         _, result, info, _ = self._run(
             '--mode', 'auto', '--users', '10', '--auto-start', '10',
             '--auto-factor', '2', '--auto-max', '80', '--auto-step-seconds', '0.35',
-            '--slo-p95', '0.0001', '--slo-error-rate', '10', '--no-compare')
+            '--auto-warmup-seconds', '0', '--slo-p95', '0.0001', '--slo-error-rate', '10',
+            '--no-compare')
         steps = result['steps']
         self.assertEqual(len(steps), 1)
         self.assertFalse(steps[0]['passed'])
         self.assertIn('P95', steps[0]['stop_reason'])
+        self.assertFalse(info['capacity']['supported'])
         self.assertTrue(any('首档' in n for n in info['verdict']))
+
+    def test_auto_mode_users_dimension(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        journey_path = os.path.join(tmp.name, 'journeys.json')
+        Path(journey_path).write_text(json.dumps({
+            'journeys': [{'label': '单接口', 'weight': 1, 'requests': ['股票行情']}],
+        }, ensure_ascii=False), encoding='utf-8')
+        _, result, info, _ = self._run(
+            '--mode', 'auto', '--auto-dimension', 'users', '--users', '20',
+            '--auto-start', '5', '--auto-factor', '2', '--auto-max', '20',
+            '--auto-step-seconds', '0.5', '--auto-warmup-seconds', '0',
+            '--auto-refine', '1', '--slo-p95', '5000', '--slo-error-rate', '10',
+            '--think', '0.1', '--think-dist', 'fixed', '--journeys', journey_path,
+            '--no-compare')
+        steps = result['steps']
+        self.assertEqual([s['target_users'] for s in steps], [5, 10, 20])
+        self.assertTrue(all(s['passed'] for s in steps))
+        self.assertEqual(result['config']['auto']['dimension'], 'users')
+        self.assertEqual(info['capacity']['dimension'], 'users')
+        self.assertEqual(info['capacity']['best_target'], 20)
+        self.assertEqual(info['capacity']['safe_target'], 16)
+        self.assertTrue(any('服务器性能上限约 20 并发用户' in n for n in info['verdict']))
+        md = Path(info['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertIn('并发用户（真实页面行为流）', md)
+        self.assertIn('5 用户', md)
+
+    def test_auto_mode_refines_between_pass_and_fail(self):
+        reporter = ListReporter()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        args = parse_args(
+            self.base_url, '--report-dir', tmp.name,
+            '--mode', 'auto', '--users', '20', '--auto-start', '5',
+            '--auto-factor', '2', '--auto-max', '80', '--auto-step-seconds', '0.5',
+            '--auto-warmup-seconds', '0', '--auto-refine', '2',
+            '--slo-p95', '1000', '--slo-error-rate', '10', '--no-compare')
+        session = lt.prepare_session(args, reporter)
+        # 前 5 个请求正常，之后全部 503 → 5 RPS 档通过、10 RPS 档错误率超标
+        self.server.served = 0
+        self.server.fail_after = 5
+        stats = lt.Stats()
+        stats.started_at = __import__('time').time()
+        token_holder = {'token': session.token, 'lock': threading.Lock(),
+                        'credentials': (session.username, session.password)}
+        steps = lt.run_auto_mode(session, args, stats, token_holder, reporter,
+                                 threading.Event())
+        stats.ended_at = __import__('time').time()
+        self.assertEqual([(s['kind'], s['target_rps']) for s in steps],
+                         [('coarse', 5.0), ('coarse', 10.0), ('refine', 7.5), ('refine', 6.2)])
+        self.assertTrue(steps[0]['passed'])
+        self.assertFalse(steps[1]['passed'])
+        self.assertIn('错误率', steps[1]['stop_reason'])
+        self.assertTrue(all(not s['passed'] for s in steps[2:]))
+        self.assertEqual(steps[2]['refine_range'], [5.0, 10.0])
+        config = {'mode': 'auto', 'auto': {'dimension': 'rps'}}
+        cap = lt.capacity_summary(steps, config)
+        self.assertTrue(cap['supported'])
+        self.assertEqual(cap['best_target'], 5.0)
+        self.assertEqual(cap['limit_target'], 6.2)
+        self.assertIn('服务端错误', cap['bottleneck'])
+        self.assertEqual(cap['safe_target'], 4.0)
 
     def test_learn_logs_profile(self):
         with tempfile.TemporaryDirectory() as tmp:

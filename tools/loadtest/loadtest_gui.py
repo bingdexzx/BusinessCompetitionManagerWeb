@@ -62,7 +62,7 @@ class LoadTestApp:
         ('duration', '按时长'),
         ('requests', '按请求数量'),
         ('rps', '固定 RPS（开环）'),
-        ('auto', '自动阶梯找拐点'),
+        ('auto', '自动容量探测'),
     ]
     THINK_DISTS = [
         ('lognormal', '长尾（贴近真人）'),
@@ -140,6 +140,13 @@ class LoadTestApp:
         self.v_auto_step = tk.StringVar(value=text_or(s.get('auto_step_seconds'), 15))
         self.v_slo_p95 = tk.StringVar(value=text_or(s.get('slo_p95'), 1000))
         self.v_slo_err = tk.StringVar(value=text_or(s.get('slo_error_rate'), 1.0))
+        self.auto_dims = [('rps', '目标 RPS（开环）'), ('users', '并发用户（真实页面流）')]
+        self.auto_dim_labels = {label: key for key, label in self.auto_dims}
+        self.auto_dim_keys = {key: label for key, label in self.auto_dims}
+        saved_dim = s.get('auto_dimension') if s.get('auto_dimension') in ('rps', 'users') else 'rps'
+        self.v_auto_dim = tk.StringVar(value=self.auto_dim_keys[saved_dim])
+        self.v_auto_refine = tk.StringVar(value=text_or(s.get('auto_refine'), 2))
+        self.v_auto_warmup = tk.StringVar(value=text_or(s.get('auto_warmup_seconds'), 2.0))
         self.v_traffic = tk.StringVar(value='weights' if s.get('weights') else 'journeys')
         self.v_weights = tk.StringVar(value=s.get('weights') or '')
         self.v_learn_logs = tk.BooleanVar(value=bool(s.get('learn_logs')))
@@ -286,21 +293,37 @@ class LoadTestApp:
         self.lbl_phase_note = ttk.Label(phase_frame, text='', foreground='#6b7280')
         self.lbl_phase_note.grid(row=2, column=0, columnspan=2, sticky='w', pady=(4, 0))
 
-        # 自动阶梯与阈值
+        # 自动容量探测与 SLO 阈值
         auto_frame = ttk.LabelFrame(
-            outer, text='自动阶梯与 SLO 阈值（仅自动阶梯模式生效）', padding=8)
+            outer, text='自动容量探测与 SLO 阈值（仅自动阶梯模式生效：自动预热 → 逐档升压 → 二分细化找上限）',
+            padding=8)
         auto_frame.grid(row=4, column=0, sticky='ew', pady=(0, 6))
         self.auto_entries = []
+        dim_row = ttk.Frame(auto_frame)
+        dim_row.pack(fill='x')
+        ttk.Label(dim_row, text='加压方式').pack(side='left', padx=(0, 4))
+        self.cb_auto_dim = ttk.Combobox(
+            dim_row, textvariable=self.v_auto_dim, state='readonly', width=22,
+            values=[label for _, label in self.auto_dims])
+        self.cb_auto_dim.pack(side='left')
+        num_row = ttk.Frame(auto_frame)
+        num_row.pack(fill='x', pady=(6, 0))
         for label, var, width in (
-                ('起始 RPS', self.v_auto_start, 6), ('每档倍率', self.v_auto_factor, 6),
-                ('最高 RPS', self.v_auto_max, 6), ('每档秒数', self.v_auto_step, 6),
+                ('起始档位', self.v_auto_start, 6), ('每档倍率', self.v_auto_factor, 6),
+                ('最高档位', self.v_auto_max, 6), ('每档秒数', self.v_auto_step, 6),
+                ('细化次数', self.v_auto_refine, 5), ('预热秒数', self.v_auto_warmup, 5),
                 ('P95 阈值(ms)', self.v_slo_p95, 7), ('错误率阈值(%)', self.v_slo_err, 6)):
-            wrap = ttk.Frame(auto_frame)
-            wrap.pack(side='left', padx=(0, 12))
-            ttk.Label(wrap, text=label).pack(side='left', padx=(0, 4))
+            wrap = ttk.Frame(num_row)
+            wrap.pack(side='left', padx=(0, 10))
+            ttk.Label(wrap, text=label).pack(side='left', padx=(0, 3))
             entry = ttk.Entry(wrap, textvariable=var, width=width)
             entry.pack(side='left')
             self.auto_entries.append(entry)
+        ttk.Label(
+            auto_frame, foreground='#6b7280',
+            text='加压方式=目标 RPS 时上方「并发用户」作 worker 上限；加压方式=并发用户时'
+                 '按上方并发/思考时间跑真实页面行为流，起始/最高档位即用户数').pack(
+            anchor='w', pady=(4, 0))
 
         # 输出
         output = ttk.LabelFrame(outer, text='输出', padding=8)
@@ -383,6 +406,10 @@ class LoadTestApp:
             pass
         for entry in self.auto_entries:
             self._set_enabled(entry, auto)
+        try:
+            self.cb_auto_dim.configure(state='readonly' if auto else 'disabled')
+        except Exception:
+            pass
         phase_state = phases_ok
         for widget in self.phase_input_widgets:
             self._set_enabled(widget, phase_state)
@@ -528,7 +555,7 @@ class LoadTestApp:
             duration=num(self.v_duration, '持续秒数', float, allow_empty=True),
             requests=num(self.v_requests, '请求总数', int) if mode == 'requests' else None,
             rps=num(self.v_rps, '目标 RPS', float) if mode == 'rps' else None,
-            think=num(self.v_think, '思考均值', float) if mode in ('duration', 'requests') else None,
+            think=num(self.v_think, '思考均值', float),
             think_dist=self.think_labels.get(self.v_think_dist.get(), 'lognormal'),
             timeout=num(self.v_timeout, '单请求超时', float),
             phases=phases_spec,
@@ -544,6 +571,9 @@ class LoadTestApp:
             auto_step_seconds=num(self.v_auto_step, '每档秒数', float),
             slo_p95=num(self.v_slo_p95, 'P95 阈值', float),
             slo_error_rate=num(self.v_slo_err, '错误率阈值', float),
+            auto_dimension=self.auto_dim_labels.get(self.v_auto_dim.get(), 'rps'),
+            auto_refine=num(self.v_auto_refine, '细化次数', int),
+            auto_warmup_seconds=num(self.v_auto_warmup, '预热秒数', float),
             baseline=None,
             no_compare=not bool(self.v_compare.get()),
             report_dir=self.v_report_dir.get().strip() or 'reports/loadtest',

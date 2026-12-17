@@ -109,12 +109,13 @@ TOOL_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
            '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 BCM-LoadTest/2.0')
 LOG_EXCLUDE_PREFIXES = ('/api/health', '/api/auth/', '/api/logs/network')
 AUTO_MAX_STEPS = 16
+PLATEAU_MIN_GAIN = 0.10     # 并发用户档位：QPS 较上一档提升不足 10% 视为吞吐平台期
 
 MODE_LABELS = {
     'duration': '按时长（闭环）',
     'requests': '按请求总数（闭环）',
     'rps': '固定 RPS（开环）',
-    'auto': '自动阶梯找拐点（开环）',
+    'auto': '自动容量探测（多阶段找上限）',
 }
 THINK_DIST_LABELS = {
     'lognormal': '长尾分布',
@@ -1159,8 +1160,10 @@ class Stats:
             self.step_errors.setdefault(index, 0)
             self.step_statuses.setdefault(index, {})
 
-    def record(self, label: str, latency: float, status: int, at: float | None = None):
+    def record(self, label: str, latency: float, status: int, at: float | None = None,
+               step_id: int | None = None):
         now = time.time() if at is None else at
+        step = self.current_step if step_id is None else step_id
         with self.lock:
             self.latencies.setdefault(label, []).append(latency)
             bucket = self.statuses.setdefault(label, {})
@@ -1175,8 +1178,7 @@ class Stats:
                 self.bucket_counts[sec] = self.bucket_counts.get(sec, 0) + 1
                 if is_error:
                     self.bucket_errors[sec] = self.bucket_errors.get(sec, 0) + 1
-            if self.current_step is not None:
-                step = self.current_step
+            if step is not None:
                 self.step_latencies.setdefault(step, []).append(latency)
                 if is_error:
                     self.step_errors[step] = self.step_errors.get(step, 0) + 1
@@ -1235,7 +1237,7 @@ def percentile(values: list[float], pct: float) -> float:
 
 
 def hit_endpoint(client, endpoint, token_holder, local_token, headers_base, stats,
-                 scheduled=None):
+                 scheduled=None, step_id=None):
     """发一个请求并记录延迟；RPS 模式从“计划发出时间”起算，含排队等待。"""
     headers = dict(headers_base) if endpoint['scope'] else {}
     started = time.perf_counter()
@@ -1259,7 +1261,7 @@ def hit_endpoint(client, endpoint, token_holder, local_token, headers_base, stat
     finished = time.perf_counter()
     origin = scheduled if scheduled is not None else started
     latency = max(0.0, (finished - origin) * 1000)
-    stats.record(endpoint['label'], latency, status)
+    stats.record(endpoint['label'], latency, status, step_id=step_id)
     return local_token
 
 
@@ -1269,6 +1271,29 @@ def _interruptible_sleep(until_wall: float, stop_event: threading.Event) -> None
         if remaining <= 0:
             return
         time.sleep(min(remaining, 0.05))
+
+
+def _run_journey_requests(client, journey, endpoints_by_label, token_holder, local_token,
+                          headers_base, stats, stop_event, deadline=None, budget=None,
+                          step_id=None):
+    """发完一个动作的全部接口（随机顺序）；返回 (local_token, aborted)。"""
+    labels = list(journey.requests)
+    if len(labels) > 1:
+        random.shuffle(labels)
+    for label in labels:
+        if stop_event.is_set():
+            return local_token, True
+        if deadline is not None and time.time() >= deadline:
+            return local_token, True
+        if budget is not None and not budget.take():
+            return local_token, True
+        endpoint = endpoints_by_label.get(label)
+        if endpoint is None:
+            continue
+        local_token = hit_endpoint(
+            client, endpoint, token_holder, local_token, headers_base, stats,
+            step_id=step_id)
+    return local_token, False
 
 
 def closed_loop_worker(base_url, insecure, endpoints_by_label, traffic, token_holder,
@@ -1286,42 +1311,49 @@ def closed_loop_worker(base_url, insecure, endpoints_by_label, traffic, token_ho
             if plan is not None and worker_index >= plan.active_users(base_users, elapsed):
                 time.sleep(0.05)
                 continue
+            deadline = (stats.started_at + plan.total_seconds) if plan is not None else None
             journey = traffic.pick_journey()
-            labels = list(journey.requests)
-            if len(labels) > 1:
-                random.shuffle(labels)
-            aborted = False
-            for label in labels:
-                if stop_event.is_set():
-                    aborted = True
-                    break
-                if plan is not None and time.time() - stats.started_at >= plan.total_seconds:
-                    aborted = True
-                    break
-                if budget is not None and not budget.take():
-                    aborted = True
-                    break
-                endpoint = endpoints_by_label.get(label)
-                if endpoint is None:
-                    continue
-                local_token = hit_endpoint(
-                    client, endpoint, token_holder, local_token, headers_base, stats)
+            local_token, aborted = _run_journey_requests(
+                client, journey, endpoints_by_label, token_holder, local_token,
+                headers_base, stats, stop_event, deadline=deadline, budget=budget)
             if aborted:
                 break
             if budget is not None and budget.exhausted():
                 break
             wait = sample_think(think_mean * journey.think, think_cv, think_dist)
             if wait > 0:
-                deadline = time.time() + wait
-                if plan is not None:
-                    deadline = min(deadline, stats.started_at + plan.total_seconds)
-                _interruptible_sleep(deadline, stop_event)
+                sleep_until = time.time() + wait
+                if deadline is not None:
+                    sleep_until = min(sleep_until, deadline)
+                _interruptible_sleep(sleep_until, stop_event)
+    finally:
+        client.close()
+
+
+def users_stage_worker(base_url, insecure, endpoints_by_label, traffic, token_holder,
+                       stats, cid, timeout, think_mean, think_cv, think_dist,
+                       stage_end, stage_stop, step_id=None):
+    """自动容量探测（并发用户档位）：单个虚拟用户在 stage_end 前循环执行页面动作。"""
+    client = HttpClient(base_url, insecure=insecure, timeout=timeout)
+    local_token = token_holder['token']
+    headers_base = {'X-Competition-Id': str(cid)} if cid else {}
+    try:
+        while not stage_stop.is_set() and time.time() < stage_end:
+            journey = traffic.pick_journey()
+            local_token, aborted = _run_journey_requests(
+                client, journey, endpoints_by_label, token_holder, local_token,
+                headers_base, stats, stage_stop, deadline=stage_end, step_id=step_id)
+            if aborted:
+                break
+            wait = sample_think(think_mean * journey.think, think_cv, think_dist)
+            if wait > 0:
+                _interruptible_sleep(min(time.time() + wait, stage_end), stage_stop)
     finally:
         client.close()
 
 
 def rps_worker(task_queue, base_url, insecure, token_holder, stats, cid, timeout=60,
-               stop_event=None):
+               stop_event=None, step_id=None):
     client = HttpClient(base_url, insecure=insecure, timeout=timeout)
     local_token = token_holder['token']
     headers_base = {'X-Competition-Id': str(cid)} if cid else {}
@@ -1338,7 +1370,7 @@ def rps_worker(task_queue, base_url, insecure, token_holder, stats, cid, timeout
             scheduled, endpoint = item
             local_token = hit_endpoint(
                 client, endpoint, token_holder, local_token, headers_base, stats,
-                scheduled=scheduled)
+                scheduled=scheduled, step_id=step_id)
     finally:
         client.close()
 
@@ -1492,155 +1524,432 @@ def prepare_session(args, reporter, stop_event=None) -> Session:
         client.close()
 
 
-def _log_auto_step(reporter, index, target_rps, metric, qps, reason, passed):
-    err_rate = (metric['errors'] / metric['count'] * 100) if metric['count'] else 0.0
-    tail = '通过' if passed else f'未通过（{reason}）'
+def _capacity_unit(dimension: str | None) -> str:
+    return '并发用户' if dimension == 'users' else 'RPS'
+
+
+def _step_target_value(step: dict) -> float:
+    if step.get('target_users') is not None:
+        return float(step['target_users'])
+    if step.get('target_rps') is not None:
+        return float(step['target_rps'])
+    return float(step.get('target') or 0)
+
+
+def step_target_label(step: dict) -> str:
+    if step.get('target_users') is not None:
+        return f'{float(step["target_users"]):g} 用户'
+    return f'{_step_target_value(step):g} RPS'
+
+
+def _bottleneck_label(reason: str | None) -> str:
+    if not reason:
+        return '未触发阈值'
+    if '429' in reason or '限流' in reason:
+        return '触发限流'
+    if 'P95' in reason:
+        return '延迟超出 SLO（响应变慢/排队）'
+    if '错误率' in reason:
+        return '服务端错误增多'
+    if '平台期' in reason:
+        return '吞吐饱和（增加加压后 QPS 不再增长）'
+    if '低于目标' in reason or '饱和' in reason or '排空超时' in reason:
+        return '处理能力饱和（请求积压）'
+    if '没有完成' in reason:
+        return '无响应/不可用'
+    if '手动停止' in reason:
+        return '手动停止'
+    return reason
+
+
+def _evaluate_stage(metric: dict, qps: float, target: float, dimension: str, args,
+                    *, drained: bool, aborted: bool, plateau_gain=None):
+    count = metric['count']
+    err_rate = (metric['errors'] / count) if count else 0.0
+    status_429 = metric['statuses'].get(429, 0)
+    reason = None
+    if aborted:
+        reason = '手动停止'
+    elif not drained:
+        reason = '队列排空超时（系统已饱和）'
+    elif count == 0:
+        reason = '本档没有完成请求'
+    elif status_429 / count > 0.05:
+        reason = '触发限流（429 占比过高）'
+    elif err_rate * 100 > float(args.slo_error_rate):
+        reason = f'错误率 {err_rate * 100:.2f}% 超过阈值 {args.slo_error_rate:g}%'
+    elif metric['p95'] > float(args.slo_p95):
+        reason = f'P95 {metric["p95"]:.0f}ms 超过阈值 {args.slo_p95:g}ms'
+    elif dimension == 'rps' and qps < target * 0.9:
+        reason = f'实际吞吐 {qps:.1f} 低于目标的 90%（系统饱和）'
+    elif (dimension == 'users' and plateau_gain is not None
+          and plateau_gain < PLATEAU_MIN_GAIN):
+        reason = f'吞吐进入平台期（QPS 较上一档仅提升 {plateau_gain * 100:.1f}%）'
+    return reason, err_rate
+
+
+def _build_step_info(kind, dimension, target, effective, produced, metric, qps,
+                     err_rate, reason) -> dict:
+    info = {
+        'kind': kind,
+        'dimension': dimension,
+        'target': round(target, 2) if dimension == 'rps' else int(round(target)),
+        'seconds': round(effective, 2),
+        'count': metric['count'],
+        'qps': round(qps, 2),
+        'p50': round(metric['p50'], 1),
+        'p95': round(metric['p95'], 1),
+        'p99': round(metric['p99'], 1),
+        'max': round(metric['max'], 1),
+        'errors': metric['errors'],
+        'error_rate': round(err_rate, 5),
+        'statuses': {str(k): v for k, v in metric['statuses'].items()},
+        'passed': reason is None,
+        'stop_reason': reason,
+    }
+    if produced is not None:
+        info['produced'] = produced
+    if dimension == 'users':
+        info['target_users'] = int(round(target))
+    else:
+        info['target_rps'] = round(target, 2)
+    return info
+
+
+def _log_auto_step(reporter, index, info: dict):
+    kind_label = '细化' if info.get('kind') == 'refine' else '阶梯'
+    tail = '通过' if info.get('passed') else f'未通过（{info.get("stop_reason")}）'
+    if info.get('stragglers'):
+        tail += f'（{info["stragglers"]} 个请求挂起未返回，已忽略）'
     reporter.log(
-        f'  阶梯 {index + 1}：目标 {target_rps:.0f} RPS → 实际 {qps:.1f} QPS，'
-        f'P50 {metric["p50"]:.0f}ms / P95 {metric["p95"]:.0f}ms，'
-        f'错误率 {err_rate:.2f}%  {tail}')
+        f'  {kind_label} {index + 1}：目标 {step_target_label(info)} → 实际 {info["qps"]:.1f} QPS，'
+        f'P50 {info["p50"]:.0f}ms / P95 {info["p95"]:.0f}ms，'
+        f'错误率 {info["error_rate"] * 100:.2f}%  {tail}')
+
+
+def _run_rps_stage(session, args, stats, token_holder, reporter, stop_event,
+                   stage_id, kind, target_rps, duration, progress_tag):
+    """开环 RPS 档位：按 target_rps 派发请求并评估一档结果。"""
+    traffic = session.traffic
+    pool = max(1, int(args.users))
+    stats.begin_step(stage_id)
+    step_start_wall = time.time()
+    step_stop = threading.Event()
+    task_queue: queue.Queue = queue.Queue()
+    workers = [
+        threading.Thread(
+            target=rps_worker,
+            args=(task_queue, session.base_url, session.insecure, token_holder,
+                  stats, session.cid, args.timeout, step_stop, stage_id),
+            daemon=True)
+        for _ in range(pool)
+    ]
+    for thread in workers:
+        thread.start()
+    perf_start = time.perf_counter()
+    t_next = perf_start
+    window_end = perf_start + duration
+    produced = 0
+    scheduled_all = True
+    last_ui = 0.0
+    while True:
+        if stop_event.is_set() or step_stop.is_set():
+            scheduled_all = False
+            break
+        now = time.perf_counter()
+        if now >= window_end:
+            break
+        if now < t_next:
+            if now - last_ui >= 0.15:
+                last_ui = now
+                total_now, errors_now = stats.snapshot()
+                reporter.progress(
+                    min(now - perf_start, duration), duration,
+                    f'{progress_tag} 目标 {target_rps:g} RPS  已发 {produced}  '
+                    f'完成 {total_now}  错误 {errors_now}', label='压测')
+                reporter.status({
+                    'mode': 'auto', 'kind': kind, 'target_rps': target_rps,
+                    'elapsed': time.time() - stats.started_at,
+                    'total': total_now, 'errors': errors_now})
+            time.sleep(min(0.01, t_next - now))
+            continue
+        task_queue.put((t_next, traffic.pick_endpoint()))
+        produced += 1
+        t_next += 1.0 / target_rps
+        if now - t_next > 0.25:
+            t_next = now
+    sentinels_ok = True
+    for _ in range(pool):
+        while True:
+            if stop_event.is_set():
+                sentinels_ok = False
+                break
+            try:
+                task_queue.put(None, timeout=0.2)
+                break
+            except queue.Full:
+                continue
+        if not sentinels_ok:
+            break
+    drain_timeout = max(3.0, min(duration, 10.0))
+    drain_start = time.perf_counter()
+    drained = True
+    stragglers = 0
+    while any(t.is_alive() for t in workers):
+        if stop_event.is_set():
+            drained = False
+            break
+        if time.perf_counter() - drain_start >= drain_timeout:
+            metric_now = stats.step_summary(stage_id)
+            outstanding = max(0, produced - metric_now['count'])
+            step_stop.set()
+            # 单个挂起连接（偶发丢包/代理挂起）不判为系统饱和；队列积压才算饱和
+            if outstanding <= max(2, int(produced * 0.05)):
+                stragglers = outstanding
+            else:
+                drained = False
+            break
+        time.sleep(0.05)
+    if not drained:
+        step_stop.set()
+    wall = max(1e-6, time.time() - step_start_wall)
+    effective = wall if stop_event.is_set() else min(wall, duration)
+    effective = max(effective, 1e-6)
+    metric = stats.step_summary(stage_id)
+    count = metric['count']
+    qps = count / effective
+    reason, err_rate = _evaluate_stage(
+        metric, qps, target_rps, 'rps', args, drained=drained,
+        aborted=(stop_event.is_set() or not scheduled_all or not sentinels_ok))
+    info = _build_step_info(
+        kind, 'rps', target_rps, effective, produced, metric, qps, err_rate, reason)
+    if stragglers:
+        info['stragglers'] = stragglers
+    return info
+
+
+def _run_users_stage(session, args, stats, token_holder, reporter, stop_event,
+                     stage_id, kind, target_users, duration, prev_passed_qps,
+                     progress_tag, endpoints_by_label):
+    """闭环并发用户档位：target_users 个虚拟用户按页面行为流运行一档。"""
+    traffic = session.traffic
+    pool = max(1, int(round(target_users)))
+    if pool > 800:
+        reporter.log(f'[警告] 并发池 {pool} 个线程偏大，注意压测机自身 CPU/连接数限制')
+    think_mean = getattr(args, 'think', None)
+    think_mean = float(think_mean) if think_mean is not None else 1.0
+    think_dist = getattr(args, 'think_dist', None) or 'lognormal'
+    stats.begin_step(stage_id)
+    stage_start_wall = time.time()
+    stage_end = stage_start_wall + duration
+    stage_stop = threading.Event()
+    threads = [
+        threading.Thread(
+            target=users_stage_worker,
+            args=(session.base_url, session.insecure, endpoints_by_label, traffic,
+                  token_holder, stats, session.cid, args.timeout, think_mean, THINK_CV,
+                  think_dist, stage_end, stage_stop, stage_id),
+            daemon=True)
+        for _ in range(pool)
+    ]
+    for thread in threads:
+        thread.start()
+    aborted = False
+    last_ui = 0.0
+    while True:
+        now = time.time()
+        if stop_event.is_set():
+            aborted = True
+            stage_stop.set()
+            break
+        if now >= stage_end:
+            break
+        if now - last_ui >= 0.15:
+            last_ui = now
+            total_now, errors_now = stats.snapshot()
+            reporter.progress(
+                min(now - stage_start_wall, duration), duration,
+                f'{progress_tag} 目标 {pool} 用户  完成 {total_now}  错误 {errors_now}',
+                label='压测')
+            reporter.status({
+                'mode': 'auto', 'kind': kind, 'target_users': pool,
+                'elapsed': time.time() - stats.started_at,
+                'total': total_now, 'errors': errors_now})
+        time.sleep(0.05)
+    drain_timeout = max(3.0, min(duration, 10.0))
+    drain_start = time.perf_counter()
+    drained = True
+    stragglers = 0
+    while any(t.is_alive() for t in threads):
+        if stop_event.is_set():
+            drained = False
+            stage_stop.set()
+            break
+        if time.perf_counter() - drain_start >= drain_timeout:
+            alive_now = sum(1 for t in threads if t.is_alive())
+            stage_stop.set()
+            if alive_now <= max(1, int(pool * 0.05)):
+                stragglers = alive_now
+            else:
+                drained = False
+            break
+        time.sleep(0.05)
+    wall = max(1e-6, time.time() - stage_start_wall)
+    effective = wall if aborted else min(wall, duration)
+    effective = max(effective, 1e-6)
+    metric = stats.step_summary(stage_id)
+    count = metric['count']
+    qps = count / effective
+    plateau_gain = None
+    if prev_passed_qps and prev_passed_qps > 0 and count > 0:
+        plateau_gain = (qps - prev_passed_qps) / prev_passed_qps
+    reason, err_rate = _evaluate_stage(
+        metric, qps, target_users, 'users', args, drained=drained,
+        aborted=(aborted or stop_event.is_set()), plateau_gain=plateau_gain)
+    info = _build_step_info(
+        kind, 'users', target_users, effective, None, metric, qps, err_rate, reason)
+    if stragglers:
+        info['stragglers'] = stragglers
+    return info
 
 
 def run_auto_mode(session, args, stats, token_holder, reporter, stop_event) -> list[dict]:
-    """自动阶梯：从 auto_start 起按 auto_factor 升压，命中阈值/饱和即停，输出每档结果。"""
-    traffic = session.traffic
-    pool = max(1, int(args.users))
-    rps = float(args.auto_start)
+    """自动容量探测：预热 → 逐档升压粗扫 → 在临界区间二分细化，返回全部档位结果。"""
+    dimension = getattr(args, 'auto_dimension', None) or 'rps'
+    refine_raw = getattr(args, 'auto_refine', None)
+    refine_steps = int(refine_raw) if refine_raw is not None else 2
+    warmup_raw = getattr(args, 'auto_warmup_seconds', None)
+    warmup_seconds = float(warmup_raw) if warmup_raw is not None else 0.0
     step_seconds = float(args.auto_step_seconds)
+    factor = float(args.auto_factor)
+    max_target = float(args.auto_max)
+    start_target = float(args.auto_start)
+    unit = _capacity_unit(dimension)
+    endpoints_by_label = {e['label']: e for e in session.endpoints}
+    stage_counter = {'next': 0}
     steps: list[dict] = []
-    last_passed = None
-    while (len(steps) < AUTO_MAX_STEPS and rps <= float(args.auto_max) + 1e-9
+    last_passed: dict | None = None
+
+    def next_stage():
+        sid = stage_counter['next']
+        stage_counter['next'] += 1
+        return sid
+
+    def run_stage(kind, target, duration, progress_tag):
+        prev_qps = last_passed['qps'] if last_passed is not None else None
+        if dimension == 'users':
+            return _run_users_stage(
+                session, args, stats, token_holder, reporter, stop_event,
+                next_stage(), kind, target, duration, prev_qps, progress_tag,
+                endpoints_by_label)
+        return _run_rps_stage(
+            session, args, stats, token_holder, reporter, stop_event,
+            next_stage(), kind, target, duration, progress_tag)
+
+    if warmup_seconds > 0 and not stop_event.is_set():
+        reporter.log(f'预热 {warmup_seconds:g}s（基准 {start_target:g} {unit}，不计入档位结果）')
+        run_stage('warmup', start_target, warmup_seconds, '预热')
+    target = start_target
+    first_failed = None
+    while (len(steps) < AUTO_MAX_STEPS and target <= max_target + 1e-9
            and not stop_event.is_set()):
         index = len(steps)
-        stats.begin_step(index)
-        step_start_wall = time.time()
-        step_stop = threading.Event()
-        task_queue: queue.Queue = queue.Queue()
-        workers = [
-            threading.Thread(
-                target=rps_worker,
-                args=(task_queue, session.base_url, session.insecure, token_holder,
-                      stats, session.cid, args.timeout, step_stop),
-                daemon=True)
-            for _ in range(pool)
-        ]
-        for thread in workers:
-            thread.start()
-        perf_start = time.perf_counter()
-        t_next = perf_start
-        window_end = perf_start + step_seconds
-        produced = 0
-        scheduled_all = True
-        last_ui = 0.0
-        while True:
-            if stop_event.is_set() or step_stop.is_set():
-                scheduled_all = False
-                break
-            now = time.perf_counter()
-            if now >= window_end:
-                break
-            if now < t_next:
-                if now - last_ui >= 0.15:
-                    last_ui = now
-                    elapsed_step = now - perf_start
-                    total_now, errors_now = stats.snapshot()
-                    reporter.progress(
-                        min(elapsed_step, step_seconds), step_seconds,
-                        f'阶梯 {index + 1} 目标 {rps:.0f} RPS  已发 {produced}  '
-                        f'完成 {total_now}  错误 {errors_now}',
-                        label='压测')
-                    reporter.status({
-                        'mode': 'auto', 'step': index + 1, 'target_rps': rps,
-                        'elapsed': time.time() - stats.started_at,
-                        'total': total_now, 'errors': errors_now})
-                time.sleep(min(0.01, t_next - now))
-                continue
-            task_queue.put((t_next, traffic.pick_endpoint()))
-            produced += 1
-            t_next += 1.0 / rps
-            if now - t_next > 0.25:
-                t_next = now
-        sentinels_ok = True
-        for _ in range(pool):
-            while True:
-                if stop_event.is_set():
-                    sentinels_ok = False
-                    break
-                try:
-                    task_queue.put(None, timeout=0.2)
-                    break
-                except queue.Full:
-                    continue
-            if not sentinels_ok:
-                break
-        drain_timeout = max(2.0, min(step_seconds, 10.0))
-        drain_start = time.perf_counter()
-        drained = True
-        while any(t.is_alive() for t in workers):
-            if stop_event.is_set():
-                drained = False
-                break
-            if time.perf_counter() - drain_start >= drain_timeout:
-                drained = False
-                break
-            time.sleep(0.05)
-        if not drained:
-            step_stop.set()
-        wall = max(1e-6, time.time() - step_start_wall)
-        effective = wall if stop_event.is_set() else min(wall, step_seconds)
-        effective = max(effective, 1e-6)
-        metric = stats.step_summary(index)
-        count = metric['count']
-        qps = count / effective
-        err_rate = (metric['errors'] / count) if count else 0.0
-        status_429 = metric['statuses'].get(429, 0)
-        reason = None
-        if stop_event.is_set() or not scheduled_all or not sentinels_ok:
-            reason = '手动停止'
-        elif not drained:
-            reason = '队列排空超时（系统已饱和）'
-        elif count == 0:
-            reason = '本档没有完成请求'
-        elif status_429 / count > 0.05:
-            reason = '触发限流（429 占比过高）'
-        elif err_rate * 100 > float(args.slo_error_rate):
-            reason = f'错误率 {err_rate * 100:.2f}% 超过阈值 {args.slo_error_rate:g}%'
-        elif metric['p95'] > float(args.slo_p95):
-            reason = f'P95 {metric["p95"]:.0f}ms 超过阈值 {args.slo_p95:g}ms'
-        elif qps < rps * 0.9:
-            reason = f'实际吞吐 {qps:.1f} 低于目标的 90%（系统饱和）'
-        passed = reason is None
-        step_info = {
-            'target_rps': round(rps, 2),
-            'seconds': round(effective, 2),
-            'produced': produced,
-            'count': count,
-            'qps': round(qps, 2),
-            'p50': round(metric['p50'], 1),
-            'p95': round(metric['p95'], 1),
-            'p99': round(metric['p99'], 1),
-            'max': round(metric['max'], 1),
-            'errors': metric['errors'],
-            'error_rate': round(err_rate, 5),
-            'statuses': {str(k): v for k, v in metric['statuses'].items()},
-            'passed': passed,
-            'stop_reason': reason,
-        }
-        steps.append(step_info)
-        _log_auto_step(reporter, index, rps, metric, qps, reason, passed)
-        if not passed:
+        info = run_stage('coarse', target, step_seconds, f'阶梯 {index + 1}')
+        steps.append(info)
+        _log_auto_step(reporter, index, info)
+        if not info['passed']:
+            first_failed = info
             break
-        last_passed = rps
-        next_rps = rps * float(args.auto_factor)
-        if next_rps > float(args.auto_max) + 1e-9:
-            step_info['reached_max'] = True
+        last_passed = info
+        next_target = target * factor
+        if next_target > max_target + 1e-9:
+            info['reached_max'] = True
             break
-        rps = next_rps
+        target = next_target
+    if (first_failed is not None and last_passed is not None
+            and refine_steps > 0 and not stop_event.is_set()):
+        low = _step_target_value(last_passed)
+        high = _step_target_value(first_failed)
+        for _ in range(min(refine_steps, 6)):
+            if stop_event.is_set() or len(steps) >= AUTO_MAX_STEPS:
+                break
+            if low <= 0 or high <= 0 or high / low <= 1.1:
+                break
+            mid = (low + high) / 2.0
+            if dimension == 'users':
+                mid = float(round(mid))
+                if mid <= low or mid >= high:
+                    break
+            else:
+                mid = round(mid, 1)
+                if mid <= low or mid >= high:
+                    break
+            index = len(steps)
+            info = run_stage('refine', mid, step_seconds, f'细化 {index + 1}')
+            info['refine_range'] = [round(low, 2), round(high, 2)]
+            steps.append(info)
+            _log_auto_step(reporter, index, info)
+            if info['passed']:
+                low = mid
+                last_passed = info
+            else:
+                high = mid
     if last_passed is not None:
-        reporter.log(f'✓ 自动阶梯完成：最后通过档位 {last_passed:.0f} RPS，共 {len(steps)} 档')
+        reporter.log(
+            f'✓ 自动容量探测完成：服务器性能上限约 '
+            f'{_step_target_value(last_passed):g} {unit}，共 {len(steps)} 档')
     else:
-        reporter.log('✓ 自动阶梯完成：没有通过的档位')
+        reporter.log('✓ 自动容量探测完成：没有任何通过的档位')
     return steps
+
+
+def capacity_summary(steps: list[dict] | None, config: dict | None) -> dict | None:
+    """从自动模式档位结果汇总容量结论：稳定上限、临界档位、瓶颈信号、建议安全水位。"""
+    if not steps or (config or {}).get('mode') != 'auto':
+        return None
+    auto = (config or {}).get('auto') or {}
+    dimension = auto.get('dimension')
+    if dimension not in ('rps', 'users'):
+        dimension = 'users' if any(s.get('target_users') is not None for s in steps) else 'rps'
+    passed = [s for s in steps if s.get('passed')]
+    total_stages = len(steps)
+    if not passed:
+        first = steps[0]
+        first_target = _step_target_value(first)
+        return {
+            'dimension': dimension, 'supported': False, 'stages_total': total_stages,
+            'best_target': None, 'limit_target': first_target,
+            'limit_reason': first.get('stop_reason'),
+            'reason': f'首档 {first_target:g} {_capacity_unit(dimension)} 即未通过'
+                      f'（{first.get("stop_reason") or "超出阈值"}）',
+        }
+    best = passed[-1]
+    best_target = _step_target_value(best)
+    failing = [s for s in steps
+               if not s.get('passed') and _step_target_value(s) > best_target + 1e-9]
+    failing.sort(key=_step_target_value)
+    limit = failing[0] if failing else None
+    limit_target = None
+    if limit is not None:
+        value = _step_target_value(limit)
+        limit_target = round(value, 2) if dimension == 'rps' else int(round(value))
+    safe = best_target * 0.8
+    return {
+        'dimension': dimension,
+        'supported': True,
+        'stages_total': total_stages,
+        'best_target': round(best_target, 2) if dimension == 'rps' else int(round(best_target)),
+        'best_qps': best.get('qps', 0),
+        'best_p95': best.get('p95', 0),
+        'best_p50': best.get('p50', 0),
+        'best_error_rate': best.get('error_rate', 0),
+        'limit_target': limit_target,
+        'limit_reason': limit.get('stop_reason') if limit is not None else None,
+        'bottleneck': _bottleneck_label(limit.get('stop_reason')) if limit is not None
+                      else '已达最高档位仍未触顶',
+        'safe_target': round(safe, 1) if dimension == 'rps' else int(safe),
+        'reached_max': limit is None,
+    }
 
 
 def _run_closed_loop(session, args, stats, token_holder, reporter, stop_event, plan,
@@ -1878,6 +2187,10 @@ def run_loadtest(session, args, reporter, stop_event=None, live_holder=None) -> 
             'start': float(args.auto_start), 'factor': float(args.auto_factor),
             'max': float(args.auto_max), 'step_seconds': float(args.auto_step_seconds),
             'slo_p95': float(args.slo_p95), 'slo_error_rate': float(args.slo_error_rate),
+            'dimension': getattr(args, 'auto_dimension', None) or 'rps',
+            'refine': int(getattr(args, 'auto_refine', None)
+                          if getattr(args, 'auto_refine', None) is not None else 2),
+            'warmup_seconds': float(getattr(args, 'auto_warmup_seconds', None) or 0),
         } if mode == 'auto' else None,
         'stopped': bool(stop_event.is_set()),
     }
@@ -1893,34 +2206,48 @@ def run_loadtest(session, args, reporter, stop_event=None, live_holder=None) -> 
 
 
 # ---------------------------------------------------------------- 结论 / 对比
-def _auto_notes(steps: list[dict], notes: list[str]) -> None:
+def _auto_notes(steps: list[dict], notes: list[str], capacity: dict | None = None) -> None:
     if not steps:
         return
-    passed = [s for s in steps if s.get('passed')]
-    last = steps[-1]
-    if passed:
-        best = passed[-1]
-        nxt = None
-        for step in steps:
-            if not step.get('passed') and step['target_rps'] > best['target_rps']:
-                nxt = step
-                break
-        msg = (f'容量拐点约 {best["target_rps"]:.0f} RPS'
-               f'（实际 {best["qps"]:.1f} QPS，P95 {best["p95"]:.0f}ms）')
-        if nxt:
-            msg += f'；下一档 {nxt["target_rps"]:.0f} RPS 未通过：{nxt.get("stop_reason") or "超出阈值"}'
-        notes.append(msg + '。')
-        if last.get('reached_max') and last.get('passed'):
-            notes.append(
-                f'已达最高档位 {last["target_rps"]:.0f} RPS 仍未触顶，可调高 --auto-max 继续探测。')
-    else:
-        first = steps[0]
+    if capacity is None:
+        capacity = capacity_summary(steps, {'mode': 'auto'})
+    if not capacity:
+        return
+    unit = _capacity_unit(capacity.get('dimension'))
+    if not capacity.get('supported'):
         notes.append(
-            f'首档 {first["target_rps"]:.0f} RPS 即未通过（{first.get("stop_reason") or "超出阈值"}）：'
-            '当前环境连起始档位都撑不住，降低 --auto-start 后重试。')
+            f'{capacity.get("reason") or "首档即未通过"}：当前环境连起始档位都撑不住，'
+            '降低 --auto-start 后重试。')
+        return
+    best_target = float(capacity.get('best_target') or 0)
+    best_qps = float(capacity.get('best_qps') or 0)
+    best_p95 = float(capacity.get('best_p95') or 0)
+    notes.append(
+        f'服务器性能上限约 {best_target:g} {unit}（实际 {best_qps:.1f} QPS，'
+        f'P95 {best_p95:.0f}ms）：这是当前环境、当前 SLO 阈值下的稳定上限。')
+    if capacity.get('limit_target') is not None:
+        notes.append(
+            f'下一档 {float(capacity["limit_target"]):g} {unit} 未通过'
+            f'（{capacity.get("limit_reason") or "超出阈值"}）；'
+            f'瓶颈信号：{capacity.get("bottleneck")}。')
+        if capacity.get('dimension') == 'users':
+            notes.append(
+                '并发用户模式的瓶颈为延迟/错误时，优先查 DB 连接池、慢 SQL 与 worker 线程数；'
+                '出现平台期多为整体吞吐已打满。')
+        else:
+            notes.append(
+                '瓶颈为延迟/错误时优先查 DB 连接池、慢 SQL 与 worker 线程数；'
+                '实际吞吐达不到目标多为整体处理能力打满。')
+    else:
+        notes.append(
+            f'已达最高档位 {best_target:g} {unit} 仍未触顶，可调高 --auto-max 继续探测。')
+    notes.append(
+        f'建议日常按 ≤ {float(capacity.get("safe_target") or 0):g} {unit}'
+        '（约上限的 80%）运行，留出突发余量。')
 
 
-def verdict(summary: dict, steps: list[dict] | None = None, compare: dict | None = None) -> list[str]:
+def verdict(summary: dict, steps: list[dict] | None = None, compare: dict | None = None,
+            capacity: dict | None = None) -> list[str]:
     notes: list[str] = []
     timeouts = sum(row['statuses'].get(504, 0) for row in summary['rows'])
     limited = sum(row['statuses'].get(429, 0) for row in summary['rows'])
@@ -1945,7 +2272,7 @@ def verdict(summary: dict, steps: list[dict] | None = None, compare: dict | None
         notes.append('P99 远高于 P50（>5×）：存在排队/长尾，优先看连接池、线程数与锁等待。')
     if summary['qps'] and summary['total'] > 0:
         notes.append(f'稳态吞吐约 {summary["qps"]:.1f} QPS（本次口径）。')
-    _auto_notes(steps or [], notes)
+    _auto_notes(steps or [], notes, capacity)
     if compare:
         for metric in compare.get('metrics') or []:
             if metric.get('state') == 'worse':
@@ -2098,6 +2425,57 @@ def _phase_desc(phases: list[dict]) -> str:
     return ' | '.join(parts)
 
 
+def _shows_think(config: dict) -> bool:
+    mode = config.get('mode')
+    if mode in ('duration', 'requests'):
+        return True
+    if mode == 'auto':
+        auto = config.get('auto') or {}
+        return (auto.get('dimension') or 'rps') == 'users'
+    return False
+
+
+def _auto_headline(auto: dict) -> str:
+    dimension = auto.get('dimension') or 'rps'
+    unit = _capacity_unit(dimension)
+    dim_label = '并发用户（真实页面行为流）' if dimension == 'users' else '目标 RPS（开环）'
+    extra = ''
+    if auto.get('refine') is not None:
+        extra += f'，临界细化 {int(auto.get("refine") or 0)} 次'
+    if auto.get('warmup_seconds'):
+        extra += f'，预热 {float(auto.get("warmup_seconds")):g}s'
+    return (
+        f'加压方式 {dim_label}；{float(auto["start"]):g} → {float(auto["max"]):g} {unit}，'
+        f'每档 ×{float(auto["factor"]):g}，每档 {float(auto["step_seconds"]):g}s{extra}；'
+        f'停止阈值 P95>{float(auto["slo_p95"]):g}ms / 错误率>{float(auto["slo_error_rate"]):g}%')
+
+
+def _capacity_rows(capacity: dict) -> list[list[str]]:
+    """容量探测结论表格行（markdown / HTML 共用）。"""
+    if not capacity:
+        return []
+    unit = _capacity_unit(capacity.get('dimension'))
+    rows: list[list[str]] = []
+    if capacity.get('supported'):
+        rows.append(['服务器性能上限', (
+            f'约 {float(capacity["best_target"]):g} {unit}（实测 '
+            f'{float(capacity["best_qps"]):.1f} QPS，P95 {float(capacity["best_p95"]):.0f}ms）')])
+        if capacity.get('limit_target') is not None:
+            rows.append(['临界档位', (
+                f'{float(capacity["limit_target"]):g} {unit} 未通过：'
+                f'{capacity.get("limit_reason") or "超出阈值"}')])
+            rows.append(['瓶颈信号', str(capacity.get('bottleneck') or '—')])
+        else:
+            rows.append(['临界档位', '已达最高档位仍未触顶（可调高 --auto-max 继续探）'])
+            rows.append(['瓶颈信号', '未触发（已达最高档位）'])
+        rows.append(['建议安全水位', (
+            f'≤ {float(capacity.get("safe_target") or 0):g} {unit}（约上限的 80%）')])
+    else:
+        rows.append(['服务器性能上限', f'未测出：{capacity.get("reason") or "首档即未通过"}'])
+    rows.append(['探测过程', f'共 {capacity.get("stages_total", 0)} 档（粗扫 + 临界细化）'])
+    return rows
+
+
 def render_markdown(ctx: dict) -> str:
     config = ctx['config']
     summary = ctx['summary']
@@ -2116,7 +2494,7 @@ def render_markdown(ctx: dict) -> str:
         f'- 模式：{MODE_LABELS.get(mode, mode)}',
         f'- 流量模型：{config.get("traffic") or "—"}',
     ]
-    if mode in ('duration', 'requests'):
+    if _shows_think(config):
         think = config.get('think')
         dist = THINK_DIST_LABELS.get(config.get('think_dist'), config.get('think_dist'))
         lines.append(f'- 思考时间：{think}s（{dist}）')
@@ -2124,21 +2502,15 @@ def render_markdown(ctx: dict) -> str:
     if phases:
         lines.append(f'- 阶段曲线：{_phase_desc(phases)}')
     if mode == 'auto' and config.get('auto'):
-        auto = config['auto']
-        lines.append(
-            f'- 自动阶梯：起始 {auto["start"]:g} RPS，每档 ×{auto["factor"]:g}，最高 '
-            f'{auto["max"]:g} RPS，每档 {auto["step_seconds"]:g}s；停止阈值 '
-            f'P95>{auto["slo_p95"]:g}ms / 错误率>{auto["slo_error_rate"]:g}%')
+        lines.append(f'- 自动阶梯（容量探测）：{_auto_headline(config["auto"])}')
     if mode in ('duration', 'rps'):
         lines.append(f'- 计划时长：{_fmt_num(float(config["duration"]))}s')
     if mode in ('requests', 'rps'):
         lines.append(f'- 目标请求数：{config["requests"]}')
     if mode == 'rps':
         lines.append(f'- 目标 RPS：{config["rps"]:.1f}')
-    head = f'- 并发用户：{config["users"]}'
-    if mode in ('duration', 'requests'):
-        head += f'　思考时间：{config.get("think")}s'
-    lines.append(head)
+    if mode != 'auto':
+        lines.append(f'- 并发用户：{config["users"]}')
     if config.get('stopped'):
         lines.append('- 备注：手动提前停止')
     lines.append(f'- 实际耗时：{summary["duration"]:.1f}s')
@@ -2155,16 +2527,23 @@ def render_markdown(ctx: dict) -> str:
     ]
     if steps:
         lines += ['## 阶梯结果', '',
-                  '| 档位 | 目标 RPS | 实际 QPS | P50 | P95 | P99 | 错误率 | 结果 |',
+                  '| 档位 | 目标 | 实际 QPS | P50 | P95 | P99 | 错误率 | 结果 |',
                   '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |']
         for index, step in enumerate(steps, start=1):
             text = '通过' if step.get('passed') else f'未通过：{step.get("stop_reason") or "超阈值"}'
             if step.get('reached_max'):
                 text += '（已达最高档位）'
+            kind_text = '细化' if step.get('kind') == 'refine' else '粗扫'
             lines.append(
-                f'| {index} | {step["target_rps"]:.0f} | {step["qps"]:.1f} | '
+                f'| {index}（{kind_text}） | {step_target_label(step)} | {step["qps"]:.1f} | '
                 f'{step["p50"]:.1f} | {step["p95"]:.1f} | {step["p99"]:.1f} | '
                 f'{step["error_rate"] * 100:.2f}% | {text} |')
+        lines.append('')
+    capacity = ctx.get('capacity')
+    if capacity:
+        lines += ['## 容量探测结论', '', '| 项目 | 结论 |', '| --- | --- |']
+        for key, value in _capacity_rows(capacity):
+            lines.append(f'| {key} | {value} |')
         lines.append('')
     lines += [
         '## 分接口', '',
@@ -2233,6 +2612,7 @@ def write_reports(session, args, result, notes, compare, report_dir: str) -> dic
         'config': config,
         'summary': summary,
         'steps': result.get('steps') or [],
+        'capacity': result.get('capacity'),
         'journeys': result.get('traffic_summary') or [],
         'endpoints': session.endpoints,
         'notes': notes,
@@ -2246,6 +2626,7 @@ def write_reports(session, args, result, notes, compare, report_dir: str) -> dic
         'config': config,
         'summary': summary,
         'steps': result.get('steps') or [],
+        'capacity': result.get('capacity'),
         'journeys': result.get('traffic_summary') or [],
         'notes': notes,
     }
@@ -2259,7 +2640,7 @@ def write_reports(session, args, result, notes, compare, report_dir: str) -> dic
     return {'markdown': md_path, 'html': html_path, 'json': json_path, 'dir': report_dir}
 
 
-def _print_summary(reporter, result, paths, compare, notes):
+def _print_summary(reporter, result, paths, compare, notes, capacity=None):
     summary = result['summary']
     reporter.log('\n=== 压测结果 ===')
     reporter.log(
@@ -2272,6 +2653,26 @@ def _print_summary(reporter, result, paths, compare, notes):
         reporter.log(
             f'{row["label"]:<18}{row["count"]:>7}{row["qps"]:>8.1f}'
             f'{row["p50"]:>9.1f}{row["p95"]:>9.1f}{row["p99"]:>9.1f}{row["errors"]:>6}')
+    if capacity:
+        reporter.log('\n=== 容量探测结论 ===')
+        unit = _capacity_unit(capacity.get('dimension'))
+        if capacity.get('supported'):
+            reporter.log(
+                f'  服务器性能上限：约 {float(capacity["best_target"]):g} {unit}'
+                f'（实测 {float(capacity["best_qps"]):.1f} QPS，'
+                f'P95 {float(capacity["best_p95"]):.0f}ms）')
+            if capacity.get('limit_target') is not None:
+                reporter.log(
+                    f'  临界档位：{float(capacity["limit_target"]):g} {unit} 未通过'
+                    f'（{capacity.get("limit_reason") or "超出阈值"}）')
+                reporter.log(f'  瓶颈信号：{capacity.get("bottleneck")}')
+            else:
+                reporter.log('  临界档位：已达最高档位仍未触顶（可调高 --auto-max 继续探）')
+            reporter.log(
+                f'  建议安全水位：≤ {float(capacity.get("safe_target") or 0):g} {unit}'
+                '（约上限的 80%）')
+        else:
+            reporter.log(f'  未测出稳定上限：{capacity.get("reason") or "首档即未通过"}')
     if compare:
         reporter.log('\n=== 与上次对比 ===')
         reporter.log(
@@ -2327,14 +2728,17 @@ def finalize_run(session, args, result, reporter):
                 logger.debug('基线对比失败', exc_info=True)
                 reporter.log(f'[警告] 基线对比失败：{exc}')
                 compare = None
-    notes = verdict(summary, steps=steps, compare=compare)
+    capacity = capacity_summary(steps, config)
+    notes = verdict(summary, steps=steps, compare=compare, capacity=capacity)
     result['verdict'] = notes
     result['compare'] = compare
+    result['capacity'] = capacity
     paths = write_reports(session, args, result, notes, compare, report_dir)
-    _print_summary(reporter, result, paths, compare, notes)
+    _print_summary(reporter, result, paths, compare, notes, capacity)
     return {
         'paths': paths, 'summary': summary, 'steps': steps,
         'compare': compare, 'verdict': notes, 'config': config,
+        'capacity': capacity,
     }
 
 
@@ -2497,24 +2901,21 @@ def render_html(ctx: dict) -> str:
         ('模式', MODE_LABELS.get(mode, str(mode))),
         ('流量模型', config.get('traffic') or '—'),
     ]
-    if mode in ('duration', 'requests'):
+    if _shows_think(config):
         params.append(('思考时间', f'{config.get("think")}s（'
                        f'{THINK_DIST_LABELS.get(config.get("think_dist"), config.get("think_dist"))}）'))
     if config.get('phases'):
         params.append(('阶段曲线', _phase_desc(config['phases'])))
     if mode == 'auto' and config.get('auto'):
-        auto = config['auto']
-        params.append(('自动阶梯', (
-            f'起始 {auto["start"]:g} RPS，每档 ×{auto["factor"]:g}，最高 {auto["max"]:g} RPS，'
-            f'每档 {auto["step_seconds"]:g}s；停止阈值 P95>{auto["slo_p95"]:g}ms / '
-            f'错误率>{auto["slo_error_rate"]:g}%')))
+        params.append(('自动阶梯（容量探测）', _auto_headline(config['auto'])))
     if mode in ('duration', 'rps'):
         params.append(('计划时长', f'{_fmt_num(float(config["duration"]))}s'))
     if mode in ('requests', 'rps'):
         params.append(('目标请求数', str(config['requests'])))
     if mode == 'rps':
         params.append(('目标 RPS', f'{config["rps"]:.1f}'))
-    params.append(('并发用户', str(config['users'])))
+    if mode != 'auto':
+        params.append(('并发用户', str(config['users'])))
     params.append(('实际耗时', f'{summary["duration"]:.1f}s'))
     params.append(('可用接口', f'{len(endpoints)} 个'))
     if config.get('stopped'):
@@ -2554,13 +2955,18 @@ def render_html(ctx: dict) -> str:
             text = '通过' if step.get('passed') else f'未通过：{step.get("stop_reason") or "超阈值"}'
             if step.get('reached_max'):
                 text += '（已达最高档位）'
+            kind_text = '细化' if step.get('kind') == 'refine' else '粗扫'
             step_rows.append([
-                index, f'{step["target_rps"]:.0f}', f'{step["qps"]:.1f}',
+                f'{index}（{kind_text}）', step_target_label(step), f'{step["qps"]:.1f}',
                 f'{step["p50"]:.1f}', f'{step["p95"]:.1f}', f'{step["p99"]:.1f}',
                 f'{step["error_rate"] * 100:.2f}%', text,
             ])
         sections.append('<h2>阶梯结果</h2>' + table(
-            ['档位', '目标 RPS', '实际 QPS', 'P50', 'P95', 'P99', '错误率', '结果'], step_rows))
+            ['档位', '目标', '实际 QPS', 'P50', 'P95', 'P99', '错误率', '结果'], step_rows))
+    capacity = ctx.get('capacity')
+    if capacity:
+        sections.append('<h2>容量探测结论</h2>' + table(
+            ['项目', '结论'], _capacity_rows(capacity)))
     sections.append('<h2>分接口</h2>' + table(
         ['接口', '请求数', 'QPS', 'P50', 'P95', 'P99', 'Max', '错误', '状态码'],
         endpoint_rows))
@@ -2635,7 +3041,8 @@ CONFIG_FIELDS = (
     'base_url', 'username', 'mode', 'users', 'duration', 'requests', 'rps',
     'think', 'think_dist', 'timeout', 'cid', 'weights', 'journeys', 'phases',
     'learn_logs', 'log_max_rows', 'auto_start', 'auto_factor', 'auto_max',
-    'auto_step_seconds', 'slo_p95', 'slo_error_rate', 'profile', 'baseline',
+    'auto_step_seconds', 'slo_p95', 'slo_error_rate', 'auto_dimension',
+    'auto_refine', 'auto_warmup_seconds', 'profile', 'baseline',
 )
 
 
@@ -2749,13 +3156,28 @@ def prompt_if_missing(args):
         choice = input(f'  模式 [1=时长 2=请求数 3=RPS 4=自动阶梯]（当前 {current}）：').strip()
         args.mode = names.get(choice, current)
         if args.mode == 'auto':
-            args.users = _ask_number('  并发上限（worker 数）', args.users or 100, int)
-            args.auto_start = _ask_number('  起始 RPS', args.auto_start or 10.0, float)
+            args.users = _ask_number('  并发上限（RPS 模式 worker 数）', args.users or 100, int)
+            dim_choice = input(
+                '  加压方式 [1=RPS（开环） 2=并发用户（真实页面流）]（当前 '
+                f'{args.auto_dimension or "rps"}）：').strip()
+            args.auto_dimension = {'1': 'rps', '2': 'users'}.get(
+                dim_choice, args.auto_dimension or 'rps')
+            unit = 'RPS' if args.auto_dimension == 'rps' else '并发用户'
+            args.auto_start = _ask_number(f'  起始 {unit}', args.auto_start or 10.0, float)
             args.auto_factor = _ask_number('  每档倍率', args.auto_factor or 2.0, float)
-            args.auto_max = _ask_number('  最高 RPS', args.auto_max or 300.0, float)
+            args.auto_max = _ask_number(f'  最高 {unit}', args.auto_max or 300.0, float)
             args.auto_step_seconds = _ask_number('  每档持续秒数', args.auto_step_seconds or 15.0, float)
+            args.auto_refine = _ask_number(
+                '  临界细化次数（0=不细化）',
+                args.auto_refine if args.auto_refine is not None else 2, int)
+            args.auto_warmup_seconds = _ask_number(
+                '  预热秒数（0=不预热）',
+                args.auto_warmup_seconds if args.auto_warmup_seconds is not None else 2.0, float)
             args.slo_p95 = _ask_number('  P95 停止阈值（ms）', args.slo_p95 or 1000.0, float)
             args.slo_error_rate = _ask_number('  错误率停止阈值（%）', args.slo_error_rate or 1.0, float)
+            args.think = _ask_number(
+                '  思考均值（并发用户模式生效，秒）',
+                args.think if args.think is not None else 1.0, float)
             args.timeout = _ask_number('  单请求超时（秒）', args.timeout or 60.0, float)
             args.duration = None
             args.requests = None
@@ -2790,18 +3212,32 @@ def prompt_if_missing(args):
 
     if args.mode == 'auto':
         if args.users is None:
-            args.users = (_ask_number('并发上限（worker 数）', 100, int) if interactive else 100)
+            args.users = (_ask_number('并发上限（RPS 模式 worker 数）', 100, int)
+                          if interactive else 100)
+        if args.auto_dimension is None:
+            if interactive:
+                print('加压方式：1 = 目标 RPS（开环）  2 = 并发用户（真实页面行为流）')
+                choice = input('选择（默认 1）：').strip()
+                args.auto_dimension = {'2': 'users'}.get(choice, 'rps')
+            else:
+                args.auto_dimension = 'rps'
+        unit = 'RPS' if args.auto_dimension == 'rps' else '并发用户'
         auto_defaults = (
-            ('auto_start', '起始 RPS', 10.0, float),
+            ('auto_start', f'起始 {unit}', 10.0, float),
             ('auto_factor', '每档倍率', 2.0, float),
-            ('auto_max', '最高 RPS', 300.0, float),
+            ('auto_max', f'最高 {unit}', 300.0, float),
             ('auto_step_seconds', '每档持续秒数', 15.0, float),
+            ('auto_refine', '临界细化次数（0=不细化）', 2, int),
+            ('auto_warmup_seconds', '预热秒数（0=不预热）', 2.0, float),
             ('slo_p95', 'P95 停止阈值（ms）', 1000.0, float),
             ('slo_error_rate', '错误率停止阈值（%）', 1.0, float),
         )
         for attr, label, default, cast in auto_defaults:
             if getattr(args, attr, None) is None:
                 setattr(args, attr, _ask_number(label, default, cast) if interactive else default)
+        if args.think is None:
+            args.think = (_ask_number('思考时间均值（并发用户模式生效，秒）', 1.0, float)
+                          if interactive else 1.0)
         args.requests = None
         args.rps = None
         args.duration = None
@@ -2853,6 +3289,8 @@ def validate_args(args) -> str | None:
     if args.learn_logs is not None and args.learn_logs < 1:
         return '--learn-logs 的天数必须 ≥ 1'
     if args.mode == 'auto':
+        if args.auto_dimension not in ('rps', 'users'):
+            return '--auto-dimension 只能是 rps 或 users'
         if args.auto_factor is None or args.auto_factor <= 1.05:
             return '--auto-factor 必须 > 1.05'
         if args.auto_start is None or args.auto_start <= 0:
@@ -2861,10 +3299,16 @@ def validate_args(args) -> str | None:
             return '--auto-max 必须 ≥ --auto-start'
         if args.auto_step_seconds is None or args.auto_step_seconds <= 0:
             return '--auto-step-seconds 必须 > 0'
+        if args.auto_refine is None or args.auto_refine < 0:
+            return '--auto-refine 不能为负数'
+        if args.auto_warmup_seconds is None or args.auto_warmup_seconds < 0:
+            return '--auto-warmup-seconds 不能为负数'
         if args.slo_p95 is None or args.slo_p95 <= 0:
             return '--slo-p95 必须 > 0'
         if args.slo_error_rate is None or args.slo_error_rate <= 0:
             return '--slo-error-rate 必须 > 0'
+        if args.think is not None and args.think < 0:
+            return '思考时间不能为负数'
         return None
     if args.mode in ('duration', 'requests') and (args.think is None or args.think < 0):
         return '思考时间不能为负数'
@@ -2892,11 +3336,17 @@ def describe_plan(args) -> list[str]:
     mode = args.mode
     lines = []
     if mode == 'auto':
+        dimension = getattr(args, 'auto_dimension', None) or 'rps'
+        unit = _capacity_unit(dimension)
+        dim_desc = ('并发用户（真实页面行为流）' if dimension == 'users' else '目标 RPS（开环）')
+        worker = f'，worker 上限 {args.users}' if dimension == 'rps' else ''
         lines.append(
-            f'计划：自动阶梯 {args.auto_start:g} → {args.auto_max:g} RPS'
-            f'（×{args.auto_factor:g}，每档 {args.auto_step_seconds:g}s，并发上限 {args.users}）')
+            f'计划：自动容量探测 · {dim_desc} {args.auto_start:g} → {args.auto_max:g} {unit}'
+            f'（×{args.auto_factor:g}，每档 {args.auto_step_seconds:g}s，'
+            f'临界细化 {args.auto_refine} 次，预热 {args.auto_warmup_seconds:g}s{worker}）')
         lines.append(
-            f'停止阈值：P95 > {args.slo_p95:g}ms 或 错误率 > {args.slo_error_rate:g}% 或吞吐不达标')
+            f'停止阈值：P95 > {args.slo_p95:g}ms 或 错误率 > {args.slo_error_rate:g}%'
+            + (' 或吞吐进入平台期' if dimension == 'users' else ' 或吞吐不达标'))
     elif mode == 'requests':
         lines.append(
             f'计划：{args.users} 并发 × {args.requests} 请求（思考 {args.think:g}s {args.think_dist}）')
@@ -2959,18 +3409,26 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--phases', default=None,
                         help='多阶段压力曲线："渐增:20:0-1,稳态:60:1,突发:10:1.5,回落:20:1-0.3"'
                              '（仅 duration/rps 模式）')
+    parser.add_argument('--auto-dimension', dest='auto_dimension',
+                        choices=('rps', 'users'), default=None,
+                        help='自动容量探测的加压方式：rps=目标 RPS（开环，默认），'
+                             'users=并发用户（闭环真实页面行为流）')
     parser.add_argument('--auto-start', dest='auto_start', type=float, default=None,
-                        help='自动阶梯起始 RPS（默认 10）')
+                        help='容量探测起始档位（RPS 或并发用户，默认 10）')
     parser.add_argument('--auto-factor', dest='auto_factor', type=float, default=None,
-                        help='自动阶梯每档倍率（默认 2.0）')
+                        help='容量探测每档倍率（默认 2.0）')
     parser.add_argument('--auto-max', dest='auto_max', type=float, default=None,
-                        help='自动阶梯最高 RPS（默认 300）')
+                        help='容量探测最高档位（RPS 或并发用户，默认 300）')
     parser.add_argument('--auto-step-seconds', dest='auto_step_seconds', type=float, default=None,
-                        help='自动阶梯每档持续秒数（默认 15）')
+                        help='容量探测每档持续秒数（默认 15）')
+    parser.add_argument('--auto-refine', dest='auto_refine', type=int, default=None,
+                        help='在临界区间二分细化逼近上限的次数（0=不细化，默认 2）')
+    parser.add_argument('--auto-warmup-seconds', dest='auto_warmup_seconds', type=float,
+                        default=None, help='容量探测前的预热秒数（0=不预热，默认 2）')
     parser.add_argument('--slo-p95', dest='slo_p95', type=float, default=None,
-                        help='自动阶梯 P95 停止阈值 ms（默认 1000）')
+                        help='容量探测 P95 停止阈值 ms（默认 1000）')
     parser.add_argument('--slo-error-rate', dest='slo_error_rate', type=float, default=None,
-                        help='自动阶梯错误率停止阈值 %%（默认 1）')
+                        help='容量探测错误率停止阈值 %%（默认 1）')
     parser.add_argument('--baseline', default=None,
                         help='与指定 JSON 报告对比（默认自动找同模式上一份报告）')
     parser.add_argument('--no-compare', dest='no_compare', action='store_true',
@@ -3119,7 +3577,7 @@ class LoadTestApp:
         ('duration', '按时长'),
         ('requests', '按请求数量'),
         ('rps', '固定 RPS（开环）'),
-        ('auto', '自动阶梯找拐点'),
+        ('auto', '自动容量探测'),
     ]
     THINK_DISTS = [
         ('lognormal', '长尾（贴近真人）'),
@@ -3197,6 +3655,13 @@ class LoadTestApp:
         self.v_auto_step = tk.StringVar(value=text_or(s.get('auto_step_seconds'), 15))
         self.v_slo_p95 = tk.StringVar(value=text_or(s.get('slo_p95'), 1000))
         self.v_slo_err = tk.StringVar(value=text_or(s.get('slo_error_rate'), 1.0))
+        self.auto_dims = [('rps', '目标 RPS（开环）'), ('users', '并发用户（真实页面流）')]
+        self.auto_dim_labels = {label: key for key, label in self.auto_dims}
+        self.auto_dim_keys = {key: label for key, label in self.auto_dims}
+        saved_dim = s.get('auto_dimension') if s.get('auto_dimension') in ('rps', 'users') else 'rps'
+        self.v_auto_dim = tk.StringVar(value=self.auto_dim_keys[saved_dim])
+        self.v_auto_refine = tk.StringVar(value=text_or(s.get('auto_refine'), 2))
+        self.v_auto_warmup = tk.StringVar(value=text_or(s.get('auto_warmup_seconds'), 2.0))
         self.v_traffic = tk.StringVar(value='weights' if s.get('weights') else 'journeys')
         self.v_weights = tk.StringVar(value=s.get('weights') or '')
         self.v_learn_logs = tk.BooleanVar(value=bool(s.get('learn_logs')))
@@ -3343,21 +3808,37 @@ class LoadTestApp:
         self.lbl_phase_note = ttk.Label(phase_frame, text='', foreground='#6b7280')
         self.lbl_phase_note.grid(row=2, column=0, columnspan=2, sticky='w', pady=(4, 0))
 
-        # 自动阶梯与阈值
+        # 自动容量探测与 SLO 阈值
         auto_frame = ttk.LabelFrame(
-            outer, text='自动阶梯与 SLO 阈值（仅自动阶梯模式生效）', padding=8)
+            outer, text='自动容量探测与 SLO 阈值（仅自动阶梯模式生效：自动预热 → 逐档升压 → 二分细化找上限）',
+            padding=8)
         auto_frame.grid(row=4, column=0, sticky='ew', pady=(0, 6))
         self.auto_entries = []
+        dim_row = ttk.Frame(auto_frame)
+        dim_row.pack(fill='x')
+        ttk.Label(dim_row, text='加压方式').pack(side='left', padx=(0, 4))
+        self.cb_auto_dim = ttk.Combobox(
+            dim_row, textvariable=self.v_auto_dim, state='readonly', width=22,
+            values=[label for _, label in self.auto_dims])
+        self.cb_auto_dim.pack(side='left')
+        num_row = ttk.Frame(auto_frame)
+        num_row.pack(fill='x', pady=(6, 0))
         for label, var, width in (
-                ('起始 RPS', self.v_auto_start, 6), ('每档倍率', self.v_auto_factor, 6),
-                ('最高 RPS', self.v_auto_max, 6), ('每档秒数', self.v_auto_step, 6),
+                ('起始档位', self.v_auto_start, 6), ('每档倍率', self.v_auto_factor, 6),
+                ('最高档位', self.v_auto_max, 6), ('每档秒数', self.v_auto_step, 6),
+                ('细化次数', self.v_auto_refine, 5), ('预热秒数', self.v_auto_warmup, 5),
                 ('P95 阈值(ms)', self.v_slo_p95, 7), ('错误率阈值(%)', self.v_slo_err, 6)):
-            wrap = ttk.Frame(auto_frame)
-            wrap.pack(side='left', padx=(0, 12))
-            ttk.Label(wrap, text=label).pack(side='left', padx=(0, 4))
+            wrap = ttk.Frame(num_row)
+            wrap.pack(side='left', padx=(0, 10))
+            ttk.Label(wrap, text=label).pack(side='left', padx=(0, 3))
             entry = ttk.Entry(wrap, textvariable=var, width=width)
             entry.pack(side='left')
             self.auto_entries.append(entry)
+        ttk.Label(
+            auto_frame, foreground='#6b7280',
+            text='加压方式=目标 RPS 时上方「并发用户」作 worker 上限；加压方式=并发用户时'
+                 '按上方并发/思考时间跑真实页面行为流，起始/最高档位即用户数').pack(
+            anchor='w', pady=(4, 0))
 
         # 输出
         output = ttk.LabelFrame(outer, text='输出', padding=8)
@@ -3440,6 +3921,10 @@ class LoadTestApp:
             pass
         for entry in self.auto_entries:
             self._set_enabled(entry, auto)
+        try:
+            self.cb_auto_dim.configure(state='readonly' if auto else 'disabled')
+        except Exception:
+            pass
         phase_state = phases_ok
         for widget in self.phase_input_widgets:
             self._set_enabled(widget, phase_state)
@@ -3585,7 +4070,7 @@ class LoadTestApp:
             duration=num(self.v_duration, '持续秒数', float, allow_empty=True),
             requests=num(self.v_requests, '请求总数', int) if mode == 'requests' else None,
             rps=num(self.v_rps, '目标 RPS', float) if mode == 'rps' else None,
-            think=num(self.v_think, '思考均值', float) if mode in ('duration', 'requests') else None,
+            think=num(self.v_think, '思考均值', float),
             think_dist=self.think_labels.get(self.v_think_dist.get(), 'lognormal'),
             timeout=num(self.v_timeout, '单请求超时', float),
             phases=phases_spec,
@@ -3601,6 +4086,9 @@ class LoadTestApp:
             auto_step_seconds=num(self.v_auto_step, '每档秒数', float),
             slo_p95=num(self.v_slo_p95, 'P95 阈值', float),
             slo_error_rate=num(self.v_slo_err, '错误率阈值', float),
+            auto_dimension=self.auto_dim_labels.get(self.v_auto_dim.get(), 'rps'),
+            auto_refine=num(self.v_auto_refine, '细化次数', int),
+            auto_warmup_seconds=num(self.v_auto_warmup, '预热秒数', float),
             baseline=None,
             no_compare=not bool(self.v_compare.get()),
             report_dir=self.v_report_dir.get().strip() or 'reports/loadtest',
