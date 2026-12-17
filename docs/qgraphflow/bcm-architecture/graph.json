@@ -1,0 +1,1133 @@
+{
+  "meta": {
+    "title": "Gipfel 商业竞争管理系统 · 组件关系架构",
+    "diagramType": "architecture",
+    "viewId": "bcm-relations",
+    "sourceRef": "git HEAD e98c536",
+    "locale": "zh-CN",
+    "scope": "系统级总览：覆盖浏览器、Web 前端 SPA、Nginx 反向代理、waitress HTTP 服务、daphne WebSocket 服务、run_jobs 后台任务 Worker，以及全局域 / 比赛域 / 共享基础设施 / 插件运行时四个代码模块与全局库 / 比赛库 / 跨进程通道层三处存储；不展开各 Django 应用内部子模块（合同引擎、股票撮合、结算、财年等）与部署脚本、CI、压测工具细节。",
+    "notes": [
+      "插件在服务进程内执行，只应导入受信比赛包；AST 扫描是纵深防御而非安全沙箱。",
+      "推送只作信号：写接口成功后广播 resource:changed，前端按资源增量重拉；断线按 seq 重放。",
+      "比赛域读写必须处于比赛上下文（/api/competitions/{cid}/... 或 X-Competition-Id 头），否则路由器抛 RuntimeError。",
+      "未展开各 Django 应用内部子模块与部署脚本细节：合同/股票/结算等以全局域与比赛域聚合呈现。",
+      "进程编排（waitress / daphne / run_jobs）见 scripts/run_servers.py；Nginx 配置见 deploy/nginx/bcm.conf。",
+      "共享基础设施 apps.common 也被全局域与比赛域依赖，其 authority / broadcast 反向读取全局域模型。"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "browser-user",
+      "label": "用户浏览器",
+      "subtitle": "系统超级管理员 / 管理员 / 参赛代表访问系统",
+      "kind": "external",
+      "facts": [
+        "通过浏览器访问 Nginx 托管的前端 SPA，并建立同源 /api 与 /ws 请求"
+      ],
+      "size": {
+        "width": 360,
+        "height": 106
+      },
+      "position": {
+        "x": 385,
+        "y": 385
+      }
+    },
+    {
+      "id": "web-frontend",
+      "label": "Web 前端 SPA",
+      "subtitle": "Vue 3 + Vite + Pinia + Element Plus 单页应用",
+      "kind": "service",
+      "module": "frontend",
+      "facts": [
+        "统一 fetch 封装自动附带 Bearer JWT 与 X-Competition-Id，401 时刷新令牌重放一次",
+        "WebSocket 客户端连接 /ws/notifications，本地维护 seq 游标并请求重放漏收事件",
+        "路由按比赛上下文组织：/competitions/:cid/…"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWebFrontend/src/main.ts",
+        "lineStart": 56,
+        "lineEnd": 61,
+        "symbol": "createApp"
+      },
+      "size": {
+        "width": 360,
+        "height": 132
+      },
+      "position": {
+        "x": 1009,
+        "y": 385
+      }
+    },
+    {
+      "id": "nginx-proxy",
+      "label": "Nginx 反向代理",
+      "subtitle": "托管前端静态构建产物，按路径分流 /api 与 /ws",
+      "kind": "config",
+      "module": "deploy",
+      "facts": [
+        "/ 指向前端 dist 并做 SPA 路由回退",
+        "/api/ 代理到 bcm_http（127.0.0.1:8000，keepalive 32）",
+        "/ws/ 代理到 bcm_ws（127.0.0.1:8001，Upgrade 长连接，access_log off）"
+      ],
+      "source": {
+        "kind": "config",
+        "file": "deploy/nginx/bcm.conf",
+        "lineStart": 16,
+        "lineEnd": 23
+      },
+      "size": {
+        "width": 360,
+        "height": 132
+      },
+      "position": {
+        "x": 385,
+        "y": 645
+      }
+    },
+    {
+      "id": "http-api",
+      "label": "HTTP API 服务（waitress）",
+      "subtitle": "多进程 WSGI 服务，共享监听套接字承载 /api/* 同步请求",
+      "kind": "service",
+      "module": "runtime",
+      "facts": [
+        "waitress 监听 127.0.0.1:8000，按 --workers × --threads 多进程多线程",
+        "Django 同步视图走 WSGI：压测 32 并发下 waitress ~910 QPS，daphne 仅 ~71 QPS",
+        "由 scripts/run_servers.py 以 prefork 方式拉起并看护"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "scripts/run_servers.py",
+        "lineStart": 101,
+        "lineEnd": 117,
+        "symbol": "start"
+      },
+      "size": {
+        "width": 360,
+        "height": 182
+      },
+      "position": {
+        "x": 385,
+        "y": 879
+      }
+    },
+    {
+      "id": "ws-gateway",
+      "label": "WebSocket 推送服务（daphne）",
+      "subtitle": "ASGI 进程承载 /ws/notifications 连接、订阅与断线重放",
+      "kind": "service",
+      "module": "runtime",
+      "facts": [
+        "daphne 监听 127.0.0.1:8001，ASGI ProtocolTypeRouter 分流 http / websocket",
+        "NotificationConsumer：JWT 鉴权后加入 user_<id> / global / comp_<cid> 分组",
+        "resource:replay 按 lastSeq 补发遗漏事件（单次最多 200 条，hasMore 续拉）"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWeb/apps/global_/accounts/consumers.py",
+        "lineStart": 26,
+        "lineEnd": 42,
+        "symbol": "NotificationConsumer"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 1009,
+        "y": 879
+      }
+    },
+    {
+      "id": "jobs-worker",
+      "label": "后台任务 Worker（run_jobs）",
+      "subtitle": "常驻轮询全局库 BackgroundJob 队列并执行重任务",
+      "kind": "service",
+      "module": "runtime",
+      "facts": [
+        "run_jobs --watch 每 3 秒调用 run_pending(limit=5)",
+        "任务类型：SETTLEMENT / FISCAL_OPEN / FISCAL_CLOSE / PACKAGE_IMPORT / PACKAGE_CHANGE_IMPORT",
+        "由 run_servers.py 总控以单实例拉起"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWeb/apps/competition/management/commands/run_jobs.py",
+        "lineStart": 10,
+        "lineEnd": 35,
+        "symbol": "Command"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 1633,
+        "y": 385
+      }
+    },
+    {
+      "id": "global-apps",
+      "label": "全局域应用（apps.global_）",
+      "subtitle": "账号、学校、比赛元数据、成员/队伍、日志、比赛包、系统配置等 15 个应用",
+      "kind": "component",
+      "module": "global-domain",
+      "facts": [
+        "15 个应用：accounts、competitions、memberships、teams、packages、logs、sysconfig 等",
+        "读写 default 全局库",
+        "提供 JWT 登录、比赛生命周期状态机、激活码兑换与比赛包导入"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWeb/apps/competition/routing.py",
+        "lineStart": 10,
+        "lineEnd": 15,
+        "symbol": "GLOBAL_APPS"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 1633,
+        "y": 1423
+      }
+    },
+    {
+      "id": "competition-apps",
+      "label": "比赛域应用（apps.competition）",
+      "subtitle": "公司、合同、财年、结算、股票、区域、基础数据、工具箱等 13 个应用",
+      "kind": "business",
+      "module": "competition-domain",
+      "facts": [
+        "13 个应用：contracts / fiscal / settlement / stock / regions / basedata / tools 等",
+        "读写每场比赛独立的 comp_<id> 库",
+        "合同效果与字段日志为不可变审计，账本可按轮次重演"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWeb/apps/competition/routing.py",
+        "lineStart": 17,
+        "lineEnd": 21,
+        "symbol": "COMPETITION_APPS"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 1009,
+        "y": 1163
+      }
+    },
+    {
+      "id": "common-infra",
+      "label": "共享基础设施（apps.common）",
+      "subtitle": "中间件链、比赛上下文、权限、缓存、广播、脱敏与错误处理",
+      "kind": "component",
+      "module": "common",
+      "facts": [
+        "CompetitionContextMiddleware 解析 /api/competitions/{cid} 或 X-Competition-Id 并注册比赛库 alias",
+        "NetworkLogMiddleware 记录网络日志，写接口成功后广播 resource:changed 并失效缓存",
+        "DatabaseBackpressureMiddleware 并发排队，超时返回 503 + Retry-After",
+        "命名空间缓存 + 版本号失效（apps.common.cache）"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWeb/apps/common/middleware.py",
+        "lineStart": 97,
+        "lineEnd": 142,
+        "symbol": "CompetitionContextMiddleware"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 1009,
+        "y": 1423
+      }
+    },
+    {
+      "id": "plugins-runtime",
+      "label": "插件运行时（plugins_runtime）",
+      "subtitle": "比赛包内 Python 插件的 AST 护栏、加载与受控 ctx / Effect",
+      "kind": "component",
+      "module": "plugins-runtime",
+      "facts": [
+        "load_plugin：读文件 → ast_guard.scan → import 执行 → 注入 Effect / ContractContext / IndustryContext",
+        "插件在服务进程内执行（受信代码），AST 扫描是纵深防御而非安全沙箱",
+        "插件经只读 ctx 读数据，修改以 Effect 列表返回由引擎统一落账"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWeb/plugins_runtime/loader.py",
+        "lineStart": 30,
+        "lineEnd": 53,
+        "symbol": "load_plugin"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 1009,
+        "y": 1686
+      }
+    },
+    {
+      "id": "global-db",
+      "label": "全局库 PostgreSQL（default）",
+      "subtitle": "全局域数据与跨进程消息 / 广播事件存储",
+      "kind": "database",
+      "module": "data",
+      "facts": [
+        "库名默认 gipfel_global（DATABASES_NAME）",
+        "存账号、比赛元数据、成员/队伍、插件注册表、比赛包、网络日志与 BroadcastEvent",
+        "CONN_MAX_AGE=60 连接复用 + 健康探测；PgBouncer 部署时禁用服务端游标"
+      ],
+      "source": {
+        "kind": "config",
+        "file": "BusinessCompetitionManagerWeb/BusinessCompetitionManagerWeb/settings/databases.py",
+        "lineStart": 12,
+        "lineEnd": 38,
+        "symbol": "GLOBAL_DB"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 385,
+        "y": 1686
+      }
+    },
+    {
+      "id": "competition-db",
+      "label": "比赛库 PostgreSQL（comp_<id>）",
+      "subtitle": "每场比赛一个独立数据库，承载全部比赛域表",
+      "kind": "database",
+      "module": "data",
+      "facts": [
+        "create_competition_database：CREATE DATABASE comp_<id> + migrate + 默认数据模型种子",
+        "CompetitionDatabaseRouter 依比赛上下文路由到 comp_<id>",
+        "跨库引用只存整数 ID，不建外键"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWeb/apps/competition/provisioning.py",
+        "lineStart": 69,
+        "lineEnd": 75,
+        "symbol": "create_competition_database"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 385,
+        "y": 1423
+      }
+    },
+    {
+      "id": "channel-layer",
+      "label": "跨进程通道层（PostgresChannelLayer）",
+      "subtitle": "Django Channels 通道层的 PostgreSQL 实现，支撑跨进程推送",
+      "kind": "data",
+      "module": "common",
+      "facts": [
+        "group_send 写库，daphne 侧轮询投递 resource.changed",
+        "表 gipfel_channel_message / gipfel_channel_group 建在全局库",
+        "默认后端 postgres，可选 memory / redis（CHANNEL_LAYER_BACKEND）"
+      ],
+      "source": {
+        "kind": "source",
+        "file": "BusinessCompetitionManagerWeb/apps/common/pg_channel_layer.py",
+        "lineStart": 87,
+        "lineEnd": 135,
+        "symbol": "PostgresChannelLayer"
+      },
+      "size": {
+        "width": 360,
+        "height": 158
+      },
+      "position": {
+        "x": 385,
+        "y": 1163
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-browser-nginx",
+      "source": "browser-user",
+      "target": "nginx-proxy",
+      "kind": "request",
+      "label": "HTTP / HTTPS 访问站点",
+      "evidence": "config",
+      "site": {
+        "file": "deploy/nginx/bcm.conf",
+        "lineStart": 31,
+        "lineEnd": 34
+      },
+      "route": {
+        "via": [
+          {
+            "x": 565,
+            "y": 503
+          },
+          {
+            "x": 565,
+            "y": 633
+          }
+        ],
+        "labelAt": {
+          "x": 565,
+          "y": 568
+        }
+      }
+    },
+    {
+      "id": "e-frontend-api",
+      "source": "web-frontend",
+      "target": "nginx-proxy",
+      "kind": "request",
+      "label": "REST /api 请求（Bearer JWT）",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWebFrontend/src/api/client.ts",
+        "lineStart": 1,
+        "lineEnd": 8,
+        "symbol": "API_BASE"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1029,
+            "y": 529
+          },
+          {
+            "x": 1029,
+            "y": 665
+          },
+          {
+            "x": 752.6363636363636,
+            "y": 665
+          }
+        ],
+        "labelAt": {
+          "x": 1029,
+          "y": 591
+        }
+      }
+    },
+    {
+      "id": "e-frontend-ws",
+      "source": "web-frontend",
+      "target": "nginx-proxy",
+      "kind": "request",
+      "label": "WebSocket /ws/notifications 连接",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWebFrontend/src/composables/useNotifications.ts",
+        "lineStart": 202,
+        "lineEnd": 205,
+        "symbol": "wsUrl"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1189,
+            "y": 529
+          },
+          {
+            "x": 1189,
+            "y": 711
+          },
+          {
+            "x": 746,
+            "y": 711
+          }
+        ],
+        "labelAt": {
+          "x": 959.8,
+          "y": 711
+        }
+      }
+    },
+    {
+      "id": "e-nginx-http",
+      "source": "nginx-proxy",
+      "target": "http-api",
+      "kind": "request",
+      "label": "转发 /api/ 到 127.0.0.1:8000",
+      "evidence": "config",
+      "site": {
+        "file": "deploy/nginx/bcm.conf",
+        "lineStart": 67,
+        "lineEnd": 68
+      },
+      "route": {
+        "via": [
+          {
+            "x": 541,
+            "y": 789
+          },
+          {
+            "x": 541,
+            "y": 867
+          }
+        ],
+        "labelAt": {
+          "x": 541,
+          "y": 828
+        }
+      }
+    },
+    {
+      "id": "e-nginx-ws",
+      "source": "nginx-proxy",
+      "target": "ws-gateway",
+      "kind": "request",
+      "label": "转发 /ws/ 到 127.0.0.1:8001",
+      "evidence": "config",
+      "site": {
+        "file": "deploy/nginx/bcm.conf",
+        "lineStart": 85,
+        "lineEnd": 89
+      },
+      "route": {
+        "via": [
+          {
+            "x": 746,
+            "y": 757
+          },
+          {
+            "x": 1093,
+            "y": 757
+          },
+          {
+            "x": 1093,
+            "y": 867
+          }
+        ],
+        "labelAt": {
+          "x": 1093,
+          "y": 818
+        }
+      }
+    },
+    {
+      "id": "e-http-middleware",
+      "source": "http-api",
+      "target": "common-infra",
+      "kind": "call",
+      "label": "中间件链处理每个请求",
+      "evidence": "config",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/BusinessCompetitionManagerWeb/settings/base.py",
+        "lineStart": 115,
+        "lineEnd": 137,
+        "symbol": "MIDDLEWARE"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 318.5,
+            "y": 1041
+          },
+          {
+            "x": 318.5,
+            "y": 1593
+          },
+          {
+            "x": 1029,
+            "y": 1593
+          }
+        ],
+        "labelAt": {
+          "x": 318.5,
+          "y": 1360.01
+        }
+      }
+    },
+    {
+      "id": "e-http-global",
+      "source": "http-api",
+      "target": "global-apps",
+      "kind": "call",
+      "label": "URL 路由分发全局域 API",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/BusinessCompetitionManagerWeb/urls.py",
+        "lineStart": 34,
+        "lineEnd": 54,
+        "symbol": "urlpatterns"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 757,
+            "y": 927.4
+          },
+          {
+            "x": 757,
+            "y": 342
+          },
+          {
+            "x": 2005,
+            "y": 342
+          },
+          {
+            "x": 2005,
+            "y": 1443
+          }
+        ],
+        "labelAt": {
+          "x": 1381,
+          "y": 342
+        }
+      }
+    },
+    {
+      "id": "e-http-competition",
+      "source": "http-api",
+      "target": "competition-apps",
+      "kind": "call",
+      "label": "URL 路由分发比赛域 API",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/BusinessCompetitionManagerWeb/urls.py",
+        "lineStart": 55,
+        "lineEnd": 71
+      },
+      "route": {
+        "via": [
+          {
+            "x": 757,
+            "y": 1041
+          },
+          {
+            "x": 877.5835921350013,
+            "y": 1041
+          },
+          {
+            "x": 877.5835921350013,
+            "y": 1183
+          },
+          {
+            "x": 998.1671842700025,
+            "y": 1183
+          }
+        ],
+        "labelAt": {
+          "x": 877.5835921350013,
+          "y": 1112
+        }
+      }
+    },
+    {
+      "id": "e-http-broadcast",
+      "source": "http-api",
+      "target": "channel-layer",
+      "kind": "call",
+      "label": "广播 resource:changed（group_send）",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/common/broadcast.py",
+        "lineStart": 47,
+        "lineEnd": 64
+      },
+      "route": {
+        "via": [
+          {
+            "x": 517,
+            "y": 1073
+          },
+          {
+            "x": 517,
+            "y": 1163
+          }
+        ],
+        "labelAt": {
+          "x": 517,
+          "y": 1124
+        }
+      }
+    },
+    {
+      "id": "e-ws-consumer",
+      "source": "ws-gateway",
+      "target": "global-apps",
+      "kind": "call",
+      "label": "运行 NotificationConsumer（/ws/notifications）",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/BusinessCompetitionManagerWeb/asgi.py",
+        "lineStart": 16,
+        "lineEnd": 21,
+        "symbol": "application"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1493.5,
+            "y": 1017
+          },
+          {
+            "x": 1493.5,
+            "y": 1443
+          }
+        ],
+        "labelAt": {
+          "x": 1493.5,
+          "y": 1111.99
+        }
+      }
+    },
+    {
+      "id": "e-ws-channel",
+      "source": "ws-gateway",
+      "target": "channel-layer",
+      "kind": "call",
+      "label": "group_add 订阅分组 / 接收推送",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/global_/accounts/consumers.py",
+        "lineStart": 34,
+        "lineEnd": 37,
+        "symbol": "group_add"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1165,
+            "y": 1049
+          },
+          {
+            "x": 1165,
+            "y": 1151
+          },
+          {
+            "x": 725,
+            "y": 1151
+          }
+        ],
+        "labelAt": {
+          "x": 1165,
+          "y": 1094
+        }
+      }
+    },
+    {
+      "id": "e-ws-global-db",
+      "source": "ws-gateway",
+      "target": "global-db",
+      "kind": "data",
+      "label": "读取广播事件 / 鉴权 / 写网络日志",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/global_/accounts/consumers.py",
+        "lineStart": 81,
+        "lineEnd": 100,
+        "symbol": "events_since"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1029,
+            "y": 867
+          },
+          {
+            "x": 194.5,
+            "y": 867
+          },
+          {
+            "x": 194.5,
+            "y": 1708
+          }
+        ],
+        "labelAt": {
+          "x": 194.5,
+          "y": 1019.99
+        }
+      }
+    },
+    {
+      "id": "e-channel-global-db",
+      "source": "channel-layer",
+      "target": "global-db",
+      "kind": "data",
+      "label": "读写通道消息表 gipfel_channel_message",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/common/pg_channel_layer.py",
+        "lineStart": 40,
+        "lineEnd": 60,
+        "symbol": "_DDL"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 757,
+            "y": 1301
+          },
+          {
+            "x": 757,
+            "y": 1708
+          },
+          {
+            "x": 746,
+            "y": 1708
+          }
+        ],
+        "labelAt": {
+          "x": 757,
+          "y": 1632.01
+        }
+      }
+    },
+    {
+      "id": "e-jobs-global",
+      "source": "jobs-worker",
+      "target": "global-apps",
+      "kind": "call",
+      "label": "轮询 BackgroundJob 队列",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/competition/management/commands/run_jobs.py",
+        "lineStart": 23,
+        "lineEnd": 28,
+        "symbol": "run_pending"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1825,
+            "y": 555
+          },
+          {
+            "x": 1825,
+            "y": 1423
+          }
+        ],
+        "labelAt": {
+          "x": 1825,
+          "y": 1007
+        }
+      }
+    },
+    {
+      "id": "e-jobs-competition",
+      "source": "jobs-worker",
+      "target": "competition-apps",
+      "kind": "call",
+      "label": "执行结算 / 财年 / 比赛包导入",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/global_/jobs/services.py",
+        "lineStart": 323,
+        "lineEnd": 329,
+        "symbol": "HANDLERS"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1653,
+            "y": 555
+          },
+          {
+            "x": 1653,
+            "y": 1183
+          },
+          {
+            "x": 1379.8328157299975,
+            "y": 1183
+          }
+        ],
+        "labelAt": {
+          "x": 1653,
+          "y": 875
+        }
+      }
+    },
+    {
+      "id": "e-global-common",
+      "source": "global-apps",
+      "target": "common-infra",
+      "kind": "depends",
+      "label": "依赖上下文 / 权限 / 缓存 / 广播",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/global_/accounts/authentication.py",
+        "lineStart": 6,
+        "lineEnd": 9,
+        "symbol": "GipfelJWTAuthentication"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1491,
+            "y": 1538
+          },
+          {
+            "x": 1491,
+            "y": 1673
+          },
+          {
+            "x": 1093,
+            "y": 1673
+          }
+        ],
+        "labelAt": {
+          "x": 1093,
+          "y": 1627
+        }
+      }
+    },
+    {
+      "id": "e-competition-common",
+      "source": "competition-apps",
+      "target": "common-infra",
+      "kind": "depends",
+      "label": "依赖上下文 / 权限 / 缓存 / 广播",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/competition/companies/views.py",
+        "lineStart": 10,
+        "lineEnd": 13,
+        "symbol": "can_view_company"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1177,
+            "y": 1333
+          },
+          {
+            "x": 1177,
+            "y": 1423
+          }
+        ],
+        "labelAt": {
+          "x": 1177,
+          "y": 1384
+        }
+      }
+    },
+    {
+      "id": "e-competition-plugins",
+      "source": "competition-apps",
+      "target": "plugins-runtime",
+      "kind": "call",
+      "label": "加载合同 / 产业插件",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/competition/contracts/services.py",
+        "lineStart": 25,
+        "lineEnd": 37,
+        "symbol": "contract_module_for"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1379.8328157299975,
+            "y": 1301
+          },
+          {
+            "x": 1381,
+            "y": 1301
+          },
+          {
+            "x": 1381,
+            "y": 1706
+          }
+        ],
+        "labelAt": {
+          "x": 1381,
+          "y": 1620.01
+        }
+      }
+    },
+    {
+      "id": "e-global-plugins",
+      "source": "global-apps",
+      "target": "plugins-runtime",
+      "kind": "call",
+      "label": "导入比赛包时加载并校验插件",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/global_/packages/importer.py",
+        "lineStart": 351,
+        "lineEnd": 365,
+        "symbol": "_load_plugins"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1653,
+            "y": 1593
+          },
+          {
+            "x": 1653,
+            "y": 1741
+          },
+          {
+            "x": 1381,
+            "y": 1741
+          }
+        ],
+        "labelAt": {
+          "x": 1653,
+          "y": 1671.5
+        }
+      }
+    },
+    {
+      "id": "e-competition-global",
+      "source": "competition-apps",
+      "target": "global-apps",
+      "kind": "depends",
+      "label": "跨库读取全局域模型（整数 ID 引用）",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/competition/companies/views.py",
+        "lineStart": 19,
+        "lineEnd": 19,
+        "symbol": "CompetitionMembership"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1381,
+            "y": 1266
+          },
+          {
+            "x": 1653,
+            "y": 1266
+          },
+          {
+            "x": 1653,
+            "y": 1411
+          }
+        ],
+        "labelAt": {
+          "x": 1653,
+          "y": 1344.5
+        }
+      }
+    },
+    {
+      "id": "e-common-global",
+      "source": "common-infra",
+      "target": "global-apps",
+      "kind": "depends",
+      "label": "鉴权 / 广播读取全局域模型",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/common/broadcast.py",
+        "lineStart": 34,
+        "lineEnd": 42,
+        "symbol": "BroadcastEvent"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1381,
+            "y": 1514
+          },
+          {
+            "x": 1621,
+            "y": 1514
+          }
+        ],
+        "labelAt": {
+          "x": 1501,
+          "y": 1514
+        }
+      }
+    },
+    {
+      "id": "e-global-db",
+      "source": "global-apps",
+      "target": "global-db",
+      "kind": "data",
+      "label": "读写全局域表",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/BusinessCompetitionManagerWeb/settings/databases.py",
+        "lineStart": 40,
+        "lineEnd": 42,
+        "symbol": "DATABASES"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 1909,
+            "y": 1593
+          },
+          {
+            "x": 1909,
+            "y": 1911
+          },
+          {
+            "x": 746,
+            "y": 1911
+          },
+          {
+            "x": 746,
+            "y": 1799.2
+          }
+        ],
+        "labelAt": {
+          "x": 1327.5,
+          "y": 1911
+        }
+      }
+    },
+    {
+      "id": "e-competition-db",
+      "source": "competition-apps",
+      "target": "competition-db",
+      "kind": "data",
+      "label": "读写 comp_<id> 比赛域表",
+      "evidence": "source",
+      "site": {
+        "file": "BusinessCompetitionManagerWeb/apps/competition/routing.py",
+        "lineStart": 35,
+        "lineEnd": 45,
+        "symbol": "_route"
+      },
+      "route": {
+        "via": [
+          {
+            "x": 998.1671842700025,
+            "y": 1301
+          },
+          {
+            "x": 872.0835921350013,
+            "y": 1301
+          },
+          {
+            "x": 872.0835921350013,
+            "y": 1445
+          },
+          {
+            "x": 746,
+            "y": 1445
+          }
+        ],
+        "labelAt": {
+          "x": 872.0835921350013,
+          "y": 1373
+        }
+      }
+    }
+  ],
+  "layout": {
+    "direction": "down",
+    "version": "templates-v4-clearance-compact-elkjs-0.11.0",
+    "strategy": "template-component-clusters-1"
+  }
+}
