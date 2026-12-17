@@ -12,13 +12,10 @@ from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.dryrun import dry_run_contract_plugin
 from apps.competition.regions.models import Region
-from apps.global_.competitions.models import Competition
 from plugins_runtime.api import ContractContext
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
 
 class _FakeModule:
     PARTY_ROLES = [{'role': 'buyer'}]
@@ -39,7 +36,6 @@ class _FakeModule:
     @staticmethod
     def apply(context):
         return []
-
 
 class MaterialListValidationTests(SimpleTestCase):
     def setUp(self):
@@ -76,23 +72,13 @@ class MaterialListValidationTests(SimpleTestCase):
             {'materials': [{'id': 1, 'name': '铁', 'quantity': 0}]})
         self.assertTrue(any('数量必须大于 0' in p for p in problems), problems)
 
-
-
-class NewInputTypesTests(TestCase):
+class NewInputTypesTests(CompetitionTestCase):
     """REF 下拉校验、载具/城市/公司清单、配套 item_detail。"""
-
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+    competition_name = '输入项赛'
+    competition_code = 'INTYPES'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='输入项赛', code='INTYPES', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         seed_schema()
 
         self.buyer = Company.objects.create(name='买方公司', industry_key='industry1')
@@ -246,20 +232,12 @@ class NewInputTypesTests(TestCase):
         self.assertEqual(enriched['vehicles'][0]['quantity'], 2.0)
         self.assertEqual(enriched['vehicles'][0]['data']['price'], 120.0)
 
-
-class MaterialListStorageTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class MaterialListStorageTests(CompetitionTestCase):
+    competition_name = '原料清单赛'
+    competition_code = 'MLIST'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='原料清单赛', code='MLIST', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         seed_schema()
         self.company = Company.objects.create(name='买方公司')
         self.iron = make_record(

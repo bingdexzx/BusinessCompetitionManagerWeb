@@ -1,17 +1,9 @@
 """地图导入后自动把节点归属到区域（集成测试）。"""
 
-from django.test import TestCase
-
-from apps.common import context as ctx
 from apps.competition.basedata.map_import import import_geojson
 from apps.competition.basedata.models import MapNode
 from apps.competition.regions.models import Region
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
+from apps.common.testing import CompetitionTestCase
 
 def _point(name, region, x, y):
     return {
@@ -20,20 +12,12 @@ def _point(name, region, x, y):
         'properties': {'name': name, 'nodeType': '城市', 'region': region},
     }
 
-
-class MapImportRegionSyncTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class MapImportRegionSyncTests(CompetitionTestCase):
+    competition_name = '导入归区赛'
+    competition_code = 'MREG'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='导入归区赛', code='MREG', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
 
     def test_import_creates_region_records(self):
         payload = {

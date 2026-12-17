@@ -21,6 +21,7 @@ from rest_framework.views import APIView
 from apps.common.authority import can_manage_competition, can_read_competition
 from apps.common.context import get_competition_alias
 from apps.common.tempdirs import temporary_dir
+from apps.common.errors import api_error
 
 
 def _f(api, field, kind, **kw):
@@ -140,7 +141,7 @@ IMPACTS = {
 
 def _error(message, code=400, details=''):
     """统一业务错误响应（{code, message, details}，中文）。"""
-    return Response({'code': code, 'message': message, 'details': details}, status=code)
+    return api_error(message, code, details)
 
 
 def _require_member(user, cid):

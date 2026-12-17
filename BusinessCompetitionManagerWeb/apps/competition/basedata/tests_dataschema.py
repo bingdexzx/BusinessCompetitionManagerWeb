@@ -5,7 +5,6 @@ import json
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -16,22 +15,18 @@ from apps.competition.basedata.models import (
 from apps.competition.basedata import dataschema_storage as storage
 from apps.competition.basedata.dataschema_seed import seed_default_schema
 from apps.competition.basedata.testing import link, make_record
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
-
-class DataModelingApiTests(TestCase):
-    databases = {'default', ALIAS}
+class DataModelingApiTests(CompetitionTestCase):
+    competition_name = '动态数据测试赛'
+    competition_code = 'DM'
 
     def setUp(self):
+        super().setUp()
         self.admin = get_user_model().objects.create_superuser(
             username='dm_admin', password='x' * 12, email='dm_admin@test.local')
-        self.competition = Competition.objects.create(
-            name='动态数据测试赛', code='DM', db_name=ALIAS)
-        ctx.set_competition_context(self.competition.pk, ALIAS)
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
         self.base = f'/api/competitions/{self.competition.pk}/data-model'

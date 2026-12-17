@@ -3,24 +3,17 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
-from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract
 from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.global_.competitions.models import Competition
 from plugins_runtime.api import Effect
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
+from apps.common.testing import CompetitionTestCase
 
 User = get_user_model()
-
 
 class _FakeModule:
     PARTY_ROLES = [{'role': 'buyer'}]
@@ -34,7 +27,6 @@ class _FakeModule:
     def apply(context):
         return [Effect(company='buyer', field='cash', op='ADD', value=100)]
 
-
 class _FakeFinanceModule:
     PARTY_ROLES = [{'role': 'buyer'}]
     INPUT_SCHEMA = []
@@ -47,20 +39,12 @@ class _FakeFinanceModule:
     def apply(context):
         return [Effect(company='buyer', field='fy_cash', op='ADD', value=100)]
 
-
-class RecomputeAfterPostTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class RecomputeAfterPostTests(CompetitionTestCase):
+    competition_name = '公式重算赛'
+    competition_code = 'RCALC'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='公式重算赛', code='RCALC', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.company = Company.objects.create(name='公式公司')
         self.user = User.objects.create_user(
             username='recalc_user', password='x' * 12, email='recalc@test.local')

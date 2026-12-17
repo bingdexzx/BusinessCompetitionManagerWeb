@@ -1,7 +1,6 @@
 """手工改字段：禁改公式字段、按类型与 min/max 校验、version 做真正的 CAS。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -11,29 +10,19 @@ from apps.competition.fiscal.models import (
     FiscalFieldSnapshot, FiscalYear, FiscalYearBackup,
 )
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
 
-
-class FieldUpdateGuardTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class FieldUpdateGuardTests(CompetitionTestCase):
+    competition_name = '字段校验赛'
+    competition_code = 'FGUARD'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='字段校验赛', code='FGUARD', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.company = Company.objects.create(name='字段公司')
         self.user = User.objects.create_user(
             username='fguard', password='x' * 12, email='fguard@test.local',

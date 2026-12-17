@@ -21,9 +21,10 @@ describe('client 请求超时（悬挂请求不再让 loading 永远转圈）', 
       ),
     )
     const pending = request('/slow', { timeoutMs: 1000 })
-    const assertion = expect(pending).rejects.toMatchObject({ status: 408, code: 408 })
+    // 先挂空 catch：推进定时器触发超时拒绝时不会出现未处理拒绝
+    pending.catch(() => {})
     await vi.advanceTimersByTimeAsync(1000)
-    await assertion
+    await expect(pending).rejects.toMatchObject({ status: 408, code: 408 })
   })
 
   it('正常响应在超时前返回，不触发超时', async () => {

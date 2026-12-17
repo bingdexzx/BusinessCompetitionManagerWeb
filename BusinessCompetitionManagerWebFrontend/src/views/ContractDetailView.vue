@@ -28,28 +28,12 @@ import { useNotifications, useResourceRefresh } from '@/composables/useNotificat
 import { listTableOf, refTableOf, useListOptions } from '@/composables/useListOptions'
 import { useCatalog } from '@/composables/useCatalog'
 import { errorMessage } from '@/utils/errors'
+import { contractStatusMeta as statusMeta, type TagType } from '@/utils/status'
 const props = defineProps<{ cid: string; id: string }>()
 // 字段键 / 合同类型 / 输入项 / 参与方角色 → 中文名（均来自比赛包插件定义）
 const { fieldLabel, contractTypeLabel, inputLabel, partyRoleLabel, contractTypes } = useCatalog(() => props.cid)
 const router = useRouter()
 const auth = useAuthStore()
-type TagType = 'primary' | 'success' | 'warning' | 'info' | 'danger'
-const STATUS_META: Record<string, { label: string; type: TagType }> = {
-  BACKFILL_REVIEW: { label: '补录待审核', type: 'warning' },
-  DRAFT: { label: '草稿', type: 'info' },
-  PENDING_PARTY: { label: '待确认', type: 'warning' },
-  PENDING_EXEC: { label: '待执行', type: 'primary' },
-  EXECUTED: { label: '已执行', type: 'primary' },
-  POSTED: { label: '已落账', type: 'success' },
-  MOD_APPLYING: { label: '修改申请中', type: 'warning' },
-  MOD_EDITING: { label: '修改中', type: 'warning' },
-  MOD_REVIEWING: { label: '修改内容待审核', type: 'warning' },
-  EXEC_FAILED: { label: '执行失败', type: 'danger' },
-  CANCELLED: { label: '已取消', type: 'info' },
-}
-function statusMeta(status: string): { label: string; type: TagType } {
-  return STATUS_META[status] ?? { label: status, type: 'info' }
-}
 const TIMELINE_META: Record<string, { label: string; type: TagType }> = {
   CREATED: { label: '创建', type: 'info' },
   CONFIRM: { label: '参与方确认', type: 'primary' },

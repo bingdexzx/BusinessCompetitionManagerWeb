@@ -11,12 +11,11 @@ import { useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
 import { formatDateTime, toDisplay } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
+import type { TagType } from '@/utils/status'
 
 const props = defineProps<{ cid: string }>()
 
 const { contractTypeLabel } = useCatalog(() => props.cid)
-
-type TagType = 'primary' | 'success' | 'warning' | 'info' | 'danger'
 
 interface ActionMeta {
   label: string

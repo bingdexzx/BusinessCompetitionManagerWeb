@@ -7,7 +7,6 @@
 """
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -16,29 +15,19 @@ from apps.competition.companies.models import Company
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.regions.models import ConsumerDemand, Region
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
 
-
-class RegionOverviewTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class RegionOverviewTests(CompetitionTestCase):
+    competition_name = '区域总览测试赛'
+    competition_code = 'RO'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='区域总览测试赛', code='RO', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
 
         self.manager = User.objects.create_user(
             username='romgr', password='x' * 12, email='romgr@test.local', is_superuser=True)

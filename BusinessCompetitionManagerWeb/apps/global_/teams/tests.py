@@ -7,7 +7,6 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -16,31 +15,22 @@ from apps.common.authority import can_act_for_company, can_view_company
 from apps.competition.companies.models import Company
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.packages.models import Package, PackagePlugin
 from apps.global_.plugins.models import PluginRegistry
 from apps.global_.teams.models import Team, TeamJoinCode, TeamMember
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
 
-
-class TeamCompanyAssignTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class TeamCompanyAssignTests(CompetitionTestCase):
+    competition_name = '分配公司测试赛'
+    competition_code = 'ASSIGN'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='分配公司测试赛', code='ASSIGN', db_name=ALIAS)
-        self.cid = self.competition.pk
+        super().setUp()
         ctx.set_competition_context(self.cid, ALIAS)
 
         self.manager = User.objects.create_user(
@@ -78,7 +68,6 @@ class TeamCompanyAssignTests(TestCase):
             package=package, plugin=registry, kind='INDUSTRY', key='industry1', version='1.0.0')
 
         # 字段定义通常由比赛包导入（apply_industry_fields）落库；测试里直接建一条
-        ctx.set_competition_context(self.cid, ALIAS)
         IndustryField.objects.create(
             field_key='yinhangzhanghu', name='银行账户',
             field_type=IndustryField.FieldType.NUMBER,
@@ -234,25 +223,16 @@ class TeamCompanyAssignTests(TestCase):
         self.client.force_authenticate(outsider)
         self.assertEqual(self.client.get(self._url('/industries')).status_code, 403)
 
-
-class TeamMembershipProvisionTests(TestCase):
+class TeamMembershipProvisionTests(CompetitionTestCase):
     """组队前提：**已进入比赛**（有效成员身份）。
 
     队伍归属于比赛——没加入或被停用都不能建队/进队，也不会被自动补成成员。
     """
-
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+    competition_name = '组队准入测试赛'
+    competition_code = 'TEAMGATE'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='组队准入测试赛', code='TEAMGATE', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.client = APIClient()
 
     def _url(self, suffix: str) -> str:

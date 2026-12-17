@@ -15,6 +15,7 @@ from apps.common.permissions import IsSystemSuperAdmin
 from apps.common.passwords import new_password_error
 from apps.global_.schools.models import School
 from apps.global_.useradmin.serializers import UserSerializer, memberships_by_user
+from apps.common.errors import api_error
 
 User = get_user_model()
 
@@ -31,7 +32,7 @@ PASSWORD_MAX_LENGTH = 128
 
 def _error(message, code=400, details=''):
     """统一错误响应 {code, message, details}（message 一律中文）。"""
-    return Response({'code': code, 'message': message, 'details': details}, status=code)
+    return api_error(message, code, details)
 
 
 def _clean_str(data, key):

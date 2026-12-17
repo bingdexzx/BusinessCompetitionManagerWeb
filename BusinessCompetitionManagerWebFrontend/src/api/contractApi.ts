@@ -1,0 +1,133 @@
+import { http } from './client'
+import type {
+  Contract,
+  ContractEffect,
+  ContractLedger,
+  ContractListPage,
+  CreateContractPayload,
+  PluginDryRunResult,
+} from './types'
+
+// 服务端分页 + 薄字段；2000+ 合同不可整表拉取
+export function getContracts(
+  cid: number | string,
+  params: { page?: number; pageSize?: number; status?: string; q?: string } = {},
+): Promise<ContractListPage> {
+  return http.get<ContractListPage>(`/competitions/${cid}/contracts`, {
+    query: { page: params.page, pageSize: params.pageSize, status: params.status, q: params.q },
+  })
+}
+
+export function createContract(
+  cid: number | string,
+  payload: CreateContractPayload,
+): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts`, payload)
+}
+
+export function getContract(cid: number | string, id: number): Promise<Contract> {
+  return http.get<Contract>(`/competitions/${cid}/contracts/${id}`)
+}
+
+export function submitContract(cid: number | string, id: number): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/submit`, {})
+}
+
+export function confirmContract(cid: number | string, id: number): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/confirm`, {})
+}
+
+export function getContractEffects(cid: number | string, id: number): Promise<ContractEffect[]> {
+  return http.get<ContractEffect[]>(`/competitions/${cid}/contracts/${id}/effects`)
+}
+
+// 该合同触及字段的全链：当时值（审计）+ 重演值（自动同步）
+export function getContractLedger(cid: number | string, id: number): Promise<ContractLedger> {
+  return http.get<ContractLedger>(`/competitions/${cid}/contracts/${id}/ledger`)
+}
+
+export function requestContractModify(
+  cid: number | string,
+  id: number,
+  reason: string,
+): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/request-modify`, { reason })
+}
+
+export function terminateContract(
+  cid: number | string,
+  id: number,
+  reason?: string,
+): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate`, { reason })
+}
+
+export function rejectContract(
+  cid: number | string,
+  id: number,
+  reason?: string,
+): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/reject`, { reason })
+}
+
+export function updateContractDraft(
+  cid: number | string,
+  id: number,
+  payload: { inputs?: Record<string, unknown>; parties?: unknown[]; name?: string },
+): Promise<Contract> {
+  return http.patch<Contract>(`/competitions/${cid}/contracts/${id}`, payload)
+}
+
+export function reviewContractModify(
+  cid: number | string,
+  id: number,
+  action: 'approve' | 'reject',
+  note?: string,
+): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/modify/review`, {
+    action,
+    note,
+  })
+}
+
+export function submitContractChanges(
+  cid: number | string,
+  id: number,
+  payload: { inputs?: Record<string, unknown>; parties?: Array<{ role: string; companyId: number }> },
+): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/modify/submit`, payload)
+}
+
+export function reviewBackfill(
+  cid: number | string,
+  id: number,
+  action: 'approve' | 'reject',
+  note?: string,
+): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/backfill/review`, {
+    action,
+    note,
+  })
+}
+
+export function dryRunContractPlugin(
+  cid: number | string,
+  key: string,
+  payload: { inputs?: Record<string, unknown>; companyIds?: number[] } = {},
+): Promise<PluginDryRunResult> {
+  return http.post<PluginDryRunResult>(
+    `/competitions/${cid}/contracts/plugins/${encodeURIComponent(key)}/dry-run`,
+    payload,
+  )
+}
+
+// rollback=true「删除（回滚）」；false「不回滚删除」（仅限无落账效果）
+export function deleteContract(
+  cid: number | string,
+  id: number,
+  rollback = true,
+): Promise<{ ok: boolean; rolledBackRounds: number[] }> {
+  return http.delete<{ ok: boolean; rolledBackRounds: number[] }>(
+    `/competitions/${cid}/contracts/${id}?rollback=${rollback ? 1 : 0}`,
+  )
+}

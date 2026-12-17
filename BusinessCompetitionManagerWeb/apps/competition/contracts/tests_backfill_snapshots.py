@@ -1,7 +1,6 @@
 """补录后刷新字段快照：目标财年 CLOSE 快照随补录执行/回滚更新。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
@@ -13,13 +12,8 @@ from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.industries.services import recompute_company_fields
 from apps.competition.regions.models import Region, RegionField, RegionFieldValue
 from apps.competition.regions.services import recompute_region_formulas
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from plugins_runtime.api import Effect
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
+from apps.common.testing import CompetitionTestCase
 
 class _SnapshotBackfillModule:
     PARTY_ROLES = [{'role': 'buyer', 'label': '买方'}]
@@ -37,20 +31,12 @@ class _SnapshotBackfillModule:
             Effect('buyer', 'population', 'ADD', 5, region='华东'),
         ]
 
-
-class BackfillSnapshotRefreshTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class BackfillSnapshotRefreshTests(CompetitionTestCase):
+    competition_name = '补录快照赛'
+    competition_code = 'BFS'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='补录快照赛', code='BFS', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='bfs_admin', password='x' * 12, email='bfs_admin@test.local',
             is_superuser=True)

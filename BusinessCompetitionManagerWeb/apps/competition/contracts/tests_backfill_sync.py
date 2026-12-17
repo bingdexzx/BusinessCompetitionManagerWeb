@@ -1,7 +1,6 @@
 """补录财报字段同步：落账前基准、当前无财年行、终止/修改回滚。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
@@ -9,13 +8,8 @@ from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract
 from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from plugins_runtime.api import Effect
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
+from apps.common.testing import CompetitionTestCase
 
 class _BackfillSyncModule:
     PARTY_ROLES = [{'role': 'buyer', 'label': '买方'}]
@@ -34,15 +28,12 @@ class _BackfillSyncModule:
             Effect('buyer', 'bonus', 'ADD', 30),
         ]
 
-
-class BackfillSyncTests(TestCase):
-    databases = {'default', ALIAS}
+class BackfillSyncTests(CompetitionTestCase):
+    competition_name = '补录同步测试赛'
+    competition_code = 'BFSYNC'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='补录同步测试赛', code='BFSYNC', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='bfsync_admin', password='x' * 12,
             email='bfsync@test.local', is_superuser=True)

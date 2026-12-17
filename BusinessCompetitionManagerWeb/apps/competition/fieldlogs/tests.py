@@ -4,33 +4,19 @@
 """
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.common import context as ctx
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
+from apps.common.testing import CompetitionTestCase
 
 User = get_user_model()
 
-
-class FieldLogPermissionTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class FieldLogPermissionTests(CompetitionTestCase):
+    competition_name = '字段日志权限赛'
+    competition_code = 'FIELDLOG'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='字段日志权限赛', code='FIELDLOG', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.client = APIClient()
 
     def _url(self, suffix: str = '') -> str:

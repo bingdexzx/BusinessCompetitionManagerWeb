@@ -20,6 +20,7 @@ from apps.competition.contracts import engine
 from apps.competition.contracts.engine import ContractError
 from apps.competition.contracts.models import Contract
 from apps.competition.contracts.presenters import _company_map_for, _contract_data
+from apps.common.errors import api_error
 
 
 def _require_capability(request, cid, capability: str):
@@ -32,7 +33,7 @@ def _require_capability(request, cid, capability: str):
 
 
 def _error(message, code=400):
-    return Response({'code': code, 'message': message, 'details': ''}, status=code)
+    return api_error(message, code)
 
 
 def _visible_contracts(request):
@@ -206,8 +207,7 @@ class ContractDetailView(APIView):
             return denied
         contract = _visible_contract_or_none(request, pk)
         if contract is None:
-            return Response({'code': 404, 'message': '合同不存在或无权查看', 'details': ''},
-                            status=status.HTTP_404_NOT_FOUND)
+            return api_error('合同不存在或无权查看', 404)
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
                                        company_map=_company_map_for([contract])))
 
@@ -250,18 +250,15 @@ class ContractDetailView(APIView):
         if denied:
             return denied
         if not can_manage_competition(request.user, cid):
-            return Response({'code': 403, 'message': '仅超级管理员可删除合同', 'details': ''},
-                            status=status.HTTP_403_FORBIDDEN)
+            return api_error('仅超级管理员可删除合同', 403)
         contract = Contract.objects.filter(pk=pk, deleted_at__isnull=True).first()
         if contract is None:
-            return Response({'code': 404, 'message': '合同不存在', 'details': ''},
-                            status=status.HTTP_404_NOT_FOUND)
+            return api_error('合同不存在', 404)
 
         try:
             contract = engine.delete_contract(contract, user=request.user)
         except ContractError as exc:
-            return Response({'code': 400, 'message': str(exc), 'details': ''},
-                            status=status.HTTP_400_BAD_REQUEST)
+            return api_error(str(exc))
 
         contract_id = contract.id
         type_key = contract.contract_type_key
@@ -423,12 +420,10 @@ class ContractEffectsView(APIView):
 
         scope = audit_company_ids(request.user, cid)
         if not scope:
-            return Response({'code': 403, 'message': '仅超级管理员可操作', 'details': ''},
-                            status=status.HTTP_403_FORBIDDEN)
+            return api_error('仅超级管理员可操作', 403)
         contract = _visible_contract_or_none(request, pk)
         if contract is None:
-            return Response({'code': 404, 'message': '合同不存在或无权查看', 'details': ''},
-                            status=status.HTTP_404_NOT_FOUND)
+            return api_error('合同不存在或无权查看', 404)
         rows = ledger.annotate_effects(contract)
         if '*' not in scope:
             rows = [row for row in rows if row['companyId'] in scope]
@@ -451,12 +446,10 @@ class ContractLedgerView(APIView):
 
         scope = audit_company_ids(request.user, cid)
         if not scope:
-            return Response({'code': 403, 'message': '仅超级管理员可操作', 'details': ''},
-                            status=status.HTTP_403_FORBIDDEN)
+            return api_error('仅超级管理员可操作', 403)
         contract = _visible_contract_or_none(request, pk)
         if contract is None:
-            return Response({'code': 404, 'message': '合同不存在或无权查看', 'details': ''},
-                            status=status.HTTP_404_NOT_FOUND)
+            return api_error('合同不存在或无权查看', 404)
         data = ledger.contract_ledger(contract)
         if '*' not in scope:
             data['chains'] = [c for c in data.get('chains', []) if c['companyId'] in scope]

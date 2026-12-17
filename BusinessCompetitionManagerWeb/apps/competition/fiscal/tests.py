@@ -1,7 +1,6 @@
 """财年编排：从第 0 财年开始。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 
 from apps.common import context as ctx
@@ -11,28 +10,16 @@ from apps.competition.fiscal import services as fiscal_services
 from apps.competition.fiscal.models import FiscalFieldSnapshot, FiscalYear, FiscalYearBackup
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.regions.models import Region, RegionField, RegionFieldValue
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.messages.models import Message, MessageRecipient
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
-
-class FiscalYearSequenceTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class FiscalYearSequenceTests(CompetitionTestCase):
+    competition_name = '财年序列赛'
+    competition_code = 'FY'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='财年序列赛', code='FY', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='fy_admin', password='x' * 12, email='fy_admin@test.local',
             is_superuser=True)
@@ -77,22 +64,13 @@ class FiscalYearSequenceTests(TestCase):
             fiscal_services.open_fiscal_year(user=self.user)
         self.assertEqual(FiscalYear.objects.count(), 1)
 
-
-class FiscalYearNoticeTests(TestCase):
+class FiscalYearNoticeTests(CompetitionTestCase):
     """财年开始/结束给比赛内有效成员发系统通知。"""
-
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+    competition_name = '财年通知赛'
+    competition_code = 'FYN'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='财年通知赛', code='FYN', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='fy_notice_admin', password='x' * 12,
             email='fy_notice_admin@test.local', is_superuser=True)
@@ -147,20 +125,12 @@ class FiscalYearNoticeTests(TestCase):
         fiscal_services.open_fiscal_year(user=self.user)
         self.assertFalse(self._notices().exists())
 
-
-class FiscalYearTimerTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class FiscalYearTimerTests(CompetitionTestCase):
+    competition_name = '财年定时器赛'
+    competition_code = 'FYT'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='财年定时器赛', code='FYT', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='fyt_admin', password='x' * 12, email='fyt_admin@test.local',
             is_superuser=True)
@@ -398,20 +368,12 @@ class FiscalYearTimerTests(TestCase):
         self.assertFalse(FieldLog.objects.filter(
             source=FieldLog.Source.FY_TIMER, field_key='legacy').exists())
 
-
-class FiscalYearRegionTimerTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class FiscalYearRegionTimerTests(CompetitionTestCase):
+    competition_name = '区域定时器赛'
+    competition_code = 'FYR'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='区域定时器赛', code='FYR', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='fyr_admin', password='x' * 12, email='fyr_admin@test.local',
             is_superuser=True)
@@ -568,22 +530,13 @@ class FiscalYearRegionTimerTests(TestCase):
 
         self.assertFalse(RegionFieldValue.objects.filter(field_key='derived').exists())
 
-
-class FiscalFieldSnapshotTests(TestCase):
+class FiscalFieldSnapshotTests(CompetitionTestCase):
     """财年开始/结束时记录公司字段和区域字段的全量快照。"""
-
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+    competition_name = '财年字段快照赛'
+    competition_code = 'FYFS'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='财年字段快照赛', code='FYFS', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='fyfs_admin', password='x' * 12, email='fyfs_admin@test.local',
             is_superuser=True)

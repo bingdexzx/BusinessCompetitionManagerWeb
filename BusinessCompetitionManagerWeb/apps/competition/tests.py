@@ -40,3 +40,55 @@ class RouterTests(SimpleTestCase):
         self.assertTrue(self.router.allow_relation(Company, Company))
         self.assertTrue(self.router.allow_relation(User, User))
         self.assertFalse(self.router.allow_relation(Company, User))
+
+
+class RegistryConsistencyTests(SimpleTestCase):
+    """注册清单一致性：新增 app 时 INSTALLED_APPS 与 routing 集合必须同步，漏改会被拦下。
+
+    漏改 routing 集合的后果是静默的：该 app 的模型会被路由到 default 全局库。
+    """
+
+    def test_installed_apps_match_router_sets(self):
+        from apps.competition.routing import COMPETITION_APPS, GLOBAL_APPS
+
+        installed = {c.label: c.name for c in apps.get_app_configs()}
+        competition_installed = {
+            label for label, name in installed.items()
+            if name.startswith('apps.competition.')
+        }
+        global_installed = {
+            label for label, name in installed.items()
+            if name.startswith('apps.global_.')
+        }
+        self.assertEqual(competition_installed, COMPETITION_APPS)
+        self.assertTrue(
+            global_installed <= GLOBAL_APPS,
+            f'未在 routing.GLOBAL_APPS 登记的全局 app：{sorted(global_installed - GLOBAL_APPS)}',
+        )
+
+
+class AppUrlWiringTests(SimpleTestCase):
+    """每个带 urls.py 的已安装 app 都应挂到根路由（防止写了路由没接上、成为死代码）。"""
+
+    def test_urls_modules_wired(self):
+        from pathlib import Path
+
+        from django.urls import URLResolver, get_resolver
+
+        included = set()
+        for entry in get_resolver().url_patterns:
+            if isinstance(entry, URLResolver) and entry.urlconf_module:
+                name = getattr(entry.urlconf_module, '__name__', None)
+                if name:
+                    included.add(name)
+
+        unwired = []
+        for config in apps.get_app_configs():
+            if not config.name.startswith('apps.'):
+                continue
+            app_dir = Path(config.path)
+            if (app_dir / 'urls.py').exists():
+                module = f'{config.name}.urls'
+                if module not in included:
+                    unwired.append(module)
+        self.assertEqual(unwired, [], f'以下 app 的 urls.py 未接入根路由：{unwired}')

@@ -1,32 +1,19 @@
 """合同统一编号：比赛代码-FY财年-5位自增流水。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
 from apps.common import context as ctx
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract, NumberSequence
 from apps.competition.fiscal.models import FiscalYear
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
-
-class UnifiedNumberTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class UnifiedNumberTests(CompetitionTestCase):
+    competition_name = '编号赛'
+    competition_code = 'C9'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='编号赛', code='C9', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='num_admin', password='x' * 12, email='num_admin@test.local',
             is_superuser=True)

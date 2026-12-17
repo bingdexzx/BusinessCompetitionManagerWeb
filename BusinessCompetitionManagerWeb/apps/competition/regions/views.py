@@ -20,13 +20,14 @@ from rest_framework.views import APIView
 from apps.common.authority import can_manage_competition, can_read_competition
 from apps.competition.regions import services as region_services
 from apps.competition.regions.models import ConsumerDemand, Region
+from apps.common.errors import api_error
 
 # 公司「所在地」字段键：与地图节点名匹配，决定公司属于哪个区域
 LOCATION_FIELD_KEY = 'location'
 
 
 def _err(code: int, message: str) -> Response:
-    return Response({'code': code, 'message': message, 'details': ''}, status=code)
+    return api_error(message, code)
 
 
 _LOCATION_TOKEN_SEP = r'[,，、;；/|]'

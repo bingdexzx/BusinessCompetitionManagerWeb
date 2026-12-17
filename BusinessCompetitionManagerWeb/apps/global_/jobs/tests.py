@@ -4,37 +4,24 @@ from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.common import context as ctx
 from apps.global_.competitions.models import Competition
 from apps.global_.jobs import services as job_services
 from apps.global_.jobs.models import BackgroundJob
 from apps.global_.logs.models import BroadcastEvent
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
+from apps.common.testing import CompetitionTestCase
 
 User = get_user_model()
 
-
-class BackgroundJobTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class BackgroundJobTests(CompetitionTestCase):
+    competition_name = '任务队列赛'
+    competition_code = 'JOB'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='任务队列赛', code='JOB', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.root = User.objects.create_user(
             username='job_root', password='x' * 12, email='job_root@test.local',
             is_superuser=True)

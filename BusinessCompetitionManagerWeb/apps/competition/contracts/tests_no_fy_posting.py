@@ -4,7 +4,6 @@
 """
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
@@ -12,13 +11,8 @@ from apps.competition.contracts import engine
 from apps.competition.fiscal import services as fiscal_services
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from plugins_runtime.api import Effect
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
+from apps.common.testing import CompetitionTestCase
 
 class _CashModule:
     PARTY_ROLES = [{'role': 'buyer', 'label': '买方'}]
@@ -32,20 +26,12 @@ class _CashModule:
     def apply(contract_ctx):
         return [Effect('buyer', 'cash', 'ADD', contract_ctx.input('amount') or 0)]
 
-
-class NoFiscalYearPostingTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class NoFiscalYearPostingTests(CompetitionTestCase):
+    competition_name = '无财年落账赛'
+    competition_code = 'NFY'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='无财年落账赛', code='NFY', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='nfy_user', password='x' * 12, email='nfy@test.local',
             is_superuser=True)

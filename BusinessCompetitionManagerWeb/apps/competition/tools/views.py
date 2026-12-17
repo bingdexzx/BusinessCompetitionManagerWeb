@@ -18,13 +18,14 @@ from rest_framework.views import APIView
 
 from apps.common.authority import can_read_competition
 from apps.competition.tools.models import CompetitionTimer
+from apps.common.errors import api_error
 
 # 单次倒计时上限：30 天（防止误填成超大数导致前端显示异常）
 MAX_DURATION_SECONDS = settings.TIMER_MAX_DURATION_DAYS * 24 * 3600
 
 
 def _err(code: int, message: str) -> Response:
-    return Response({'code': code, 'message': message, 'details': ''}, status=code)
+    return api_error(message, code)
 
 
 def _own_timers(request):

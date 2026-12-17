@@ -1041,7 +1041,7 @@ import type {
 } from "@/api/mapTypes";
 import { confirmDeleteWithImpact } from "@/utils/deleteConfirm";
 import { useAuthStore } from "@/stores/auth";
-import { ensureFreshAccessToken, getAccessToken } from "@/api/client";
+import { useMapBackgroundLoader } from "@/composables/useMapBackgroundLoader";
 import MobileCards from "@/components/common/MobileCards.vue";
 import { errorMessage } from "@/utils/errors";
 import { formatDateTime } from "@/utils/format";
@@ -3548,15 +3548,17 @@ const bgEditMode = ref(false);
 const bgTransform = ref<{ x: number; y: number; scale: number } | null>(null);
 const BG_PADDING = 160; // 留白，避免边缘节点压图边
 // /api/files/view 需要 Bearer；<img src> 不会带 header，因此先 fetch 成 object URL
-let bgObjectUrl: string | null = null;
-let bgLoadSeq = 0;
-
-function releaseBackgroundObjectUrl() {
-  if (bgObjectUrl) {
-    URL.revokeObjectURL(bgObjectUrl);
-    bgObjectUrl = null;
-  }
-}
+const bgLoader = useMapBackgroundLoader({
+  onLoaded: (img) => {
+    backgroundImage.value = img;
+    recomputeBBoxIfAuto();
+  },
+  onFailed: () => {
+    backgroundImage.value = null;
+    bgBBox.value = null;
+    ElMessage.error("背景图加载失败");
+  },
+});
 
 function computeBBox(): { x: number; y: number; w: number; h: number } | null {
   if (!nodes.value.length) return null;
@@ -3642,61 +3644,10 @@ watch(
   { deep: false },
 );
 
-async function loadBackgroundImage(url: string): Promise<void> {
-  const seq = ++bgLoadSeq;
-  releaseBackgroundObjectUrl();
-  const protectedUrl =
-    url.startsWith("/api/files/view/") ||
-    url.startsWith(`${window.location.origin}/api/files/view/`);
-  let src = url;
-  if (protectedUrl) {
-    try {
-      let token = getAccessToken();
-      let response = await fetch(
-        url,
-        token ? { headers: { Authorization: `Bearer ${token}` } } : {},
-      );
-      if (response.status === 401) {
-        await ensureFreshAccessToken();
-        token = getAccessToken();
-        response = await fetch(
-          url,
-          token ? { headers: { Authorization: `Bearer ${token}` } } : {},
-        );
-      }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      bgObjectUrl = URL.createObjectURL(await response.blob());
-      src = bgObjectUrl;
-    } catch {
-      if (seq === bgLoadSeq) {
-        backgroundImage.value = null;
-        bgBBox.value = null;
-        ElMessage.error("背景图加载失败");
-      }
-      return;
-    }
-  }
-  if (seq !== bgLoadSeq) return;
-  const img = new Image();
-  img.onload = () => {
-    if (seq !== bgLoadSeq) return;
-    backgroundImage.value = img;
-    recomputeBBoxIfAuto();
-  };
-  img.onerror = () => {
-    if (seq !== bgLoadSeq) return;
-    backgroundImage.value = null;
-    bgBBox.value = null;
-    ElMessage.error("背景图加载失败");
-  };
-  img.src = src;
-}
-
 function applyBackgroundMeta(meta: BackgroundMeta | null) {
   backgroundMeta.value = meta || null;
   if (!meta || !meta.url) {
-    bgLoadSeq += 1;
-    releaseBackgroundObjectUrl();
+    bgLoader.cancel();
     backgroundImage.value = null;
     bgBBox.value = null;
     bgTransform.value = null;
@@ -3704,7 +3655,7 @@ function applyBackgroundMeta(meta: BackgroundMeta | null) {
     return;
   }
   bgTransform.value = meta.transform ? { ...meta.transform } : null;
-  void loadBackgroundImage(meta.url);
+  void bgLoader.load(meta.url);
 }
 
 async function loadBackground() {
@@ -3971,7 +3922,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  releaseBackgroundObjectUrl();
+  bgLoader.releaseObjectUrl();
   resizeObserver?.disconnect();
   document.removeEventListener("click", closeContextMenu);
   if (phoneMq?.removeEventListener) {

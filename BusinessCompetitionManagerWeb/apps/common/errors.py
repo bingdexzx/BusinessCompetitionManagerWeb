@@ -3,7 +3,17 @@
 DRF 默认异常文案是英文，这里按异常类型/状态码翻译；details 保留原始信息供排查。"""
 
 from rest_framework import exceptions as drf_exceptions
+from rest_framework.response import Response
 from rest_framework.views import exception_handler
+
+
+def api_error(message: str, code: int = 400, details='') -> Response:
+    """业务错误响应：{code, message, details}，与下方异常处理器输出同构。
+
+    各视图统一用它，避免在每个文件里手写 Response 字典结构。
+    """
+    return Response({'code': code, 'message': message, 'details': details}, status=code)
+
 
 _STATUS_MESSAGES = {
     400: '请求参数有误',

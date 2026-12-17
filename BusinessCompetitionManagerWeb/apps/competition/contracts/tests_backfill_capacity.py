@@ -7,7 +7,6 @@
 """
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 
 from apps.common import context as ctx
@@ -16,13 +15,8 @@ from apps.competition.contracts.models import Contract
 from apps.competition.fiscal.models import FiscalYear, FiscalYearBackup
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.companies.models import Company
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from plugins_runtime.api import Effect
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
+from apps.common.testing import CompetitionTestCase
 
 class _BackfillModule:
     PARTY_ROLES = [{'role': 'buyer', 'label': '买方'}]
@@ -45,20 +39,12 @@ class _BackfillModule:
             Effect('buyer', 'product', 'ADD', quantity),
         ]
 
-
-class BackfillCapacityScenarioTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class BackfillCapacityScenarioTests(CompetitionTestCase):
+    competition_name = '补录产能赛'
+    competition_code = 'BF'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='补录产能赛', code='BF', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='bf_admin', password='x' * 12, email='bf_admin@test.local',
             is_superuser=True)

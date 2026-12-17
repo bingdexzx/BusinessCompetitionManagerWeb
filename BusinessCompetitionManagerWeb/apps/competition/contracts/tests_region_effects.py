@@ -1,7 +1,6 @@
 """区域字段合同落账：校验所属区域 → 写区域值 → 审计/日志 → 回滚。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
@@ -12,28 +11,17 @@ from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue
 from apps.competition.regions import services as region_services
 from apps.competition.regions.models import Region, RegionField, RegionFieldValue
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from plugins_runtime.api import Effect
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 User = get_user_model()
 
-
-class RegionFieldEffectTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class RegionFieldEffectTests(CompetitionTestCase):
+    competition_name = '区域效果赛'
+    competition_code = 'RFE'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='区域效果赛', code='RFE', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
 
         self.user = User.objects.create_user(
             username='rfe_admin', password='x' * 12, email='rfe_admin@test.local',
@@ -108,22 +96,13 @@ class RegionFieldEffectTests(TestCase):
         self.assertEqual(
             region_services.read_region_value(self.region.id, 'market_capacity'), 100)
 
-
-class RegionBackfillSyncTests(TestCase):
+class RegionBackfillSyncTests(CompetitionTestCase):
     """补录历史区域字段：目标财年 + 当前进行中财年同步，回滚两处都恢复。"""
-
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+    competition_name = '区域补录同步赛'
+    competition_code = 'RBS'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='区域补录同步赛', code='RBS', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = User.objects.create_user(
             username='rbs_admin', password='x' * 12,
             email='rbs_admin@test.local', is_superuser=True)

@@ -1,34 +1,20 @@
 """公司字段修改 API：手工修改视为「填值」——空值 / 空白一律 400，0 与 false 是合法值。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.industries.models import IndustryField
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.teams.models import Team
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
-
-class CompanyFieldUpdateTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class CompanyFieldUpdateTests(CompetitionTestCase):
+    competition_name = '字段必填赛'
+    competition_code = 'REQ'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='字段必填赛', code='REQ', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='req_admin', password='x' * 12, email='req_admin@test.local',
             is_superuser=True)

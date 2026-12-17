@@ -28,6 +28,7 @@ import { useCatalog } from '@/composables/useCatalog'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
+import { competitionStatusTagType as statusTagType } from '@/utils/status'
 import FiscalYearBadge from '@/components/common/FiscalYearBadge.vue'
 import JoinTicketOverlay from '@/components/competition/JoinTicketOverlay.vue'
 import { useAuthedImage } from '@/composables/useAuthedImage'
@@ -69,20 +70,6 @@ const statusStep = computed(() => {
 })
 function statusText(status: string): string {
   return STATUS_LABELS[status] ?? status
-}
-function statusTagType(status: string): 'primary' | 'success' | 'warning' | 'info' | 'danger' {
-  switch (status) {
-    case 'ENROLLING':
-      return 'warning'
-    case 'RUNNING':
-      return 'success'
-    case 'SETTLING':
-      return 'warning'
-    case 'CLOSED':
-      return 'info'
-    default:
-      return 'info'
-  }
 }
 interface NextAction {
   target: string

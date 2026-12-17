@@ -3,7 +3,6 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
@@ -12,15 +11,10 @@ from apps.competition.contracts.models import (
     Contract, ContractFieldEffect, ContractModRequest,
 )
 from apps.competition.contracts.presenters import _contract_data
-from apps.global_.competitions.models import Competition
 from plugins_runtime.api import Effect
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
+from apps.common.testing import CompetitionTestCase
 
 User = get_user_model()
-
 
 class _FakeModule:
     PARTY_ROLES = [{'role': 'buyer'}]
@@ -34,19 +28,12 @@ class _FakeModule:
     def apply(context):
         return [Effect(company='buyer', field='cash', op='ADD', value=5)]
 
-
-class ModifyContentApprovalTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class ModifyContentApprovalTests(CompetitionTestCase):
+    competition_name = '修改审批测试赛'
+    competition_code = 'MODA'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='修改审批测试赛', code='MODA', db_name=ALIAS)
-        ctx.set_competition_context(self.competition.pk, ALIAS)
+        super().setUp()
         self.reviewer = User.objects.create_superuser(
             'mod_reviewer', 'mod_reviewer@example.com', 'ReviewerPass123')
         self.company = Company.objects.create(name='修改审批公司')

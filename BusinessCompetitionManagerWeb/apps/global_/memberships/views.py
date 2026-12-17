@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from apps.common.permissions import IsSystemSuperAdmin
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
+from apps.common.errors import api_error
 
 
 def _member_data(m: CompetitionMembership) -> dict:
@@ -47,9 +48,9 @@ class MemberListCreateView(APIView):
 
         user = get_user_model().objects.filter(username=username).first()
         if user is None:
-            return Response({'code': 404, 'message': '用户不存在', 'details': ''}, status=404)
+            return api_error('用户不存在', 404)
         if identity not in CompetitionMembership.Identity.values:
-            return Response({'code': 400, 'message': '非法身份类型', 'details': ''}, status=400)
+            return api_error('非法身份类型')
 
         membership, _ = CompetitionMembership.objects.update_or_create(
             user=user, competition=competition,
@@ -71,7 +72,7 @@ class MemberDetailView(APIView):
         if 'identity' in request.data:
             identity = request.data.get('identity') or ''
             if identity not in CompetitionMembership.Identity.values:
-                return Response({'code': 400, 'message': '非法身份类型', 'details': ''}, status=400)
+                return api_error('非法身份类型')
             membership.identity = identity
         if 'managedCompanies' in request.data:
             membership.managed_companies = request.data.get('managedCompanies') or []

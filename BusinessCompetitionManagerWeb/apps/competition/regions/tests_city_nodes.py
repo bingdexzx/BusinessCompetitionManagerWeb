@@ -1,30 +1,15 @@
 """其他节点归属城市：命名规律 + 同省近似 + 就近城市兜底。"""
 
-from django.test import TestCase
-
-from apps.common import context as ctx
 from apps.competition.basedata.models import MapNode, MapNodeType
 from apps.competition.regions import city_nodes
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
-
-class AssignNodesToCityTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class AssignNodesToCityTests(CompetitionTestCase):
+    competition_name = '节点城市赛'
+    competition_code = 'NCITY'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='节点城市赛', code='NCITY', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.types = {
             name: MapNodeType.objects.create(name=name)
             for name in ('城市点位', '行政区域划分', '火车站', '高速口', '码头', '机场', '矿点')

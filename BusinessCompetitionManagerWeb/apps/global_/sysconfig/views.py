@@ -14,10 +14,11 @@ from apps.global_.sysconfig.service import (
     get_effective_config, invalidate_config_cache, network_log_enabled,
     reset_config, save_config, set_network_log_enabled, validate_config,
 )
+from apps.common.errors import api_error
 
 
 def _error(message, code=400, details=''):
-    return Response({'code': code, 'message': message, 'details': details}, status=code)
+    return api_error(message, code, details)
 
 
 class RateLimitConfigView(APIView):

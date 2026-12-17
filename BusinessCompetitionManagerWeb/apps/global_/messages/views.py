@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.messages.models import Message, MessageRecipient
+from apps.common.errors import api_error
 
 User = get_user_model()
 
@@ -59,7 +60,7 @@ class InboxView(APIView):
             limit = int(raw_limit) if raw_limit not in (None, '') else 50
             offset = int(raw_offset) if raw_offset not in (None, '') else 0
         except (TypeError, ValueError):
-            return Response({'code': 400, 'message': '分页参数无效', 'details': ''}, status=400)
+            return api_error('分页参数无效')
         limit = min(max(limit, 1), 200)
         offset = max(offset, 0)
         total = qs.count()
@@ -97,11 +98,7 @@ class SendView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        return Response(
-            {'code': 403, 'message': '消息中心已关闭发送功能，仅支持查看历史消息',
-             'details': ''},
-            status=403,
-        )
+        return api_error('消息中心已关闭发送功能，仅支持查看历史消息', 403)
 
 
 class ReadView(APIView):

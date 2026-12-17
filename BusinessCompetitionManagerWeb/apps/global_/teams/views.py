@@ -24,6 +24,7 @@ from apps.common.permissions import (
 from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.teams.models import Team, TeamJoinCode, TeamMember
+from apps.common.errors import api_error
 
 
 def _team_data(t: Team, company_name: str = '') -> dict:
@@ -102,7 +103,7 @@ class TeamListCreateView(APIView):
     def get(self, request, cid):
         competition = get_object_or_404(Competition, pk=cid)
         if not (request.user.is_superuser or get_membership(request.user, cid)):
-            return Response({'code': 403, 'message': '无权查看该比赛', 'details': ''}, status=403)
+            return api_error('无权查看该比赛', 403)
         teams = list(competition.teams.all().prefetch_related('members__user'))
         names = _company_name_map(competition, [t.company_id for t in teams])
         return Response([_team_data(t, names.get(t.company_id, '')) for t in teams])
@@ -112,20 +113,18 @@ class TeamListCreateView(APIView):
         competition = get_object_or_404(Competition, pk=cid)
         name = (request.data.get('name') or '').strip()
         if not name:
-            return Response({'code': 400, 'message': '队伍名称必填', 'details': ''}, status=400)
+            return api_error('队伍名称必填')
 
         try:
             with transaction.atomic():
                 _membership, error = _require_player(request, competition)
                 if error is not None:
-                    return Response({'code': 403, 'message': error, 'details': ''}, status=403)
+                    return api_error(error, 403)
                 if Team.objects.filter(
                         competition=competition, members__user=request.user).exists():
-                    return Response(
-                        {'code': 400, 'message': '你已加入其他队伍', 'details': ''}, status=400)
+                    return api_error('你已加入其他队伍')
                 if Team.objects.filter(competition=competition, name=name).exists():
-                    return Response(
-                        {'code': 400, 'message': '队伍名称已存在', 'details': ''}, status=400)
+                    return api_error('队伍名称已存在')
                 team = Team.objects.create(
                     competition=competition,
                     name=name,
@@ -136,9 +135,7 @@ class TeamListCreateView(APIView):
                 TeamMember.objects.create(
                     team=team, user=request.user, role=TeamMember.Role.CAPTAIN)
         except IntegrityError:
-            return Response(
-                {'code': 400, 'message': '队伍名称已存在或你已加入其他队伍', 'details': ''},
-                status=400)
+            return api_error('队伍名称已存在或你已加入其他队伍')
         return Response(_team_data(team), status=status.HTTP_201_CREATED)
 
 
@@ -147,7 +144,7 @@ class TeamDetailView(APIView):
 
     def get(self, request, cid, tid):
         if not (request.user.is_superuser or get_membership(request.user, cid)):
-            return Response({'code': 403, 'message': '无权查看该比赛', 'details': ''}, status=403)
+            return api_error('无权查看该比赛', 403)
         team = get_object_or_404(Team, pk=tid, competition_id=cid)
         return Response(_team_data(team))
 
@@ -160,7 +157,7 @@ class TeamJoinCodeView(APIView):
     def post(self, request, cid, tid):
         team = get_object_or_404(Team, pk=tid, competition_id=cid)
         if team.captain_id != request.user.id and not request.user.is_superuser:
-            return Response({'code': 403, 'message': '只有队长可以生成组队码', 'details': ''}, status=403)
+            return api_error('只有队长可以生成组队码', 403)
         if not request.user.is_superuser:
             membership = get_membership(request.user, cid)
             if membership is None:
@@ -171,15 +168,15 @@ class TeamJoinCodeView(APIView):
                     if inactive
                     else '请先加入本比赛（激活码 / 管理员添加）后再组队'
                 )
-                return Response({'code': 403, 'message': message, 'details': ''}, status=403)
+                return api_error(message, 403)
         alphabet = string.ascii_uppercase + string.digits
         code = ''.join(secrets.choice(alphabet) for _ in range(8))
         try:
             max_uses = int(request.data.get('maxUses') or 1)
         except (TypeError, ValueError, OverflowError):
-            return Response({'code': 400, 'message': '可用次数必须是整数', 'details': ''}, status=400)
+            return api_error('可用次数必须是整数')
         if max_uses < 1:
-            return Response({'code': 400, 'message': '可用次数必须大于 0', 'details': ''}, status=400)
+            return api_error('可用次数必须大于 0')
         join_code = TeamJoinCode.objects.create(
             team=team,
             code=code,
@@ -206,8 +203,7 @@ class TeamJoinView(APIView):
             with transaction.atomic():
                 _membership, error = _require_player(request, competition)
                 if error is not None:
-                    return Response(
-                        {'code': 403, 'message': error, 'details': ''}, status=403)
+                    return api_error(error, 403)
                 join_code = (
                     TeamJoinCode.objects.select_for_update()
                     .select_related('team')
@@ -216,13 +212,10 @@ class TeamJoinView(APIView):
                 )
                 if (join_code is None or join_code.team.competition_id != cid
                         or not join_code.is_valid):
-                    return Response(
-                        {'code': 400, 'message': '组队码无效或已过期', 'details': ''},
-                        status=400)
+                    return api_error('组队码无效或已过期')
                 if Team.objects.filter(
                         competition=competition, members__user=request.user).exists():
-                    return Response(
-                        {'code': 400, 'message': '你已加入其他队伍', 'details': ''}, status=400)
+                    return api_error('你已加入其他队伍')
 
                 team = join_code.team
                 TeamMember.objects.create(
@@ -230,8 +223,7 @@ class TeamJoinView(APIView):
                 join_code.used_count += 1
                 join_code.save(update_fields=['used_count'])
         except IntegrityError:
-            return Response(
-                {'code': 400, 'message': '你已加入该队伍', 'details': ''}, status=400)
+            return api_error('你已加入该队伍')
         return Response(_team_data(team), status=status.HTTP_201_CREATED)
 
 
@@ -247,11 +239,7 @@ class TeamIndustryAdjustView(APIView):
         team = get_object_or_404(Team, pk=tid, competition_id=cid)
         industry_final = (request.data.get('industryFinal') or '').strip()
         if industry_final and not _industry_available(team.competition, industry_final):
-            return Response({
-                'code': 400,
-                'message': f'产业「{industry_final}」尚未在本比赛导入（请先在比赛包中导入该产业插件）',
-                'details': '',
-            }, status=400)
+            return api_error(f'产业「{industry_final}」尚未在本比赛导入（请先在比赛包中导入该产业插件）')
         team.industry_final = industry_final
         if 'industryChoice' in request.data:
             team.industry_choice = request.data.get('industryChoice') or []
@@ -282,18 +270,13 @@ class TeamCompanyAssignView(APIView):
         company_name = (request.data.get('companyName') or '').strip()
 
         if not industry_key:
-            return Response({'code': 400, 'message': '请选择产业', 'details': ''}, status=400)
+            return api_error('请选择产业')
         if not company_name:
-            return Response({'code': 400, 'message': '请输入公司名称', 'details': ''}, status=400)
+            return api_error('请输入公司名称')
         if len(company_name) > 120:
-            return Response(
-                {'code': 400, 'message': '公司名称最长 120 个字符', 'details': ''}, status=400)
+            return api_error('公司名称最长 120 个字符')
         if not _industry_available(team.competition, industry_key):
-            return Response({
-                'code': 400,
-                'message': f'产业「{industry_key}」尚未在本比赛导入（请先在比赛包中导入该产业插件）',
-                'details': '',
-            }, status=400)
+            return api_error(f'产业「{industry_key}」尚未在本比赛导入（请先在比赛包中导入该产业插件）')
 
         team.industry_final = industry_key
         team.save(update_fields=['industry_final', 'updated_at'])

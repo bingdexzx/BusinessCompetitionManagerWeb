@@ -3,7 +3,6 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 
 from apps.common import context as ctx
@@ -11,29 +10,19 @@ from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract, ContractModRequest
 from apps.competition.contracts.presenters import _contract_data
-from apps.global_.competitions.models import Competition
 from apps.global_.messages.models import Message
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
 
-
-class OverdueReviewTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class OverdueReviewTests(CompetitionTestCase):
+    competition_name = '超时提醒赛'
+    competition_code = 'OVD'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='超时提醒赛', code='OVD', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.company = Company.objects.create(name='超时公司')
         self.root = User.objects.create_user(
             username='ovd_root', password='x' * 12, email='ovd_root@test.local',

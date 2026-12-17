@@ -16,6 +16,11 @@ import { subscribeCompetition, useNotifications, useResourceRefresh } from '@/co
 import type { Company, Contract, ContractType, FiscalYear } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
+import {
+  CONTRACT_STATUS_META as STATUS_META,
+  contractStatusMeta as statusMeta,
+  type TagType,
+} from '@/utils/status'
 
 const props = defineProps<{ cid: string }>()
 const router = useRouter()
@@ -27,26 +32,6 @@ const canCreateContract = computed(() => {
   const membership = auth.memberships.find((m) => String(m.id) === String(props.cid))
   return membership?.identity === 'ADMIN'
 })
-
-type TagType = 'primary' | 'success' | 'warning' | 'info' | 'danger'
-
-const STATUS_META: Record<string, { label: string; type: TagType }> = {
-  BACKFILL_REVIEW: { label: '补录待审核', type: 'warning' },
-  DRAFT: { label: '草稿', type: 'info' },
-  PENDING_PARTY: { label: '待确认', type: 'warning' },
-  PENDING_EXEC: { label: '待执行', type: 'primary' },
-  EXECUTED: { label: '已执行', type: 'primary' },
-  POSTED: { label: '已落账', type: 'success' },
-  MOD_APPLYING: { label: '修改申请中', type: 'warning' },
-  MOD_EDITING: { label: '修改中', type: 'warning' },
-  MOD_REVIEWING: { label: '修改内容待审核', type: 'warning' },
-  EXEC_FAILED: { label: '执行失败', type: 'danger' },
-  CANCELLED: { label: '已取消', type: 'info' },
-}
-
-function statusMeta(status: string): { label: string; type: TagType } {
-  return STATUS_META[status] ?? { label: status, type: 'info' }
-}
 
 // 状态色只作视觉分组，文案与业务值原样保留
 type StatusTone = 'neutral' | 'pending' | 'active' | 'done' | 'alert'

@@ -12,12 +12,13 @@ from rest_framework.views import APIView
 
 from apps.common.permissions import IsSystemSuperAdmin
 from apps.global_.schools.models import School
+from apps.common.errors import api_error
 
 NAME_MAX_LENGTH = 120
 
 
 def _error(message: str, code: int = 400) -> Response:
-    return Response({'code': code, 'message': message, 'details': ''}, status=code)
+    return api_error(message, code)
 
 
 def _school_data(school: School) -> dict:

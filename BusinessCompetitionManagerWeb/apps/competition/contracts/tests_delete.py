@@ -6,7 +6,6 @@
 
 from unittest import mock
 
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -16,29 +15,19 @@ from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract, ContractFieldEffect
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
-
-class ContractDeleteTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class ContractDeleteTests(CompetitionTestCase):
+    competition_name = '合同删除测试赛'
+    competition_code = 'DL'
 
     def setUp(self):
+        super().setUp()
         from django.contrib.auth import get_user_model
 
-        self.competition = Competition.objects.create(
-            name='合同删除测试赛', code='DL', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
         self.manager = get_user_model().objects.create_user(
             username='dmgr', password='x' * 12, email='dmgr@test.local', is_superuser=True)
         CompetitionMembership.objects.create(

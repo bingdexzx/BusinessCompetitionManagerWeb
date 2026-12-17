@@ -24,10 +24,11 @@ from .models import (
     DataModelField, DataModelRecord, DataModelRelation, DataModelRelationType,
     DataModelType,
 )
+from apps.common.errors import api_error
 
 
 def _error(message, code=400, details=''):
-    return Response({'code': code, 'message': message, 'details': details}, status=code)
+    return api_error(message, code, details)
 
 
 def _member(request, cid):

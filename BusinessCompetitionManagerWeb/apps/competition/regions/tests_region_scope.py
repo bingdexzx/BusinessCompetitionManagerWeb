@@ -5,7 +5,6 @@ Company.region FK ∪ location 匹配（含多值 location）。
 需求重算与 consumerDemand 公式只看 FK、合同写资格是并集。统一后三处一致。
 """
 
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -15,28 +14,18 @@ from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.regions.models import ConsumerDemand, Region
 from apps.competition.regions import services as region_services
 from apps.competition.regions.views import _map_overview
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from django.contrib.auth import get_user_model
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
-
-class RegionScopeUnionTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class RegionScopeUnionTests(CompetitionTestCase):
+    competition_name = '区域口径赛'
+    competition_code = 'RSC'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='区域口径赛', code='RSC', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='rsc_user', password='x' * 12, email='rsc@test.local',
             is_superuser=True)

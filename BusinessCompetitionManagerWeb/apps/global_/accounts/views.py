@@ -23,6 +23,7 @@ from apps.global_.accounts.serializers import (
     GipfelTokenRefreshSerializer, RegisterSerializer, UserSerializer,
 )
 from apps.global_.logs.models import Device
+from apps.common.errors import api_error
 
 User = get_user_model()
 
@@ -92,10 +93,7 @@ class LoginView(APIView):
         user = User.objects.filter(username=username).first()
         if user is None or not user.check_password(password) or not user.is_active:
             throttle.record_failure(key)
-            return Response(
-                {'code': 401, 'message': '用户名或密码错误', 'details': ''},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
+            return api_error('用户名或密码错误', 401)
         throttle.record_success(key)
         register_device(user, request)
         ctx.set_log_user(user)
@@ -120,26 +118,14 @@ class ChangePasswordView(APIView):
         new_password = request.data.get('newPassword', '')
         user = request.user
         if not user.check_password(old_password or ''):
-            return Response(
-                {'code': 400, 'message': '原密码错误', 'details': ''},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return api_error('原密码错误')
         if not isinstance(new_password, str) or not (8 <= len(new_password) <= 128):
-            return Response(
-                {'code': 400, 'message': '新密码长度需为 8-128 位', 'details': ''},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return api_error('新密码长度需为 8-128 位')
         if user.check_password(new_password):
-            return Response(
-                {'code': 400, 'message': '新密码不能与原密码相同', 'details': ''},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return api_error('新密码不能与原密码相同')
         password_error = new_password_error(new_password, user=user)
         if password_error:
-            return Response(
-                {'code': 400, 'message': password_error, 'details': ''},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return api_error(password_error)
         user.set_password(new_password)
         user.save(update_fields=['password'])
         user.bump_token_version()  # 顶号：所有已发 JWT（含本会话）立即失效
@@ -177,8 +163,7 @@ class MeView(APIView):
         if 'avatar' in request.data:
             avatar = str(request.data.get('avatar') or '').strip()
             if len(avatar) > 500:
-                return Response(
-                    {'code': 400, 'message': '头像地址过长', 'details': ''}, status=400)
+                return api_error('头像地址过长')
             user.avatar = avatar
         if 'email' in request.data:
             email = (request.data.get('email') or '').strip()
@@ -190,13 +175,13 @@ class MeView(APIView):
                     .exists()
                 )
                 if exists:
-                    return Response({'code': 400, 'message': '该邮箱已被使用', 'details': ''}, status=400)
+                    return api_error('该邮箱已被使用')
             user.email = email or None
         if 'schoolId' in request.data:
             school_id = request.data.get('schoolId')
             from apps.global_.schools.models import School
             if school_id is not None and not School.objects.filter(pk=school_id).exists():
-                return Response({'code': 400, 'message': '学校不存在', 'details': ''}, status=400)
+                return api_error('学校不存在')
             user.school_id = school_id
         user.save()
         return Response(UserSerializer(user).data)
@@ -244,15 +229,15 @@ class UpdateLogListView(APIView):
         title = str(request.data.get('title') or '').strip()
         content = str(request.data.get('content') or '').strip()
         if not version:
-            return Response({'code': 400, 'message': '请填写版本号', 'details': ''}, status=400)
+            return api_error('请填写版本号')
         if not title:
-            return Response({'code': 400, 'message': '请填写更新标题', 'details': ''}, status=400)
+            return api_error('请填写更新标题')
         if not content:
-            return Response({'code': 400, 'message': '请填写更新内容', 'details': ''}, status=400)
+            return api_error('请填写更新内容')
         if len(version) > 40 or len(title) > 120:
-            return Response({'code': 400, 'message': '版本号或标题过长', 'details': ''}, status=400)
+            return api_error('版本号或标题过长')
         if UpdateLog.objects.filter(version=version).exists():
-            return Response({'code': 400, 'message': '该版本号已存在', 'details': ''}, status=400)
+            return api_error('该版本号已存在')
         log = UpdateLog.objects.create(
             version=version,
             title=title,

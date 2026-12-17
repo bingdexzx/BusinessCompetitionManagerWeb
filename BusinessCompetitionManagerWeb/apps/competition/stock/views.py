@@ -49,6 +49,7 @@ from .services import (
     serialize_stock_detail,
     serialize_stock_thin,
 )
+from apps.common.errors import api_error
 
 # 委托最小值：price/quantity min_value=0.0001
 DECIMAL_MIN = Decimal('0.0001')
@@ -56,7 +57,7 @@ DECIMAL_MIN = Decimal('0.0001')
 
 def _error(message, code=400, details=''):
     """统一业务错误响应（{'code','message','details'}）。"""
-    return Response({'code': code, 'message': message, 'details': details}, status=code)
+    return api_error(message, code, details)
 
 
 # 读权限统一走 apps.common.authority.can_read_competition

@@ -3,7 +3,6 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -11,35 +10,24 @@ from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.teams.models import Team
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
-
 
 class _FakeModule:
     PARTY_ROLES = [{'role': 'buyer'}, {'role': 'seller'}]
     INPUT_SCHEMA = [{'key': 'quantity', 'label': '数量', 'type': 'NUMBER'}]
 
-
-class RejectFlowTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class RejectFlowTests(CompetitionTestCase):
+    competition_name = '拒绝确认测试赛'
+    competition_code = 'REJ'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='拒绝确认测试赛', code='REJ', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
 
         self.buyer = Company.objects.create(name='买方公司')
         self.seller = Company.objects.create(name='卖方公司')

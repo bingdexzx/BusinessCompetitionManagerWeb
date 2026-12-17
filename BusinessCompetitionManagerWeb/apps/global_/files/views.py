@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from apps.common.authority import can_manage_competition, can_read_competition
 from apps.global_.competitions.models import Competition
 from apps.global_.files.models import MapBackground
+from apps.common.errors import api_error
 
 MAX_UPLOAD_SIZE = settings.UPLOAD_MAX_BYTES
 MESSAGE_IMAGE_MAX_SIZE = settings.MESSAGE_IMAGE_MAX_BYTES
@@ -37,7 +38,7 @@ _CONTENT_TYPE_BY_EXT = {
 
 
 def _error(code: int, message: str) -> Response:
-    return Response({'code': code, 'message': message, 'details': ''}, status=code)
+    return api_error(message, code)
 
 
 def _extension(file_name: str) -> str:

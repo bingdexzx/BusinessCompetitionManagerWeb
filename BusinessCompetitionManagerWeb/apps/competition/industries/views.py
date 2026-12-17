@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from apps.common.authority import can_manage_competition, can_read_competition
 from apps.competition.industries.models import IndustryField
+from apps.common.errors import api_error
 
 
 def _is_active(field) -> bool:
@@ -35,7 +36,7 @@ def active_fields(queryset=None):
 
 
 def _err(code: int, message: str) -> Response:
-    return Response({'code': code, 'message': message, 'details': ''}, status=code)
+    return api_error(message, code)
 
 
 class IndustryFieldListView(APIView):

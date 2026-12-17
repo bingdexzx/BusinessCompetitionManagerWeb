@@ -10,6 +10,7 @@ from apps.common.capabilities import (
     get_matrix,
 )
 from apps.global_.competitions.models import Competition
+from apps.common.errors import api_error
 
 
 class CompetitionPermissionView(APIView):
@@ -20,9 +21,9 @@ class CompetitionPermissionView(APIView):
     def get(self, request, cid):
         competition = Competition.objects.using('default').filter(pk=cid).first()
         if competition is None:
-            return Response({'code': 404, 'message': '比赛不存在', 'details': ''}, status=404)
+            return api_error('比赛不存在', 404)
         if not can_read_competition(request.user, cid):
-            return Response({'code': 403, 'message': '无权查看该比赛', 'details': ''}, status=403)
+            return api_error('无权查看该比赛', 403)
         return Response({
             'roles': ROLES,
             'capabilities': CAPABILITIES,
@@ -32,35 +33,25 @@ class CompetitionPermissionView(APIView):
 
     def put(self, request, cid):
         if not can_manage_competition(request.user, cid):
-            return Response({'code': 403, 'message': '仅超级管理员可操作', 'details': ''},
-                            status=403)
+            return api_error('仅超级管理员可操作', 403)
         competition = Competition.objects.using('default').filter(pk=cid).first()
         if competition is None:
-            return Response({'code': 404, 'message': '比赛不存在', 'details': ''}, status=404)
+            return api_error('比赛不存在', 404)
 
         raw = request.data.get('matrix')
         if not isinstance(raw, dict):
-            return Response({'code': 400, 'message': 'matrix 必须是对象', 'details': ''},
-                            status=400)
+            return api_error('matrix 必须是对象')
         for role, keys in raw.items():
             if role not in [item['key'] for item in ROLES]:
-                return Response({'code': 400, 'message': f'未知角色 {role}', 'details': ''},
-                                status=400)
+                return api_error(f'未知角色 {role}')
             if not isinstance(keys, list):
-                return Response({'code': 400, 'message': f'{role} 的能力列表必须是数组',
-                                 'details': ''}, status=400)
+                return api_error(f'{role} 的能力列表必须是数组')
             unknown = [k for k in keys if k not in CAPABILITY_KEYS]
             if unknown:
-                return Response({'code': 400, 'message': f'未知能力：{", ".join(unknown)}',
-                                 'details': ''}, status=400)
+                return api_error(f'未知能力：{", ".join(unknown)}')
             blocked = [k for k in keys if k in PLAYER_FORBIDDEN]
             if role == 'PLAYER' and blocked:
-                return Response(
-                    {'code': 400,
-                     'message': f'参赛代表不能拥有操作能力：{", ".join(blocked)}',
-                     'details': ''},
-                    status=400,
-                )
+                return api_error(f'参赛代表不能拥有操作能力：{", ".join(blocked)}')
 
         competition.permissions = _sanitize(raw)
         competition.save(update_fields=['permissions', 'updated_at'])

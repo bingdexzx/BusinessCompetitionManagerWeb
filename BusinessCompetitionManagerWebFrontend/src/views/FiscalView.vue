@@ -12,11 +12,10 @@ import { useResourceRefresh } from '@/composables/useNotifications'
 import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
+import type { TagType } from '@/utils/status'
 
 const props = defineProps<{ cid: string }>()
 const auth = useAuthStore()
-
-type TagType = 'primary' | 'success' | 'warning' | 'info' | 'danger'
 
 // 财年状态展示映射
 const STATUS_META: Record<string, { label: string; type: TagType }> = {

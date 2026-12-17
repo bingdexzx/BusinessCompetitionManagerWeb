@@ -6,34 +6,22 @@
 """
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract
 from apps.competition.ledger.models import ContractFreeze
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 User = get_user_model()
 
-
-class FreezeScopeTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class FreezeScopeTests(CompetitionTestCase):
+    competition_name = '冻结口径赛'
+    competition_code = 'FRZ'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='冻结口径赛', code='FRZ', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
 
         self.user = User.objects.create_user(
             username='frz_admin', password='x' * 12, email='frz_admin@test.local',

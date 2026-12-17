@@ -3,7 +3,6 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -12,16 +11,13 @@ from apps.competition.contracts import engine
 from apps.competition.contracts.dryrun import dry_run_contract_plugin
 from apps.competition.contracts.models import Contract, ContractFieldEffect
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from plugins_runtime.api import Effect
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
-
 
 class _GoodModule:
     CONTRACT_KEY = 'purchase'
@@ -38,7 +34,6 @@ class _GoodModule:
     def apply(context):
         return [Effect(company='buyer', field='cash', op='SUB', value=context.input('amount'))]
 
-
 class _BoomModule(_GoodModule):
     @staticmethod
     def check(context):
@@ -48,20 +43,12 @@ class _BoomModule(_GoodModule):
     def apply(context):
         raise KeyError('boom')
 
-
-class PluginDryRunTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class PluginDryRunTests(CompetitionTestCase):
+    competition_name = '试跑测试赛'
+    competition_code = 'DRY'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='试跑测试赛', code='DRY', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.company = Company.objects.create(name='试跑公司', industry_key='manufacturer')
         IndustryField.objects.create(
             field_key='cash', name='现金', field_type=IndustryField.FieldType.NUMBER,

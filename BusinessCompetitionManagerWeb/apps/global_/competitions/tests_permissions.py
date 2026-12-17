@@ -1,35 +1,24 @@
 """角色权限矩阵：不新增角色，只配置参赛代表 / 管理员能看什么、能操作什么。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts.models import Contract
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
 
-
-class PermissionMatrixTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class PermissionMatrixTests(CompetitionTestCase):
+    competition_name = '权限矩阵赛'
+    competition_code = 'PERM'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='权限矩阵赛', code='PERM', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.company = Company.objects.create(name='权限公司')
         self.root = User.objects.create_user(
             username='perm_root', password='x' * 12, email='perm_root@test.local',

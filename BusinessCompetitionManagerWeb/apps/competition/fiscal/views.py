@@ -10,6 +10,7 @@ from apps.competition.fiscal import services as fiscal_services
 from apps.competition.fiscal.models import FiscalFieldSnapshot, FiscalYear, FiscalYearBackup
 from apps.competition.industries.models import IndustryField
 from apps.competition.regions.models import RegionField
+from apps.common.errors import api_error
 
 
 def _require_member(user, cid) -> bool:
@@ -22,7 +23,7 @@ class FiscalYearListView(APIView):
 
     def get(self, request, cid):
         if not _require_member(request.user, cid):
-            return Response({'code': 403, 'message': '仅比赛成员可操作', 'details': ''}, status=403)
+            return api_error('仅比赛成员可操作', 403)
         years = FiscalYear.objects.all().order_by('year')
         return Response([
             {
@@ -43,11 +44,11 @@ class FiscalYearOpenView(APIView):
 
     def post(self, request, cid):
         if not can_manage_competition(request.user, cid):
-            return Response({'code': 403, 'message': '仅超级管理员可操作', 'details': ''}, status=403)
+            return api_error('仅超级管理员可操作', 403)
         try:
             fy = fiscal_services.open_fiscal_year(user=request.user)
         except fiscal_services.FiscalError as exc:
-            return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
+            return api_error(str(exc))
         return Response({'id': fy.id, 'year': fy.year, 'status': fy.status}, status=201)
 
 
@@ -58,11 +59,11 @@ class FiscalYearCloseView(APIView):
 
     def post(self, request, cid):
         if not can_manage_competition(request.user, cid):
-            return Response({'code': 403, 'message': '仅超级管理员可操作', 'details': ''}, status=403)
+            return api_error('仅超级管理员可操作', 403)
         try:
             fy = fiscal_services.close_fiscal_year(user=request.user)
         except fiscal_services.FiscalError as exc:
-            return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
+            return api_error(str(exc))
         return Response({'id': fy.id, 'year': fy.year, 'status': fy.status})
 
 
@@ -73,12 +74,10 @@ class FiscalYearBackupListView(APIView):
 
     def get(self, request, cid, fy_id):
         if not _require_member(request.user, cid):
-            return Response({'code': 403, 'message': '仅比赛成员可操作', 'details': ''}, status=403)
+            return api_error('仅比赛成员可操作', 403)
         if not request.user.is_superuser and not has_capability(
                 request.user, 'view.companies', cid):
-            return Response(
-                {'code': 403, 'message': '当前角色没有查看公司数据的权限', 'details': ''},
-                status=403)
+            return api_error('当前角色没有查看公司数据的权限', 403)
         backups = FiscalYearBackup.objects.filter(fiscal_year_id=fy_id).select_related('company')
         company_ids = user_company_ids(request.user, cid)
         if '*' not in company_ids:
@@ -99,22 +98,13 @@ class FiscalFieldSnapshotListView(APIView):
 
     def get(self, request, cid, fy_id):
         if not can_manage_competition(request.user, cid):
-            return Response(
-                {'code': 403, 'message': '仅系统超级管理员可查看快照',
-                 'details': ''},
-                status=403,
-            )
+            return api_error('仅系统超级管理员可查看快照', 403)
         stage = str(request.query_params.get('stage') or '').upper().strip()
         if stage not in FiscalFieldSnapshot.Stage.values:
-            return Response(
-                {'code': 400, 'message': '快照阶段只能是 OPEN 或 CLOSE',
-                 'details': ''},
-                status=400,
-            )
+            return api_error('快照阶段只能是 OPEN 或 CLOSE')
         fy = FiscalYear.objects.filter(pk=fy_id).first()
         if fy is None:
-            return Response(
-                {'code': 404, 'message': '财年不存在', 'details': ''}, status=404)
+            return api_error('财年不存在', 404)
 
         from apps.competition.industries.services import company_industry_field_map
 

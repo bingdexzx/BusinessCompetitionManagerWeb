@@ -13,33 +13,23 @@ from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.global_.competitions.models import Competition
 from apps.global_.packages.models import Package, PackagePlugin
 from apps.global_.plugins.models import PluginRegistry
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from plugins_runtime import loader
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 PLUGIN_REL = 'plugins/wuzicaigouhetong/1.0.0/contract_wuzicaigouhetong.py'
 PLUGIN_KEY = 'wuzicaigouhetong'
 TEST_MEDIA_ROOT = Path(__file__).resolve().parent / 'testdata'
 
-
 @override_settings(MEDIA_ROOT=str(TEST_MEDIA_ROOT))
-class SupplyPurchaseContractTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class SupplyPurchaseContractTests(CompetitionTestCase):
+    competition_name = '物资采购赛'
+    competition_code = 'WZCG'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='物资采购赛', code='WZCG', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         seed_schema()
 
         self.user = get_user_model().objects.create_user(

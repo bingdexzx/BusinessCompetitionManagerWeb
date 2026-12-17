@@ -1,11 +1,8 @@
 """账本一致性：当前值以字段真实值为准、排除软删合同、删除补录回滚同步值。"""
 
-
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 
-from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine, ledger
 from apps.competition.contracts.models import Contract, ContractFieldEffect
@@ -13,28 +10,16 @@ from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.regions.models import Region
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
+from apps.common.testing import CompetitionTestCase
 
 User = get_user_model()
 
-
-class LedgerConsistencyTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class LedgerConsistencyTests(CompetitionTestCase):
+    competition_name = '账本一致性赛'
+    competition_code = 'LEDG'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='账本一致性赛', code='LEDG', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.company = Company.objects.create(name='账本公司')
         self.user = User.objects.create_user(
             username='ledger_user', password='x' * 12, email='ledger@test.local')

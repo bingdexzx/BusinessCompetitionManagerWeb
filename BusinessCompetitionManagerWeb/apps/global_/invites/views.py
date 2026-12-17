@@ -15,6 +15,7 @@ from apps.common.permissions import IsSystemOrCompetitionSuperAdmin
 from apps.global_.competitions.models import Competition
 from apps.global_.invites.models import InviteCode, InviteRedemption
 from apps.global_.memberships.models import CompetitionMembership
+from apps.common.errors import api_error
 
 
 def _invite_data(i: InviteCode) -> dict:
@@ -46,21 +47,21 @@ class InviteListCreateView(APIView):
         competition = get_object_or_404(Competition, pk=cid)
         identity = request.data.get('identity') or CompetitionMembership.Identity.PLAYER
         if identity not in CompetitionMembership.Identity.values:
-            return Response({'code': 400, 'message': '非法身份类型', 'details': ''}, status=400)
+            return api_error('非法身份类型')
         alphabet = string.ascii_uppercase + string.digits
         code = ''.join(secrets.choice(alphabet) for _ in range(10))
         try:
             days = int(request.data.get('validDays') or 30)
         except (TypeError, ValueError, OverflowError):
-            return Response({'code': 400, 'message': '有效天数必须是整数', 'details': ''}, status=400)
+            return api_error('有效天数必须是整数')
         if days < 1:
-            return Response({'code': 400, 'message': '有效天数必须大于 0', 'details': ''}, status=400)
+            return api_error('有效天数必须大于 0')
         try:
             max_uses = int(request.data.get('maxUses') or 1)
         except (TypeError, ValueError, OverflowError):
-            return Response({'code': 400, 'message': '可用次数必须是整数', 'details': ''}, status=400)
+            return api_error('可用次数必须是整数')
         if max_uses < 1:
-            return Response({'code': 400, 'message': '可用次数必须大于 0', 'details': ''}, status=400)
+            return api_error('可用次数必须大于 0')
         invite = InviteCode.objects.create(
             competition=competition,
             code=code,
@@ -84,17 +85,13 @@ class InviteRedeemView(APIView):
             invite = (InviteCode.objects.select_for_update()
                       .select_related('competition').filter(code=code).first())
             if invite is None or not invite.is_valid:
-                return Response({'code': 400, 'message': '激活码无效或已过期', 'details': ''}, status=400)
+                return api_error('激活码无效或已过期')
             if InviteRedemption.objects.filter(invite=invite, user=request.user).exists():
-                return Response({'code': 400, 'message': '你已使用过该激活码', 'details': ''}, status=400)
+                return api_error('你已使用过该激活码')
             if CompetitionMembership.objects.filter(
                 user=request.user, competition=invite.competition,
             ).exists():
-                return Response({
-                    'code': 400,
-                    'message': '你已激活过这场比赛，每人每场只能激活一次',
-                    'details': '',
-                }, status=400)
+                return api_error('你已激活过这场比赛，每人每场只能激活一次')
             membership = CompetitionMembership.objects.create(
                 user=request.user, competition=invite.competition,
                 identity=invite.identity, is_active=True,

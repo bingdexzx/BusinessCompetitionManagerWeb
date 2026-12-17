@@ -18,6 +18,7 @@ from apps.common.authority import can_read_competition
 from . import dataschema as svc
 from . import dataschema_storage as storage
 from .models import DataModelObject, DataModelRecord, DataModelRelation, DataModelType
+from apps.common.errors import api_error
 
 COMPAT_TABLES = (
     'fuels', 'warehouses', 'vehicles', 'materials', 'products', 'parts',
@@ -52,7 +53,7 @@ def api_name(key: str) -> str:
 
 
 def _error(message, code=400, details=''):
-    return Response({'code': code, 'message': message, 'details': details}, status=code)
+    return api_error(message, code, details)
 
 
 def _type(table: str) -> DataModelType | None:

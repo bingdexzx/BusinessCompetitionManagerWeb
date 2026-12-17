@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 
 from apps.common.authority import can_manage_competition
 from apps.competition.audit.models import AuditLog
+from apps.common.errors import api_error
 
 
 class AuditLogListView(APIView):
@@ -13,7 +14,7 @@ class AuditLogListView(APIView):
 
     def get(self, request, cid):
         if not can_manage_competition(request.user, cid):
-            return Response({'code': 403, 'message': '仅超级管理员可操作', 'details': ''}, status=403)
+            return api_error('仅超级管理员可操作', 403)
         qs = AuditLog.objects.all()
         params = request.query_params
         try:
@@ -35,7 +36,7 @@ class AuditLogListView(APIView):
                 qs = qs.filter(occurred_at__lte=params['to'])
             limit = min(int(params.get('limit', 50) or 50), 200)
         except (ValueError, TypeError, OverflowError):
-            return Response({'code': 400, 'message': '查询参数无效', 'details': ''}, status=400)
+            return api_error('查询参数无效')
         return Response([
             {
                 'id': r.id, 'action': r.action, 'actorId': r.actor_id,

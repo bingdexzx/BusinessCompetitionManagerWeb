@@ -12,13 +12,13 @@ import type { AwardRecord, MedalAsset, MyTicket, School } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
+import type { TagType } from '@/utils/status'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useAuthedImage } from '@/composables/useAuthedImage'
 const auth = useAuthStore()
 const user = computed(() => auth.user)
 const avatarSrc = useAuthedImage(() => user.value?.avatar)
 // ---------- 标签映射 ----------
-type TagType = 'primary' | 'success' | 'warning' | 'info' | 'danger'
 
 function awardTagType(level: string): TagType {
   const l = (level || '').toUpperCase()

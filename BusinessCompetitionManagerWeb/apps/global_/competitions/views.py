@@ -16,6 +16,7 @@ from apps.common.permissions import (
 from apps.global_.competitions import services
 from apps.global_.competitions.models import Competition
 from apps.global_.schools.models import School
+from apps.common.errors import api_error
 
 
 def _school_ids_from(data) -> list:
@@ -88,19 +89,19 @@ class CompetitionListCreateView(APIView):
 
     def post(self, request):
         if not request.user.is_superuser:
-            return Response({'code': 403, 'message': '仅超级管理员可操作', 'details': ''}, status=403)
+            return api_error('仅超级管理员可操作', 403)
         name = (request.data.get('name') or '').strip()
         if not name:
-            return Response({'code': 400, 'message': '比赛名称必填', 'details': ''}, status=400)
+            return api_error('比赛名称必填')
         school_ids = _school_ids_from(request.data)
         if not school_ids:
-            return Response({'code': 400, 'message': '请选择办赛学校', 'details': ''}, status=400)
+            return api_error('请选择办赛学校')
         schools = list(School.objects.filter(pk__in=school_ids))
         if len(schools) != len(set(school_ids)):
-            return Response({'code': 400, 'message': '办赛学校不存在', 'details': ''}, status=400)
+            return api_error('办赛学校不存在')
         code = (request.data.get('code') or '').strip()
         if code and Competition.objects.filter(code=code).exists():
-            return Response({'code': 400, 'message': '比赛代码已存在', 'details': ''}, status=400)
+            return api_error('比赛代码已存在')
         try:
             competition = services.create_competition(
                 name=name,
@@ -114,10 +115,7 @@ class CompetitionListCreateView(APIView):
             )
         except IntegrityError:
             # 自动生成的比赛代码撞车（如删除后序号复用）：提示用户指定代码后重试
-            return Response(
-                {'code': 400, 'message': '比赛代码已存在，请指定一个比赛代码后重试', 'details': ''},
-                status=400,
-            )
+            return api_error('比赛代码已存在，请指定一个比赛代码后重试')
         cache.delete(f'competitions:list:v1:{request.user.pk}')
         return Response(_competition_data(competition), status=status.HTTP_201_CREATED)
 
@@ -134,7 +132,7 @@ class CompetitionDetailView(APIView):
     def get(self, request, cid):
         competition = self._get_visible(request, cid)
         if competition is None:
-            return Response({'code': 403, 'message': '无权查看该比赛', 'details': ''}, status=403)
+            return api_error('无权查看该比赛', 403)
         return Response(_competition_data(competition))
 
 
@@ -148,16 +146,16 @@ class CompetitionMetaView(APIView):
         if 'name' in request.data:
             name = (request.data.get('name') or '').strip()
             if not name:
-                return Response({'code': 400, 'message': '比赛名称必填', 'details': ''}, status=400)
+                return api_error('比赛名称必填')
             competition.name = name
         if 'code' in request.data:
             code = (request.data.get('code') or '').strip()
             if not code:
-                return Response({'code': 400, 'message': '比赛代码不能为空', 'details': ''}, status=400)
+                return api_error('比赛代码不能为空')
             if len(code) > 32:
-                return Response({'code': 400, 'message': '比赛代码最长 32 个字符', 'details': ''}, status=400)
+                return api_error('比赛代码最长 32 个字符')
             if Competition.objects.exclude(pk=competition.pk).filter(code=code).exists():
-                return Response({'code': 400, 'message': '比赛代码已存在', 'details': ''}, status=400)
+                return api_error('比赛代码已存在')
             competition.code = code
         for field, key in (('cover_image', 'coverImage'),
                            ('ticket_image', 'ticketImage'),
@@ -168,10 +166,10 @@ class CompetitionMetaView(APIView):
         if 'hostSchoolIds' in request.data or 'hostSchoolId' in request.data:
             school_ids = _school_ids_from(request.data)
             if not school_ids:
-                return Response({'code': 400, 'message': '请选择办赛学校', 'details': ''}, status=400)
+                return api_error('请选择办赛学校')
             schools = list(School.objects.filter(pk__in=school_ids))
             if len(schools) != len(set(school_ids)):
-                return Response({'code': 400, 'message': '办赛学校不存在', 'details': ''}, status=400)
+                return api_error('办赛学校不存在')
             competition.host_schools.set(schools)
         competition.save()
         return Response(_competition_data(competition))
@@ -190,7 +188,7 @@ class CompetitionTransitionView(APIView):
                 competition, target, actor=request.user,
                 note=str(request.data.get('note') or '').strip())
         except ValueError as exc:
-            return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
+            return api_error(str(exc))
         return Response(_competition_data(competition))
 
 
@@ -207,7 +205,7 @@ class CompetitionRollbackView(APIView):
                 competition, target, actor=request.user,
                 note=str(request.data.get('note') or '').strip())
         except ValueError as exc:
-            return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
+            return api_error(str(exc))
         return Response(_competition_data(competition))
 
 
@@ -223,7 +221,7 @@ class CompetitionCancelView(APIView):
                 competition, actor=request.user,
                 note=str(request.data.get('note') or '').strip())
         except ValueError as exc:
-            return Response({'code': 400, 'message': str(exc), 'details': ''}, status=400)
+            return api_error(str(exc))
         return Response(_competition_data(competition))
 
 
@@ -265,7 +263,7 @@ class DashboardLayoutView(APIView):
     def get(self, request, cid):
         competition = get_object_or_404(Competition, pk=cid)
         if not (request.user.is_superuser or get_membership(request.user, cid)):
-            return Response({'code': 403, 'message': '你不是本比赛成员', 'details': ''}, status=403)
+            return api_error('你不是本比赛成员', 403)
         layout = competition.dashboard_layout or {}
         return Response({
             'title': layout.get('title') or '仪表盘',

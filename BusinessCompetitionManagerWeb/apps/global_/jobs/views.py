@@ -7,10 +7,11 @@ from rest_framework.views import APIView
 from apps.common.authority import can_manage_competition
 from apps.global_.jobs import services as job_services
 from apps.global_.jobs.models import BackgroundJob
+from apps.common.errors import api_error
 
 
 def _err(message, code=400):
-    return Response({'code': code, 'message': message, 'details': ''}, status=code)
+    return api_error(message, code)
 
 
 class JobListCreateView(APIView):

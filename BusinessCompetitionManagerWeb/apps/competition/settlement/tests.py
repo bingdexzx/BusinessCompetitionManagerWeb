@@ -9,7 +9,6 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -19,31 +18,21 @@ from apps.competition.settlement import services as settlement_services
 from apps.competition.settlement.models import (
     AwardDefinition, AwardGrant, ScoringCriterion, SettlementRun,
 )
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.profiles.models import AwardRecord, MedalAsset
 from apps.global_.teams.models import Team, TeamMember
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
 
-
-class SettlementAwardTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class SettlementAwardTests(CompetitionTestCase):
+    competition_name = '结算测试赛'
+    competition_code = 'ST'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='结算测试赛', code='ST', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
 
         self.admin = User.objects.create_user(
             username='stadmin', password='x' * 12, email='stadmin@test.local', is_superuser=True)

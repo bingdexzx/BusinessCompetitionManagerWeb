@@ -3,9 +3,7 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
-from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.dryrun import dry_run_contract_plugin
@@ -18,12 +16,7 @@ from apps.competition.regions.models import (
     RegionField,
     RegionFieldValue,
 )
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
+from apps.common.testing import CompetitionTestCase
 
 class _CtxModule:
     CONTRACT_KEY = 'ctx_extended'
@@ -32,7 +25,6 @@ class _CtxModule:
         {'role': 'seller', 'label': '卖方'},
     ]
     INPUT_SCHEMA = []
-
 
 class _ExtendedReadModule:
     CONTRACT_KEY = 'ctx_extended'
@@ -62,20 +54,12 @@ class _ExtendedReadModule:
     def apply(context):
         return []
 
-
-class ContractContextExtendedTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class ContractContextExtendedTests(CompetitionTestCase):
+    competition_name = 'ctx扩展赛'
+    competition_code = 'CTXX'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='ctx扩展赛', code='CTXX', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.user = get_user_model().objects.create_user(
             username='ctx_ext_user', password='x' * 12,
             email='ctx_ext@test.local')

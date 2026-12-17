@@ -1,34 +1,23 @@
 """区域字段：定义由比赛包提供（比赛级），值按区域存；超级管理员可手工改值。"""
 
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.regions.models import Region, RegionField, RegionFieldValue
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
-
-class RegionFieldApiTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class RegionFieldApiTests(CompetitionTestCase):
+    competition_name = '区域字段赛'
+    competition_code = 'RF'
 
     def setUp(self):
+        super().setUp()
         from django.contrib.auth import get_user_model
 
-        self.competition = Competition.objects.create(
-            name='区域字段赛', code='RF', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
         self.region = Region.objects.create(name='华东')
         # 模拟比赛包导入后的定义（比赛级，与区域无关）
         self.field = RegionField.objects.create(

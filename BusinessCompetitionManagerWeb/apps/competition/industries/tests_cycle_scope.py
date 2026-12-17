@@ -2,30 +2,16 @@
 「产业字段 ↔ 共享字段」的跨组环能检出且保留同名隔离；同产业环的返回格式保持平铺键不变。
 """
 
-from django.test import TestCase
-
-from apps.common import context as ctx
 from apps.competition.industries.models import IndustryField
 from apps.competition.industries.services import flag_formula_cycles
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
-
-class CrossIndustryCycleTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class CrossIndustryCycleTests(CompetitionTestCase):
+    competition_name = '环检测作用域赛'
+    competition_code = 'CYS'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='环检测作用域赛', code='CYS', db_name=ALIAS)
-        ctx.set_competition_context(self.competition.pk, ALIAS)
+        super().setUp()
 
     @staticmethod
     def _owned(key, industry, formula, plugin_key=None):

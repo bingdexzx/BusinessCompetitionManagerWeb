@@ -4,22 +4,15 @@ from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 
-from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import Contract
 from apps.competition.ledger.models import ContractFreeze
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
+from apps.common.testing import CompetitionTestCase
 
 User = get_user_model()
-
 
 class _BoomModule:
     PARTY_ROLES = []
@@ -33,7 +26,6 @@ class _BoomModule:
     def apply(context):
         raise KeyError('boom-apply')
 
-
 class _OkModule:
     PARTY_ROLES = []
     INPUT_SCHEMA = []
@@ -46,20 +38,12 @@ class _OkModule:
     def apply(context):
         return []
 
-
-class FreezeAndPluginTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class FreezeAndPluginTests(CompetitionTestCase):
+    competition_name = '冻结超时赛'
+    competition_code = 'FRZ'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='冻结超时赛', code='FRZ', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.company = Company.objects.create(name='冻结公司')
         self.user = User.objects.create_user(
             username='frz_user', password='x' * 12, email='frz@test.local')

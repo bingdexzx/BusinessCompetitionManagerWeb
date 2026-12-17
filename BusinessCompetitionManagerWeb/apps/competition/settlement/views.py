@@ -23,10 +23,11 @@ from apps.competition.settlement import services as settlement_services
 from apps.competition.settlement.models import (
     AwardDefinition, AwardGrant, ScoringCriterion, SettlementRun,
 )
+from apps.common.errors import api_error
 
 
 def _err(message: str, code: int = 400) -> Response:
-    return Response({'code': code, 'message': message, 'details': ''}, status=code)
+    return api_error(message, code)
 
 
 def _manager_only(request, cid):

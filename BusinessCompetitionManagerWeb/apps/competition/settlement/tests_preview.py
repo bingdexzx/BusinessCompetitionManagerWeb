@@ -3,7 +3,6 @@
 from io import BytesIO
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from openpyxl import load_workbook
 from rest_framework.test import APIClient
 
@@ -11,30 +10,20 @@ from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.industries.models import CompanyFieldValue
 from apps.competition.settlement.models import ScoringCriterion, SettlementRun
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
 User = get_user_model()
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
-
-class SettlementPreviewTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class SettlementPreviewTests(CompetitionTestCase):
+    competition_name = '试算测试赛'
+    competition_code = 'SP'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='试算测试赛', code='SP', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.admin = User.objects.create_user(
             username='sp_admin', password='x' * 12, email='sp_admin@test.local',
             is_superuser=True)

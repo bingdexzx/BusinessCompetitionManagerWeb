@@ -12,6 +12,7 @@ import type { Competition, School } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
 import { errorMessage } from '@/utils/errors'
+import { competitionStatusTagType as statusTagType } from '@/utils/status'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useCompetitions } from '@/composables/useCompetitions'
 import { useAuthedImage } from '@/composables/useAuthedImage'
@@ -122,22 +123,6 @@ function enterFromTicket(): void {
 
 function skipTicket(): void {
   ticketInfo.value = null
-}
-
-/** 状态标签配色（按生命周期链区分） */
-function statusTagType(status: string): 'primary' | 'success' | 'warning' | 'info' | 'danger' {
-  switch (status) {
-    case 'ENROLLING':
-      return 'warning'
-    case 'RUNNING':
-      return 'success'
-    case 'SETTLING':
-      return 'warning'
-    case 'CLOSED':
-      return 'info'
-    default:
-      return 'info'
-  }
 }
 
 async function load(force = false): Promise<void> {

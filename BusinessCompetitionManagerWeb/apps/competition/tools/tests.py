@@ -1,32 +1,21 @@
 """工具箱计时器 API 测试（比赛域多库路由）。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
 from apps.competition.tools.models import CompetitionTimer
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
 ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 
-
-class CompetitionTimerApiTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class CompetitionTimerApiTests(CompetitionTestCase):
+    competition_name = '计时器赛'
+    competition_code = 'TMR'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='计时器赛', code='TMR', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.player = get_user_model().objects.create_user(
             username='timer_player', password='x' * 12, email='tmr@test.local')
         CompetitionMembership.objects.create(

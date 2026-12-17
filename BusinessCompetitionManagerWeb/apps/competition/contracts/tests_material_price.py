@@ -12,18 +12,14 @@ from apps.competition.basedata.models import DataModelRecord, MapNode, MapNodeTy
 from apps.competition.basedata.testing import link, make_record, seed_schema
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
-from apps.global_.competitions.models import Competition
 from plugins_runtime import loader
 from plugins_runtime.api import ContractContext
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
 PLUGIN_FILE = (
     Path(__file__).resolve().parent
     / 'testdata/plugins/yuancailiaocaigouhetong/1.0.0/contract_yuancailiaocaigouhetong.py'
 )
-
 
 class _FakeModule:
     PARTY_ROLES = [{'role': '买方'}]
@@ -37,12 +33,10 @@ class _FakeModule:
     def apply(context):
         return []
 
-
 def _plugin_module():
     module, problems = loader.load_plugin(PLUGIN_FILE)
     assert problems == [], problems
     return module
-
 
 class ContextMaterialPriceTests(SimpleTestCase):
     """ctx.material_price：按区域取价、缺省取全国均价。"""
@@ -71,7 +65,6 @@ class ContextMaterialPriceTests(SimpleTestCase):
         self.assertEqual(self.context.material_price_map('铁'), {'甲区': 30, '乙区': 40})
         self.assertEqual(self.context.material_price_map('不存在'), {})
         self.assertEqual(self.context.material_names(), ['铁', '铜'])
-
 
 class ItemDetailTests(SimpleTestCase):
     """ctx.item_detail：按名称取条目的其它数值。"""
@@ -102,9 +95,6 @@ class ItemDetailTests(SimpleTestCase):
         detail = self.context.item_detail('warehouses', '原料仓')
         detail['capacity'] = 0
         self.assertEqual(self.context.item_detail('warehouses', '原料仓')['capacity'], 100.0)
-
-
-
 
 class EffectApiTests(SimpleTestCase):
     """Effect 规范：简写构造、常量、非法 op。"""
@@ -227,22 +217,13 @@ class PluginQueryPriceTests(SimpleTestCase):
         self.assertEqual(filled, 1)
         self.assertEqual([row['unitPrice'] for row in rows], [30, 99, 0])
 
-
-class MaterialRegionPriceEngineTests(TestCase):
+class MaterialRegionPriceEngineTests(CompetitionTestCase):
     """引擎：原料节点价 → 区域参考价，并注入合同 ctx。"""
-
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+    competition_name = '原料价格赛'
+    competition_code = 'MPRICE'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='原料价格赛', code='MPRICE', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         seed_schema()
 
         node_type = MapNodeType.objects.create(name='城市点位')

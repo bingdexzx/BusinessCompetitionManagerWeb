@@ -18,6 +18,7 @@ import math
 from django.db import transaction
 from django.utils import timezone
 
+from apps.competition.basedata.map_geometry import haversine_km
 from apps.competition.basedata.models import (
     MapEdge, MapNode, MapNodeType, MapSettings, PathType,
 )
@@ -183,18 +184,6 @@ def collect(payload):
             if rings:
                 polygons.append({'name': str(_prop(props, _NAME_KEYS, '')), 'rings': rings})
     return points, lines, polygons
-
-
-def haversine_km(a, b):
-    """两点经纬度球面距离（km）。"""
-    lon1, lat1 = a
-    lon2, lat2 = b
-    radius = 6371.0088
-    dlat = math.radians(lat2 - lat1)
-    dlon = math.radians(lon2 - lon1)
-    h = (math.sin(dlat / 2) ** 2
-         + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2)
-    return 2 * radius * math.asin(math.sqrt(min(1.0, h)))
 
 
 def distance_between(a, b):

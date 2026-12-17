@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from apps.common.capabilities import has_capability
 from apps.competition.companies.models import Company
 from apps.competition.fieldlogs.models import FieldLog
+from apps.common.errors import api_error
 
 
 def _parse_company_id(raw):
@@ -32,8 +33,7 @@ class FieldLogCompanyOptionsView(APIView):
 
     def get(self, request, cid):
         if not has_capability(request.user, 'view.fieldlogs', cid):
-            return Response({'code': 403, 'message': '当前角色没有字段日志查看权限', 'details': ''},
-                            status=403)
+            return api_error('当前角色没有字段日志查看权限', 403)
         rows = (FieldLog.objects
                 .filter(company__isnull=False)
                 .values('company_id', 'company__name')
@@ -51,19 +51,16 @@ class FieldLogListView(APIView):
 
     def get(self, request, cid):
         if not has_capability(request.user, 'view.fieldlogs', cid):
-            return Response({'code': 403, 'message': '当前角色没有字段日志查看权限', 'details': ''},
-                            status=403)
+            return api_error('当前角色没有字段日志查看权限', 403)
         qs = FieldLog.objects.select_related('company', 'contract', 'region').all()
 
         params = request.query_params
         if params.get('companyId'):
             company_id = _parse_company_id(params['companyId'])
             if company_id is None:
-                return Response({'code': 400, 'message': '公司 ID 非法', 'details': ''},
-                                status=400)
+                return api_error('公司 ID 非法')
             if not Company.objects.filter(pk=company_id).exists():
-                return Response({'code': 400, 'message': '公司不属于本比赛', 'details': ''},
-                                status=400)
+                return api_error('公司不属于本比赛')
             qs = qs.filter(company_id=company_id)
         if params.get('fieldKey'):
             qs = qs.filter(field_key=params['fieldKey'])
@@ -123,8 +120,7 @@ class FieldLogExportView(APIView):
 
     def post(self, request, cid):
         if not has_capability(request.user, 'view.fieldlogs', cid):
-            return Response({'code': 403, 'message': '当前角色没有字段日志查看权限', 'details': ''},
-                            status=403)
+            return api_error('当前角色没有字段日志查看权限', 403)
         qs = FieldLog.objects.select_related('company', 'region').all()
         log_ids = request.data.get('ids') or []
         if log_ids:

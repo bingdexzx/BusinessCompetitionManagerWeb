@@ -50,9 +50,8 @@ MAX_FIELD_KEY = 64
 MAX_TYPE_KEY = 64
 MAX_RELATION_KEY = 100
 
-
-def _alias() -> str:
-    return get_competition_alias() or 'default'
+# 当前比赛库 alias 的解析与物理存储层共用一处实现
+_alias = storage._alias
 
 
 def _atomic():

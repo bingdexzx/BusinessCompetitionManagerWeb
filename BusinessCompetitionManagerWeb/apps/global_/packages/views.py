@@ -24,6 +24,7 @@ from apps.global_.competitions.models import Competition
 from apps.global_.packages import importer
 from apps.global_.packages.models import Package, PackageChangeRequest
 from apps.global_.plugins.models import PluginRegistry
+from apps.common.errors import api_error
 
 
 def _package_data(p: Package) -> dict:
@@ -72,16 +73,13 @@ class PackageUploadView(APIView):
         competition = get_object_or_404(Competition, pk=cid)
         upload = request.FILES.get('file')
         if upload is None:
-            return Response({'code': 400, 'message': '缺少上传文件（file）', 'details': ''}, status=400)
+            return api_error('缺少上传文件（file）')
         if not upload.name.lower().endswith('.zip'):
-            return Response({'code': 400, 'message': '比赛包必须是 .zip 压缩包', 'details': ''}, status=400)
+            return api_error('比赛包必须是 .zip 压缩包')
 
         # 比赛已结束：终局状态，不允许再改规则数据（区域/产业字段、公司初始值等）
         if competition.status == Competition.Status.CLOSED:
-            return Response(
-                {'code': 409, 'message': '比赛已结束，不允许重新导入比赛包', 'details': ''},
-                status=409,
-            )
+            return api_error('比赛已结束，不允许重新导入比赛包', 409)
 
         # 比赛已进入报名/进行/结算：先提交规则变更审批，批准后才在冻结窗口内导入
         active_statuses = {
@@ -91,10 +89,7 @@ class PackageUploadView(APIView):
         }
         if competition.status in active_statuses:
             if competition.rules_frozen:
-                return Response(
-                    {'code': 423, 'message': '比赛规则变更正在执行，请稍后重试', 'details': ''},
-                    status=423,
-                )
+                return api_error('比赛规则变更正在执行，请稍后重试', 423)
             raw = b''.join(upload.chunks())
             stored = default_storage.save(
                 f'packages/pending/{uuid.uuid4().hex}.zip', ContentFile(raw))
@@ -139,9 +134,7 @@ class PackageUploadView(APIView):
                     file_name=upload.name, user=request.user,
                 )
             except importer.ImportFailure as exc:
-                return Response({
-                    'code': 422, 'message': '比赛包导入失败', 'details': exc.report,
-                }, status=422)
+                return api_error('比赛包导入失败', 422, exc.report)
 
             return Response(_package_data(package), status=status.HTTP_201_CREATED)
 
@@ -168,7 +161,7 @@ class ContractTypeListView(APIView):
     def get(self, request, cid):
         competition = get_object_or_404(Competition, pk=cid)
         if not (request.user.is_superuser or get_membership(request.user, cid)):
-            return Response({'code': 403, 'message': '无权查看该比赛', 'details': ''}, status=403)
+            return api_error('无权查看该比赛', 403)
         return Response(contract_types_for_competition(competition))
 
 
@@ -184,7 +177,7 @@ class IndustryListView(APIView):
     def get(self, request, cid):
         competition = get_object_or_404(Competition, pk=cid)
         if not (request.user.is_superuser or get_membership(request.user, cid)):
-            return Response({'code': 403, 'message': '无权查看该比赛', 'details': ''}, status=403)
+            return api_error('无权查看该比赛', 403)
         from apps.global_.packages.models import PackagePlugin
 
         seen, rows = set(), []
@@ -224,8 +217,7 @@ class PluginRegistryView(APIView):
             try:
                 competition_id = int(competition_id)
             except (TypeError, ValueError):
-                return Response(
-                    {'code': 400, 'message': 'competitionId 非法', 'details': ''}, status=400)
+                return api_error('competitionId 非法')
             qs = qs.filter(
                 package_links__package__competition_id=competition_id).distinct()
 
@@ -270,14 +262,12 @@ class PackageChangeApproveView(APIView):
             change = (PackageChangeRequest.objects.select_for_update()
                       .filter(pk=pk, competition_id=cid).first())
             if change is None:
-                return Response({'code': 404, 'message': '变更申请不存在', 'details': ''}, status=404)
+                return api_error('变更申请不存在', 404)
             if change.status != PackageChangeRequest.Status.PENDING:
-                return Response(
-                    {'code': 409, 'message': '该申请已处理，不能重复审批', 'details': ''}, status=409)
+                return api_error('该申请已处理，不能重复审批', 409)
             competition = Competition.objects.select_for_update().get(pk=cid)
             if competition.rules_frozen:
-                return Response(
-                    {'code': 409, 'message': '已有规则变更正在导入', 'details': ''}, status=409)
+                return api_error('已有规则变更正在导入', 409)
 
             competition.rules_frozen = True
             competition.rules_frozen_at = timezone.now()
@@ -316,8 +306,7 @@ class PackageChangeForceUnfreezeView(APIView):
     def post(self, request, cid):
         competition = get_object_or_404(Competition, pk=cid)
         if not competition.rules_frozen:
-            return Response(
-                {'code': 409, 'message': '比赛不在规则冻结窗口内', 'details': ''}, status=409)
+            return api_error('比赛不在规则冻结窗口内', 409)
         result = job_services.force_unfreeze(
             competition.id, operator=request.user,
             reason=str(request.data.get('reason') or '').strip())
@@ -334,10 +323,9 @@ class PackageChangeRejectView(APIView):
             change = (PackageChangeRequest.objects.select_for_update()
                       .filter(pk=pk, competition_id=cid).first())
             if change is None:
-                return Response({'code': 404, 'message': '变更申请不存在', 'details': ''}, status=404)
+                return api_error('变更申请不存在', 404)
             if change.status != PackageChangeRequest.Status.PENDING:
-                return Response(
-                    {'code': 409, 'message': '该申请已处理，不能重复审批', 'details': ''}, status=409)
+                return api_error('该申请已处理，不能重复审批', 409)
             change.status = PackageChangeRequest.Status.REJECTED
             change.reviewed_by = getattr(request.user, 'id', None)
             change.reviewed_by_username = getattr(request.user, 'username', '')

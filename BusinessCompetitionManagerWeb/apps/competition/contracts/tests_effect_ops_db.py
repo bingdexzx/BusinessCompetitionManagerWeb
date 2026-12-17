@@ -1,35 +1,22 @@
 """容器字段效果落账/回滚：DICT/LIST 的 ADD 语义走真实引擎路径。"""
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.utils import timezone
 
-from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.errors import ContractError
 from apps.competition.contracts.models import Contract
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.global_.competitions.models import Competition
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 from plugins_runtime.api import Effect
+from apps.common.testing import CompetitionTestCase
 
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
-
-
-class ContainerEffectTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class ContainerEffectTests(CompetitionTestCase):
+    competition_name = '容器效果赛'
+    competition_code = 'CBOX'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='容器效果赛', code='CBOX', db_name=ALIAS)
-        ctx.set_competition_context(self.competition.pk, ALIAS)
+        super().setUp()
         self.company = Company.objects.create(name='容器公司')
         self.user = get_user_model().objects.create_user(
             username='container_user', password='x' * 12,

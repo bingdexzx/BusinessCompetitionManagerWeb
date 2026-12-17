@@ -4,37 +4,23 @@
 """
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts.models import Contract, ContractFieldEffect
 from apps.competition.industries.models import CompanyFieldValue
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.teams.models import Team, TeamMember
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
+from apps.common.testing import CompetitionTestCase
 
 User = get_user_model()
 
-
-class ContractLedgerPermissionTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class ContractLedgerPermissionTests(CompetitionTestCase):
+    competition_name = '账本权限测试赛'
+    competition_code = 'LEDGER'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='账本权限测试赛', code='LEDGER', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.client = APIClient()
 
         self.company = Company.objects.create(name='账本公司')
@@ -87,22 +73,13 @@ class ContractLedgerPermissionTests(TestCase):
         self.client.force_authenticate(root)
         self.assertEqual(self.client.get(self._url()).status_code, 200)
 
-
-class ContractAuditVisibilityTests(TestCase):
+class ContractAuditVisibilityTests(CompetitionTestCase):
     """合同详情：时间线/检查记录按审计可见范围返回；效果审计接口同样按范围过滤。"""
-
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+    competition_name = '合同审计可见性赛'
+    competition_code = 'CAUDIT'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='合同审计可见性赛', code='CAUDIT', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
         self.client = APIClient()
 
         self.company = Company.objects.create(name='审计公司')

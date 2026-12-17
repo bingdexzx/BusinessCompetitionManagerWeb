@@ -3,24 +3,17 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
 
-from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import (
     Contract, ContractConfirmation, ContractFieldEffect, ContractModRequest,
 )
-from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from plugins_runtime.api import Effect
-from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
-
-ALIAS = 'comp_unittest'
-register_competition_db(ALIAS)
+from apps.common.testing import CompetitionTestCase
 
 User = get_user_model()
-
 
 class _FakeModule:
     PARTY_ROLES = [{'role': 'buyer'}]
@@ -34,20 +27,12 @@ class _FakeModule:
     def apply(context):
         return [Effect(company='buyer', field='cash', op='ADD', value=5)]
 
-
-class ContractIdempotencyTests(TestCase):
-    databases = {'default', ALIAS}
-
-    @classmethod
-    def tearDownClass(cls):
-        ctx.clear_request_context()
-        super().tearDownClass()
+class ContractIdempotencyTests(CompetitionTestCase):
+    competition_name = '幂等测试赛'
+    competition_code = 'IDEM'
 
     def setUp(self):
-        self.competition = Competition.objects.create(
-            name='幂等测试赛', code='IDEM', db_name=ALIAS)
-        self.cid = self.competition.pk
-        ctx.set_competition_context(self.cid, ALIAS)
+        super().setUp()
 
         self.company = Company.objects.create(name='幂等公司')
         self.user = User.objects.create_user(
