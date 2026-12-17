@@ -138,3 +138,47 @@ class RegisterRealNameTests(TestCase):
         resp = self._post(password='12345678')
         self.assertEqual(resp.status_code, 400)
         self.assertFalse(User.objects.filter(username='reguser').exists())
+
+
+class RegisterOptionalEmailTests(TestCase):
+    """注册邮箱可选：不填/留空存 NULL，多个空邮箱不冲突，非空重复仍拒绝。"""
+
+    URL = '/api/auth/register'
+
+    def setUp(self):
+        self.client = APIClient()
+
+    def _post(self, **overrides):
+        payload = {
+            'username': 'reguser', 'password': 'RegPass12345',
+            'email': 'reguser@test.local', 'displayName': '张三',
+        }
+        payload.update(overrides)
+        return self.client.post(self.URL, payload, format='json')
+
+    def test_email_key_missing_allowed(self):
+        resp = self.client.post(self.URL, {
+            'username': 'noemail', 'password': 'RegPass12345', 'displayName': '张三',
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertIsNone(User.objects.get(username='noemail').email)
+
+    def test_blank_email_allowed_for_multiple_users(self):
+        r1 = self._post(username='blank1', email='')
+        r2 = self._post(username='blank2', email='   ')
+        self.assertEqual(r1.status_code, 201, r1.content)
+        self.assertEqual(r2.status_code, 201, r2.content)
+        self.assertIsNone(User.objects.get(username='blank1').email)
+        self.assertIsNone(User.objects.get(username='blank2').email)
+
+    def test_null_email_allowed(self):
+        resp = self._post(username='nullmail', email=None, displayName='李四')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertIsNone(User.objects.get(username='nullmail').email)
+
+    def test_duplicate_non_empty_email_still_rejected(self):
+        self.assertEqual(self._post(username='first').status_code, 201)
+        resp = self._post(username='second', email='REGUSER@test.local')
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn('该邮箱已被注册', str(resp.json()))
+        self.assertFalse(User.objects.filter(username='second').exists())
