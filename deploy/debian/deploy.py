@@ -700,7 +700,9 @@ RSYNC_EXCLUDES = [
     'BusinessCompetitionManagerWeb/media/packages',
     'BusinessCompetitionManagerWeb/media/map_backgrounds',
     'BusinessCompetitionManagerWeb/media/messages',
-    '/logs', '/reports', '/.env',
+    'BusinessCompetitionManagerWeb/media/plugins',
+    'BusinessCompetitionManagerWeb/media/.tmp',
+    '/logs', '/reports', '/backup', '/.env', '/.bootstrap',
 ]
 
 
@@ -710,8 +712,10 @@ def sync_code(runner: Runner, cfg: Config) -> None:
     if target.resolve() == ROOT.resolve():
         UI.info('安装目录=源码目录，跳过同步')
         return
-    cmd = ['rsync', '-a'] + [arg for pattern in RSYNC_EXCLUDES
-                             for arg in ('--exclude', pattern)]
+    # --delete：源码里已删除/改名的文件（旧迁移、已移除应用等）必须从服务器清掉，
+    # 否则残留文件会被 Django/测试误加载；被 --exclude 的运行时目录不受影响
+    cmd = ['rsync', '-a', '--delete'] + [arg for pattern in RSYNC_EXCLUDES
+                                         for arg in ('--exclude', pattern)]
     cmd += [f'{ROOT}/', f'{cfg.app_dir}/']
     runner.run(cmd)
     if runner.dry_run:
