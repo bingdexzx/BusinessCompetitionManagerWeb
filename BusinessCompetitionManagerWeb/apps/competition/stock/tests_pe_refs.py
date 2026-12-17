@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.competition.stock import engine, services
+from apps.competition.stock import engine, fields, services
 from apps.competition.stock.models import Stock
 from apps.global_.competitions.models import Competition
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
@@ -84,7 +84,7 @@ class StockPeRefsTests(TestCase):
 
     def test_apply_pb_round_randomizes_pe_without_fields(self):
         stock = self._stock([], industry_pe=7)
-        with mock.patch.object(engine, 'random_pe', return_value=3.5):
+        with mock.patch.object(fields, 'random_pe', return_value=3.5):
             engine.apply_pb_round(stock)
         stock.refresh_from_db()
         self.assertEqual(stock.industry_pe, 3.5)

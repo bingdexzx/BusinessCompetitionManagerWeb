@@ -9,7 +9,7 @@ from apps.competition.basedata import dataschema as basedata_schema
 from apps.competition.basedata.models import MapNode, MapNodeType
 from apps.competition.basedata.testing import link, make_record, seed_schema
 from apps.competition.companies.models import Company
-from apps.competition.contracts import engine
+from apps.competition.contracts import engine, inputs
 from apps.competition.contracts.dryrun import dry_run_contract_plugin
 from apps.competition.regions.models import Region
 from plugins_runtime.api import ContractContext
@@ -42,7 +42,7 @@ class MaterialListValidationTests(SimpleTestCase):
         self.module = _FakeModule
         self.parties = [{'role': 'buyer', 'companyId': 1}]
         patcher = mock.patch.object(
-            engine, '_selection_item',
+            inputs, '_selection_item',
             return_value={'id': 1, 'name': '铁', 'data': {}})
         patcher.start()
         self.addCleanup(patcher.stop)

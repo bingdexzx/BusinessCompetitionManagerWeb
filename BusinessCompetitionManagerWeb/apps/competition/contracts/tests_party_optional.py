@@ -4,7 +4,7 @@ from unittest import mock
 
 from django.test import SimpleTestCase
 
-from apps.competition.contracts import engine
+from apps.competition.contracts import engine, inputs
 
 
 class _OptionalPartyModule:
@@ -60,14 +60,14 @@ class ListQuantityTests(SimpleTestCase):
     }
 
     @mock.patch.object(
-        engine, '_selection_item',
+        inputs, '_selection_item',
         return_value={'id': 1, 'name': '铁', 'data': {}})
     def test_positive_quantity_passes(self, _selection_item):
         rows = [{'id': 1, 'name': '铁', 'quantity': 3}]
         self.assertEqual(engine._validate_list_input(self.schema, rows), [])
 
     @mock.patch.object(
-        engine, '_selection_item',
+        inputs, '_selection_item',
         return_value={'id': 1, 'name': '铁', 'data': {}})
     def test_non_positive_quantity_rejected(self, _selection_item):
         rows = [{'id': 1, 'name': '铁', 'quantity': 0}]
