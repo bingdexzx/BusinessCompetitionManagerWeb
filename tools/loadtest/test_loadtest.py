@@ -27,12 +27,15 @@ import loadtest as lt  # noqa: E402
 class ListReporter:
     def __init__(self):
         self.logs: list[str] = []
+        self.progress_details: list[str] = []
 
     def log(self, message: str = '') -> None:
         self.logs.append(str(message))
 
     def progress(self, *args, **kwargs) -> None:
-        pass
+        detail = args[2] if len(args) > 2 else kwargs.get('detail')
+        if detail:
+            self.progress_details.append(str(detail))
 
     def finish_progress(self, detail: str = '') -> None:
         pass
@@ -1128,6 +1131,94 @@ class MockServerTests(unittest.TestCase):
         self.assertLess(total, 30)
         self.assertEqual(result['config']['client_procs'], 2)
         self.assertGreater(result['config']['client_cpu_seconds'], 0)
+
+    def test_multiprocess_rps_live_progress_streams(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        reporter = ListReporter()
+        holder = {}
+        stop_probe = threading.Event()
+        samples = []
+
+        def probe():
+            while not stop_probe.wait(0.05):
+                st = holder.get('stats')
+                if st is None or st.started_at is None:
+                    continue
+                total, _ = st.snapshot()
+                if total > 0:
+                    samples.append((total, st.live_series(window=30)))
+
+        probe_thread = threading.Thread(target=probe, daemon=True)
+        probe_thread.start()
+        args = parse_args(
+            self.base_url, '--report-dir', tmp.name,
+            '--mode', 'rps', '--rps', '24', '--duration', '1.6', '--users', '8',
+            '--client-procs', '2', '--no-compare')
+        session = lt.prepare_session(args, reporter)
+        result = lt.run_loadtest(session, args, reporter, live_holder=holder)
+        stop_probe.set()
+        probe_thread.join(timeout=2)
+        lt.finalize_run(session, args, result, reporter)
+        self.assertGreater(result['summary']['total'], 0)
+        counts = []
+        for detail in reporter.progress_details:
+            m = re.search(r'完成 (\d+)', detail)
+            if m:
+                counts.append(int(m.group(1)))
+        positives = sorted(set(v for v in counts if v > 0))
+        self.assertGreaterEqual(len(positives), 2, reporter.progress_details)
+        totals = sorted(set(total for total, _ in samples))
+        self.assertGreaterEqual(len(totals), 2, samples)
+        self.assertTrue(any(any(c > 0 for _, c, _ in series) for _, series in samples))
+
+    def test_multiprocess_auto_live_progress_streams(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        reporter = ListReporter()
+        holder = {}
+        stop_probe = threading.Event()
+        samples = []
+
+        def probe():
+            while not stop_probe.wait(0.05):
+                st = holder.get('stats')
+                if st is None or st.started_at is None:
+                    continue
+                total, _ = st.snapshot()
+                if total > 0:
+                    samples.append((total, st.live_series(window=30)))
+
+        probe_thread = threading.Thread(target=probe, daemon=True)
+        probe_thread.start()
+        args = parse_args(
+            self.base_url, '--report-dir', tmp.name,
+            '--mode', 'auto', '--auto-start', '10', '--auto-factor', '2',
+            '--auto-max', '10', '--auto-step-seconds', '1.6',
+            '--auto-warmup-seconds', '0', '--no-auto-confirm', '--auto-refine', '0',
+            '--users', '10', '--client-procs', '2',
+            '--slo-p95', '5000', '--slo-error-rate', '10', '--no-compare')
+        session = lt.prepare_session(args, reporter)
+        result = lt.run_loadtest(session, args, reporter, live_holder=holder)
+        stop_probe.set()
+        probe_thread.join(timeout=2)
+        lt.finalize_run(session, args, result, reporter)
+        self.assertEqual(len(result['steps']), 1)
+        self.assertEqual(result['config']['client_procs'], 2)
+        counts = []
+        for detail in reporter.progress_details:
+            m = re.search(r'完成 (\d+)', detail)
+            if m:
+                counts.append(int(m.group(1)))
+        positives = sorted(set(v for v in counts if v > 0))
+        self.assertGreaterEqual(len(positives), 2, reporter.progress_details)
+        totals = sorted(set(total for total, _ in samples))
+        self.assertGreaterEqual(len(totals), 2, samples)
+        self.assertTrue(any(any(c > 0 for _, c, _ in series) for _, series in samples))
+        # 档位结束后实时叠加层应被清空，避免下一档重复计数
+        self.assertEqual(holder['stats'].live_total, 0)
+        self.assertEqual(holder['stats'].live_bucket_counts, {})
+        self.assertEqual(holder['stats'].live_bucket_errors, {})
 
     def test_auto_mode_multiprocess(self):
         _, result, info, _ = self._run(

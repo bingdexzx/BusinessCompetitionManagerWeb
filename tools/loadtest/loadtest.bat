@@ -1240,6 +1240,11 @@ class Stats:
         self.bucket_latencies: dict[int, list[float]] = {}
         self.bucket_counts: dict[int, int] = {}
         self.bucket_errors: dict[int, int] = {}
+        # 多进程发压：子进程边跑边回传的实时增量（最终 wire 合并时清空）
+        self.live_bucket_counts: dict[int, int] = {}
+        self.live_bucket_errors: dict[int, int] = {}
+        self.live_total = 0
+        self.live_errors = 0
         # 自动阶梯：按档位分别累计
         self.current_step: int | None = None
         self.step_latencies: dict[int, list[float]] = {}
@@ -1248,7 +1253,29 @@ class Stats:
 
     def snapshot(self) -> tuple[int, int]:
         with self.lock:
-            return self.total, sum(self.errors.values())
+            return (
+                self.total + self.live_total,
+                sum(self.errors.values()) + self.live_errors,
+            )
+
+    def add_live_counts(self, counts: dict | None, errors: dict | None,
+                        total: int = 0, err_total: int = 0) -> None:
+        """累加子进程回传的实时增量，仅用于实时曲线与进度展示。"""
+        with self.lock:
+            for sec, count in (counts or {}).items():
+                value = int(count)
+                if value:
+                    key = int(sec)
+                    self.live_bucket_counts[key] = (
+                        self.live_bucket_counts.get(key, 0) + value)
+            for sec, count in (errors or {}).items():
+                value = int(count)
+                if value:
+                    key = int(sec)
+                    self.live_bucket_errors[key] = (
+                        self.live_bucket_errors.get(key, 0) + value)
+            self.live_total += max(0, int(total or 0))
+            self.live_errors += max(0, int(err_total or 0))
 
     def begin_step(self, index: int) -> None:
         with self.lock:
@@ -1301,7 +1328,9 @@ class Stats:
         now_t = max(0, int(time.time() - self.started_at))
         start = max(0, now_t - window + 1)
         with self.lock:
-            return [(t, self.bucket_counts.get(t, 0), self.bucket_errors.get(t, 0))
+            return [(t,
+                     self.bucket_counts.get(t, 0) + self.live_bucket_counts.get(t, 0),
+                     self.bucket_errors.get(t, 0) + self.live_bucket_errors.get(t, 0))
                     for t in range(start, now_t + 1)]
 
     def to_wire(self) -> dict:
@@ -1348,6 +1377,10 @@ class Stats:
                 bucket = self.step_statuses.setdefault(int(step), {})
                 for code, count in counts.items():
                     bucket[int(code)] = bucket.get(int(code), 0) + int(count)
+            self.live_bucket_counts.clear()
+            self.live_bucket_errors.clear()
+            self.live_total = 0
+            self.live_errors = 0
 
 
 class RequestBudget:
@@ -2160,6 +2193,78 @@ def _shard_session(session):
         cid=session.cid, endpoints=session.endpoints, traffic=session.traffic)
 
 
+class _ChildLiveReporter:
+    """子进程实时增量回传：定时把每秒计数增量发给父进程，供实时曲线/进度展示。"""
+
+    def __init__(self, conn, stats, interval: float = 0.25):
+        self.conn = conn
+        self.stats = stats
+        self.interval = interval
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.sent_counts: dict[int, int] = {}
+        self.sent_errors: dict[int, int] = {}
+        self.sent_total = 0
+        self.sent_err_total = 0
+        self.failed = False
+
+    def start(self) -> None:
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def _loop(self) -> None:
+        while not self.stop_event.wait(self.interval):
+            self._send_delta()
+
+    def _send_delta(self) -> None:
+        if self.failed:
+            return
+        try:
+            with self.stats.lock:
+                counts = dict(self.stats.bucket_counts)
+                errors = dict(self.stats.bucket_errors)
+                total = self.stats.total
+                err_total = sum(self.stats.errors.values())
+            delta_counts = {}
+            for sec, value in counts.items():
+                prev = self.sent_counts.get(sec, 0)
+                if value > prev:
+                    delta_counts[sec] = value - prev
+            delta_errors = {}
+            for sec, value in errors.items():
+                prev = self.sent_errors.get(sec, 0)
+                if value > prev:
+                    delta_errors[sec] = value - prev
+            delta_total = max(0, total - self.sent_total)
+            delta_err_total = max(0, err_total - self.sent_err_total)
+            if not delta_counts and not delta_errors and not delta_total and not delta_err_total:
+                return
+            self.sent_counts = counts
+            self.sent_errors = errors
+            self.sent_total = total
+            self.sent_err_total = err_total
+            self.conn.send({'live': {
+                'counts': delta_counts, 'errors': delta_errors,
+                'total': delta_total, 'errors_total': delta_err_total}})
+        except Exception:
+            self.failed = True
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=1.0)
+        self._send_delta()
+
+
+def _apply_live_message(stats: Stats, msg) -> bool:
+    live = msg.get('live') if isinstance(msg, dict) else None
+    if not isinstance(live, dict):
+        return False
+    stats.add_live_counts(live.get('counts'), live.get('errors'),
+                          live.get('total'), live.get('errors_total'))
+    return True
+
+
 def _mp_rps_child(conn, shard_session, args_shard, plan, started_at, token_payload,
                   accounts=None):
     """多进程 rps 模式子进程：按 rps/进程数 跑完整个阶段曲线，回传 Stats 快照。"""
@@ -2174,10 +2279,15 @@ def _mp_rps_child(conn, shard_session, args_shard, plan, started_at, token_paylo
         stats.started_at = started_at
         endpoints_by_label = {e['label']: e for e in shard_session.endpoints}
         target_requests = max(1, int(round(float(args_shard.rps) * plan.integral())))
-        _run_rps_mode(shard_session, args_shard, stats, token_holder, _NullReporter(),
-                      threading.Event(), plan, target_requests, endpoints_by_label,
-                      accounts=accounts)
-        stats.ended_at = time.time()
+        live = _ChildLiveReporter(conn, stats)
+        live.start()
+        try:
+            _run_rps_mode(shard_session, args_shard, stats, token_holder, _NullReporter(),
+                          threading.Event(), plan, target_requests, endpoints_by_label,
+                          accounts=accounts)
+        finally:
+            live.stop()
+            stats.ended_at = time.time()
         conn.send({'wire': stats.to_wire(),
                    'cpu_seconds': time.process_time() - cpu_start})
     except BaseException as exc:  # noqa: BLE001
@@ -2224,14 +2334,19 @@ def _run_rps_mode_with_procs(session, args, stats, token_holder, reporter, stop_
                     continue
                 if child['conn'].poll():
                     try:
-                        child['result'] = child['conn'].recv()
+                        msg = child['conn'].recv()
                     except EOFError:
-                        child['result'] = {'error': '子进程提前退出（无返回）'}
+                        msg = {'error': '子进程提前退出（无返回）'}
+                    if _apply_live_message(stats, msg):
+                        continue
+                    child['result'] = msg
                     done += 1
             elapsed = time.time() - stats.started_at
+            total_now, errors_now = stats.snapshot()
             reporter.progress(
                 min(elapsed, plan.total_seconds), plan.total_seconds,
-                f'多进程发压 ×{procs}  已用 {elapsed:.1f}s', label='压测')
+                f'多进程发压 ×{procs}  已用 {elapsed:.1f}s  完成 {total_now}  错误 {errors_now}',
+                label='压测')
             reporter.status({'mode': 'rps', 'elapsed': elapsed, 'procs': procs})
             time.sleep(0.1)
     finally:
@@ -2300,19 +2415,29 @@ def _mp_auto_worker(conn, shard_session, args, token_payload, accounts=None):
                         conn.send({'wire': stats.to_wire(), 'produced': 0,
                                    'cpu_seconds': 0.0})
                         continue
-                    info = _run_users_stage(
-                        shard_session, args_shard, stats, token_holder, _NullReporter(),
-                        threading.Event(), stage_id, kind, float(shard_users), duration,
-                        None, '', endpoints_by_label, accounts=accounts,
-                        account_offset=shard_index)
+                    live = _ChildLiveReporter(conn, stats)
+                    live.start()
+                    try:
+                        info = _run_users_stage(
+                            shard_session, args_shard, stats, token_holder, _NullReporter(),
+                            threading.Event(), stage_id, kind, float(shard_users), duration,
+                            None, '', endpoints_by_label, accounts=accounts,
+                            account_offset=shard_index)
+                    finally:
+                        live.stop()
                 else:
                     shard_rps = target / shards
                     args_shard.users = max(
                         1, int(math.ceil(max(1, int(args.users)) / shards)))
-                    info = _run_rps_stage(
-                        shard_session, args_shard, stats, token_holder, _NullReporter(),
-                        threading.Event(), stage_id, kind, shard_rps, duration, '',
-                        accounts=accounts, account_offset=shard_index)
+                    live = _ChildLiveReporter(conn, stats)
+                    live.start()
+                    try:
+                        info = _run_rps_stage(
+                            shard_session, args_shard, stats, token_holder, _NullReporter(),
+                            threading.Event(), stage_id, kind, shard_rps, duration, '',
+                            accounts=accounts, account_offset=shard_index)
+                    finally:
+                        live.stop()
                 conn.send({
                     'wire': stats.to_wire(),
                     'produced': info.get('produced', info.get('count', 0)),
@@ -2427,9 +2552,12 @@ class _MultiProcAutoRunner:
                     continue
                 if worker['conn'].poll():
                     try:
-                        replies[index] = worker['conn'].recv()
+                        msg = worker['conn'].recv()
                     except EOFError:
-                        replies[index] = {'error': '子进程提前退出（无返回）'}
+                        msg = {'error': '子进程提前退出（无返回）'}
+                    if _apply_live_message(self.stats, msg):
+                        continue
+                    replies[index] = msg
             now = time.time()
             if now - last_ui >= 0.15:
                 last_ui = now
