@@ -826,6 +826,14 @@ def _is_excluded_log_path(path: str) -> bool:
     return any(path.startswith(prefix) for prefix in LOG_EXCLUDE_PREFIXES)
 
 
+def _is_browser_ua(ua: str) -> bool:
+    """浏览器 UA（Mozilla/）且不是本工具压测流量。"""
+    text = (ua or '').lower()
+    if not text or LOADTEST_UA_TAG.lower() in text:
+        return False
+    return 'mozilla/' in text
+
+
 def _keep_log_row(item: dict) -> bool:
     """只保留真实浏览器发起的只读业务请求（排除压测客户端与探活/登录/日志自身）。"""
     if (item.get('method') or '').upper() != 'GET':
@@ -837,8 +845,7 @@ def _keep_log_row(item: dict) -> bool:
     if not path.startswith('/api/') or _is_excluded_log_path(path):
         return False
     snap = item.get('deviceSnapshot') or {}
-    ua = str(snap.get('ua') or '')
-    if not ua or LOADTEST_UA_TAG.lower() in ua.lower():
+    if not _is_browser_ua(str(snap.get('ua') or '')):
         return False
     return True
 
@@ -2973,6 +2980,953 @@ font-size:12.5px;color:#6b7280}} .kpi b{{display:block;font-size:19px;color:#111
 </body></html>"""
 
 
+# ---------------------------------------------------------------- 网络日志智能分析
+def _parse_iso_dt(value):
+    if isinstance(value, datetime):
+        return value
+    if not value:
+        return None
+    text = str(value)
+    if text.endswith('Z'):
+        text = text[:-1] + '+00:00'
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.now().astimezone().tzinfo)
+    return parsed
+
+
+def _percentile_stats(durations: list[float]) -> dict:
+    if not durations:
+        return {'p50': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0, 'avg': 0.0}
+    return {
+        'p50': round(percentile(durations, 50), 1),
+        'p95': round(percentile(durations, 95), 1),
+        'p99': round(percentile(durations, 99), 1),
+        'max': round(max(durations), 1),
+        'avg': round(sum(durations) / len(durations), 1),
+    }
+
+
+def _hour_entry(hour_key: datetime, data: dict | None) -> dict:
+    if not data:
+        return {
+            'hour': hour_key.isoformat(timespec='minutes'),
+            'label': hour_key.strftime('%m-%d %H:00'),
+            'label_short': hour_key.strftime('%m-%d %H时'),
+            'count': 0, 'e4xx': 0, 'e5xx': 0, 'e429': 0, 'p95': 0.0,
+        }
+    stats = _percentile_stats(data['durations'])
+    return {
+        'hour': hour_key.isoformat(timespec='minutes'),
+        'label': hour_key.strftime('%m-%d %H:00'),
+        'label_short': hour_key.strftime('%m-%d %H时'),
+        'count': data['count'], 'e4xx': data['e4xx'], 'e5xx': data['e5xx'],
+        'e429': data['e429'], 'p95': stats['p95'],
+    }
+
+
+def analyze_log_rows(rows: list[dict], *, role_map: dict | None = None, days: int | None = None,
+                     scanned: int = 0, truncated: bool = False,
+                     slow_threshold_ms: float = 1000.0) -> dict:
+    """纯函数：对网络日志行做聚合分析（慢接口/热点/错误/时段/异常/建议），不依赖网络。"""
+    slow_threshold_ms = float(slow_threshold_ms or 1000.0)
+    records = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        path = str(row.get('path') or '')
+        if not path:
+            continue
+        method = str(row.get('method') or 'GET').upper()
+        try:
+            status = int(row.get('status'))
+        except (TypeError, ValueError):
+            status = 0
+        raw_duration = row.get('durationMs')
+        duration = float(raw_duration) if isinstance(raw_duration, (int, float)) else None
+        snap = row.get('deviceSnapshot') if isinstance(row.get('deviceSnapshot'), dict) else {}
+        uid = row.get('userId')
+        try:
+            uid = int(uid) if uid is not None else None
+        except (TypeError, ValueError):
+            uid = None
+        comp = row.get('competitionId')
+        try:
+            comp = int(comp) if comp is not None else None
+        except (TypeError, ValueError):
+            comp = None
+        records.append({
+            'method': method, 'path': path, 'norm': normalize_path(path),
+            'status': status, 'duration': duration, 't': _parse_iso_dt(row.get('occurredAt')),
+            'userId': uid, 'username': row.get('username'), 'competitionId': comp,
+            'browser': str(snap.get('browser') or '').strip(),
+            'ip': row.get('ip') or snap.get('ip') or '',
+        })
+    total = len(records)
+    generated_at = datetime.now().astimezone().isoformat(timespec='seconds')
+    if total == 0:
+        return {
+            'generated_at': generated_at, 'days': days, 'samples': 0, 'scanned': scanned,
+            'truncated': bool(truncated),
+            'range': {'from': '', 'to': '', 'span_seconds': 0.0},
+            'overview': {
+                'total': 0, 'distinct_users': 0, 'anonymous_requests': 0,
+                'distinct_paths': 0, 'distinct_ips': 0, 'qps_avg': 0.0, 'span_seconds': 0.0,
+                'peak_minute': {'bucket': '', 'count': 0, 'qps': 0.0},
+                'status_groups': {'2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0, 'other': 0},
+                'methods': {}, 'write_share': 0.0, 'write_count': 0, 'roles': {},
+            },
+            'latency': {'p50': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0, 'avg': 0.0,
+                        'slow_count': 0, 'slow_share': 0.0,
+                        'slow_threshold_ms': slow_threshold_ms, 'sample_count': 0},
+            'status_codes': [], 'top_paths': [], 'slow_paths': [], 'error_paths': [],
+            'users': [], 'competitions': [], 'browsers': [], 'hourly': [],
+            'anomalies': [{'level': '提示', 'title': '没有可分析的日志', 'detail': '样本为空。'}],
+            'suggestions': ['增大 --analyze-logs 天数或检查服务端是否开启网络日志。'],
+        }
+
+    status_counter: dict[int, int] = {}
+    status_groups = {'2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0, 'other': 0}
+    method_counter: dict[str, int] = {}
+    browsers: dict[str, int] = {}
+    competitions: dict[str, int] = {}
+    users: dict[str, dict] = {}
+    have_roles = bool(role_map)
+    role_counts = {'PLAYER': 0, 'ADMIN': 0, 'SUPERUSER': 0, 'OTHER': 0, 'UNKNOWN': 0}
+    path_groups: dict[tuple[str, str], dict] = {}
+    by_status_paths: dict[int, dict[str, int]] = {}
+    times: list[datetime] = []
+    ips: set[str] = set()
+    user_ids: set[int] = set()
+    write_count = 0
+    all_durations: list[float] = []
+    slow_count = 0
+    anonymous = 0
+
+    for rec in records:
+        status = rec['status']
+        status_counter[status] = status_counter.get(status, 0) + 1
+        group = f'{status // 100}xx' if 100 <= status < 600 else 'other'
+        status_groups[group] = status_groups.get(group, 0) + 1
+        method = rec['method']
+        method_counter[method] = method_counter.get(method, 0) + 1
+        if method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            write_count += 1
+        label = f'{method} {rec["norm"]}'
+        by_status_paths.setdefault(status, {})
+        by_status_paths[status][label] = by_status_paths[status].get(label, 0) + 1
+        if rec['browser'] and rec['browser'] not in ('未知', 'Unknown'):
+            browsers[rec['browser']] = browsers.get(rec['browser'], 0) + 1
+        if rec['competitionId'] is not None:
+            key = str(rec['competitionId'])
+            competitions[key] = competitions.get(key, 0) + 1
+        if rec['userId'] is not None:
+            user_ids.add(rec['userId'])
+            if have_roles:
+                role = role_map.get(rec['userId']) if role_map else None
+                role_counts[role if role in role_counts else 'UNKNOWN'] += 1
+            uname = rec['username'] or f'#{rec["userId"]}'
+            info = users.setdefault(uname, {
+                'username': uname, 'userId': rec['userId'],
+                'count': 0, 'e5xx': 0, 'e4xx': 0,
+            })
+            info['count'] += 1
+            if status >= 500:
+                info['e5xx'] += 1
+            elif status >= 400:
+                info['e4xx'] += 1
+        else:
+            anonymous += 1
+            if have_roles:
+                role_counts['UNKNOWN'] += 1
+        if rec['ip']:
+            ips.add(rec['ip'])
+        if rec['t'] is not None:
+            times.append(rec['t'])
+        duration = rec['duration']
+        if duration is not None:
+            all_durations.append(duration)
+            if duration > slow_threshold_ms:
+                slow_count += 1
+        key = (method, rec['norm'])
+        grp = path_groups.setdefault(key, {
+            'method': method, 'path': rec['norm'], 'count': 0, 'durations': [],
+            'e5xx': 0, 'e4xx': 0, 'e429': 0, 'slow': 0,
+        })
+        grp['count'] += 1
+        if duration is not None:
+            grp['durations'].append(duration)
+            if duration > slow_threshold_ms:
+                grp['slow'] += 1
+        if status >= 500:
+            grp['e5xx'] += 1
+        elif status >= 400:
+            grp['e4xx'] += 1
+        if status == 429:
+            grp['e429'] += 1
+
+    path_rows = []
+    for grp in path_groups.values():
+        stats = _percentile_stats(grp['durations'])
+        path_rows.append({
+            'method': grp['method'], 'path': grp['path'],
+            'label': f'{grp["method"]} {grp["path"]}',
+            'count': grp['count'], 'share': grp['count'] / total,
+            'p50': stats['p50'], 'p95': stats['p95'], 'p99': stats['p99'],
+            'max': stats['max'], 'avg': stats['avg'],
+            'e5xx': grp['e5xx'], 'e4xx': grp['e4xx'], 'e429': grp['e429'],
+            'error_rate': (grp['e5xx'] + grp['e4xx']) / grp['count'] if grp['count'] else 0.0,
+            'e5xx_rate': grp['e5xx'] / grp['count'] if grp['count'] else 0.0,
+            'slow': grp['slow'],
+            'slow_share': (grp['slow'] / grp['count']) if grp['count'] else 0.0,
+        })
+    top_paths = sorted(path_rows, key=lambda r: (-r['count'], r['label']))[:15]
+    slow_paths = sorted(
+        [r for r in path_rows if r['p95'] > 0],
+        key=lambda r: (-r['p95'], -r['count'], r['label']))[:10]
+    error_rows = [r for r in path_rows if r['e4xx'] or r['e5xx']]
+    error_paths = sorted(
+        error_rows, key=lambda r: (-r['e5xx'], -r['e4xx'], -r['count']))[:10]
+
+    status_rows = []
+    for code, count in sorted(status_counter.items(), key=lambda kv: (-kv[1], kv[0]))[:15]:
+        tops = sorted(by_status_paths.get(code, {}).items(),
+                      key=lambda kv: (-kv[1], kv[0]))[:3]
+        status_rows.append({
+            'code': code, 'count': count, 'share': count / total,
+            'top_paths': [{'label': label, 'count': n} for label, n in tops],
+        })
+
+    latency = _percentile_stats(all_durations)
+    latency.update({
+        'slow_count': slow_count,
+        'slow_share': (slow_count / total) if total else 0.0,
+        'slow_threshold_ms': slow_threshold_ms,
+        'sample_count': len(all_durations),
+    })
+
+    minute_counts: dict[datetime, int] = {}
+    hourly_raw: dict[datetime, dict] = {}
+    for rec in records:
+        if rec['t'] is None:
+            continue
+        local_t = rec['t'].astimezone()
+        minute_key = local_t.replace(second=0, microsecond=0)
+        minute_counts[minute_key] = minute_counts.get(minute_key, 0) + 1
+        hour_key = local_t.replace(minute=0, second=0, microsecond=0)
+        bucket = hourly_raw.setdefault(hour_key, {
+            'count': 0, 'e4xx': 0, 'e5xx': 0, 'e429': 0, 'durations': [],
+        })
+        bucket['count'] += 1
+        if rec['status'] >= 500:
+            bucket['e5xx'] += 1
+        elif rec['status'] >= 400:
+            bucket['e4xx'] += 1
+        if rec['status'] == 429:
+            bucket['e429'] += 1
+        if rec['duration'] is not None:
+            bucket['durations'].append(rec['duration'])
+
+    span_seconds = 0.0
+    range_from = range_to = ''
+    if times:
+        min_t, max_t = min(times), max(times)
+        span_seconds = max(1.0, (max_t - min_t).total_seconds() + 1.0)
+        range_from = min_t.astimezone().isoformat(timespec='seconds')
+        range_to = max_t.astimezone().isoformat(timespec='seconds')
+    qps_avg = (total / span_seconds) if span_seconds else 0.0
+    peak_minute = {'bucket': '', 'count': 0, 'qps': 0.0}
+    if minute_counts:
+        peak_key, peak_count = max(minute_counts.items(), key=lambda kv: (kv[1], kv[0]))
+        peak_minute = {'bucket': peak_key.isoformat(timespec='minutes'),
+                       'count': peak_count, 'qps': round(peak_count / 60.0, 2)}
+
+    hourly_rows: list[dict] = []
+    if hourly_raw:
+        start_hour, end_hour = min(hourly_raw), max(hourly_raw)
+        total_hours = int((end_hour - start_hour).total_seconds() // 3600) + 1
+        if total_hours <= 24 * 14:
+            cursor = start_hour
+            while cursor <= end_hour:
+                hourly_rows.append(_hour_entry(cursor, hourly_raw.get(cursor)))
+                cursor += timedelta(hours=1)
+        else:
+            for key in sorted(hourly_raw):
+                hourly_rows.append(_hour_entry(key, hourly_raw[key]))
+
+    top_users = sorted(users.values(), key=lambda u: (-u['count'], u['username']))[:5]
+    for user in top_users:
+        user['share'] = user['count'] / total
+    top_competitions = [
+        {'competitionId': key, 'count': value, 'share': value / total}
+        for key, value in sorted(competitions.items(), key=lambda kv: -kv[1])[:5]]
+    top_browsers = [
+        {'browser': key, 'count': value, 'share': value / total}
+        for key, value in sorted(browsers.items(), key=lambda kv: -kv[1])[:5]]
+    roles_shares = ({key: round(value / total, 4) for key, value in role_counts.items()}
+                    if have_roles else {})
+
+    anomalies: list[dict] = []
+    total_4xx = status_groups.get('4xx', 0)
+    total_5xx = status_groups.get('5xx', 0)
+    total_429 = status_counter.get(429, 0)
+    if total_5xx:
+        rate5 = total_5xx / total
+        level = '高' if (rate5 >= 0.01 or total_5xx >= 5) else '中'
+        worst = [r for r in sorted(path_rows, key=lambda r: (-r['e5xx'], -r['count']))
+                 if r['e5xx'] > 0][:3]
+        detail = '；'.join(
+            f'{r["method"]} {r["path"]}（{r["e5xx"]} 次，5xx 率 {r["e5xx_rate"] * 100:.1f}%）'
+            for r in worst)
+        anomalies.append({
+            'level': level,
+            'title': f'服务端错误 5xx 共 {total_5xx} 次（占 {rate5 * 100:.1f}%）',
+            'detail': detail,
+        })
+    if total_429:
+        worst = [r for r in sorted(path_rows, key=lambda r: -r['e429']) if r['e429'] > 0][:3]
+        anomalies.append({
+            'level': '中',
+            'title': f'触发限流 429 共 {total_429} 次（占 {total_429 / total * 100:.1f}%）',
+            'detail': '；'.join(f'{r["method"]} {r["path"]}（{r["e429"]} 次）' for r in worst),
+        })
+    auth_count = status_counter.get(401, 0) + status_counter.get(403, 0)
+    if auth_count and auth_count / total >= 0.02:
+        anomalies.append({
+            'level': '中' if auth_count / total >= 0.05 else '提示',
+            'title': f'鉴权/权限失败 401+403 共 {auth_count} 次（占 {auth_count / total * 100:.1f}%）',
+            'detail': '检查登录态过期/刷新逻辑，或角色权限配置与前端菜单是否一致。',
+        })
+    not_found = status_counter.get(404, 0)
+    if not_found:
+        top_404 = max(by_status_paths.get(404, {}).items(), key=lambda kv: kv[1], default=None)
+        if top_404 and top_404[1] >= max(3, total * 0.01):
+            anomalies.append({
+                'level': '提示',
+                'title': f'404 未找到共 {not_found} 次，集中在 {top_404[0]}（{top_404[1]} 次）',
+                'detail': '可能是旧版前端路由、已删除资源或错误拼接的 URL。',
+            })
+    slow_candidates = [r for r in path_rows
+                       if r['p95'] >= 500 and r['count'] >= max(2, int(total * 0.005))]
+    if slow_candidates:
+        slow_candidates.sort(key=lambda r: (-r['p95'], -r['count']))
+        worst = slow_candidates[:3]
+        anomalies.append({
+            'level': '高' if worst[0]['p95'] >= 1000 else '中',
+            'title': f'{len(slow_candidates)} 个接口 P95 ≥ 500ms（最慢 P95 {worst[0]["p95"]:.0f}ms）',
+            'detail': '；'.join(
+                f'{r["method"]} {r["path"]}（P95 {r["p95"]:.0f}ms，{r["count"]} 次）'
+                for r in worst),
+        })
+    if latency['p50'] > 0 and latency['p99'] / latency['p50'] > 5 and latency['p99'] > 200:
+        anomalies.append({
+            'level': '中',
+            'title': f'长尾明显：P99 是 P50 的 {latency["p99"] / latency["p50"]:.1f} 倍',
+            'detail': f'P50 {latency["p50"]:.0f}ms，P99 {latency["p99"]:.0f}ms：'
+                      '存在排队、慢查询、锁等待或个别极慢请求。',
+        })
+    if latency['slow_count'] and latency['slow_share'] >= 0.01:
+        slow_worst = sorted([r for r in path_rows if r['slow'] > 0],
+                            key=lambda r: (-r['slow'], -r['slow_share']))[:3]
+        anomalies.append({
+            'level': '中',
+            'title': f'慢请求（>{slow_threshold_ms:.0f}ms）{latency["slow_count"]} 个，'
+                     f'占 {latency["slow_share"] * 100:.1f}%',
+            'detail': '；'.join(f'{r["method"]} {r["path"]}（{r["slow"]} 个）' for r in slow_worst),
+        })
+    if peak_minute['count'] and span_seconds > 60:
+        avg_per_min = total / (span_seconds / 60.0)
+        ratio = (peak_minute['count'] / avg_per_min) if avg_per_min > 0 else 0.0
+        if ratio >= 3 and peak_minute['count'] >= 5:
+            anomalies.append({
+                'level': '提示',
+                'title': f'流量突发：峰值分钟 {peak_minute["bucket"]} 共 {peak_minute["count"]} 次'
+                         f'（约 {peak_minute["qps"]:.1f} QPS）',
+                'detail': f'约为平均分钟请求数的 {ratio:.1f} 倍，容量规划要按峰值而非均值。',
+            })
+    if top_paths and top_paths[0]['share'] >= 0.4:
+        anomalies.append({
+            'level': '提示',
+            'title': f'流量集中：{top_paths[0]["label"]} 占 {top_paths[0]["share"] * 100:.0f}%',
+            'detail': '该接口是热点：优先做缓存/索引优化，也是压测与容量探测的重点接口。',
+        })
+    if not anomalies:
+        anomalies.append({
+            'level': '提示', 'title': '未发现明显异常',
+            'detail': '样本内无 5xx/429，延迟与流量分布未见突出风险。',
+        })
+    level_order = {'高': 0, '中': 1, '提示': 2}
+    anomalies.sort(key=lambda item: level_order.get(item.get('level'), 9))
+
+    suggestions: list[str] = []
+    if total_5xx or total_4xx:
+        suggestions.append('结合 traceId 查服务端日志，优先定位 5xx/4xx 最集中的接口（见「状态码分布」「错误接口」）。')
+    if slow_candidates:
+        labels = '、'.join(f'{r["method"]} {r["path"]}' for r in slow_candidates[:3])
+        suggestions.append(f'优先优化慢接口：{labels} —— 查慢 SQL/索引、N+1 查询、响应体大小与连接池等待。')
+    if peak_minute['count'] and peak_minute['qps'] > 0:
+        peak_qps = peak_minute['qps']
+        start = max(1, int(round(peak_qps / 2.0))) if peak_qps >= 2 else 1
+        target_max = max(10, int(math.ceil(peak_qps * 2)))
+        slo_p95 = max(200, int(math.ceil(latency['p95'])) if latency['p95'] > 0 else 500)
+        suggestions.append(
+            f'按观测峰值（约 {peak_qps:.1f} QPS）做容量探测：建议上限至少覆盖 2× 峰值，可运行 '
+            f'`--mode auto --auto-dimension rps --auto-start {start} --auto-max {target_max} '
+            f'--slo-p95 {slo_p95}`（阈值可参考日志 P95≈{latency["p95"]:.0f}ms 调整）。')
+    suggestions.append(
+        f'如需按真实接口占比重放压测流量，可运行 `--learn-logs {days}` 生成流量画像后配合压测。'
+        if days else '如需按真实接口占比重放压测流量，可运行 `--learn-logs 7` 生成流量画像后配合压测。')
+    if truncated:
+        suggestions.append('本次只分析到采样上限：可调大 `--analyze-max-rows` 或缩短 `--analyze-logs` 天数以覆盖完整窗口。')
+
+    return {
+        'generated_at': generated_at,
+        'days': days,
+        'samples': total,
+        'scanned': scanned,
+        'truncated': bool(truncated),
+        'range': {'from': range_from, 'to': range_to, 'span_seconds': round(span_seconds, 1)},
+        'overview': {
+            'total': total,
+            'distinct_users': len(user_ids),
+            'anonymous_requests': anonymous,
+            'distinct_paths': len(path_rows),
+            'distinct_ips': len(ips),
+            'qps_avg': round(qps_avg, 2),
+            'span_seconds': round(span_seconds, 1),
+            'peak_minute': peak_minute,
+            'status_groups': status_groups,
+            'methods': method_counter,
+            'write_count': write_count,
+            'write_share': (write_count / total) if total else 0.0,
+            'roles': roles_shares,
+        },
+        'latency': latency,
+        'status_codes': status_rows,
+        'top_paths': top_paths,
+        'slow_paths': slow_paths,
+        'error_paths': error_paths,
+        'users': top_users,
+        'competitions': top_competitions,
+        'browsers': top_browsers,
+        'hourly': hourly_rows,
+        'anomalies': anomalies,
+        'suggestions': suggestions,
+    }
+
+
+def _keep_analysis_row(item: dict) -> bool:
+    """分析口径：带浏览器 UA 的真实 API 请求；排除压测流量与日志查询自身。"""
+    if not isinstance(item, dict):
+        return False
+    path = str(item.get('path') or '')
+    if not path.startswith('/api/'):
+        return False
+    if path.startswith('/api/logs/network'):
+        return False
+    snap = item.get('deviceSnapshot') if isinstance(item.get('deviceSnapshot'), dict) else {}
+    if not _is_browser_ua(str(snap.get('ua') or '')):
+        return False
+    return True
+
+
+def fetch_analysis_rows(client: HttpClient, token: str, days: int, max_rows: int,
+                        reporter, stop_event=None) -> tuple[list[dict], dict]:
+    """分页拉取最近 days 天的网络日志（排除压测 UA），返回 (rows, meta)。"""
+    max_rows = max(1, int(max_rows))
+    from_iso = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).isoformat()
+    scan_limit = max_rows * 4
+    offset = 0
+    scanned = 0
+    total_reported = None
+    rows: list[dict] = []
+    while len(rows) < max_rows and scanned < scan_limit:
+        if stop_event is not None and stop_event.is_set():
+            raise SystemExit('已取消分析')
+        query = urlencode({
+            'limit': 200, 'offset': offset, 'from': from_iso,
+            'hasUa': 1, 'excludeUa': LOADTEST_UA_TAG,
+        })
+        status, raw = client.request('GET', f'/api/logs/network?{query}', token=token)
+        if status != 200:
+            raise SystemExit(f'网络日志读取失败（HTTP {status}）：{raw[:200]!r}')
+        try:
+            data = json.loads(raw.decode('utf-8', errors='replace'))
+        except ValueError:
+            raise SystemExit('网络日志响应不是合法 JSON')
+        items = data.get('items') if isinstance(data, dict) else None
+        if not items:
+            break
+        if total_reported is None:
+            total_reported = int(data.get('total') or 0)
+        for item in items:
+            scanned += 1
+            if not _keep_analysis_row(item):
+                continue
+            rows.append(item)
+            if len(rows) >= max_rows:
+                break
+        offset += len(items)
+        bar_total = min(total_reported or scan_limit, scan_limit)
+        reporter.progress(min(offset, bar_total), max(1, bar_total),
+                          f'已扫描 {offset} 条，保留 {len(rows)} 条', label='分析日志')
+        if total_reported is not None and offset >= total_reported:
+            break
+    truncated = len(rows) >= max_rows and (total_reported is None or offset < total_reported)
+    reporter.finish_progress(f'日志采样：{len(rows)} 条')
+    return rows, {'scanned': scanned, 'total_reported': total_reported, 'truncated': truncated}
+
+
+def render_hourly_svg(hourly: list[dict], width: int = 940, height: int = 230) -> str:
+    if not hourly:
+        return '<p class="muted">没有时段数据</p>'
+    left, right, top, bottom = 46, 14, 30, 28
+    plot_w = width - left - right
+    plot_h = height - top - bottom
+    max_count = max((float(h.get('count', 0) or 0) for h in hourly), default=0.0) or 1.0
+    max_count *= 1.15
+    n = len(hourly)
+    slot = plot_w / n
+    bar_w = max(1.5, slot - 2.0)
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" '
+        'role="img" aria-label="每小时请求数" xmlns="http://www.w3.org/2000/svg">',
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff"/>',
+        f'<text x="{left}" y="18" font-size="12" font-weight="600" fill="#111827">'
+        '每小时请求数（红色为 5xx）</text>',
+    ]
+    for frac in (0.0, 0.5, 1.0):
+        y = top + plot_h * (1 - frac)
+        parts.append(
+            f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_w}" y2="{y:.1f}" '
+            'stroke="#e5e7eb" stroke-width="1"/>')
+        parts.append(
+            f'<text x="{left - 6}" y="{y + 4:.1f}" font-size="11" fill="#6b7280" '
+            f'text-anchor="end">{max_count * frac:.0f}</text>')
+    y_base = top + plot_h
+    for index, item in enumerate(hourly):
+        count = float(item.get('count', 0) or 0)
+        e5xx = float(item.get('e5xx', 0) or 0)
+        x0 = left + index * slot + max(0.0, (slot - bar_w) / 2)
+        total_h = plot_h * min(1.0, count / max_count)
+        red_h = plot_h * min(1.0, e5xx / max_count) if e5xx else 0.0
+        blue_h = max(0.0, total_h - red_h)
+        if blue_h > 0:
+            parts.append(
+                f'<rect x="{x0:.1f}" y="{y_base - total_h:.1f}" width="{bar_w:.1f}" '
+                f'height="{blue_h:.1f}" fill="#3b82f6" fill-opacity="0.78"/>')
+        if red_h > 0:
+            parts.append(
+                f'<rect x="{x0:.1f}" y="{y_base - red_h:.1f}" width="{bar_w:.1f}" '
+                f'height="{red_h:.1f}" fill="#ef4444" fill-opacity="0.85"/>')
+    tick_count = min(6, n)
+    for k in range(tick_count):
+        idx = 0 if tick_count == 1 else round(k * (n - 1) / (tick_count - 1))
+        x = left + idx * slot + slot / 2
+        label = html_lib.escape(str(hourly[idx].get('label_short')
+                                    or hourly[idx].get('label') or ''))
+        parts.append(
+            f'<text x="{x:.1f}" y="{height - 8}" font-size="10" fill="#6b7280" '
+            f'text-anchor="middle">{label}</text>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
+def render_analysis_markdown(analysis: dict, config: dict) -> str:
+    ov = analysis.get('overview') or {}
+    lat = analysis.get('latency') or {}
+    rg = analysis.get('range') or {}
+    status_groups = ov.get('status_groups') or {}
+    peak = ov.get('peak_minute') or {}
+    lines = [
+        '# 网络日志分析报告', '',
+        f'- 目标地址：`{config.get("base_url")}`',
+        f'- 登录账号：`{config.get("username")}`（{config.get("role") or "已登录"}）',
+        f'- 分析范围：近 {analysis.get("days")} 天（实际数据时间：{rg.get("from") or "—"} ~ '
+        f'{rg.get("to") or "—"}）',
+        (f'- 样本：{analysis.get("samples", 0)} 条（扫描 {analysis.get("scanned", 0)} 条'
+         + ('，已受采样上限截断' if analysis.get('truncated') else '') + '）'),
+        '- 统计口径：带浏览器 UA 的 API 请求（已排除压测流量 BCM-LoadTest 与日志查询自身）',
+        f'- 生成时间：{analysis.get("generated_at")}', '',
+        '## 关键发现', '',
+    ]
+    for item in analysis.get('anomalies') or []:
+        lines.append(f'- **[{item.get("level", "提示")}] {item.get("title", "")}**：'
+                     f'{item.get("detail", "")}')
+    lines += ['', '## 概览', '', '| 指标 | 数值 |', '| --- | --- |',
+              f'| 总请求数 | {ov.get("total", 0)} |',
+              f'| 平均 QPS | {ov.get("qps_avg", 0):.2f} |',
+              f'| 峰值分钟 | {peak.get("count", 0)} 次 / 约 {peak.get("qps", 0):.1f} QPS'
+              f'（{peak.get("bucket") or "—"}） |',
+              f'| 独立用户 / 匿名请求 | {ov.get("distinct_users", 0)} / '
+              f'{ov.get("anonymous_requests", 0)} |',
+              f'| 独立接口 / IP | {ov.get("distinct_paths", 0)} / {ov.get("distinct_ips", 0)} |',
+              f'| 写请求占比 | {ov.get("write_share", 0) * 100:.1f}%'
+              f'（{ov.get("write_count", 0)} 次） |',
+              f'| 状态分布 | 2xx {status_groups.get("2xx", 0)} / 3xx {status_groups.get("3xx", 0)}'
+              f' / 4xx {status_groups.get("4xx", 0)} / 5xx {status_groups.get("5xx", 0)} |',
+              f'| 延迟 | P50 {lat.get("p50", 0):.0f}ms / P95 {lat.get("p95", 0):.0f}ms / '
+              f'P99 {lat.get("p99", 0):.0f}ms / Max {lat.get("max", 0):.0f}ms |',
+              f'| 慢请求（>{lat.get("slow_threshold_ms", 1000):.0f}ms） | '
+              f'{lat.get("slow_count", 0)} 个（{lat.get("slow_share", 0) * 100:.1f}%） |']
+    roles = ov.get('roles') or {}
+    if roles:
+        lines.append(f'| 角色占比 | {roles_text(roles)} |')
+    if analysis.get('competitions'):
+        lines.append('| 比赛分布 | ' + '、'.join(
+            f'#{c["competitionId"]} {c["count"]} 次' for c in analysis['competitions']) + ' |')
+    if analysis.get('browsers'):
+        lines.append('| 浏览器分布 | ' + '、'.join(
+            f'{b["browser"]} {b["share"] * 100:.0f}%' for b in analysis['browsers']) + ' |')
+
+    lines += ['', '## 慢接口 Top 10（按 P95 降序）', '']
+    slow_paths = analysis.get('slow_paths') or []
+    if slow_paths:
+        lines += ['| 方法 | 接口 | 请求数 | P50 | P95 | P99 | Max | 慢请求 | 5xx |',
+                  '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
+        for r in slow_paths:
+            lines.append(
+                f'| {r["method"]} | `{r["path"]}` | {r["count"]} | {r["p50"]:.1f} | '
+                f'{r["p95"]:.1f} | {r["p99"]:.1f} | {r["max"]:.1f} | {r["slow"]} | {r["e5xx"]} |')
+    else:
+        lines.append('（没有带耗时的样本）')
+
+    lines += ['', '## 热点接口 Top 15（按请求数降序）', '',
+              '| 方法 | 接口 | 请求数 | 占比 | P95 | 平均 | 5xx | 慢请求 |',
+              '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |']
+    for r in analysis.get('top_paths') or []:
+        lines.append(
+            f'| {r["method"]} | `{r["path"]}` | {r["count"]} | {r["share"] * 100:.1f}% | '
+            f'{r["p95"]:.1f} | {r["avg"]:.1f} | {r["e5xx"]} | {r["slow"]} |')
+
+    lines += ['', '## 状态码分布', '', '| 状态码 | 次数 | 占比 | 典型接口 |',
+              '| ---: | ---: | ---: | --- |']
+    for row in analysis.get('status_codes') or []:
+        tops = '、'.join(f'{p["label"]}×{p["count"]}'
+                        for p in row.get('top_paths') or [])
+        lines.append(f'| {row["code"]} | {row["count"]} | {row["share"] * 100:.1f}% | {tops} |')
+
+    lines += ['', '## 错误接口', '']
+    error_paths = analysis.get('error_paths') or []
+    if error_paths:
+        lines += ['| 方法 | 接口 | 请求数 | 4xx | 5xx | 429 | 5xx 率 |',
+                  '| --- | --- | ---: | ---: | ---: | ---: | ---: |']
+        for r in error_paths:
+            lines.append(
+                f'| {r["method"]} | `{r["path"]}` | {r["count"]} | {r["e4xx"]} | '
+                f'{r["e5xx"]} | {r["e429"]} | {r["e5xx_rate"] * 100:.1f}% |')
+    else:
+        lines.append('样本内没有 4xx/5xx 错误请求。')
+
+    hourly = [h for h in (analysis.get('hourly') or []) if h.get('count')]
+    lines += ['', '## 高峰时段', '']
+    if hourly:
+        top_hours = sorted(hourly, key=lambda h: -h['count'])[:8]
+        lines += ['| 时段 | 请求数 | 4xx | 5xx | P95 |', '| --- | ---: | ---: | ---: | ---: |']
+        for h in top_hours:
+            lines.append(f'| {h.get("label") or h.get("hour")} | {h["count"]} | '
+                         f'{h["e4xx"]} | {h["e5xx"]} | {h["p95"]:.0f} |')
+    else:
+        lines.append('（没有可用的时间字段）')
+
+    users = analysis.get('users') or []
+    if users:
+        lines += ['', '## 活跃用户 Top 5', '', '| 用户 | 请求数 | 占比 | 5xx |',
+                  '| --- | ---: | ---: | ---: |']
+        for user in users:
+            lines.append(f'| {user["username"]} | {user["count"]} | '
+                         f'{user["share"] * 100:.1f}% | {user["e5xx"]} |')
+
+    lines += ['', '## 建议', '']
+    lines += [f'- {s}' for s in (analysis.get('suggestions') or [])]
+    lines += ['', f'> 说明：分析口径为带浏览器 UA 的 API 请求（采样 {analysis.get("samples", 0)} 条）；'
+              '如需完整覆盖可增大 --analyze-max-rows 或缩短 --analyze-logs 天数。', '']
+    return '\n'.join(lines)
+
+
+def render_analysis_html(analysis: dict, config: dict) -> str:
+    ov = analysis.get('overview') or {}
+    lat = analysis.get('latency') or {}
+    rg = analysis.get('range') or {}
+    esc = html_lib.escape
+    status_groups = ov.get('status_groups') or {}
+    peak = ov.get('peak_minute') or {}
+
+    def table(headers, rows):
+        head = ''.join(f'<th>{esc(str(h))}</th>' for h in headers)
+        body = ''.join(
+            '<tr>' + ''.join(f'<td>{esc(str(cell))}</td>' for cell in row) + '</tr>'
+            for row in rows)
+        return f'<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+
+    params = [
+        ('目标地址', config.get('base_url') or ''),
+        ('登录账号', f'{config.get("username") or ""}（{config.get("role") or "已登录"}）'),
+        ('分析范围', f'近 {analysis.get("days")} 天（{rg.get("from") or "—"} ~ {rg.get("to") or "—"}）'),
+        ('样本', f'{analysis.get("samples", 0)} 条（扫描 {analysis.get("scanned", 0)} 条'
+                 + ('，已受采样上限截断' if analysis.get('truncated') else '') + '）'),
+        ('生成时间', analysis.get('generated_at') or ''),
+    ]
+    param_html = ''.join(
+        f'<div><span>{esc(str(k))}</span><b>{esc(str(v))}</b></div>' for k, v in params)
+
+    badge_class = {'高': 'high', '中': 'mid', '提示': 'info'}
+    findings = ''.join(
+        f'<li><span class="badge {badge_class.get(item.get("level"), "info")}">'
+        f'{esc(str(item.get("level", "提示")))}</span> '
+        f'<b>{esc(str(item.get("title", "")))}</b><br>'
+        f'<span class="muted">{esc(str(item.get("detail", "")))}</span></li>'
+        for item in analysis.get('anomalies') or [])
+    kpi_html = (
+        '<div class="kpi">'
+        f'<div>总请求<b>{ov.get("total", 0)}</b></div>'
+        f'<div>平均 QPS<b>{ov.get("qps_avg", 0):.2f}</b></div>'
+        f'<div>峰值分钟 QPS<b>{peak.get("qps", 0):.1f}</b></div>'
+        f'<div>P95<b>{lat.get("p95", 0):.0f} ms</b></div>'
+        f'<div>5xx<b>{status_groups.get("5xx", 0)}</b></div>'
+        f'<div>慢请求占比<b>{lat.get("slow_share", 0) * 100:.1f}%</b></div>'
+        '</div>')
+
+    overview_rows = [
+        ['总请求数', str(ov.get('total', 0))],
+        ['平均 QPS', f'{ov.get("qps_avg", 0):.2f}'],
+        ['峰值分钟', f'{peak.get("count", 0)} 次 / 约 {peak.get("qps", 0):.1f} QPS'
+                     f'（{peak.get("bucket") or "—"}）'],
+        ['独立用户 / 匿名请求', f'{ov.get("distinct_users", 0)} / {ov.get("anonymous_requests", 0)}'],
+        ['独立接口 / IP', f'{ov.get("distinct_paths", 0)} / {ov.get("distinct_ips", 0)}'],
+        ['写请求占比', f'{ov.get("write_share", 0) * 100:.1f}%（{ov.get("write_count", 0)} 次）'],
+        ['状态分布', f'2xx {status_groups.get("2xx", 0)} / 3xx {status_groups.get("3xx", 0)} / '
+                     f'4xx {status_groups.get("4xx", 0)} / 5xx {status_groups.get("5xx", 0)}'],
+        ['延迟', f'P50 {lat.get("p50", 0):.0f}ms / P95 {lat.get("p95", 0):.0f}ms / '
+                 f'P99 {lat.get("p99", 0):.0f}ms / Max {lat.get("max", 0):.0f}ms'],
+        [f'慢请求（>{lat.get("slow_threshold_ms", 1000):.0f}ms）',
+         f'{lat.get("slow_count", 0)} 个（{lat.get("slow_share", 0) * 100:.1f}%）'],
+    ]
+    roles = ov.get('roles') or {}
+    if roles:
+        overview_rows.append(['角色占比', roles_text(roles)])
+    if analysis.get('competitions'):
+        overview_rows.append(['比赛分布', '、'.join(
+            f'#{c["competitionId"]} {c["count"]} 次' for c in analysis['competitions'])])
+    if analysis.get('browsers'):
+        overview_rows.append(['浏览器分布', '、'.join(
+            f'{b["browser"]} {b["share"] * 100:.0f}%' for b in analysis['browsers'])])
+
+    sections = [
+        '<h2>关键发现</h2><ul class="findings">' + findings + '</ul>',
+        '<h2>每小时请求分布</h2><div class="chart">'
+        + render_hourly_svg(analysis.get('hourly') or []) + '</div>',
+        '<h2>概览</h2>' + kpi_html + table(['指标', '数值'], overview_rows),
+    ]
+    slow_paths = analysis.get('slow_paths') or []
+    if slow_paths:
+        sections.append('<h2>慢接口 Top 10（按 P95 降序）</h2>' + table(
+            ['方法', '接口', '请求数', 'P50', 'P95', 'P99', 'Max', '慢请求', '5xx'],
+            [[r['method'], r['path'], r['count'], f'{r["p50"]:.1f}', f'{r["p95"]:.1f}',
+              f'{r["p99"]:.1f}', f'{r["max"]:.1f}', r['slow'], r['e5xx']] for r in slow_paths]))
+    else:
+        sections.append('<h2>慢接口 Top 10</h2><p class="muted">没有带耗时的样本</p>')
+    sections.append('<h2>热点接口 Top 15（按请求数降序）</h2>' + table(
+        ['方法', '接口', '请求数', '占比', 'P95', '平均', '5xx', '慢请求'],
+        [[r['method'], r['path'], r['count'], f'{r["share"] * 100:.1f}%',
+          f'{r["p95"]:.1f}', f'{r["avg"]:.1f}', r['e5xx'], r['slow']]
+         for r in analysis.get('top_paths') or []]))
+    sections.append('<h2>状态码分布</h2>' + table(
+        ['状态码', '次数', '占比', '典型接口'],
+        [[row['code'], row['count'], f'{row["share"] * 100:.1f}%',
+          '、'.join(f'{p["label"]}×{p["count"]}' for p in row.get('top_paths') or [])]
+         for row in analysis.get('status_codes') or []]))
+    error_paths = analysis.get('error_paths') or []
+    if error_paths:
+        sections.append('<h2>错误接口</h2>' + table(
+            ['方法', '接口', '请求数', '4xx', '5xx', '429', '5xx 率'],
+            [[r['method'], r['path'], r['count'], r['e4xx'], r['e5xx'], r['e429'],
+              f'{r["e5xx_rate"] * 100:.1f}%'] for r in error_paths]))
+    else:
+        sections.append('<h2>错误接口</h2><p class="muted">样本内没有 4xx/5xx 错误请求。</p>')
+    hourly = [h for h in (analysis.get('hourly') or []) if h.get('count')]
+    if hourly:
+        top_hours = sorted(hourly, key=lambda h: -h['count'])[:8]
+        sections.append('<h2>高峰时段</h2>' + table(
+            ['时段', '请求数', '4xx', '5xx', 'P95'],
+            [[h.get('label') or h.get('hour'), h['count'], h['e4xx'], h['e5xx'],
+              f'{h["p95"]:.0f}'] for h in top_hours]))
+    users = analysis.get('users') or []
+    if users:
+        sections.append('<h2>活跃用户 Top 5</h2>' + table(
+            ['用户', '请求数', '占比', '5xx'],
+            [[u['username'], u['count'], f'{u["share"] * 100:.1f}%', u['e5xx']] for u in users]))
+    sections.append('<h2>建议</h2><ul>'
+                    + ''.join(f'<li>{esc(str(s))}</li>' for s in analysis.get('suggestions') or [])
+                    + '</ul>')
+    return f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>网络日志分析报告</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{{font-family:system-ui,"Microsoft YaHei",sans-serif;margin:28px auto;max-width:1000px;
+padding:0 16px;color:#1f2937;line-height:1.5}}
+h1{{font-size:22px}} h2{{font-size:16px;margin-top:26px}}
+table{{border-collapse:collapse;width:100%;margin:10px 0}}
+th,td{{border:1px solid #e5e7eb;padding:7px 9px;text-align:right;font-size:12.5px}}
+th{{background:#f8fafc}} td:first-child,th:first-child{{text-align:left}}
+.params{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:6px 18px;
+font-size:13px;margin:14px 0}} .params span{{color:#6b7280;margin-right:8px}}
+.kpi{{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0}}
+.kpi div{{border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;min-width:110px;
+font-size:12.5px;color:#6b7280}} .kpi b{{display:block;font-size:19px;color:#111827;margin-top:2px}}
+.chart{{border:1px solid #e5e7eb;border-radius:8px;margin:10px 0;padding:4px 6px}}
+.muted{{color:#6b7280;font-size:12.5px}} ul{{padding-left:20px}} li{{margin:5px 0}}
+.findings li{{margin:8px 0}}
+.badge{{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;
+font-weight:600;margin-right:4px}}
+.badge.high{{background:#fee2e2;color:#b91c1c}} .badge.mid{{background:#fef3c7;color:#92400e}}
+.badge.info{{background:#e0e7ff;color:#3730a3}}
+</style></head><body>
+<h1>网络日志分析报告</h1>
+<div class="params">{param_html}</div>
+{''.join(sections)}
+<p class="muted">统计口径：带浏览器 UA 的 API 请求（已排除压测流量 BCM-LoadTest 与日志查询自身）。
+　生成时间：{esc(datetime.now().astimezone().isoformat(timespec="seconds"))}
+　· bcm-loadtest v{esc(VERSION)}</p>
+</body></html>"""
+
+
+def write_analysis_reports(analysis: dict, config: dict, report_dir: str,
+                           make_html: bool = True) -> dict:
+    report_dir = resolve_report_dir(report_dir)
+    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    md_path = os.path.join(report_dir, f'logs_analysis_{stamp}.md')
+    json_path = os.path.join(report_dir, f'logs_analysis_{stamp}.json')
+    with open(md_path, 'w', encoding='utf-8') as fh:
+        fh.write(render_analysis_markdown(analysis, config))
+    with open(json_path, 'w', encoding='utf-8') as fh:
+        json.dump({'version': 1, 'tool': 'bcm-log-analyzer', 'config': config,
+                   'analysis': analysis}, fh, ensure_ascii=False)
+    html_path = None
+    if make_html:
+        html_path = os.path.join(report_dir, f'logs_analysis_{stamp}.html')
+        with open(html_path, 'w', encoding='utf-8') as fh:
+            fh.write(render_analysis_html(analysis, config))
+    return {'markdown': md_path, 'html': html_path, 'json': json_path, 'dir': report_dir}
+
+
+def _print_analysis_summary(reporter, analysis: dict, paths: dict) -> None:
+    ov = analysis.get('overview') or {}
+    lat = analysis.get('latency') or {}
+    rg = analysis.get('range') or {}
+    peak = ov.get('peak_minute') or {}
+    groups = ov.get('status_groups') or {}
+    reporter.log(f'\n=== 网络日志分析（近 {analysis.get("days")} 天）===')
+    reporter.log(
+        f'样本 {analysis.get("samples", 0)} 条（扫描 {analysis.get("scanned", 0)} 条'
+        + ('，已达采样上限' if analysis.get('truncated') else '') + '）')
+    reporter.log(f'时间范围：{rg.get("from") or "—"} ~ {rg.get("to") or "—"}')
+    reporter.log(
+        f'总请求 {ov.get("total", 0)}　平均 QPS {ov.get("qps_avg", 0):.2f}　'
+        f'峰值分钟 {peak.get("count", 0)} 次（约 {peak.get("qps", 0):.1f} QPS）')
+    reporter.log(
+        f'状态：2xx {groups.get("2xx", 0)}　3xx {groups.get("3xx", 0)}　'
+        f'4xx {groups.get("4xx", 0)}　5xx {groups.get("5xx", 0)}')
+    reporter.log(
+        f'延迟：P50 {lat.get("p50", 0):.0f}ms　P95 {lat.get("p95", 0):.0f}ms　'
+        f'P99 {lat.get("p99", 0):.0f}ms　慢请求 {lat.get("slow_count", 0)} 个'
+        f'（{lat.get("slow_share", 0) * 100:.1f}%）')
+    reporter.log('关键发现：')
+    for item in analysis.get('anomalies') or []:
+        reporter.log(f'  [{item.get("level", "提示")}] {item.get("title", "")}')
+        if item.get('detail'):
+            reporter.log(f'        {item["detail"]}')
+    reporter.log('建议：')
+    for suggestion in analysis.get('suggestions') or []:
+        reporter.log(f'  - {suggestion}')
+    reporter.log(f'\n分析报告已生成：\n  {paths["markdown"]}')
+    if paths.get('html'):
+        reporter.log(f'  {paths["html"]}')
+    reporter.log(f'  {paths["json"]}')
+
+
+def run_log_analysis(args, reporter, stop_event=None) -> dict:
+    """独立任务：登录 → 拉取网络日志 → 智能分析 → 输出 md/html/json 报告。"""
+    days = int(getattr(args, 'analyze_logs', None) or 7)
+    max_rows = int(getattr(args, 'analyze_max_rows', None) or 10000)
+    slow_ms = float(getattr(args, 'slow_threshold_ms', None) or 1000.0)
+    client = HttpClient(
+        args.base_url, insecure=bool(getattr(args, 'insecure', False)),
+        timeout=float(getattr(args, 'timeout', None) or 60.0))
+    try:
+        reporter.log('正在登录…')
+        login_data = api_login(client, args.username, args.password)
+        token = login_data['access']
+        user = login_data.get('user') or {}
+        role = '超级管理员' if user.get('isSuperuser') else (user.get('username') or '已登录用户')
+        reporter.log(f'✓ 登录成功：{user.get("username") or args.username}（{role}）')
+        cid = pick_competition(client, token, getattr(args, 'cid', None))
+        reporter.log(f'✓ 比赛范围：{cid or "未指定（仅全局接口）"}')
+        reporter.log(f'正在拉取网络日志（近 {days} 天，最多 {max_rows} 条）…')
+        rows, meta = fetch_analysis_rows(client, token, days, max_rows, reporter, stop_event)
+        if not rows:
+            raise SystemExit('指定时间范围内没有可分析的网络日志（可增大天数或检查服务端是否开启网络日志）')
+        role_map: dict = {}
+        try:
+            role_map = fetch_user_roles(client, token, cid)
+        except Exception:
+            logger.debug('读取用户角色失败', exc_info=True)
+        reporter.log('正在分析日志…')
+        analysis = analyze_log_rows(
+            rows, role_map=role_map or None, days=days,
+            scanned=meta.get('scanned', 0), truncated=meta.get('truncated', False),
+            slow_threshold_ms=slow_ms)
+        config = {
+            'base_url': args.base_url,
+            'username': args.username,
+            'role': role,
+            'cid': cid,
+            'days': days,
+            'max_rows': max_rows,
+            'slow_threshold_ms': slow_ms,
+        }
+        report_dir = resolve_report_dir(getattr(args, 'report_dir', 'reports/loadtest'))
+        paths = write_analysis_reports(
+            analysis, config, report_dir,
+            make_html=not bool(getattr(args, 'no_html', False)))
+        _print_analysis_summary(reporter, analysis, paths)
+        return {'kind': 'analyze', 'analysis': analysis, 'paths': paths, 'config': config}
+    finally:
+        client.close()
+
+
+def prompt_analyze_if_missing(args) -> None:
+    if not args.base_url:
+        args.base_url = input('目标网址（如 http://127.0.0.1:8000）：').strip()
+    if not args.username:
+        args.username = input('超级管理员账号：').strip()
+    if not args.password:
+        args.password = getpass.getpass('密码（输入不回显）：')
+    if args.timeout is None:
+        args.timeout = 60.0
+    if args.analyze_max_rows is None:
+        args.analyze_max_rows = 10000
+    if args.slow_threshold_ms is None:
+        args.slow_threshold_ms = 1000.0
+
+
+def validate_analyze_args(args) -> str | None:
+    if not args.base_url or not args.username or not args.password:
+        return '缺少网址 / 账号 / 密码'
+    if args.analyze_logs is None or args.analyze_logs < 1:
+        return '--analyze-logs 的天数必须 ≥ 1'
+    if args.analyze_max_rows is None or args.analyze_max_rows < 20:
+        return '--analyze-max-rows 必须 ≥ 20'
+    if args.slow_threshold_ms is None or args.slow_threshold_ms <= 0:
+        return '--slow-threshold-ms 必须 > 0'
+    if args.timeout is None or args.timeout <= 0:
+        return '请求超时必须 > 0 秒'
+    return None
+
+
 # ---------------------------------------------------------------- 入口
 DEFAULT_CONFIG = Path.home() / '.bcm_loadtest.json'
 CONFIG_FIELDS = (
@@ -3367,6 +4321,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help='容量探测 P95 停止阈值 ms（默认 1000）')
     parser.add_argument('--slo-error-rate', dest='slo_error_rate', type=float, default=None,
                         help='容量探测错误率停止阈值 %%（默认 1）')
+    parser.add_argument('--analyze-logs', dest='analyze_logs', type=int, default=None, metavar='DAYS',
+                        help='智能分析最近 DAYS 天的网络日志并输出分析报告（独立运行，不发起压测）')
+    parser.add_argument('--analyze-max-rows', dest='analyze_max_rows', type=int, default=None,
+                        help='网络日志分析最多采样行数（默认 10000）')
+    parser.add_argument('--slow-threshold-ms', dest='slow_threshold_ms', type=float, default=None,
+                        help='日志分析中慢请求阈值 ms（默认 1000）')
     parser.add_argument('--baseline', default=None,
                         help='与指定 JSON 报告对比（默认自动找同模式上一份报告）')
     parser.add_argument('--no-compare', dest='no_compare', action='store_true',
@@ -3406,6 +4366,23 @@ def main() -> int:
         except ImportError as exc:
             parser.error(f'无法加载图形界面模块 loadtest_gui.py：{exc}')
         return loadtest_gui.launch_gui(sys.modules[__name__], initial_report_dir=args.report_dir)
+
+    if args.analyze_logs is not None:
+        apply_saved_config(args)
+        prompt_analyze_if_missing(args)
+        error = validate_analyze_args(args)
+        if error:
+            parser.error(error)
+        reporter = ConsoleReporter()
+        reporter.log(f'\n目标：{args.base_url}　账号：{args.username}')
+        reporter.log(f'任务：智能分析近 {args.analyze_logs} 天网络日志'
+                     f'（最多 {args.analyze_max_rows} 条，慢请求阈值 {args.slow_threshold_ms:g}ms）')
+        try:
+            run_log_analysis(args, reporter)
+        except KeyboardInterrupt:
+            reporter.log('\n已中断')
+            return 130
+        return 0
 
     apply_saved_config(args)
     prompt_if_missing(args)

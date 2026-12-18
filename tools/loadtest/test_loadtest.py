@@ -268,9 +268,96 @@ class CoreHelperTests(unittest.TestCase):
         self.assertFalse(lt._keep_log_row(_log_row('/api/competitions/1/contracts', ua='')))
         self.assertFalse(lt._keep_log_row(_log_row('/api/competitions/1/contracts',
                                                   ua='Mozilla BCM-LoadTest/2.0')))
+        self.assertFalse(lt._keep_log_row(_log_row('/api/competitions/1/contracts',
+                                                  ua='curl/8.21.0')))
         self.assertFalse(lt._keep_log_row(_log_row('/api/health')))
         self.assertFalse(lt._keep_log_row(_log_row('/api/competitions/1/contracts', status=500)))
         self.assertFalse(lt._keep_log_row(_log_row('/api/competitions/1/contracts', method='POST')))
+
+    def test_analyze_log_rows(self):
+        def row(path, status=200, duration=20, method='GET', user_id=2, username='stu',
+                occurred='2026-12-17T10:00:10+08:00', browser='Chrome', comp=1):
+            return {
+                'method': method, 'path': path, 'status': status, 'durationMs': duration,
+                'occurredAt': occurred, 'userId': user_id, 'username': username,
+                'competitionId': comp,
+                'deviceSnapshot': {'ua': 'Mozilla/5.0 Chrome/122', 'browser': browser},
+            }
+
+        rows = [
+            row('/api/competitions/1/contracts', duration=20, occurred='2026-12-17T10:00:05+08:00'),
+            row('/api/competitions/1/contracts', duration=30, occurred='2026-12-17T10:00:20+08:00'),
+            row('/api/competitions/1/contracts', duration=40, occurred='2026-12-17T10:01:20+08:00'),
+            row('/api/competitions/1/contracts', duration=50, occurred='2026-12-17T10:01:40+08:00'),
+            row('/api/competitions/1/contracts', status=500, duration=1500,
+                occurred='2026-12-17T10:02:10+08:00'),
+            row('/api/competitions/1/stock/stocks', duration=30, occurred='2026-12-17T10:02:20+08:00'),
+            row('/api/competitions/1/stock/stocks', duration=40, user_id=1, username='admin',
+                occurred='2026-12-17T10:02:30+08:00'),
+            row('/api/competitions/1/contracts', duration=25, method='POST',
+                occurred='2026-12-17T10:02:40+08:00'),
+        ]
+        analysis = lt.analyze_log_rows(
+            rows, role_map={1: 'SUPERUSER', 2: 'PLAYER'}, days=7, scanned=10,
+            truncated=True, slow_threshold_ms=1000)
+        self.assertEqual(analysis['samples'], 8)
+        self.assertTrue(analysis['truncated'])
+        ov = analysis['overview']
+        self.assertEqual(ov['total'], 8)
+        self.assertEqual(ov['status_groups']['5xx'], 1)
+        self.assertEqual(ov['write_count'], 1)
+        self.assertEqual(ov['distinct_users'], 2)
+        self.assertEqual(ov['roles']['PLAYER'], 0.875)
+        self.assertEqual(ov['roles']['SUPERUSER'], 0.125)
+        self.assertEqual(ov['peak_minute']['count'], 4)
+        self.assertEqual(ov['peak_minute']['bucket'], '2026-12-17T10:02+08:00')
+        self.assertEqual(len(analysis['hourly']), 1)
+        self.assertEqual(analysis['hourly'][0]['count'], 8)
+        self.assertEqual(analysis['hourly'][0]['e5xx'], 1)
+        top = analysis['top_paths'][0]
+        self.assertEqual(top['method'], 'GET')
+        self.assertEqual(top['path'], '/api/competitions/{id}/contracts')
+        self.assertEqual(top['count'], 5)
+        self.assertEqual(top['e5xx'], 1)
+        self.assertEqual(top['p95'], 1500.0)
+        self.assertEqual(analysis['slow_paths'][0]['label'], 'GET /api/competitions/{id}/contracts')
+        self.assertEqual(analysis['error_paths'][0]['e5xx'], 1)
+        self.assertEqual(analysis['latency']['slow_count'], 1)
+        titles = ' '.join(item['title'] for item in analysis['anomalies'])
+        self.assertIn('5xx', titles)
+        self.assertIn('P95 ≥ 500ms', titles)
+        self.assertIn('慢请求', titles)
+        self.assertEqual(analysis['anomalies'][0]['level'], '高')
+        suggestions = '\n'.join(analysis['suggestions'])
+        self.assertIn('--mode auto', suggestions)
+        self.assertIn('--learn-logs 7', suggestions)
+        self.assertIn('--analyze-max-rows', suggestions)
+        # 健康样本：无异常
+        clean_rows = [row(path, duration=10, occurred='2026-12-17T10:00:00+08:00')
+                      for path in ('/api/a', '/api/b', '/api/c', '/api/d')]
+        clean = lt.analyze_log_rows(clean_rows, role_map=None, days=1)
+        self.assertEqual(len(clean['anomalies']), 1)
+        self.assertEqual(clean['anomalies'][0]['title'], '未发现明显异常')
+        self.assertEqual(clean['overview']['roles'], {})
+        self.assertEqual(lt.analyze_log_rows([])['samples'], 0)
+
+    def test_analyze_renders(self):
+        analysis = lt.analyze_log_rows([
+            {'method': 'GET', 'path': '/api/competitions/1/contracts', 'status': 200,
+             'durationMs': 20, 'occurredAt': '2026-12-17T10:00:00+08:00', 'userId': 2,
+             'username': 'stu', 'competitionId': 1,
+             'deviceSnapshot': {'ua': 'Mozilla/5.0 Chrome/122', 'browser': 'Chrome'}},
+        ], role_map={2: 'PLAYER'}, days=7)
+        config = {'base_url': 'http://x', 'username': 'admin', 'role': '超级管理员',
+                  'days': 7}
+        md = lt.render_analysis_markdown(analysis, config)
+        html = lt.render_analysis_html(analysis, config)
+        for needle in ('# 网络日志分析报告', '## 关键发现', '## 概览', '## 慢接口',
+                       '## 热点接口', '## 状态码分布', '## 建议'):
+            self.assertIn(needle, md)
+        self.assertIn('<svg', html)
+        self.assertIn('每小时请求分布', html)
+        self.assertIn('badge', html)
 
     def test_stats_timeline_and_steps(self):
         stats = lt.Stats()
@@ -627,6 +714,48 @@ class MockServerTests(unittest.TestCase):
             self.assertEqual(second['compare']['config_diffs'], [])
             md = Path(second['paths']['markdown']).read_text(encoding='utf-8')
             self.assertIn('## 与上次对比', md)
+
+    def test_analyze_logs_report(self):
+        self.server.log_rows = [
+            _log_row('/api/competitions/1/contracts', duration=20, user_id=2, username='stu'),
+            _log_row('/api/competitions/1/contracts', duration=30, user_id=2, username='stu'),
+            _log_row('/api/competitions/1/contracts', duration=35, user_id=2, username='stu'),
+            _log_row('/api/competitions/1/contracts', duration=40, user_id=2, username='stu'),
+            _log_row('/api/competitions/1/contracts', duration=1500, status=500,
+                     user_id=2, username='stu'),
+            _log_row('/api/competitions/1/stock/stocks', duration=30, user_id=2, username='stu'),
+            _log_row('/api/competitions/1/stock/stocks', duration=40, user_id=1, username='admin'),
+            _log_row('/api/logs/network', duration=10, user_id=2, username='stu'),
+        ]
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        args = lt.build_parser().parse_args([
+            '--base-url', self.base_url, '--username', 'admin', '--password', 'pw',
+            '--analyze-logs', '7', '--report-dir', tmp.name, '--yes', '--no-save'])
+        lt.prompt_analyze_if_missing(args)
+        self.assertIsNone(lt.validate_analyze_args(args))
+        reporter = ListReporter()
+        info = lt.run_log_analysis(args, reporter)
+        self.assertEqual(info['kind'], 'analyze')
+        analysis = info['analysis']
+        self.assertEqual(analysis['samples'], 7)          # 排除 /api/logs/network 自身
+        self.assertEqual(analysis['overview']['status_groups']['5xx'], 1)
+        self.assertEqual(analysis['overview']['roles']['PLAYER'], round(6 / 7, 4))
+        self.assertEqual(analysis['overview']['roles']['SUPERUSER'], round(1 / 7, 4))
+        self.assertTrue(any('5xx' in item['title'] for item in analysis['anomalies']))
+        self.assertTrue(any('--mode auto' in text for text in analysis['suggestions']))
+        paths = info['paths']
+        for key in ('markdown', 'html', 'json'):
+            self.assertTrue(os.path.exists(paths[key]), key)
+        md = Path(paths['markdown']).read_text(encoding='utf-8')
+        self.assertIn('# 网络日志分析报告', md)
+        self.assertIn('关键发现', md)
+        self.assertIn('慢接口', md)
+        html = Path(paths['html']).read_text(encoding='utf-8')
+        self.assertIn('<svg', html)
+        saved = json.loads(Path(paths['json']).read_text(encoding='utf-8'))
+        self.assertEqual(saved['analysis']['samples'], 7)
+        self.assertTrue(any('网络日志分析' in line for line in reporter.logs))
 
     def test_weights_file_still_works(self):
         with tempfile.TemporaryDirectory() as tmp:

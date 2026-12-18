@@ -50,6 +50,10 @@ loadtest.bat --base-url http://127.0.0.1:8000 ^
   --username full_admin --password "***" ^
   --mode duration --users 30 --duration 60 --learn-logs 7 --yes
 
+# 智能分析网络日志（独立运行，不发起压测）：慢接口/错误/热点/异常 + 报告
+loadtest.bat --base-url http://127.0.0.1:8000 ^
+  --username full_admin --password "***" --analyze-logs 7
+
 # 直接重测上次参数；会逐项询问本次参数，回车沿用；完全沿用加 --yes
 loadtest.bat --last --edit
 loadtest.bat --last --yes
@@ -167,8 +171,9 @@ loadtest.bat --save-config my-loadtest.json
 接口占比（按 `路径` 归一化：数字 ID→`{id}`、股票代码→`{code}`，去掉查询串）+ 角色占比。
 
 - 采样上限 `--log-max-rows`（默认 3000，分页每页 200 条）；
-- 只保留：`GET`、2xx/3xx、带浏览器 UA、排除 `BCM-LoadTest` UA（本工具压测流量）、
-  排除 `/api/health`、`/api/auth/*`、`/api/logs/network`；旧版工具/脚本发的无 UA 请求也会被过滤；
+- 只保留：`GET`、2xx/3xx、浏览器 UA（`Mozilla/`）、排除 `BCM-LoadTest` UA（本工具压测流量）、
+  排除 `/api/health`、`/api/auth/*`、`/api/logs/network`；无 UA 的旧版工具 / 脚本以及
+  curl、python-requests 等非浏览器请求也会被过滤；
 - **服务端需包含 `hasUa` / `excludeUa` 两个日志查询参数**（旧服务端会忽略参数，改由客户端过滤，
   若最近压测日志很多可能采样不到足够真实请求）；
 - 画像按日志接口占比重排内置页面动作的权重（共享接口在各动作间均摊，未被动作覆盖但有流量的接口
@@ -176,6 +181,46 @@ loadtest.bat --save-config my-loadtest.json
 - 同时打印并保存日志中的角色占比（参赛代表/管理员/超级管理员，仅展示参考，本工具仍只登录单账号）；
 - 画像自动保存到报告目录 `profile_YYYYMMDD_HHMMSS.json`（可用 `--profile-out` 指定），
   下次可 `--profile 该文件` 直接复用；`--learn-logs` 与 `--profile`、`--weights` 互斥。
+
+## 智能分析网络日志
+
+`--analyze-logs DAYS`：独立运行（不发起压测）——用超管账号分页拉取最近 DAYS 天的网络日志
+（默认最多 `--analyze-max-rows 10000` 条），自动做聚合分析并生成
+`logs_analysis_YYYYMMDD_HHMMSS.md / .html / .json` 报告（HTML 含每小时请求数柱状图与 5xx 标红）。
+
+统计口径：带浏览器 UA（`Mozilla/`）的 API 请求，已排除压测流量（`BCM-LoadTest`）与
+`/api/logs/network` 查询自身；包含全部方法与状态码（不只是 2xx GET）。
+
+报告内容：
+
+- **关键发现**：自动异常/风险识别，按 `[高] / [中] / [提示]` 排序——
+  5xx 服务端错误（整体占比或集中接口）、429 限流、401+403 鉴权/权限失败、
+  404 集中、慢接口（P95 ≥ 500ms 且有一定量）、长尾明显（P99/P50 > 5 且 P99 > 200ms）、
+  慢请求（>`--slow-threshold-ms`，默认 1000ms）占比 ≥ 1%、流量突发（峰值分钟 ≥ 3× 平均）、
+  流量集中（单接口占比 ≥ 40%）；
+- **概览**：总请求、平均 QPS、峰值分钟（时间/次数/QPS）、独立用户与匿名请求、独立接口/IP、
+  写请求占比、状态分布、整体延迟 P50/P95/P99/Max、慢请求数、角色占比、比赛分布、浏览器分布；
+- **慢接口 Top 10**（按 P95 降序）：P50/P95/P99/Max、慢请求数、5xx；
+- **热点接口 Top 15**（按请求数降序）：占比、P95、平均、5xx、慢请求；
+- **状态码分布** 与 **错误接口**（4xx/5xx/429、5xx 率，按方法+归一化路径聚合）；
+- **高峰时段**（请求数最高的 8 个时段及 4xx/5xx/P95）与 **活跃用户 Top 5**；
+- **建议**：优先排查/优化清单，按观测峰值自动给出容量探测命令建议
+  （如按峰值 ~X QPS 推算的 `--mode auto --auto-dimension rps --auto-start/--auto-max/--slo-p95`），
+  并提示可配合 `--learn-logs` 生成流量画像；采样被截断时提示调大 `--analyze-max-rows` 或缩短天数。
+
+```bat
+:: 分析最近 7 天（默认最多 1 万条），慢请求阈值 1000ms
+loadtest.bat --base-url http://127.0.0.1:8000 --username full_admin --password "***" ^
+  --analyze-logs 7
+
+:: 分析最近 1 天、最多 5000 条、慢请求阈值 500ms
+loadtest.bat --base-url http://127.0.0.1:8000 --username full_admin --password "***" ^
+  --analyze-logs 1 --analyze-max-rows 5000 --slow-threshold-ms 500
+```
+
+> 日志列表按时间倒序分页；若数据量超过 `--analyze-max-rows`，分析的是最近 N 条（报告会标注
+> 「已受采样上限截断」）。图形界面里点「分析网络日志」按钮即可运行，复用流量区的
+> 近 N 天 / 最多 M 条与报告目录 / HTML 选项。
 
 ## 报告：时序图 + 基线对比
 
@@ -215,6 +260,9 @@ loadtest_YYYYMMDD_HHMMSS.json   # 机器可读快照（基线对比用）
 | `--learn-logs DAYS` | 从网络日志学习近 DAYS 天真实流量 | 不使用 |
 | `--log-max-rows` | 日志画像最多采样行数 | 3000 |
 | `--profile-out` | 画像保存路径 | 报告目录 `profile_*.json` |
+| `--analyze-logs DAYS` | 智能分析最近 DAYS 天网络日志并出报告（独立运行） | 不使用 |
+| `--analyze-max-rows` | 日志分析最多采样行数 | 10000 |
+| `--slow-threshold-ms` | 日志分析慢请求阈值（ms） | 1000 |
 | `--auto-dimension` | 自动容量探测加压方式：`rps`（开环）/ `users`（并发用户+页面行为流） | rps |
 | `--auto-start` / `--auto-factor` / `--auto-max` | 容量探测起始档 / 每档倍率 / 最高档（RPS 或用户） | 10 / 2.0 / 300 |
 | `--auto-step-seconds` | 容量探测每档秒数 | 15 |
@@ -240,7 +288,8 @@ loadtest_YYYYMMDD_HHMMSS.json   # 机器可读快照（基线对比用）
 
 - 连接：网址、账号、密码（不回显、不保存）、比赛 ID、超时、忽略 HTTPS 证书；
 - 模式与负载：四种模式切换、并发/时长/请求数/RPS、思考均值与分布；
-- 流量与节奏：页面行为流 / 接口权重文件；勾选「从网络日志学习真实流量（近 N 天，最多 M 条）」；
+- 流量与节奏：页面行为流 / 接口权重文件；勾选「从网络日志学习真实流量」按近 N 天 / 最多 M 条生成画像；
+  点「分析网络日志」按钮直接生成网络日志分析报告（复用同样的天数 / 采样行数 / 报告目录设置）；
 - 多阶段压力曲线：表格增删阶段（名称/秒数/起始倍率/结束倍率），可一键「填入示例」；
 - 自动容量探测与 SLO 阈值：加压方式（目标 RPS / 并发用户）、起始档位、倍率、最高档位、
   每档秒数、细化次数、预热秒数、P95/错误率阈值；
@@ -295,7 +344,7 @@ loadtest_YYYYMMDD_HHMMSS.json   # 机器可读快照（基线对比用）
 
 ## 实现说明（维护用）
 
-- `loadtest.py`：核心（探测、行为流、阶段、自动容量探测、日志画像、统计与报告）；
+- `loadtest.py`：核心（探测、行为流、阶段、自动容量探测、日志画像、网络日志分析、统计与报告）；
 - `loadtest_gui.py`：tkinter 图形界面（复用 loadtest.py，无需第三方库）；
 - `loadtest.bat` 是**单文件版**：前半段是批处理（找 Python → 用 PowerShell 把内嵌的
   `loadtest.py` / `loadtest_gui.py` 源码抽到 `%TEMP%` 执行 → 删除临时目录），后半段依次是两份源码；

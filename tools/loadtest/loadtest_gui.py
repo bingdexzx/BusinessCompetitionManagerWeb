@@ -249,7 +249,7 @@ class LoadTestApp:
         ttk.Label(log_row, text='天，最多').pack(side='left')
         self.e_log_rows = ttk.Entry(log_row, textvariable=self.v_log_rows, width=7)
         self.e_log_rows.pack(side='left', padx=4)
-        ttk.Label(log_row, text='条；按浏览器访问占比重排接口权重）').pack(side='left')
+        ttk.Label(log_row, text='条；勾选=按浏览器访问占比学习流量画像，右侧「分析网络日志」按钮=生成分析报告）').pack(side='left')
 
         # 多阶段压力曲线
         phase_frame = ttk.LabelFrame(
@@ -354,6 +354,9 @@ class LoadTestApp:
         self.btn_open = ttk.Button(
             btn_row, text='打开报告', command=self._open_report, state='disabled')
         self.btn_open.pack(side='left', padx=(8, 0))
+        self.btn_analyze = ttk.Button(
+            btn_row, text='分析网络日志', command=self._start_analysis)
+        self.btn_analyze.pack(side='left', padx=(8, 0))
         self.lbl_status = ttk.Label(btn_row, text='填写参数后点击「开始压测」', foreground='#4b5563')
         self.lbl_status.pack(side='left', padx=(16, 0))
         self.progress = ttk.Progressbar(controls, mode='determinate', maximum=100, value=0)
@@ -434,8 +437,8 @@ class LoadTestApp:
         except Exception:
             pass
         learn_on = (not weights_mode) and bool(self.v_learn_logs.get())
-        self._set_enabled(self.e_log_days, learn_on)
-        self._set_enabled(self.e_log_rows, learn_on)
+        self._set_enabled(self.e_log_days, True)
+        self._set_enabled(self.e_log_rows, True)
 
     # ------------------------------------------------------------ 阶段编辑
     def _refresh_phase_tree(self):
@@ -614,6 +617,7 @@ class LoadTestApp:
         self.btn_start.configure(state='disabled')
         self.btn_stop.configure(state='normal')
         self.btn_open.configure(state='disabled')
+        self.btn_analyze.configure(state='disabled')
         self.progress.configure(value=0, maximum=100)
         self.lbl_status.configure(text='准备中…')
         self._reset_chart()
@@ -633,6 +637,68 @@ class LoadTestApp:
                 run_queue.put(('done', info))
             except SystemExit as exc:
                 run_queue.put(('error', str(exc) or '已终止'))
+            except Exception:
+                run_queue.put(('error', traceback.format_exc()))
+
+        self.worker = threading.Thread(target=worker, daemon=True)
+        self.worker.start()
+
+    def _start_analysis(self):
+        """智能分析网络日志（复用连接区与流量区的天数/采样行数/报告目录设置）。"""
+        if self.running:
+            return
+        base_url = self.v_base_url.get().strip()
+        username = self.v_username.get().strip()
+        password = self.v_password.get()
+        if not base_url or not username or not password:
+            self.messagebox.showerror('参数有误', '目标网址、账号、密码都必须填写')
+            return
+        try:
+            days = int(self.v_log_days.get().strip() or 7)
+            max_rows = int(self.v_log_rows.get().strip() or 3000)
+            timeout = float(self.v_timeout.get().strip() or 60)
+            cid_raw = self.v_cid.get().strip()
+            cid = int(cid_raw) if cid_raw else None
+        except ValueError:
+            self.messagebox.showerror('参数有误', '日志天数 / 采样行数 / 超时 / 比赛 ID 必须是数字')
+            return
+        if days < 1 or max_rows < 20:
+            self.messagebox.showerror('参数有误', '日志天数需 ≥ 1，采样行数需 ≥ 20')
+            return
+        args = types.SimpleNamespace(
+            base_url=base_url, username=username, password=password, cid=cid,
+            insecure=bool(self.v_insecure.get()), timeout=timeout,
+            analyze_logs=days, analyze_max_rows=max_rows, slow_threshold_ms=1000.0,
+            report_dir=self.v_report_dir.get().strip() or 'reports/loadtest',
+            no_html=not bool(self.v_html.get()))
+        self._clear_log()
+        self._append_log(
+            f'开始分析近 {days} 天网络日志（目标 {base_url}，最多 {max_rows} 条）…')
+        self.running = True
+        self.last_result = None
+        self.report_paths = {}
+        self.stop_event = threading.Event()
+        self.btn_start.configure(state='disabled')
+        self.btn_analyze.configure(state='disabled')
+        self.btn_stop.configure(state='normal')
+        self.btn_open.configure(state='disabled')
+        self.progress.configure(value=0, maximum=100)
+        self.lbl_status.configure(text='日志分析中…')
+        self._reset_chart()
+        run_queue: queue.Queue = queue.Queue()
+        self.event_queue = run_queue
+
+        def worker():
+            reporter = GuiReporter(run_queue)
+            try:
+                info = self.core.run_log_analysis(args, reporter, self.stop_event)
+                run_queue.put(('done', info))
+            except SystemExit as exc:
+                message = str(exc) or '已终止'
+                if message == '已取消分析':
+                    run_queue.put(('done', {'cancelled': True}))
+                else:
+                    run_queue.put(('error', message))
             except Exception:
                 run_queue.put(('error', traceback.format_exc()))
 
@@ -676,6 +742,7 @@ class LoadTestApp:
     def _on_done(self, info):
         self.running = False
         self.btn_start.configure(state='normal')
+        self.btn_analyze.configure(state='normal')
         self.btn_stop.configure(state='disabled')
         if not isinstance(info, dict) or info.get('cancelled'):
             self.lbl_status.configure(text='已停止')
@@ -684,6 +751,13 @@ class LoadTestApp:
         self.last_result = info
         self.report_paths = info.get('paths') or {}
         self.progress.configure(value=self.progress['maximum'])
+        if info.get('kind') == 'analyze':
+            self.lbl_status.configure(
+                text=f'分析完成：{info.get("analysis", {}).get("samples", 0)} 条样本')
+            if self.report_paths.get('markdown') or self.report_paths.get('html'):
+                self.btn_open.configure(state='normal')
+            self._append_log('日志分析完成')
+            return
         self.lbl_status.configure(
             text=f'完成：{info.get("summary", {}).get("total", 0)} 请求')
         if self.report_paths.get('markdown') or self.report_paths.get('html'):
@@ -693,11 +767,12 @@ class LoadTestApp:
     def _on_error(self, message):
         self.running = False
         self.btn_start.configure(state='normal')
+        self.btn_analyze.configure(state='normal')
         self.btn_stop.configure(state='disabled')
         self.lbl_status.configure(text='失败')
         text = str(message)
         self._append_log(f'[错误] {text}')
-        self.messagebox.showerror('压测失败', text[:2000])
+        self.messagebox.showerror('操作失败', text[:2000])
 
     def _poll_live(self):
         try:
