@@ -3,13 +3,19 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import re
 import statistics
+import struct
 import sys
 import tempfile
 import threading
+import types
 import unittest
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -37,12 +43,15 @@ class ListReporter:
 
 # ---------------------------------------------------------------- 模拟服务端
 def _log_row(path, ua='Mozilla/5.0 (Windows NT 10.0) Chrome/122.0 Safari/537.36',
-             user_id=2, username='stu', status=200, duration=20, method='GET'):
+             user_id=2, username='stu', status=200, duration=20, method='GET',
+             occurred=None, competition_id=1):
+    if occurred is None:
+        occurred = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
     return {
-        'id': 1, 'traceId': 'trace', 'occurredAt': '2026-12-17T10:00:00+08:00',
+        'id': 1, 'traceId': 'trace', 'occurredAt': occurred,
         'method': method, 'path': path, 'query': '', 'status': status,
         'durationMs': duration, 'ip': '127.0.0.1', 'userId': user_id,
-        'username': username, 'competitionId': 1,
+        'username': username, 'competitionId': competition_id,
         'deviceSnapshot': {'ua': ua, 'os': 'Windows 10/11', 'browser': 'Chrome',
                            'screen': '1920x1080', 'ip': '127.0.0.1'},
     }
@@ -76,21 +85,108 @@ class MockHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self):
+    def _read_json(self):
         length = int(self.headers.get('Content-Length') or 0)
-        if length:
-            self.rfile.read(length)
-        if self.path == '/api/auth/login':
-            self._send(200, {'access': 'mock-token',
-                             'user': {'username': 'admin', 'isSuperuser': True}})
-        else:
-            self._send(404, {'detail': 'not found'})
+        raw = self.rfile.read(length) if length else b''
+        try:
+            return json.loads(raw.decode('utf-8')) if raw else {}
+        except ValueError:
+            return {}
+
+    def do_POST(self):
+        data = self._read_json()
+        path = urlparse(self.path).path
+        if path == '/api/auth/login':
+            username = str(data.get('username') or 'admin')
+            self._send(200, {'access': f'tok-{username}',
+                             'user': {'username': username,
+                                      'isSuperuser': username == 'admin'}})
+            return
+        if path.endswith('/stock/accounts') and '/competitions/' in path:
+            name = str(data.get('name') or '')
+            with self.server.lock:
+                self.server.account_seq += 1
+                account_id = self.server.account_seq
+                self.server.accounts[account_id] = {
+                    'id': account_id, 'name': name, 'companyId': data.get('companyId')}
+            return self._send(201, {'id': account_id, 'name': name})
+        self._send(404, {'detail': 'not found'})
+
+    def do_PATCH(self):
+        data = self._read_json()
+        path = urlparse(self.path).path
+        match = re.match(r'^/api/competitions/\d+/stock/accounts/(\d+)$', path)
+        if match:
+            aid = int(match.group(1))
+            with self.server.lock:
+                account = self.server.accounts.get(aid)
+                if account and data.get('name'):
+                    account['name'] = data['name']
+            return self._send(200, account or {'ok': True})
+        self._send(404, {'detail': 'not found'})
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        match = re.match(r'^/api/competitions/\d+/stock/accounts/(\d+)$', path)
+        if match:
+            aid = int(match.group(1))
+            with self.server.lock:
+                exists = self.server.accounts.pop(aid, None)
+            return self._send(200 if exists else 404, {'ok': bool(exists)})
+        self._send(404, {'detail': 'not found'})
+
+    def _handle_ws(self):
+        key = self.headers.get('Sec-WebSocket-Key', '')
+        accept = base64.b64encode(hashlib.sha1(
+            (key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode('ascii')
+        ).digest()).decode('ascii')
+        response = (
+            'HTTP/1.1 101 Switching Protocols\r\n'
+            'Upgrade: websocket\r\n'
+            'Connection: Upgrade\r\n'
+            f'Sec-WebSocket-Accept: {accept}\r\n\r\n')
+        self.wfile.write(response.encode('ascii'))
+        self.wfile.flush()
+        self.close_connection = True
+        try:
+            self.wfile.write(b'\x81\x05hello')
+            self.wfile.write(b'\x89\x04ping')
+            self.wfile.flush()
+            self.connection.settimeout(3)
+            while True:
+                header = self.rfile.read(2)
+                if len(header) < 2:
+                    break
+                b1, b2 = header[0], header[1]
+                opcode = b1 & 0x0F
+                length = b2 & 0x7F
+                if length == 126:
+                    length = struct.unpack('!H', self.rfile.read(2))[0]
+                elif length == 127:
+                    length = struct.unpack('!Q', self.rfile.read(8))[0]
+                if b2 & 0x80:
+                    self.rfile.read(4)
+                if length:
+                    self.rfile.read(length)
+                if opcode == 0xA:
+                    with self.server.lock:
+                        self.server.ws_pongs += 1
+                if opcode == 0x8:
+                    break
+        except Exception:
+            pass
 
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
         self.server.requests.append(path)
+        auth = self.headers.get('Authorization') or ''
+        if auth:
+            with self.server.lock:
+                self.server.auth_headers.add(auth)
+        if (self.headers.get('Upgrade') or '').lower() == 'websocket':
+            return self._handle_ws()
         if self.server.fail_after is not None:
             self.server.served += 1
             if self.server.served > self.server.fail_after:
@@ -129,10 +225,54 @@ class MockHandler(BaseHTTPRequestHandler):
             items = [r for r in items
                      if exclude.lower() not in
                      ((r.get('deviceSnapshot') or {}).get('ua') or '').lower()]
+
+        def parse_dt(value):
+            text = str(value or '').replace('Z', '+00:00')
+            try:
+                dt = datetime.fromisoformat(text)
+            except ValueError:
+                return None
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt
+
+        from_raw = (query.get('from') or [''])[0]
+        to_raw = (query.get('to') or [''])[0]
+        if from_raw or to_raw:
+            from_dt = parse_dt(from_raw) if from_raw else None
+            to_dt = parse_dt(to_raw) if to_raw else None
+
+            def in_time(row):
+                rt = parse_dt(row.get('occurredAt'))
+                if rt is None:
+                    return False
+                if from_dt and rt < from_dt:
+                    return False
+                if to_dt and rt > to_dt:
+                    return False
+                return True
+
+            items = [r for r in items if in_time(r)]
+        path_sub = (query.get('path') or [''])[0].lower()
+        if path_sub:
+            items = [r for r in items if path_sub in str(r.get('path') or '').lower()]
+        comp = (query.get('competitionId') or [''])[0]
+        if comp:
+            items = [r for r in items if str(r.get('competitionId')) == str(comp)]
+        uid = (query.get('userId') or [''])[0]
+        if uid:
+            items = [r for r in items if str(r.get('userId')) == str(uid)]
+        method = (query.get('method') or [''])[0].upper()
+        if method:
+            items = [r for r in items if str(r.get('method') or '').upper() == method]
+        status = (query.get('status') or [''])[0]
+        if status.isdigit():
+            items = [r for r in items if str(r.get('status')) == status]
+        total = len(items)
         limit = min(int((query.get('limit') or ['50'])[0] or 50), 200)
         offset = max(0, int((query.get('offset') or ['0'])[0] or 0))
         rows = items[offset:offset + limit]
-        self._send(200, {'items': rows, 'total': len(items)})
+        self._send(200, {'items': rows, 'total': total})
 
 
 def parse_args(base_url: str, *argv: str):
@@ -359,6 +499,200 @@ class CoreHelperTests(unittest.TestCase):
         self.assertIn('每小时请求分布', html)
         self.assertIn('badge', html)
 
+    def test_stats_wire_merge(self):
+        a = lt.Stats()
+        a.started_at = 1000.0
+        a.begin_step(0)
+        a.record('A', 10.0, 200, at=1000.2)
+        a.record('A', 30.0, 500, at=1001.2)
+        b = lt.Stats()
+        b.started_at = 1000.0
+        b.begin_step(0)
+        b.record('A', 20.0, 200, at=1000.3)
+        a.merge_wire(b.to_wire())
+        summary = lt.summarize(a)
+        self.assertEqual(summary['total'], 3)
+        self.assertEqual(summary['errors'], 1)
+        self.assertEqual([t['count'] for t in summary['timeline']], [2, 1])
+        step = a.step_summary(0)
+        self.assertEqual(step['count'], 3)
+        self.assertEqual(step['errors'], 1)
+        self.assertEqual(step['statuses'][200], 2)
+
+    def test_evaluate_stage_client_bottleneck_hint(self):
+        args = types.SimpleNamespace(slo_p95=1000.0, slo_error_rate=1.0)
+        metric = {'count': 50, 'errors': 0, 'statuses': {200: 50}, 'p50': 5.0,
+                  'p95': 20.0, 'p99': 30.0, 'max': 40.0}
+        reason, _ = lt._evaluate_stage(metric, qps=50.0, target=100.0, dimension='rps',
+                                       args=args, drained=True, aborted=False)
+        self.assertIn('压测端', reason)
+        self.assertEqual(lt._bottleneck_label(reason),
+                         '压测端瓶颈（客户端发压能力不足，可加 --client-procs）')
+        slow_metric = dict(metric, p95=800.0, p50=400.0)
+        reason2, _ = lt._evaluate_stage(slow_metric, qps=50.0, target=100.0, dimension='rps',
+                                        args=args, drained=True, aborted=False)
+        self.assertIn('系统饱和', reason2)
+
+    def test_compare_analysis_and_render(self):
+        def row(path, duration=20, status=200, occurred='2026-12-17T10:00:00+08:00'):
+            return {'method': 'GET', 'path': path, 'status': status, 'durationMs': duration,
+                    'occurredAt': occurred, 'userId': 2, 'username': 'stu',
+                    'competitionId': 1,
+                    'deviceSnapshot': {'ua': 'Mozilla/5.0 Chrome/122', 'browser': 'Chrome'}}
+        base = lt.analyze_log_rows([row('/api/competitions/1/contracts', 20, 200),
+                                    row('/api/competitions/1/stock/stocks', 30, 200)],
+                                   role_map={2: 'PLAYER'}, days=7)
+        cur = lt.analyze_log_rows([row('/api/competitions/1/contracts', 900, 500),
+                                   row('/api/competitions/1/stock/stocks', 30, 200)],
+                                  role_map={2: 'PLAYER'}, days=7)
+        cfg = {'days': 7, 'max_rows': 10000, 'slow_threshold_ms': 1000}
+        base_doc = {'config': dict(cfg, days=3), 'analysis': base}
+        compare = lt.compare_analysis(cur, cfg, base_doc, 'base.json')
+        states = {m['name']: m['state'] for m in compare['metrics']}
+        self.assertEqual(states['P95 (ms)'], 'worse')
+        self.assertEqual(states['5xx 率'], 'worse')
+        self.assertEqual(compare['baseline_generated_at'], base['generated_at'])
+        self.assertTrue(any('分析天数' in d for d in compare['config_diffs']))
+        self.assertTrue(any('P95 (ms) 变差' in n for n in compare['notes']))
+        self.assertTrue(any('分析天数' in n for n in compare['notes']))
+        md = lt.render_analysis_markdown(cur, {'base_url': 'http://x', 'username': 'admin'},
+                                         compare)
+        html = lt.render_analysis_html(cur, {'base_url': 'http://x', 'username': 'admin'},
+                                       compare)
+        self.assertIn('## 与上次对比', md)
+        self.assertIn('P95 (ms)', md)
+        self.assertIn('与上次对比', html)
+        self.assertIn('变差', html)
+
+    def test_apply_from_analysis_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'logs_analysis_x.json')
+            Path(path).write_text(json.dumps({
+                'config': {'base_url': 'http://from-analysis', 'username': 'admin',
+                           'cid': 63, 'days': 7, 'max_rows': 10000,
+                           'slow_threshold_ms': 1000},
+                'analysis': {
+                    'overview': {'peak_minute': {'qps': 20.0, 'count': 1200}},
+                    'latency': {'p95': 320.0},
+                    'suggestions': [],
+                },
+            }, ensure_ascii=False), encoding='utf-8')
+            parser = lt.build_parser()
+            args = parser.parse_args(['--from-analysis', path, '--password', 'pw', '--yes',
+                                      '--no-save'])
+            lt.apply_from_analysis(args)
+            self.assertEqual(args.base_url, 'http://from-analysis')
+            self.assertEqual(args.username, 'admin')
+            self.assertEqual(args.cid, 63)
+            self.assertEqual(args.mode, 'auto')
+            self.assertEqual(args.auto_dimension, 'rps')
+            self.assertEqual(args.auto_start, 10.0)
+            self.assertEqual(args.auto_max, 40.0)
+            self.assertEqual(args.slo_p95, 320.0)
+            lt.prompt_if_missing(args)
+            self.assertIsNone(lt.validate_args(args))
+            # 显式参数优先
+            args2 = parser.parse_args([
+                '--from-analysis', path, '--password', 'pw', '--yes', '--no-save',
+                '--mode', 'duration', '--duration', '5', '--users', '2',
+                '--base-url', 'http://explicit', '--slo-p95', '500'])
+            lt.apply_from_analysis(args2)
+            self.assertEqual(args2.base_url, 'http://explicit')
+            self.assertEqual(args2.mode, 'duration')
+            self.assertEqual(args2.slo_p95, 500.0)
+            self.assertIsNone(args2.auto_max)  # 非 auto 模式不填容量参数
+
+    def test_capacity_summary_confirm(self):
+        base_steps = [
+            {'kind': 'coarse', 'dimension': 'rps', 'target_rps': 10.0, 'target': 10.0,
+             'qps': 10.0, 'p95': 20.0, 'passed': True, 'stop_reason': None},
+            {'kind': 'coarse', 'dimension': 'rps', 'target_rps': 20.0, 'target': 20.0,
+             'qps': 15.0, 'p95': 800.0, 'passed': False,
+             'stop_reason': 'P95 800ms 超过阈值 500ms'},
+        ]
+        confirm_pass = dict(base_steps[0], kind='confirm')
+        cap = lt.capacity_summary(base_steps + [confirm_pass], {'mode': 'auto'})
+        self.assertTrue(cap['confirmed'])
+        self.assertEqual(cap['best_target'], 10.0)
+        self.assertEqual(cap['limit_target'], 20.0)
+        notes = []
+        lt._auto_notes(base_steps + [confirm_pass], notes, cap)
+        self.assertTrue(any('复测确认通过' in n for n in notes))
+        # 复测失败：无更低通过档 → 未测出稳定上限
+        confirm_fail = {'kind': 'confirm', 'dimension': 'rps', 'target_rps': 10.0,
+                        'target': 10.0, 'qps': 5.0, 'p95': 900.0, 'passed': False,
+                        'stop_reason': 'P95 900ms 超过阈值 500ms'}
+        cap2 = lt.capacity_summary(base_steps + [confirm_fail], {'mode': 'auto'})
+        self.assertFalse(cap2['supported'])
+        self.assertFalse(cap2['confirmed'])
+        self.assertIn('复测未通过', cap2['reason'])
+        notes2 = []
+        lt._auto_notes(base_steps + [confirm_fail], notes2, cap2)
+        self.assertTrue(any('复测' in n for n in notes2))
+        # 复测失败但有更低通过档 → 上限下调
+        lower = {'kind': 'coarse', 'dimension': 'rps', 'target_rps': 5.0, 'target': 5.0,
+                 'qps': 5.0, 'p95': 15.0, 'passed': True, 'stop_reason': None}
+        steps3 = [lower] + base_steps + [confirm_fail]
+        cap3 = lt.capacity_summary(steps3, {'mode': 'auto'})
+        self.assertTrue(cap3['supported'])
+        self.assertEqual(cap3['best_target'], 5.0)
+        self.assertEqual(cap3['limit_target'], 10.0)
+        self.assertFalse(cap3['confirmed'])
+        self.assertIn('P95', cap3['confirm_reason'])
+
+    def test_accounts_file_and_static_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'acc.json')
+            Path(path).write_text(json.dumps([
+                {'username': 'stu1', 'password': 'pw1'},
+                {'username': 'stu2', 'password': 'pw2'},
+            ]), encoding='utf-8')
+            accounts = lt.load_accounts_file(path)
+            self.assertEqual([a['username'] for a in accounts], ['stu1', 'stu2'])
+            Path(path).write_text(json.dumps({'accounts': [
+                {'username': 'u', 'password': 'p'}]}), encoding='utf-8')
+            self.assertEqual(len(lt.load_accounts_file(path)), 1)
+            for bad in ('[]', '[{"username": "x"}]', 'not json'):
+                Path(path).write_text(bad, encoding='utf-8')
+                with self.assertRaises(SystemExit):
+                    lt.load_accounts_file(path)
+        args = types.SimpleNamespace(static_paths='/index.html, favicon.ico,/index.html')
+        self.assertEqual(lt._parse_static_paths(args), ['/index.html', '/favicon.ico'])
+        self.assertEqual(lt._parse_static_paths(types.SimpleNamespace(static_paths=None)), [])
+
+    def test_compare_analysis_with_loadtest(self):
+        rows = [
+            {'method': 'GET', 'path': '/api/competitions/1/stock/stocks', 'status': 200,
+             'durationMs': 50, 'occurredAt': '2026-12-17T10:00:00+08:00', 'userId': 2,
+             'username': 'stu', 'competitionId': 1,
+             'deviceSnapshot': {'ua': 'Mozilla/5.0', 'browser': 'Chrome'}},
+            {'method': 'GET', 'path': '/api/competitions/1/contracts', 'status': 200,
+             'durationMs': 80, 'occurredAt': '2026-12-17T10:00:01+08:00', 'userId': 2,
+             'username': 'stu', 'competitionId': 1,
+             'deviceSnapshot': {'ua': 'Mozilla/5.0', 'browser': 'Chrome'}},
+            {'method': 'GET', 'path': '/api/competitions/1/contracts', 'status': 200,
+             'durationMs': 90, 'occurredAt': '2026-12-17T10:00:02+08:00', 'userId': 2,
+             'username': 'stu', 'competitionId': 1,
+             'deviceSnapshot': {'ua': 'Mozilla/5.0', 'browser': 'Chrome'}},
+        ]
+        analysis = lt.analyze_log_rows(rows, role_map={2: 'PLAYER'}, days=7)
+        loadtest_report = {
+            'config': {'mode': 'duration', 'started_at': 't0', 'base_url': 'http://x',
+                       'endpoints': [
+                           {'label': '股票行情', 'method': 'GET',
+                            'path': '/api/competitions/{id}/stock/stocks'},
+                           {'label': '合同列表', 'method': 'GET',
+                            'path': '/api/competitions/{id}/contracts'}]},
+            'summary': {'total': 100, 'rows': [
+                {'label': '股票行情', 'count': 95, 'p95': 30},
+                {'label': '合同列表', 'count': 5, 'p95': 20},
+            ]},
+        }
+        result = lt.compare_analysis_with_loadtest(analysis, loadtest_report)
+        self.assertEqual(result['covered_endpoints'], 2)
+        self.assertEqual([i['label'] for i in result['under_covered']], ['合同列表'])
+        self.assertIsNone(lt.compare_analysis_with_loadtest(analysis, {'config': {}, 'summary': {}}))
+
     def test_stats_timeline_and_steps(self):
         stats = lt.Stats()
         stats.started_at = 1000.0
@@ -520,6 +854,11 @@ class MockServerTests(unittest.TestCase):
         cls.server.log_rows = list(DEFAULT_LOG_ROWS)
         cls.server.fail_after = None
         cls.server.served = 0
+        cls.server.lock = threading.Lock()
+        cls.server.auth_headers = set()
+        cls.server.accounts = {}
+        cls.server.account_seq = 0
+        cls.server.ws_pongs = 0
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base_url = f'http://127.0.0.1:{cls.server.server_address[1]}'
@@ -534,6 +873,11 @@ class MockServerTests(unittest.TestCase):
         self.server.requests.clear()
         self.server.fail_after = None
         self.server.served = 0
+        with self.server.lock:
+            self.server.auth_headers = set()
+            self.server.accounts = {}
+            self.server.account_seq = 0
+            self.server.ws_pongs = 0
 
     def _run(self, *argv, report_dir=None):
         tmp = None
@@ -589,7 +933,7 @@ class MockServerTests(unittest.TestCase):
         _, result, info, _ = self._run(
             '--mode', 'auto', '--users', '20', '--auto-start', '10',
             '--auto-factor', '2', '--auto-max', '40', '--auto-step-seconds', '0.35',
-            '--auto-warmup-seconds', '0', '--auto-refine', '2',
+            '--auto-warmup-seconds', '0', '--no-auto-confirm', '--auto-refine', '2',
             '--slo-p95', '5000', '--slo-error-rate', '10', '--no-compare')
         steps = result['steps']
         self.assertEqual([s['target_rps'] for s in steps], [10, 20, 40])
@@ -611,7 +955,7 @@ class MockServerTests(unittest.TestCase):
         _, result, info, _ = self._run(
             '--mode', 'auto', '--users', '10', '--auto-start', '10',
             '--auto-factor', '2', '--auto-max', '80', '--auto-step-seconds', '0.35',
-            '--auto-warmup-seconds', '0', '--slo-p95', '0.0001', '--slo-error-rate', '10',
+            '--auto-warmup-seconds', '0', '--no-auto-confirm', '--slo-p95', '0.0001', '--slo-error-rate', '10',
             '--no-compare')
         steps = result['steps']
         self.assertEqual(len(steps), 1)
@@ -630,7 +974,7 @@ class MockServerTests(unittest.TestCase):
         _, result, info, _ = self._run(
             '--mode', 'auto', '--auto-dimension', 'users', '--users', '20',
             '--auto-start', '5', '--auto-factor', '2', '--auto-max', '20',
-            '--auto-step-seconds', '0.5', '--auto-warmup-seconds', '0',
+            '--auto-step-seconds', '0.5', '--auto-warmup-seconds', '0', '--no-auto-confirm',
             '--auto-refine', '1', '--slo-p95', '5000', '--slo-error-rate', '10',
             '--think', '0.1', '--think-dist', 'fixed', '--journeys', journey_path,
             '--no-compare')
@@ -654,7 +998,7 @@ class MockServerTests(unittest.TestCase):
             self.base_url, '--report-dir', tmp.name,
             '--mode', 'auto', '--users', '20', '--auto-start', '5',
             '--auto-factor', '2', '--auto-max', '80', '--auto-step-seconds', '0.5',
-            '--auto-warmup-seconds', '0', '--auto-refine', '2',
+            '--auto-warmup-seconds', '0', '--no-auto-confirm', '--auto-refine', '2',
             '--slo-p95', '1000', '--slo-error-rate', '10', '--no-compare')
         session = lt.prepare_session(args, reporter)
         # 前 5 个请求正常，之后全部 503 → 5 RPS 档通过、10 RPS 档错误率超标
@@ -756,6 +1100,284 @@ class MockServerTests(unittest.TestCase):
         saved = json.loads(Path(paths['json']).read_text(encoding='utf-8'))
         self.assertEqual(saved['analysis']['samples'], 7)
         self.assertTrue(any('网络日志分析' in line for line in reporter.logs))
+        self.assertIn('已生成流量画像', md)
+        # 联动：同时生成可复用的流量画像（6 条 2xx GET：4 contracts + 2 stocks）
+        profile_path = info['profile_path']
+        self.assertTrue(profile_path and os.path.exists(profile_path), profile_path)
+        profile = lt.load_profile(profile_path)
+        self.assertEqual(profile['samples'], 6)
+        self.assertEqual(saved['analysis']['profile']['samples'], 6)
+        self.assertIsNone(info['compare'])
+        # 第二次分析：自动找上一份分析报告对比
+        args2 = lt.build_parser().parse_args([
+            '--base-url', self.base_url, '--username', 'admin', '--password', 'pw',
+            '--analyze-logs', '7', '--report-dir', tmp.name, '--yes', '--no-save'])
+        lt.prompt_analyze_if_missing(args2)
+        info2 = lt.run_log_analysis(args2, ListReporter())
+        self.assertIsNotNone(info2['compare'])
+        self.assertEqual(info2['compare']['config_diffs'], [])
+        md2 = Path(info2['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertIn('## 与上次对比', md2)
+
+    def test_rps_mode_multiprocess(self):
+        _, result, _, _ = self._run(
+            '--mode', 'rps', '--rps', '20', '--duration', '0.8', '--users', '6',
+            '--client-procs', '2', '--no-compare')
+        total = result['summary']['total']
+        self.assertGreater(total, 6)
+        self.assertLess(total, 30)
+        self.assertEqual(result['config']['client_procs'], 2)
+        self.assertGreater(result['config']['client_cpu_seconds'], 0)
+
+    def test_auto_mode_multiprocess(self):
+        _, result, info, _ = self._run(
+            '--mode', 'auto', '--auto-start', '10', '--auto-factor', '2',
+            '--auto-max', '20', '--auto-step-seconds', '0.5', '--auto-warmup-seconds', '0', '--no-auto-confirm',
+            '--auto-refine', '1', '--users', '10', '--client-procs', '2',
+            '--slo-p95', '5000', '--slo-error-rate', '10', '--no-compare')
+        steps = result['steps']
+        self.assertEqual([s['target_rps'] for s in steps], [10.0, 20.0])
+        self.assertTrue(all(s['passed'] for s in steps), steps)
+        self.assertTrue(steps[-1].get('reached_max'))
+        self.assertEqual(result['config']['client_procs'], 2)
+        self.assertTrue(info['capacity']['supported'])
+        self.assertEqual(info['capacity']['best_target'], 20.0)
+        self.assertGreater(result['summary']['total'], 0)
+
+    def test_auto_mode_multiprocess_users(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        journey_path = os.path.join(tmp.name, 'j.json')
+        Path(journey_path).write_text(json.dumps({
+            'journeys': [{'label': '单接口', 'weight': 1, 'requests': ['股票行情']}],
+        }, ensure_ascii=False), encoding='utf-8')
+        _, result, info, _ = self._run(
+            '--mode', 'auto', '--auto-dimension', 'users', '--users', '10',
+            '--auto-start', '4', '--auto-factor', '2', '--auto-max', '8',
+            '--auto-step-seconds', '0.5', '--auto-warmup-seconds', '0', '--no-auto-confirm',
+            '--auto-refine', '1', '--slo-p95', '5000', '--slo-error-rate', '10',
+            '--think', '0.1', '--think-dist', 'fixed', '--journeys', journey_path,
+            '--client-procs', '2', '--no-compare')
+        steps = result['steps']
+        self.assertEqual([s['target_users'] for s in steps], [4, 8])
+        self.assertTrue(all(s['passed'] for s in steps), steps)
+        self.assertEqual(info['capacity']['dimension'], 'users')
+        self.assertEqual(info['capacity']['best_target'], 8)
+
+    def test_auto_mode_auto_slo_and_confirm(self):
+        _, result, info, _ = self._run(
+            '--mode', 'auto', '--auto-start', '5', '--auto-factor', '2', '--auto-max', '5',
+            '--auto-step-seconds', '0.4', '--auto-warmup-seconds', '0.3',
+            '--auto-refine', '0', '--users', '10', '--slo-error-rate', '10', '--no-compare')
+        auto_cfg = result['config']['auto']
+        self.assertTrue(auto_cfg['slo_p95_auto'])
+        self.assertEqual(auto_cfg['slo_p95'], 200.0)
+        self.assertGreater(auto_cfg['baseline_p95'], 0)
+        steps = result['steps']
+        self.assertEqual([s['kind'] for s in steps], ['coarse', 'confirm'])
+        self.assertEqual([s['target_rps'] for s in steps], [5.0, 5.0])
+        self.assertTrue(all(s['passed'] for s in steps), steps)
+        self.assertTrue(steps[0].get('reached_max'))
+        self.assertTrue(info['capacity']['confirmed'])
+        self.assertEqual(info['capacity']['best_target'], 5.0)
+        self.assertTrue(any('复测确认通过' in n for n in info['verdict']))
+        md = Path(info['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertIn('自动推导', md)
+        self.assertIn('复测', md)
+
+    def test_auto_mode_confirm_fail(self):
+        reporter = ListReporter()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        args = parse_args(
+            self.base_url, '--report-dir', tmp.name,
+            '--mode', 'auto', '--users', '20', '--auto-start', '5', '--auto-factor', '2',
+            '--auto-max', '5', '--auto-step-seconds', '0.4', '--auto-warmup-seconds', '0',
+            '--auto-refine', '0', '--slo-p95', '1000', '--slo-error-rate', '10',
+            '--no-compare')
+        session = lt.prepare_session(args, reporter)
+        self.server.served = 0
+        self.server.fail_after = 2
+        stats = lt.Stats()
+        stats.started_at = __import__('time').time()
+        token_holder = {'token': session.token, 'lock': threading.Lock(),
+                        'credentials': (session.username, session.password)}
+        steps = lt.run_auto_mode(session, args, stats, token_holder, reporter,
+                                 threading.Event())
+        self.assertEqual([s['kind'] for s in steps], ['coarse', 'confirm'])
+        self.assertTrue(steps[0]['passed'])
+        self.assertFalse(steps[1]['passed'])
+        self.assertIn('错误率', steps[1]['stop_reason'])
+        cap = lt.capacity_summary(steps, {'mode': 'auto'})
+        self.assertFalse(cap['supported'])
+        self.assertIn('复测未通过', cap['reason'])
+
+    def test_accounts_pool(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, 'accounts.json')
+        Path(path).write_text(json.dumps([
+            {'username': 'stu1', 'password': 'pw1'},
+            {'username': 'stu2', 'password': 'pw2'},
+        ]), encoding='utf-8')
+        # 登录池在 prepare_session 阶段；run_loadtest 阶段验证 worker 使用各自 token
+        args = parse_args(
+            self.base_url, '--report-dir', tmp.name, '--mode', 'duration', '--users', '4',
+            '--duration', '0.4', '--think', '0', '--think-dist', 'fixed',
+            '--accounts', path, '--no-compare')
+        reporter = ListReporter()
+        session = lt.prepare_session(args, reporter)
+        self.assertEqual([a['username'] for a in session.accounts], ['stu1', 'stu2'])
+        result = lt.run_loadtest(session, args, reporter)
+        self.assertGreater(result['summary']['total'], 0)
+        self.assertEqual(result['config']['accounts_count'], 2)
+        self.assertEqual(result['config']['account_usernames'], ['stu1', 'stu2'])
+        with self.server.lock:
+            headers = set(self.server.auth_headers)
+        self.assertIn('Bearer tok-stu1', headers)
+        self.assertIn('Bearer tok-stu2', headers)
+        md = lt.render_markdown({
+            'config': result['config'], 'summary': result['summary'], 'steps': [],
+            'journeys': result['traffic_summary'],
+            'endpoints': session.endpoints, 'notes': [], 'compare': None,
+            'capacity': None,
+        })
+        self.assertIn('账号池：2 个账号', md)
+
+    def test_writes_optional(self):
+        _, result, info, _ = self._run(
+            '--mode', 'duration', '--users', '2', '--duration', '0.6',
+            '--think', '0', '--think-dist', 'fixed', '--writes', '--write-ratio', '1',
+            '--no-compare')
+        self.assertTrue(result['config']['writes'])
+        rows = {row['label']: row for row in result['summary']['rows']}
+        for label in ('写:资金账户创建', '写:资金账户修改', '写:资金账户删除'):
+            self.assertIn(label, rows)
+            self.assertGreater(rows[label]['count'], 0)
+            self.assertEqual(rows[label]['errors'], 0)
+        create_row = rows['写:资金账户创建']
+        self.assertIn(201, create_row['statuses'])
+        with self.server.lock:
+            self.assertEqual(self.server.accounts, {})
+        md = Path(info['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertIn('写路径', md)
+
+    def test_static_paths(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        journeys = os.path.join(tmp.name, 'j.json')
+        Path(journeys).write_text(json.dumps({
+            'journeys': [{'label': '静态', 'weight': 1, 'requests': ['静态资源(/)']}],
+        }, ensure_ascii=False), encoding='utf-8')
+        _, result, _, _ = self._run(
+            '--mode', 'requests', '--users', '2', '--requests', '6', '--think', '0',
+            '--think-dist', 'fixed', '--static-paths', '/,/favicon.ico',
+            '--journeys', journeys, '--no-compare')
+        self.assertIn('/', result['config']['static_paths'])
+        self.assertEqual(result['summary']['rows'][0]['label'], '静态资源(/)')
+        self.assertEqual(result['summary']['total'], 6)
+
+    def test_websocket_mode(self):
+        _, result, info, _ = self._run(
+            '--mode', 'ws', '--users', '3', '--duration', '0.7', '--no-compare')
+        ws = result['config']['ws']
+        self.assertGreaterEqual(ws['attempts'], 3)
+        self.assertGreaterEqual(ws['connected'], 3)
+        self.assertEqual(ws['connect_failures'], 0)
+        self.assertGreaterEqual(ws['messages'], 3)
+        self.assertGreaterEqual(ws['pings'], 3)
+        self.assertEqual(ws['users'], 3)
+        rows = {row['label']: row for row in result['summary']['rows']}
+        self.assertIn('WebSocket 握手', rows)
+        self.assertIn(101, rows['WebSocket 握手']['statuses'])
+        md = Path(info['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertIn('WebSocket 结果', md)
+        self.assertTrue(any('WebSocket' in n for n in info['verdict']))
+
+    def test_analysis_filters_uniform_and_loadtest_compare(self):
+        now = datetime.now(timezone.utc)
+        recent = (now - timedelta(minutes=30)).isoformat()
+        older = (now - timedelta(minutes=25)).isoformat()
+        old_ts = (now - timedelta(days=3)).isoformat()
+        self.server.log_rows = [
+            _log_row('/api/competitions/1/stock/stocks', duration=30, occurred=recent),
+            _log_row('/api/competitions/1/stock/stocks', duration=40, occurred=older),
+            _log_row('/api/competitions/1/stock/stocks', duration=50, occurred=older),
+            _log_row('/api/competitions/1/contracts', duration=20, occurred=old_ts),
+            _log_row('/api/competitions/2/contracts', duration=25, occurred=old_ts,
+                     competition_id=2),
+        ]
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        parser = lt.build_parser()
+
+        def run(*extra):
+            args = parser.parse_args([
+                '--base-url', self.base_url, '--username', 'admin', '--password', 'pw',
+                '--analyze-logs', '7', '--report-dir', tmp.name, '--yes', '--no-save',
+                '--no-compare', *extra])
+            lt.prompt_analyze_if_missing(args)
+            return lt.run_log_analysis(args, ListReporter())
+
+        # 分时均匀抽样：max_rows=2 时包含 3 天前的旧请求而不是只取最新 2 条
+        uniform = run('--analyze-max-rows', '2', '--analyze-sample', 'uniform')
+        self.assertEqual(uniform['analysis']['samples'], 2)
+        labels = {r['label'] for r in uniform['analysis']['all_paths']}
+        self.assertIn('GET /api/competitions/{id}/stock/stocks', labels)
+        self.assertIn('GET /api/competitions/{id}/contracts', labels)
+        self.assertEqual(uniform['config']['sample'], 'uniform')
+        # 接口过滤（latest 取最新）
+        by_path = run('--analyze-path', 'stock', '--analyze-sample', 'latest')
+        self.assertEqual(by_path['analysis']['samples'], 3)
+        self.assertEqual(by_path['config']['analyze_path'], 'stock')
+        # 比赛过滤（--cid）
+        by_cid = run('--cid', '2', '--analyze-sample', 'latest')
+        self.assertEqual(by_cid['analysis']['samples'], 1)
+        self.assertEqual(by_cid['analysis']['all_paths'][0]['path'],
+                         '/api/competitions/{id}/contracts')
+        md_cid = Path(by_cid['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertIn('过滤条件', md_cid)
+        # 与压测报告对照
+        lt_path = os.path.join(tmp.name, 'loadtest_fake.json')
+        Path(lt_path).write_text(json.dumps({
+            'config': {'mode': 'duration', 'started_at': 't0', 'base_url': 'http://x',
+                       'endpoints': [
+                           {'label': '股票行情', 'method': 'GET',
+                            'path': '/api/competitions/{id}/stock/stocks'},
+                           {'label': '合同列表', 'method': 'GET',
+                            'path': '/api/competitions/{id}/contracts'}]},
+            'summary': {'total': 100, 'rows': [
+                {'label': '股票行情', 'count': 95, 'p95': 25},
+                {'label': '合同列表', 'count': 5, 'p95': 15}]},
+        }, ensure_ascii=False), encoding='utf-8')
+        compared = run('--analyze-sample', 'latest', '--analyze-compare-loadtest', lt_path)
+        ltc = compared['analysis'].get('loadtest_compare')
+        self.assertIsNotNone(ltc)
+        self.assertEqual(ltc['covered_endpoints'], 2)
+        self.assertEqual([i['label'] for i in ltc['under_covered']], ['合同列表'])
+        md = Path(compared['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertIn('## 与压测结果对照', md)
+
+    def test_anonymize_reports(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        args = lt.build_parser().parse_args([
+            '--base-url', self.base_url, '--username', 'admin', '--password', 'pw',
+            '--analyze-logs', '7', '--report-dir', tmp.name, '--yes', '--no-save',
+            '--no-compare', '--anonymize', '--analyze-sample', 'latest'])
+        lt.prompt_analyze_if_missing(args)
+        info = lt.run_log_analysis(args, ListReporter())
+        for key in ('markdown', 'html', 'json'):
+            text = Path(info['paths'][key]).read_text(encoding='utf-8')
+            self.assertNotIn('stu', text)
+            self.assertNotIn('admin', text)
+            self.assertIn('用户1', text) if key != 'html' else None
+        _, result, info2, _ = self._run(
+            '--mode', 'requests', '--users', '2', '--requests', '6', '--think', '0',
+            '--think-dist', 'fixed', '--anonymize', '--no-compare')
+        md = Path(info2['paths']['markdown']).read_text(encoding='utf-8')
+        self.assertNotIn('admin', md)
+        self.assertIn('***', md)
 
     def test_weights_file_still_works(self):
         with tempfile.TemporaryDirectory() as tmp:

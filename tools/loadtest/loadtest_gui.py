@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import queue
 import threading
@@ -63,6 +64,7 @@ class LoadTestApp:
         ('requests', '按请求数量'),
         ('rps', '固定 RPS（开环）'),
         ('auto', '自动容量探测'),
+        ('ws', 'WebSocket 长连接'),
     ]
     THINK_DISTS = [
         ('lognormal', '长尾（贴近真人）'),
@@ -138,8 +140,11 @@ class LoadTestApp:
         self.v_auto_factor = tk.StringVar(value=text_or(s.get('auto_factor'), 2.0))
         self.v_auto_max = tk.StringVar(value=text_or(s.get('auto_max'), 300))
         self.v_auto_step = tk.StringVar(value=text_or(s.get('auto_step_seconds'), 15))
-        self.v_slo_p95 = tk.StringVar(value=text_or(s.get('slo_p95'), 1000))
+        self.v_slo_p95 = tk.StringVar(
+            value='' if s.get('slo_p95') is None else str(s.get('slo_p95')))
         self.v_slo_err = tk.StringVar(value=text_or(s.get('slo_error_rate'), 1.0))
+        self.v_auto_confirm = tk.BooleanVar(value=s.get('auto_confirm') is not False)
+        self.v_client_procs = tk.StringVar(value=text_or(s.get('client_procs'), 1))
         self.auto_dims = [('rps', '目标 RPS（开环）'), ('users', '并发用户（真实页面流）')]
         self.auto_dim_labels = {label: key for key, label in self.auto_dims}
         self.auto_dim_keys = {key: label for key, label in self.auto_dims}
@@ -155,6 +160,11 @@ class LoadTestApp:
         self.v_report_dir = tk.StringVar(value=initial_report_dir or 'reports/loadtest')
         self.v_html = tk.BooleanVar(value=not bool(s.get('no_html')))
         self.v_compare = tk.BooleanVar(value=not bool(s.get('no_compare')))
+        self.v_accounts = tk.StringVar(value=s.get('accounts') or '')
+        self.v_static_paths = tk.StringVar(value=s.get('static_paths') or '')
+        self.v_ws_path = tk.StringVar(value=s.get('ws_path') or '/ws/notifications')
+        self.v_writes = tk.BooleanVar(value=bool(s.get('writes')))
+        self.v_anonymize = tk.BooleanVar(value=bool(s.get('anonymize')))
         self.v_p_name = tk.StringVar(value='')
         self.v_p_seconds = tk.StringVar(value='')
         self.v_p_from = tk.StringVar(value='0')
@@ -221,6 +231,7 @@ class LoadTestApp:
             dist_wrap, textvariable=self.v_think_dist, state='readonly', width=16,
             values=[label for _, label in self.THINK_DISTS])
         self.cb_think_dist.pack(side='left')
+        self.e_client_procs = self._labeled_entry(fields, '发压进程', self.v_client_procs, 4)
 
         # 流量与节奏
         traffic = ttk.LabelFrame(outer, text='流量与节奏', padding=8)
@@ -306,13 +317,16 @@ class LoadTestApp:
             dim_row, textvariable=self.v_auto_dim, state='readonly', width=22,
             values=[label for _, label in self.auto_dims])
         self.cb_auto_dim.pack(side='left')
+        self.cb_auto_confirm = ttk.Checkbutton(
+            dim_row, text='上限档复测确认', variable=self.v_auto_confirm)
+        self.cb_auto_confirm.pack(side='left', padx=(14, 0))
         num_row = ttk.Frame(auto_frame)
         num_row.pack(fill='x', pady=(6, 0))
         for label, var, width in (
                 ('起始档位', self.v_auto_start, 6), ('每档倍率', self.v_auto_factor, 6),
                 ('最高档位', self.v_auto_max, 6), ('每档秒数', self.v_auto_step, 6),
                 ('细化次数', self.v_auto_refine, 5), ('预热秒数', self.v_auto_warmup, 5),
-                ('P95 阈值(ms)', self.v_slo_p95, 7), ('错误率阈值(%)', self.v_slo_err, 6)):
+                ('P95阈值(空=自动)', self.v_slo_p95, 6), ('错误率阈值(%)', self.v_slo_err, 6)):
             wrap = ttk.Frame(num_row)
             wrap.pack(side='left', padx=(0, 10))
             ttk.Label(wrap, text=label).pack(side='left', padx=(0, 3))
@@ -339,6 +353,21 @@ class LoadTestApp:
         ttk.Checkbutton(
             checks, text='与上次同模式报告对比', variable=self.v_compare).pack(
             side='left', padx=(16, 0))
+        ttk.Checkbutton(checks, text='开启写路径', variable=self.v_writes).pack(
+            side='left', padx=(16, 0))
+        ttk.Checkbutton(checks, text='报告匿名化', variable=self.v_anonymize).pack(
+            side='left', padx=(16, 0))
+        extra_row = ttk.Frame(output)
+        extra_row.grid(row=2, column=0, columnspan=3, sticky='ew', pady=(6, 0))
+        extra_row.columnconfigure(1, weight=1)
+        ttk.Label(extra_row, text='账号池文件').grid(row=0, column=0, sticky='w', padx=(0, 6))
+        ttk.Entry(extra_row, textvariable=self.v_accounts).grid(row=0, column=1, sticky='ew')
+        ttk.Button(extra_row, text='浏览…', command=self._browse_accounts).grid(
+            row=0, column=2, padx=(6, 0))
+        ttk.Label(extra_row, text='静态资源').grid(row=0, column=3, sticky='e', padx=(16, 4))
+        ttk.Entry(extra_row, textvariable=self.v_static_paths, width=16).grid(row=0, column=4)
+        ttk.Label(extra_row, text='WS 路径').grid(row=0, column=5, sticky='e', padx=(16, 4))
+        ttk.Entry(extra_row, textvariable=self.v_ws_path, width=18).grid(row=0, column=6)
 
         # 控制条 + 日志（日志区随窗口伸展）
         controls = ttk.Frame(outer)
@@ -357,6 +386,9 @@ class LoadTestApp:
         self.btn_analyze = ttk.Button(
             btn_row, text='分析网络日志', command=self._start_analysis)
         self.btn_analyze.pack(side='left', padx=(8, 0))
+        self.btn_from_analysis = ttk.Button(
+            btn_row, text='载入分析建议…', command=self._load_analysis_suggestion)
+        self.btn_from_analysis.pack(side='left', padx=(8, 0))
         self.lbl_status = ttk.Label(btn_row, text='填写参数后点击「开始压测」', foreground='#4b5563')
         self.lbl_status.pack(side='left', padx=(16, 0))
         self.progress = ttk.Progressbar(controls, mode='determinate', maximum=100, value=0)
@@ -398,7 +430,7 @@ class LoadTestApp:
         auto = mode == 'auto'
         has_phases = bool(self.phases)
         phases_ok = mode in ('duration', 'rps')
-        self._set_enabled(self.e_duration, mode in ('duration', 'rps') and not has_phases)
+        self._set_enabled(self.e_duration, mode in ('duration', 'rps', 'ws') and not has_phases)
         self._set_enabled(self.e_requests, mode == 'requests')
         self._set_enabled(self.e_rps, mode == 'rps')
         think_ok = mode in ('duration', 'requests')
@@ -409,6 +441,7 @@ class LoadTestApp:
             pass
         for entry in self.auto_entries:
             self._set_enabled(entry, auto)
+        self._set_enabled(self.e_client_procs, mode in ('rps', 'auto'))
         try:
             self.cb_auto_dim.configure(state='readonly' if auto else 'disabled')
         except Exception:
@@ -512,6 +545,12 @@ class LoadTestApp:
         if path:
             self.v_report_dir.set(path)
 
+    def _browse_accounts(self):
+        path = self.filedialog.askopenfilename(
+            title='选择账号池 JSON', filetypes=[('JSON 文件', '*.json'), ('所有文件', '*.*')])
+        if path:
+            self.v_accounts.set(path)
+
     # ------------------------------------------------------------ 开始 / 停止
     def _collect_args(self) -> types.SimpleNamespace:
         def num(var, label, cast=float, allow_empty=False):
@@ -572,11 +611,21 @@ class LoadTestApp:
             auto_factor=num(self.v_auto_factor, '每档倍率', float),
             auto_max=num(self.v_auto_max, '最高 RPS', float),
             auto_step_seconds=num(self.v_auto_step, '每档秒数', float),
-            slo_p95=num(self.v_slo_p95, 'P95 阈值', float),
+            slo_p95=num(self.v_slo_p95, 'P95 阈值', float, allow_empty=True),
             slo_error_rate=num(self.v_slo_err, '错误率阈值', float),
             auto_dimension=self.auto_dim_labels.get(self.v_auto_dim.get(), 'rps'),
             auto_refine=num(self.v_auto_refine, '细化次数', int),
             auto_warmup_seconds=num(self.v_auto_warmup, '预热秒数', float),
+            auto_confirm=bool(self.v_auto_confirm.get()),
+            auto_baseline_seconds=2.0,
+            client_procs=num(self.v_client_procs, '发压进程', int),
+            accounts=self.v_accounts.get().strip() or None,
+            static_paths=self.v_static_paths.get().strip() or None,
+            ws_path=self.v_ws_path.get().strip() or '/ws/notifications',
+            ws_url=None,
+            writes=bool(self.v_writes.get()),
+            write_ratio=0.1,
+            anonymize=bool(self.v_anonymize.get()),
             baseline=None,
             no_compare=not bool(self.v_compare.get()),
             report_dir=self.v_report_dir.get().strip() or 'reports/loadtest',
@@ -669,6 +718,8 @@ class LoadTestApp:
             base_url=base_url, username=username, password=password, cid=cid,
             insecure=bool(self.v_insecure.get()), timeout=timeout,
             analyze_logs=days, analyze_max_rows=max_rows, slow_threshold_ms=1000.0,
+            analyze_sample='uniform',
+            anonymize=bool(self.v_anonymize.get()),
             report_dir=self.v_report_dir.get().strip() or 'reports/loadtest',
             no_html=not bool(self.v_html.get()))
         self._clear_log()
@@ -738,6 +789,47 @@ class LoadTestApp:
         except queue.Empty:
             pass
         self.root.after(100, self._poll_queue)
+
+    def _load_analysis_suggestion(self):
+        """从 logs_analysis_*.json 载入峰值 QPS / P95 建议，填入自动容量探测参数。"""
+        if self.running:
+            return
+        path = self.filedialog.askopenfilename(
+            title='选择日志分析报告（logs_analysis_*.json）',
+            filetypes=[('JSON 文件', '*.json'), ('所有文件', '*.*')])
+        if not path:
+            return
+        data = self.core.load_analysis_json(path)
+        if not data:
+            self.messagebox.showerror('报告不可用', '不是有效的 logs_analysis_*.json 分析报告')
+            return
+        analysis = data.get('analysis') or {}
+        cfg = data.get('config') or {}
+        ov = analysis.get('overview') or {}
+        latency = analysis.get('latency') or {}
+        peak = ov.get('peak_minute') or {}
+        if cfg.get('base_url'):
+            self.v_base_url.set(str(cfg['base_url']))
+        if cfg.get('username'):
+            self.v_username.set(str(cfg['username']))
+        if cfg.get('cid') is not None:
+            self.v_cid.set(str(cfg['cid']))
+        self.v_mode.set('auto')
+        self.v_auto_dim.set(self.auto_dim_keys['rps'])
+        peak_qps = float(peak.get('qps') or 0)
+        start = max(1, int(round(peak_qps / 2.0))) if peak_qps >= 2 else 1
+        target_max = max(10, int(math.ceil(peak_qps * 2))) if peak_qps > 0 else 100
+        self.v_auto_start.set(str(start))
+        self.v_auto_max.set(str(target_max))
+        if float(latency.get('p95') or 0) > 0:
+            self.v_slo_p95.set(str(max(200, int(math.ceil(float(latency['p95']))))))
+        self._apply_mode_state()
+        self._apply_traffic_state()
+        self._append_log(
+            f'已从分析报告载入建议：峰值分钟 {peak_qps:.1f} QPS，'
+            f'P95 {float(latency.get("p95") or 0):.0f}ms → 模式=自动容量探测，'
+            f'起始 {start} RPS，最高 {target_max} RPS，P95 阈值 {self.v_slo_p95.get()}ms')
+        self.lbl_status.configure(text='已载入日志分析建议，填好密码后点击「开始压测」')
 
     def _on_done(self, info):
         self.running = False
