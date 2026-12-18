@@ -3685,115 +3685,253 @@ def _downsample_timeline(timeline: list[dict], max_points: int = 360) -> list[di
     return points
 
 
-def _svg_axes(parts, left, top, plot_w, plot_h, max_y, total_time, width, height):
-    """画网格 + y/x 刻度（吞吐与延迟图共用）。"""
-    for frac in (0.0, 0.5, 1.0):
-        y = top + plot_h * (1 - frac)
-        parts.append(
-            f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_w}" y2="{y:.1f}" '
-            f'stroke="#e5e7eb" stroke-width="1"/>')
-        parts.append(
-            f'<text x="{left - 6}" y="{y + 4:.1f}" font-size="11" fill="#6b7280" '
-            f'text-anchor="end">{max_y * frac:.0f}</text>')
-    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
-        x = left + plot_w * frac
-        seconds = int(round(total_time * frac))
-        parts.append(
-            f'<text x="{x:.1f}" y="{height - 8}" font-size="11" fill="#6b7280" '
-            f'text-anchor="middle">{seconds}s</text>')
+def _nice_ticks(max_value: float, target: int = 4):
+    """返回 (刻度列表, 上界)；间隔取 1/2/2.5/5×10^k 的整数倍，刻度不重复。"""
+    max_value = float(max_value)
+    if max_value <= 0:
+        return [0.0, 1.0], 1.0
+    rough = max_value / max(1, target)
+    magnitude = 10 ** math.floor(math.log10(rough)) if rough > 0 else 1
+    step = magnitude
+    for mult in (1, 2, 2.5, 5, 10):
+        candidate = mult * magnitude
+        if candidate * target >= max_value:
+            step = candidate
+            break
+    top = math.ceil(max_value / step - 1e-9) * step
+    if top <= 0:
+        top = step
+    count = int(round(top / step))
+    ticks = [round(i * step, 10) for i in range(count + 1)]
+    return ticks, top
+
+
+def _tick_decimals(step: float) -> int:
+    for decimals in range(0, 4):
+        scaled = step * (10 ** decimals)
+        if abs(scaled - round(scaled)) < 1e-6:
+            return decimals
+    return 4
+
+
+def _fmt_tick(value: float, step: float) -> str:
+    decimals = _tick_decimals(step)
+    if decimals == 0:
+        return f'{value:.0f}'
+    return f'{value:.{decimals}f}'.rstrip('0').rstrip('.')
+
+
+def _fmt_ms(value: float) -> str:
+    value = float(value or 0)
+    return f'{value:.1f} ms' if value < 10 else f'{value:.0f} ms'
+
+
+def _time_ticks(total_seconds: float, max_ticks: int = 6) -> list[float]:
+    total = max(1.0, float(total_seconds))
+    candidates = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200]
+    step = candidates[-1]
+    for candidate in candidates:
+        if total / candidate <= max_ticks - 1 + 1e-9:
+            step = candidate
+            break
+    ticks = []
+    value = 0.0
+    while value <= total + 1e-9:
+        ticks.append(value)
+        value += step
+    if len(ticks) == 1:
+        ticks.append(total)
+    return ticks
 
 
 def render_throughput_svg(timeline: list[dict], phases: list[dict] | None = None,
-                          width: int = 940, height: int = 232) -> str:
+                          width: int = 960, height: int = 250) -> str:
     points = _downsample_timeline(timeline)
     if not points:
-        return '<p class="muted">没有时序数据</p>'
-    left, right, top, bottom = 46, 14, 28, 26
+        return '<div class="chart-empty">没有时序数据</div>'
+    left, right, top, bottom = 54, 18, 36, 30
     plot_w = width - left - right
     plot_h = height - top - bottom
     span = sum(p['span'] for p in points) or 1
     phase_total = sum(float(p.get('seconds', 0) or 0) for p in (phases or []))
     total_time = max(float(span), float(phase_total), 1.0)
-    max_qps = max(p['count'] for p in points) or 1.0
-    max_qps *= 1.15
+    max_count = max(p['count'] for p in points) or 1.0
+    ticks_y, y_top = _nice_ticks(max_count * 1.05, 4)
+    step_y = (ticks_y[1] - ticks_y[0]) if len(ticks_y) > 1 else y_top
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" '
-        'role="img" aria-label="吞吐时序图" xmlns="http://www.w3.org/2000/svg">',
+        f'<svg viewBox="0 0 {width} {height}" class="chart-svg" role="img" '
+        'aria-label="吞吐时序图" xmlns="http://www.w3.org/2000/svg">',
         f'<rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff"/>',
-        f'<text x="{left}" y="16" font-size="12" font-weight="600" fill="#111827">'
-        '每秒完成请求数（QPS）</text>',
+        f'<text x="{left}" y="18" font-size="12" font-weight="600" fill="#1f2937">'
+        '吞吐（每秒完成请求数）</text>',
+        f'<rect x="{width - right - 98}" y="10" width="10" height="10" rx="2" fill="#3b82f6"/>',
+        f'<text x="{width - right - 84}" y="19" font-size="11" fill="#64748b">完成 QPS</text>',
     ]
     cursor = 0.0
     for index, phase in enumerate(phases or []):
         seconds = float(phase.get('seconds', 0) or 0)
         x0 = left + plot_w * min(1.0, cursor / total_time)
         x1 = left + plot_w * min(1.0, (cursor + seconds) / total_time)
-        fill = '#f1f5f9' if index % 2 == 0 else '#eef2ff'
+        fill = '#f8fafc' if index % 2 == 0 else '#eff6ff'
         parts.append(
             f'<rect x="{x0:.1f}" y="{top}" width="{max(0.0, x1 - x0):.1f}" '
             f'height="{plot_h}" fill="{fill}"/>')
-        if seconds > 2 and x1 - x0 > 30:
-            label = html_lib.escape(str(phase.get('name') or ''))
+        label = html_lib.escape(str(phase.get('name') or ''))
+        if seconds > 2 and x1 - x0 > 34 and label:
             parts.append(
-                f'<text x="{x0 + 4:.1f}" y="{top - 6}" font-size="10" fill="#64748b">'
+                f'<text x="{x0 + 5:.1f}" y="{top + 14:.1f}" font-size="10" fill="#94a3b8">'
                 f'{label}</text>')
         cursor += seconds
-    _svg_axes(parts, left, top, plot_w, plot_h, max_qps, total_time, width, height)
+    for tick in ticks_y:
+        y = top + plot_h * (1 - tick / y_top)
+        parts.append(
+            f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_w}" y2="{y:.1f}" '
+            'stroke="#eef2f7" stroke-width="1"/>')
+        parts.append(
+            f'<text x="{left - 8}" y="{y + 4:.1f}" font-size="11" fill="#94a3b8" '
+            f'text-anchor="end">{_fmt_tick(tick, step_y)}</text>')
     cursor_t = 0.0
     for point in points:
         x0 = left + plot_w * (cursor_t / total_time)
-        bar_w = max(1.5, plot_w * (point['span'] / total_time) - 1.0)
-        bar_h = plot_h * min(1.0, point['count'] / max_qps)
+        bar_w = max(1.6, plot_w * (point['span'] / total_time) - 1.2)
+        bar_h = plot_h * min(1.0, point['count'] / y_top)
         y = top + plot_h - bar_h
+        start_label = int(round(cursor_t))
         parts.append(
-            f'<rect x="{x0:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{max(0.0, bar_h):.1f}" '
-            'fill="#3b82f6" fill-opacity="0.78"/>')
+            f'<rect x="{x0:.1f}" y="{y:.1f}" width="{bar_w:.1f}" '
+            f'height="{max(0.0, bar_h):.1f}" rx="1.5" fill="#3b82f6" fill-opacity="0.82">'
+            f'<title>{start_label}s: {point["count"]:g} QPS，错误 {point["errors"]}</title></rect>')
         cursor_t += point['span']
+    base_y = top + plot_h
+    parts.append(
+        f'<line x1="{left}" y1="{base_y:.1f}" x2="{left + plot_w}" y2="{base_y:.1f}" '
+        'stroke="#cbd5e1" stroke-width="1"/>')
+    for tick in _time_ticks(total_time):
+        x = left + plot_w * min(1.0, tick / total_time)
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{base_y:.1f}" x2="{x:.1f}" y2="{base_y + 4:.1f}" '
+            'stroke="#cbd5e1"/>')
+        parts.append(
+            f'<text x="{x:.1f}" y="{height - 8}" font-size="11" fill="#64748b" '
+            f'text-anchor="middle">{tick:g}s</text>')
     parts.append('</svg>')
     return ''.join(parts)
 
 
-def render_latency_svg(timeline: list[dict], width: int = 940, height: int = 232) -> str:
+def render_latency_svg(timeline: list[dict], width: int = 960, height: int = 250) -> str:
     points = _downsample_timeline(timeline)
     if not points:
-        return '<p class="muted">没有时序数据</p>'
+        return '<div class="chart-empty">没有时序数据</div>'
     max_p95 = max(p['p95'] for p in points)
-    if max_p95 <= 0:
-        return '<p class="muted">没有延迟数据</p>'
-    left, right, top, bottom = 46, 14, 28, 26
+    max_p50 = max(p['p50'] for p in points)
+    peak = max(max_p95, max_p50)
+    if peak <= 0:
+        return '<div class="chart-empty">没有延迟数据</div>'
+    left, right, top, bottom = 54, 18, 36, 30
     plot_w = width - left - right
     plot_h = height - top - bottom
     span = sum(p['span'] for p in points) or 1
-    max_y = max_p95 * 1.15
+    ticks_y, y_top = _nice_ticks(peak * 1.05, 4)
+    step_y = (ticks_y[1] - ticks_y[0]) if len(ticks_y) > 1 else y_top
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" '
-        'role="img" aria-label="延迟时序图" xmlns="http://www.w3.org/2000/svg">',
+        f'<svg viewBox="0 0 {width} {height}" class="chart-svg" role="img" '
+        'aria-label="延迟时序图" xmlns="http://www.w3.org/2000/svg">',
         f'<rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff"/>',
-        f'<text x="{left}" y="16" font-size="12" font-weight="600" fill="#111827">'
-        '延迟（ms，每秒 P50 / P95）</text>',
-        f'<text x="{width - right}" y="16" font-size="11" fill="#2563eb" text-anchor="end">'
-        'P50</text>',
-        f'<text x="{width - right - 40}" y="16" font-size="11" fill="#ef4444" text-anchor="end">'
-        'P95</text>',
+        f'<text x="{left}" y="18" font-size="12" font-weight="600" fill="#1f2937">'
+        '延迟（毫秒，每秒 P50 / P95）</text>',
+        f'<circle cx="{width - right - 140}" cy="15" r="4" fill="#ef4444"/>'
+        f'<text x="{width - right - 130}" y="19" font-size="11" fill="#64748b">P95</text>',
+        f'<circle cx="{width - right - 84}" cy="15" r="4" fill="#2563eb"/>'
+        f'<text x="{width - right - 74}" y="19" font-size="11" fill="#64748b">P50</text>',
     ]
-    _svg_axes(parts, left, top, plot_w, plot_h, max_y, span, width, height)
+    for tick in ticks_y:
+        y = top + plot_h * (1 - tick / y_top)
+        parts.append(
+            f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_w}" y2="{y:.1f}" '
+            'stroke="#eef2f7" stroke-width="1"/>')
+        parts.append(
+            f'<text x="{left - 8}" y="{y + 4:.1f}" font-size="11" fill="#94a3b8" '
+            f'text-anchor="end">{_fmt_tick(tick, step_y)}</text>')
+    base_y = top + plot_h
+    parts.append(
+        f'<line x1="{left}" y1="{base_y:.1f}" x2="{left + plot_w}" y2="{base_y:.1f}" '
+        'stroke="#cbd5e1" stroke-width="1"/>')
+    for tick in _time_ticks(span):
+        x = left + plot_w * min(1.0, tick / span)
+        parts.append(
+            f'<text x="{x:.1f}" y="{height - 8}" font-size="11" fill="#64748b" '
+            f'text-anchor="middle">{tick:g}s</text>')
     cursor_t = 0.0
-    p50_points, p95_points = [], []
+    p50_pts, p95_pts, dots = [], [], []
     for point in points:
         x = left + plot_w * ((cursor_t + point['span'] / 2.0) / span)
-        y50 = top + plot_h * (1 - min(1.0, point['p50'] / max_y))
-        y95 = top + plot_h * (1 - min(1.0, point['p95'] / max_y))
-        p50_points.append(f'{x:.1f},{y50:.1f}')
-        p95_points.append(f'{x:.1f},{y95:.1f}')
+        y50 = top + plot_h * (1 - min(1.0, point['p50'] / y_top))
+        y95 = top + plot_h * (1 - min(1.0, point['p95'] / y_top))
+        p50_pts.append(f'{x:.1f},{y50:.1f}')
+        p95_pts.append(f'{x:.1f},{y95:.1f}')
+        if len(points) <= 40:
+            dots.append(
+                f'<circle cx="{x:.1f}" cy="{y95:.1f}" r="2.4" fill="#ef4444"/>'
+                f'<circle cx="{x:.1f}" cy="{y50:.1f}" r="2.4" fill="#2563eb"/>')
         cursor_t += point['span']
     parts.append(
-        f'<polyline points="{" ".join(p50_points)}" fill="none" stroke="#2563eb" '
-        'stroke-width="1.6"/>')
+        f'<polyline points="{" ".join(p50_pts)}" fill="none" stroke="#2563eb" '
+        'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
     parts.append(
-        f'<polyline points="{" ".join(p95_points)}" fill="none" stroke="#ef4444" '
-        'stroke-width="1.8"/>')
+        f'<polyline points="{" ".join(p95_pts)}" fill="none" stroke="#ef4444" '
+        'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
+    parts.extend(dots)
     parts.append('</svg>')
     return ''.join(parts)
+
+
+REPORT_CSS = """
+:root{--bg:#f3f6fb;--card:#fff;--text:#1f2937;--muted:#6b7280;--border:#e2e8f0;--accent:#2563eb;--ok:#16a34a;--warn:#d97706;--bad:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;line-height:1.55;font-size:14px}
+.wrap{max-width:1120px;margin:0 auto;padding:24px 18px 40px}
+.hero{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;border-radius:14px;padding:20px 24px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}
+.hero h1{margin:0;font-size:22px;letter-spacing:.3px}
+.hero .sub{margin:4px 0 0;font-size:13px;opacity:.85}
+.hero .pill{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 12px;font-size:12px;white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin:14px 0;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.card h2{margin:0 0 12px;font-size:15px;display:flex;align-items:center;gap:8px}
+.card h2::before{content:"";display:inline-block;width:4px;height:15px;border-radius:2px;background:var(--accent)}
+.card h3{margin:16px 0 8px;font-size:13.5px;color:#334155}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.kpi{background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+.kpi .label{font-size:12px;color:var(--muted)}
+.kpi .value{font-size:22px;font-weight:700;margin-top:2px;color:#0f172a}
+.kpi .sub{font-size:12px;color:var(--muted);margin-top:2px}
+.kpi.good .value{color:var(--ok)} .kpi.warn .value{color:var(--warn)} .kpi.bad .value{color:var(--bad)}
+.params{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px 22px;margin:0}
+.params>div{display:flex;gap:8px;align-items:baseline;font-size:13px;min-width:0}
+.params .k{color:var(--muted);white-space:nowrap;flex:0 0 auto}
+.params .v{font-weight:600;word-break:break-word;min-width:0}
+.table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:10px}
+table{border-collapse:collapse;width:100%;margin:0;font-size:12.5px}
+th,td{border-bottom:1px solid #edf1f6;padding:8px 10px;text-align:right;white-space:nowrap}
+th{background:#f8fafc;color:#475569;font-weight:600;position:sticky;top:0}
+td:first-child,th:first-child{text-align:left}
+tbody tr:nth-child(even){background:#fbfcfe}
+tbody tr:hover{background:#f1f6ff}
+tbody tr:last-child td{border-bottom:0}
+.chart-card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin:10px 0}
+.chart-svg{width:100%;height:auto;display:block}
+.chart-empty{padding:28px 0;text-align:center;color:#94a3b8;font-size:13px}
+.muted{color:var(--muted);font-size:12.5px}
+ul{padding-left:20px;margin:8px 0} li{margin:5px 0}
+.findings{list-style:none;padding:0;margin:0}
+.findings li{border-left:3px solid #cbd5e1;background:#f8fafc;border-radius:8px;padding:9px 12px;margin:8px 0}
+.findings li.high{border-left-color:var(--bad);background:#fef2f2}
+.findings li.mid{border-left-color:var(--warn);background:#fffbeb}
+.findings li.info{border-left-color:var(--accent);background:#eff6ff}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:700;margin-right:6px}
+.badge.high{background:#fee2e2;color:#b91c1c}.badge.mid{background:#fef3c7;color:#b45309}.badge.info{background:#dbeafe;color:#1d4ed8}
+.footer{color:#94a3b8;font-size:12px;text-align:center;margin-top:18px}
+@media (max-width:640px){.wrap{padding:14px 10px 28px}.hero{padding:16px}.kpi .value{font-size:19px}}
+@media print{body{background:#fff}.card,.chart-card{box-shadow:none}}
+"""
 
 
 def render_html(ctx: dict) -> str:
@@ -3850,15 +3988,81 @@ def render_html(ctx: dict) -> str:
         params.append(('备注', '手动中断（已保存部分数据）'))
     elif config.get('stopped'):
         params.append(('备注', '手动提前停止'))
-    param_html = ''.join(
-        f'<div><span>{esc(k)}</span><b>{esc(str(v))}</b></div>' for k, v in params)
+    params_html = ''.join(
+        f'<div><span class="k">{esc(str(k))}</span><span class="v">{esc(str(v))}</span></div>'
+        for k, v in params)
 
     def table(headers, rows):
-        head = ''.join(f'<th>{esc(h)}</th>' for h in headers)
+        head = ''.join(f'<th>{esc(str(h))}</th>' for h in headers)
         body = ''.join(
             '<tr>' + ''.join(f'<td>{esc(str(cell))}</td>' for cell in row) + '</tr>'
             for row in rows)
-        return f'<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+        return f'<div class="table-wrap"><table><thead><tr>{head}</tr></thead>' \
+               f'<tbody>{body}</tbody></table></div>'
+
+    p95_cls = 'bad' if summary['p95'] > 500 else ('warn' if summary['p95'] > 200 else 'good')
+    err_cls = 'good' if summary['errors'] == 0 else 'bad'
+    kpi_html = (
+        '<div class="kpi-grid">'
+        f'<div class="kpi"><div class="label">总请求数</div>'
+        f'<div class="value">{summary["total"]}</div>'
+        f'<div class="sub">错误 {summary["errors"]}（{summary["error_rate"] * 100:.2f}%）</div></div>'
+        f'<div class="kpi"><div class="label">吞吐 QPS</div>'
+        f'<div class="value">{summary["qps"]:.1f}</div>'
+        f'<div class="sub">实际耗时 {summary["duration"]:.1f}s</div></div>'
+        f'<div class="kpi"><div class="label">P50</div>'
+        f'<div class="value">{_fmt_ms(summary["p50"])}</div>'
+        '<div class="sub">中位数</div></div>'
+        f'<div class="kpi {p95_cls}"><div class="label">P95</div>'
+        f'<div class="value">{_fmt_ms(summary["p95"])}</div>'
+        '<div class="sub">95% 请求不超过</div></div>'
+        f'<div class="kpi"><div class="label">P99</div>'
+        f'<div class="value">{_fmt_ms(summary["p99"])}</div>'
+        '<div class="sub">99% 请求不超过</div></div>'
+        f'<div class="kpi {err_cls}"><div class="label">错误数</div>'
+        f'<div class="value">{summary["errors"]}</div>'
+        f'<div class="sub">错误率 {summary["error_rate"] * 100:.2f}%</div></div>'
+        '</div>')
+    sections = [f'<section class="card"><h2>总体</h2>{kpi_html}</section>']
+
+    ws = config.get('ws')
+    if ws:
+        ws_rows = [
+            ['并发连接数', str(ws.get('users', config.get('users', 0)))],
+            ['连接尝试 / 成功 / 失败',
+             f'{ws.get("attempts", 0)} / {ws.get("connected", 0)} / {ws.get("connect_failures", 0)}'],
+            ['最大同时在线', str(ws.get('max_active', 0))],
+            ['收到推送消息 / Ping / Pong',
+             f'{ws.get("messages", 0)} / {ws.get("pings", 0)} / {ws.get("pongs", 0)}'],
+            ['重连次数 / 连接关闭', f'{ws.get("reconnects", 0)} / {ws.get("closes", 0)}'],
+        ]
+        sections.append('<section class="card"><h2>WebSocket 结果</h2>'
+                        + table(['指标', '数值'], ws_rows) + '</section>')
+
+    sections.append(
+        '<section class="card"><h2>时序图</h2>'
+        f'<div class="chart-card">{render_throughput_svg(summary.get("timeline") or [], config.get("phases") or [])}</div>'
+        f'<div class="chart-card">{render_latency_svg(summary.get("timeline") or [])}</div>'
+        '</section>')
+
+    if steps:
+        step_rows = []
+        for index, step in enumerate(steps, start=1):
+            text = '通过' if step.get('passed') else f'未通过：{step.get("stop_reason") or "超阈值"}'
+            if step.get('reached_max'):
+                text += '（已达最高档位）'
+            step_rows.append([
+                f'{index}（{_step_kind_label(step)}）', step_target_label(step),
+                f'{step["qps"]:.1f}', f'{step["p50"]:.1f}', f'{step["p95"]:.1f}',
+                f'{step["p99"]:.1f}', f'{step["error_rate"] * 100:.2f}%', text,
+            ])
+        sections.append('<section class="card"><h2>阶梯结果</h2>' + table(
+            ['档位', '目标', '实际 QPS', 'P50', 'P95', 'P99', '错误率', '结果'],
+            step_rows) + '</section>')
+    capacity = ctx.get('capacity')
+    if capacity:
+        sections.append('<section class="card"><h2>容量探测结论</h2>'
+                        + table(['项目', '结论'], _capacity_rows(capacity)) + '</section>')
 
     endpoint_rows = []
     for row in summary['rows']:
@@ -3868,58 +4072,21 @@ def render_html(ctx: dict) -> str:
             f'{row["p95"]:.1f}', f'{row["p99"]:.1f}', f'{row["max"]:.1f}',
             row['errors'], statuses,
         ])
-    sections = []
-    sections.append('<h2>总体</h2><div class="kpi">'
-                    f'<div>总请求<b>{summary["total"]}</b></div>'
-                    f'<div>吞吐 QPS<b>{summary["qps"]:.1f}</b></div>'
-                    f'<div>P95<b>{summary["p95"]:.0f} ms</b></div>'
-                    f'<div>P99<b>{summary["p99"]:.0f} ms</b></div>'
-                    f'<div>错误<b>{summary["errors"]}（{summary["error_rate"] * 100:.2f}%）</b></div>'
-                    '</div>')
-    sections.append('<h2>时序图</h2>'
-                    f'<div class="chart">{render_throughput_svg(summary.get("timeline") or [], config.get("phases") or [])}</div>'
-                    f'<div class="chart">{render_latency_svg(summary.get("timeline") or [])}</div>')
-    ws = config.get('ws')
-    if ws:
-        sections.append('<h2>WebSocket 结果</h2>' + table(
-            ['指标', '数值'],
-            [['并发连接数', str(ws.get('users', config.get('users', 0)))],
-             ['连接尝试 / 成功 / 失败',
-              f'{ws.get("attempts", 0)} / {ws.get("connected", 0)} / {ws.get("connect_failures", 0)}'],
-             ['最大同时在线', str(ws.get('max_active', 0))],
-             ['收到推送消息 / Ping / Pong',
-              f'{ws.get("messages", 0)} / {ws.get("pings", 0)} / {ws.get("pongs", 0)}'],
-             ['重连次数 / 连接关闭', f'{ws.get("reconnects", 0)} / {ws.get("closes", 0)}']]))
-    if steps:
-        step_rows = []
-        for index, step in enumerate(steps, start=1):
-            text = '通过' if step.get('passed') else f'未通过：{step.get("stop_reason") or "超阈值"}'
-            if step.get('reached_max'):
-                text += '（已达最高档位）'
-            kind_text = _step_kind_label(step)
-            step_rows.append([
-                f'{index}（{kind_text}）', step_target_label(step), f'{step["qps"]:.1f}',
-                f'{step["p50"]:.1f}', f'{step["p95"]:.1f}', f'{step["p99"]:.1f}',
-                f'{step["error_rate"] * 100:.2f}%', text,
-            ])
-        sections.append('<h2>阶梯结果</h2>' + table(
-            ['档位', '目标', '实际 QPS', 'P50', 'P95', 'P99', '错误率', '结果'], step_rows))
-    capacity = ctx.get('capacity')
-    if capacity:
-        sections.append('<h2>容量探测结论</h2>' + table(
-            ['项目', '结论'], _capacity_rows(capacity)))
-    sections.append('<h2>分接口</h2>' + table(
+    sections.append('<section class="card"><h2>分接口</h2>' + table(
         ['接口', '请求数', 'QPS', 'P50', 'P95', 'P99', 'Max', '错误', '状态码'],
-        endpoint_rows))
+        endpoint_rows) + '</section>')
+
     if journeys:
         journey_rows = [[
             j['label'], f'{j["share"] * 100:.1f}%', f'×{j["think"]:g}',
             '、'.join(j['requests']),
         ] for j in journeys]
-        sections.append('<h2>流量模型</h2>' + table(['动作/页面', '权重占比', '思考倍率', '接口'], journey_rows))
+        sections.append('<section class="card"><h2>流量模型</h2>' + table(
+            ['动作/页面', '权重占比', '思考倍率', '接口'], journey_rows) + '</section>')
+
     if compare:
-        compare_parts = ['<h2>与上次对比</h2>']
-        compare_parts.append(
+        parts = ['<section class="card"><h2>与上次对比</h2>']
+        parts.append(
             f'<p class="muted">基线：{esc(str(compare.get("baseline_path") or "?"))}'
             f'（{esc(str(compare.get("baseline_started_at") or "开始时间未知"))}）<br>'
             f'参数差异：{esc("；".join(compare.get("config_diffs") or []) or "无")}</p>')
@@ -3936,44 +4103,40 @@ def render_html(ctx: dict) -> str:
             else:
                 before = f'{metric["before"]:.1f}'
                 after = f'{metric["after"]:.1f}'
-                delta = f'{metric["delta_pct"]:+.1f}%' if metric['delta_pct'] is not None else '—'
+                delta = (f'{metric["delta_pct"]:+.1f}%'
+                         if metric['delta_pct'] is not None else '—')
             tag = {'better': ' 改善', 'worse': ' 变差'}.get(metric['state'], '')
             metric_rows.append([metric['name'], before, after, delta + tag])
-        compare_parts.append(table(['指标', '上次', '本次', '变化'], metric_rows))
+        parts.append(table(['指标', '上次', '本次', '变化'], metric_rows))
         changed = [e for e in compare.get('endpoints') or [] if e.get('p95_delta_pct') is not None]
         if changed:
-            compare_parts.append('<h3>接口 P95 变化（Top 5）</h3>' + table(
+            parts.append('<h3>接口 P95 变化（Top 5）</h3>' + table(
                 ['接口', '上次 P95', '本次 P95', '变化'],
                 [[e['label'], f'{e["before_p95"]:.1f}', f'{e["after_p95"]:.1f}',
                   f'{e["p95_delta_pct"]:+.1f}%'] for e in changed[:5]]))
-        sections.append(''.join(compare_parts))
-    sections.append('<h2>结论与建议</h2><ul>'
-                    + ''.join(f'<li>{esc(str(note))}</li>' for note in notes) + '</ul>')
-    return f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>压测报告</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-body{{font-family:system-ui,"Microsoft YaHei",sans-serif;margin:28px auto;max-width:1000px;
-padding:0 16px;color:#1f2937;line-height:1.5}}
-h1{{font-size:22px}} h2{{font-size:16px;margin-top:26px}} h3{{font-size:14px}}
-table{{border-collapse:collapse;width:100%;margin:10px 0}}
-th,td{{border:1px solid #e5e7eb;padding:7px 9px;text-align:right;font-size:12.5px}}
-th{{background:#f8fafc}} td:first-child,th:first-child{{text-align:left}}
-td:last-child{{text-align:left}}
-.params{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:6px 18px;
-font-size:13px;margin:14px 0}} .params span{{color:#6b7280;margin-right:8px}}
-.kpi{{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0}}
-.kpi div{{border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;min-width:120px;
-font-size:12.5px;color:#6b7280}} .kpi b{{display:block;font-size:19px;color:#111827;margin-top:2px}}
-.chart{{border:1px solid #e5e7eb;border-radius:8px;margin:10px 0;padding:4px 6px}}
-.muted{{color:#6b7280;font-size:12.5px}} ul{{padding-left:20px}} li{{margin:4px 0}}
-</style></head><body>
-<h1>压测报告</h1>
-<div class="params">{param_html}</div>
-{''.join(sections)}
-<p class="muted">生成时间：{esc(datetime.now().astimezone().isoformat(timespec="seconds"))}
-　· bcm-loadtest v{esc(VERSION)}</p>
-</body></html>"""
+        parts.append('</section>')
+        sections.append(''.join(parts))
+
+    sections.append('<section class="card"><h2>结论与建议</h2><ul>'
+                    + ''.join(f'<li>{esc(str(note))}</li>' for note in notes)
+                    + '</ul></section>')
+    hero = (
+        '<header class="hero"><div><h1>压测报告</h1>'
+        f'<p class="sub">{esc(str(MODE_LABELS.get(mode, mode)))} · '
+        f'{esc(str(config.get("started_at") or ""))}</p></div>'
+        f'<span class="pill">bcm-loadtest v{esc(VERSION)}</span></header>')
+    params_section = ('<section class="card"><h2>基本信息</h2>'
+                      f'<div class="params">{params_html}</div></section>')
+    footer = (f'<p class="footer">生成时间：'
+              f'{esc(datetime.now().astimezone().isoformat(timespec="seconds"))}'
+              f' · bcm-loadtest v{esc(VERSION)}</p>')
+    return (
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<title>压测报告</title>'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<style>{REPORT_CSS}</style></head><body><div class="wrap">'
+        + hero + params_section + ''.join(sections) + footer +
+        '</div></body></html>')
 
 
 # ---------------------------------------------------------------- WebSocket 压测
@@ -5054,56 +5217,69 @@ def fetch_analysis_rows(client: HttpClient, token: str, days: int, max_rows: int
     }
 
 
-def render_hourly_svg(hourly: list[dict], width: int = 940, height: int = 230) -> str:
+def render_hourly_svg(hourly: list[dict], width: int = 960, height: int = 250) -> str:
     if not hourly:
-        return '<p class="muted">没有时段数据</p>'
-    left, right, top, bottom = 46, 14, 30, 28
+        return '<div class="chart-empty">没有时段数据</div>'
+    left, right, top, bottom = 54, 18, 36, 30
     plot_w = width - left - right
     plot_h = height - top - bottom
     max_count = max((float(h.get('count', 0) or 0) for h in hourly), default=0.0) or 1.0
-    max_count *= 1.15
+    ticks_y, y_top = _nice_ticks(max_count * 1.05, 4)
+    step_y = (ticks_y[1] - ticks_y[0]) if len(ticks_y) > 1 else y_top
     n = len(hourly)
     slot = plot_w / n
-    bar_w = max(1.5, slot - 2.0)
+    bar_w = min(max(2.0, slot - max(2.0, slot * 0.18)), 64.0)
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" '
-        'role="img" aria-label="每小时请求数" xmlns="http://www.w3.org/2000/svg">',
+        f'<svg viewBox="0 0 {width} {height}" class="chart-svg" role="img" '
+        'aria-label="每小时请求数" xmlns="http://www.w3.org/2000/svg">',
         f'<rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff"/>',
-        f'<text x="{left}" y="18" font-size="12" font-weight="600" fill="#111827">'
-        '每小时请求数（红色为 5xx）</text>',
+        f'<text x="{left}" y="18" font-size="12" font-weight="600" fill="#1f2937">'
+        '每小时请求数</text>',
+        f'<rect x="{width - right - 164}" y="10" width="10" height="10" rx="2" fill="#3b82f6"/>',
+        f'<text x="{width - right - 150}" y="19" font-size="11" fill="#64748b">请求数</text>',
+        f'<rect x="{width - right - 84}" y="10" width="10" height="10" rx="2" fill="#ef4444"/>',
+        f'<text x="{width - right - 70}" y="19" font-size="11" fill="#64748b">5xx</text>',
     ]
-    for frac in (0.0, 0.5, 1.0):
-        y = top + plot_h * (1 - frac)
+    for tick in ticks_y:
+        y = top + plot_h * (1 - tick / y_top)
         parts.append(
             f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_w}" y2="{y:.1f}" '
-            'stroke="#e5e7eb" stroke-width="1"/>')
+            'stroke="#eef2f7" stroke-width="1"/>')
         parts.append(
-            f'<text x="{left - 6}" y="{y + 4:.1f}" font-size="11" fill="#6b7280" '
-            f'text-anchor="end">{max_count * frac:.0f}</text>')
+            f'<text x="{left - 8}" y="{y + 4:.1f}" font-size="11" fill="#94a3b8" '
+            f'text-anchor="end">{_fmt_tick(tick, step_y)}</text>')
     y_base = top + plot_h
     for index, item in enumerate(hourly):
         count = float(item.get('count', 0) or 0)
         e5xx = float(item.get('e5xx', 0) or 0)
         x0 = left + index * slot + max(0.0, (slot - bar_w) / 2)
-        total_h = plot_h * min(1.0, count / max_count)
-        red_h = plot_h * min(1.0, e5xx / max_count) if e5xx else 0.0
-        blue_h = max(0.0, total_h - red_h)
-        if blue_h > 0:
+        total_h = plot_h * min(1.0, count / y_top)
+        red_h = plot_h * min(1.0, e5xx / y_top) if e5xx else 0.0
+        label = html_lib.escape(str(item.get('label') or item.get('hour') or ''))
+        if total_h > 0:
             parts.append(
                 f'<rect x="{x0:.1f}" y="{y_base - total_h:.1f}" width="{bar_w:.1f}" '
-                f'height="{blue_h:.1f}" fill="#3b82f6" fill-opacity="0.78"/>')
+                f'height="{total_h:.1f}" rx="1.5" fill="#3b82f6" fill-opacity="0.82">'
+                f'<title>{label}: {int(count)} 次，5xx {int(e5xx)}</title></rect>')
         if red_h > 0:
             parts.append(
-                f'<rect x="{x0:.1f}" y="{y_base - red_h:.1f}" width="{bar_w:.1f}" '
-                f'height="{red_h:.1f}" fill="#ef4444" fill-opacity="0.85"/>')
+                f'<rect x="{x0:.1f}" y="{y_base - total_h:.1f}" width="{bar_w:.1f}" '
+                f'height="{red_h:.1f}" rx="1.5" fill="#ef4444" fill-opacity="0.9"/>')
+    parts.append(
+        f'<line x1="{left}" y1="{y_base:.1f}" x2="{left + plot_w}" y2="{y_base:.1f}" '
+        'stroke="#cbd5e1" stroke-width="1"/>')
     tick_count = min(6, n)
+    indices = []
     for k in range(tick_count):
         idx = 0 if tick_count == 1 else round(k * (n - 1) / (tick_count - 1))
+        if idx not in indices:
+            indices.append(idx)
+    for idx in indices:
         x = left + idx * slot + slot / 2
         label = html_lib.escape(str(hourly[idx].get('label_short')
                                     or hourly[idx].get('label') or ''))
         parts.append(
-            f'<text x="{x:.1f}" y="{height - 8}" font-size="10" fill="#6b7280" '
+            f'<text x="{x:.1f}" y="{height - 8}" font-size="10.5" fill="#64748b" '
             f'text-anchor="middle">{label}</text>')
     parts.append('</svg>')
     return ''.join(parts)
@@ -5310,7 +5486,8 @@ def render_analysis_html(analysis: dict, config: dict, compare: dict | None = No
         body = ''.join(
             '<tr>' + ''.join(f'<td>{esc(str(cell))}</td>' for cell in row) + '</tr>'
             for row in rows)
-        return f'<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+        return f'<div class="table-wrap"><table><thead><tr>{head}</tr></thead>' \
+               f'<tbody>{body}</tbody></table></div>'
 
     params = [
         ('目标地址', config.get('base_url') or ''),
@@ -5329,24 +5506,43 @@ def render_analysis_html(analysis: dict, config: dict, compare: dict | None = No
         filter_parts.append(f'用户 {config["analyze_user"]}')
     if filter_parts:
         params.append(('过滤条件', '；'.join(filter_parts)))
-    param_html = ''.join(
-        f'<div><span>{esc(str(k))}</span><b>{esc(str(v))}</b></div>' for k, v in params)
+    params_html = ''.join(
+        f'<div><span class="k">{esc(str(k))}</span><span class="v">{esc(str(v))}</span></div>'
+        for k, v in params)
 
     badge_class = {'高': 'high', '中': 'mid', '提示': 'info'}
     findings = ''.join(
-        f'<li><span class="badge {badge_class.get(item.get("level"), "info")}">'
-        f'{esc(str(item.get("level", "提示")))}</span> '
+        f'<li class="{badge_class.get(item.get("level"), "info")}">'
+        f'<span class="badge {badge_class.get(item.get("level"), "info")}">'
+        f'{esc(str(item.get("level", "提示")))}</span>'
         f'<b>{esc(str(item.get("title", "")))}</b><br>'
         f'<span class="muted">{esc(str(item.get("detail", "")))}</span></li>'
         for item in analysis.get('anomalies') or [])
+
+    slow_share_cls = 'bad' if lat.get('slow_share', 0) >= 0.05 else (
+        'warn' if lat.get('slow_share', 0) >= 0.01 else 'good')
+    p95_cls = 'bad' if lat.get('p95', 0) > 500 else ('warn' if lat.get('p95', 0) > 200 else 'good')
+    err_cls = 'bad' if status_groups.get('5xx', 0) > 0 else 'good'
     kpi_html = (
-        '<div class="kpi">'
-        f'<div>总请求<b>{ov.get("total", 0)}</b></div>'
-        f'<div>平均 QPS<b>{ov.get("qps_avg", 0):.2f}</b></div>'
-        f'<div>峰值分钟 QPS<b>{peak.get("qps", 0):.1f}</b></div>'
-        f'<div>P95<b>{lat.get("p95", 0):.0f} ms</b></div>'
-        f'<div>5xx<b>{status_groups.get("5xx", 0)}</b></div>'
-        f'<div>慢请求占比<b>{lat.get("slow_share", 0) * 100:.1f}%</b></div>'
+        '<div class="kpi-grid">'
+        f'<div class="kpi"><div class="label">总请求数</div>'
+        f'<div class="value">{ov.get("total", 0)}</div>'
+        f'<div class="sub">独立用户 {ov.get("distinct_users", 0)}</div></div>'
+        f'<div class="kpi"><div class="label">平均 QPS</div>'
+        f'<div class="value">{ov.get("qps_avg", 0):.2f}</div>'
+        f'<div class="sub">峰值分钟 {peak.get("qps", 0):.1f} QPS</div></div>'
+        f'<div class="kpi"><div class="label">P95</div>'
+        f'<div class="value">{_fmt_ms(lat.get("p95", 0))}</div>'
+        f'<div class="sub">P50 {_fmt_ms(lat.get("p50", 0))} / P99 {_fmt_ms(lat.get("p99", 0))}</div></div>'
+        f'<div class="kpi {err_cls}"><div class="label">5xx 错误</div>'
+        f'<div class="value">{status_groups.get("5xx", 0)}</div>'
+        f'<div class="sub">4xx {status_groups.get("4xx", 0)}</div></div>'
+        f'<div class="kpi {slow_share_cls}"><div class="label">慢请求占比</div>'
+        f'<div class="value">{lat.get("slow_share", 0) * 100:.1f}%</div>'
+        f'<div class="sub">阈值 {lat.get("slow_threshold_ms", 1000):.0f} ms</div></div>'
+        f'<div class="kpi"><div class="label">独立接口</div>'
+        f'<div class="value">{ov.get("distinct_paths", 0)}</div>'
+        f'<div class="sub">写请求占比 {ov.get("write_share", 0) * 100:.1f}%</div></div>'
         '</div>')
 
     overview_rows = [
@@ -5373,7 +5569,6 @@ def render_analysis_html(analysis: dict, config: dict, compare: dict | None = No
     if analysis.get('browsers'):
         overview_rows.append(['浏览器分布', '、'.join(
             f'{b["browser"]} {b["share"] * 100:.0f}%' for b in analysis['browsers'])])
-
     profile_info = analysis.get('profile') or {}
     profile_html = ''
     if profile_info.get('path'):
@@ -5381,53 +5576,62 @@ def render_analysis_html(analysis: dict, config: dict, compare: dict | None = No
             f'<p class="muted">已生成流量画像：{esc(str(profile_info["path"]))}'
             f'（{profile_info.get("samples", 0)} 条 2xx GET，'
             f'{profile_info.get("endpoints", 0)} 个接口），压测时可加 --profile 复用。</p>')
+
     sections = [
-        '<h2>关键发现</h2><ul class="findings">' + findings + '</ul>',
-        '<h2>每小时请求分布</h2><div class="chart">'
-        + render_hourly_svg(analysis.get('hourly') or []) + '</div>',
-        '<h2>概览</h2>' + kpi_html + table(['指标', '数值'], overview_rows) + profile_html,
+        '<section class="card"><h2>关键发现</h2>'
+        f'<ul class="findings">{findings}</ul></section>',
+        '<section class="card"><h2>每小时请求分布</h2>'
+        f'<div class="chart-card">{render_hourly_svg(analysis.get("hourly") or [])}</div>'
+        '</section>',
+        '<section class="card"><h2>概览</h2>' + kpi_html
+        + table(['指标', '数值'], overview_rows) + profile_html + '</section>',
     ]
     slow_paths = analysis.get('slow_paths') or []
     if slow_paths:
-        sections.append('<h2>慢接口 Top 10（按 P95 降序）</h2>' + table(
+        sections.append('<section class="card"><h2>慢接口 Top 10（按 P95 降序）</h2>' + table(
             ['方法', '接口', '请求数', 'P50', 'P95', 'P99', 'Max', '慢请求', '5xx'],
             [[r['method'], r['path'], r['count'], f'{r["p50"]:.1f}', f'{r["p95"]:.1f}',
-              f'{r["p99"]:.1f}', f'{r["max"]:.1f}', r['slow'], r['e5xx']] for r in slow_paths]))
+              f'{r["p99"]:.1f}', f'{r["max"]:.1f}', r['slow'], r['e5xx']]
+             for r in slow_paths]) + '</section>')
     else:
-        sections.append('<h2>慢接口 Top 10</h2><p class="muted">没有带耗时的样本</p>')
-    sections.append('<h2>热点接口 Top 15（按请求数降序）</h2>' + table(
+        sections.append('<section class="card"><h2>慢接口 Top 10</h2>'
+                        '<p class="muted">没有带耗时的样本</p></section>')
+    sections.append('<section class="card"><h2>热点接口 Top 15（按请求数降序）</h2>' + table(
         ['方法', '接口', '请求数', '占比', 'P95', '平均', '5xx', '慢请求'],
         [[r['method'], r['path'], r['count'], f'{r["share"] * 100:.1f}%',
           f'{r["p95"]:.1f}', f'{r["avg"]:.1f}', r['e5xx'], r['slow']]
-         for r in analysis.get('top_paths') or []]))
-    sections.append('<h2>状态码分布</h2>' + table(
+         for r in analysis.get('top_paths') or []]) + '</section>')
+    sections.append('<section class="card"><h2>状态码分布</h2>' + table(
         ['状态码', '次数', '占比', '典型接口'],
         [[row['code'], row['count'], f'{row["share"] * 100:.1f}%',
           '、'.join(f'{p["label"]}×{p["count"]}' for p in row.get('top_paths') or [])]
-         for row in analysis.get('status_codes') or []]))
+         for row in analysis.get('status_codes') or []]) + '</section>')
     error_paths = analysis.get('error_paths') or []
     if error_paths:
-        sections.append('<h2>错误接口</h2>' + table(
+        sections.append('<section class="card"><h2>错误接口</h2>' + table(
             ['方法', '接口', '请求数', '4xx', '5xx', '429', '5xx 率'],
             [[r['method'], r['path'], r['count'], r['e4xx'], r['e5xx'], r['e429'],
-              f'{r["e5xx_rate"] * 100:.1f}%'] for r in error_paths]))
+              f'{r["e5xx_rate"] * 100:.1f}%'] for r in error_paths]) + '</section>')
     else:
-        sections.append('<h2>错误接口</h2><p class="muted">样本内没有 4xx/5xx 错误请求。</p>')
+        sections.append('<section class="card"><h2>错误接口</h2>'
+                        '<p class="muted">样本内没有 4xx/5xx 错误请求。</p></section>')
     hourly = [h for h in (analysis.get('hourly') or []) if h.get('count')]
     if hourly:
         top_hours = sorted(hourly, key=lambda h: -h['count'])[:8]
-        sections.append('<h2>高峰时段</h2>' + table(
+        sections.append('<section class="card"><h2>高峰时段</h2>' + table(
             ['时段', '请求数', '4xx', '5xx', 'P95'],
             [[h.get('label') or h.get('hour'), h['count'], h['e4xx'], h['e5xx'],
-              f'{h["p95"]:.0f}'] for h in top_hours]))
+              f'{h["p95"]:.0f}'] for h in top_hours]) + '</section>')
     users = analysis.get('users') or []
     if users:
-        sections.append('<h2>活跃用户 Top 5</h2>' + table(
+        sections.append('<section class="card"><h2>活跃用户 Top 5</h2>' + table(
             ['用户', '请求数', '占比', '5xx'],
-            [[u['username'], u['count'], f'{u["share"] * 100:.1f}%', u['e5xx']] for u in users]))
+            [[u['username'], u['count'], f'{u["share"] * 100:.1f}%', u['e5xx']]
+             for u in users]) + '</section>')
+
     ltc = analysis.get('loadtest_compare')
     if ltc:
-        lt_parts = ['<h2>与压测结果对照</h2>',
+        lt_parts = ['<section class="card"><h2>与压测结果对照</h2>',
                     f'<p class="muted">对照压测：{esc(str(ltc["config"].get("mode")))} @ '
                     f'{esc(str(ltc["config"].get("started_at") or "?"))}；日志 '
                     f'{ltc["log_endpoints"]} 个接口中压测覆盖 {ltc["covered_endpoints"]} 个'
@@ -5447,9 +5651,10 @@ def render_analysis_html(analysis: dict, config: dict, compare: dict | None = No
                 ['接口', '日志 P95', '压测 P95'],
                 [[it['label'], f'{it["log_p95"]:.0f}ms', f'{it["load_p95"]:.0f}ms']
                  for it in ltc['latency_diff']]))
+        lt_parts.append('</section>')
         sections.append(''.join(lt_parts))
     if compare:
-        compare_parts = ['<h2>与上次对比</h2>']
+        compare_parts = ['<section class="card"><h2>与上次对比</h2>']
         compare_parts.append(
             f'<p class="muted">基线：{esc(str(compare.get("baseline_path") or "?"))}'
             f'（{esc(str(compare.get("baseline_generated_at") or "时间未知"))}）<br>'
@@ -5481,40 +5686,31 @@ def render_analysis_html(analysis: dict, config: dict, compare: dict | None = No
             compare_parts.append('<ul>'
                                  + ''.join(f'<li>{esc(str(n))}</li>' for n in compare_notes)
                                  + '</ul>')
+        compare_parts.append('</section>')
         sections.append(''.join(compare_parts))
-    sections.append('<h2>建议</h2><ul>'
+
+    sections.append('<section class="card"><h2>建议</h2><ul>'
                     + ''.join(f'<li>{esc(str(s))}</li>' for s in analysis.get('suggestions') or [])
-                    + '</ul>')
-    return f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>网络日志分析报告</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-body{{font-family:system-ui,"Microsoft YaHei",sans-serif;margin:28px auto;max-width:1000px;
-padding:0 16px;color:#1f2937;line-height:1.5}}
-h1{{font-size:22px}} h2{{font-size:16px;margin-top:26px}}
-table{{border-collapse:collapse;width:100%;margin:10px 0}}
-th,td{{border:1px solid #e5e7eb;padding:7px 9px;text-align:right;font-size:12.5px}}
-th{{background:#f8fafc}} td:first-child,th:first-child{{text-align:left}}
-.params{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:6px 18px;
-font-size:13px;margin:14px 0}} .params span{{color:#6b7280;margin-right:8px}}
-.kpi{{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0}}
-.kpi div{{border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;min-width:110px;
-font-size:12.5px;color:#6b7280}} .kpi b{{display:block;font-size:19px;color:#111827;margin-top:2px}}
-.chart{{border:1px solid #e5e7eb;border-radius:8px;margin:10px 0;padding:4px 6px}}
-.muted{{color:#6b7280;font-size:12.5px}} ul{{padding-left:20px}} li{{margin:5px 0}}
-.findings li{{margin:8px 0}}
-.badge{{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;
-font-weight:600;margin-right:4px}}
-.badge.high{{background:#fee2e2;color:#b91c1c}} .badge.mid{{background:#fef3c7;color:#92400e}}
-.badge.info{{background:#e0e7ff;color:#3730a3}}
-</style></head><body>
-<h1>网络日志分析报告</h1>
-<div class="params">{param_html}</div>
-{''.join(sections)}
-<p class="muted">统计口径：带浏览器 UA 的 API 请求（已排除压测流量 BCM-LoadTest 与日志查询自身）。
-　生成时间：{esc(datetime.now().astimezone().isoformat(timespec="seconds"))}
-　· bcm-loadtest v{esc(VERSION)}</p>
-</body></html>"""
+                    + '</ul></section>')
+
+    hero = (
+        '<header class="hero"><div><h1>网络日志分析报告</h1>'
+        f'<p class="sub">近 {analysis.get("days")} 天 · 样本 {analysis.get("samples", 0)} 条'
+        f' · {esc(str(rg.get("from") or "—"))} ~ {esc(str(rg.get("to") or "—"))}</p></div>'
+        '<span class="pill">bcm-log-analyzer</span></header>')
+    params_section = ('<section class="card"><h2>基本信息</h2>'
+                      f'<div class="params">{params_html}</div></section>')
+    footer = ('<p class="footer">统计口径：带浏览器 UA 的 API 请求（已排除压测流量 BCM-LoadTest '
+              '与日志查询自身）· 生成时间：'
+              f'{esc(datetime.now().astimezone().isoformat(timespec="seconds"))}'
+              f' · bcm-loadtest v{esc(VERSION)}</p>')
+    return (
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<title>网络日志分析报告</title>'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<style>{REPORT_CSS}</style></head><body><div class="wrap">'
+        + hero + params_section + ''.join(sections) + footer +
+        '</div></body></html>')
 
 
 def write_analysis_reports(analysis: dict, config: dict, report_dir: str,
@@ -6444,13 +6640,28 @@ from __future__ import annotations
 import math
 import os
 import queue
+import sys
 import threading
 import traceback
 import types
 from pathlib import Path
 
+BG = '#eef2f7'
+CARD = '#ffffff'
+TEXT = '#1f2937'
+MUTED = '#6b7280'
+ACCENT = '#2563eb'
+ACCENT_DARK = '#1d4ed8'
+BORDER = '#dbe1ea'
+
 
 def launch_gui(core, initial_report_dir: str | None = None):
+    if sys.platform == 'win32':
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
     try:
         import tkinter as tk
         from tkinter import filedialog, messagebox, ttk
@@ -6516,8 +6727,9 @@ class LoadTestApp:
         self.messagebox = messagebox
         self.root = tk.Tk()
         self.root.title(f'BCM 压测工具 v{core.VERSION}')
-        self.root.geometry('1060x900')
-        self.root.minsize(940, 780)
+        self.root.geometry('1140x860')
+        self.root.minsize(1020, 720)
+        self.root.configure(bg=BG)
 
         self.saved = self._read_saved_config()
         self.event_queue: queue.Queue = queue.Queue()
@@ -6528,8 +6740,10 @@ class LoadTestApp:
         self.last_result = None
         self.report_paths = {}
         self._chart_drawn = False
+        self._last_series: list = []
         self.phases: list[dict] = []
 
+        self._setup_styles()
         self._build_vars(initial_report_dir)
         self._build_ui()
         self._apply_mode_state()
@@ -6559,7 +6773,8 @@ class LoadTestApp:
         self.v_cid = tk.StringVar(
             value='' if s.get('cid') in (None, '') else str(s.get('cid')))
         self.v_insecure = tk.BooleanVar(value=bool(s.get('insecure')))
-        mode = s.get('mode') if s.get('mode') in ('duration', 'requests', 'rps', 'auto') else 'duration'
+        mode = (s.get('mode') if s.get('mode') in ('duration', 'requests', 'rps', 'auto', 'ws')
+                else 'duration')
         self.v_mode = tk.StringVar(value=mode)
         self.v_users = tk.StringVar(
             value=text_or(s.get('users'), 100 if mode == 'auto' else 10))
@@ -6613,95 +6828,235 @@ class LoadTestApp:
                 self.phases = []
 
     # ------------------------------------------------------------ 界面搭建
+    def _setup_styles(self):
+        style = self.ttk.Style(self.root)
+        try:
+            if 'clam' in style.theme_names():
+                style.theme_use('clam')
+        except Exception:
+            pass
+        base_font = ('Microsoft YaHei UI', 9)
+        bold_font = ('Microsoft YaHei UI', 9, 'bold')
+        self.root.option_add('*Font', base_font)
+        style.configure('.', font=base_font, background=BG, foreground=TEXT)
+        style.configure('TFrame', background=BG)
+        style.configure('Card.TFrame', background=CARD)
+        style.configure('TLabel', background=BG, foreground=TEXT)
+        style.configure('Card.TLabel', background=CARD, foreground=TEXT)
+        style.configure('Muted.TLabel', background=CARD, foreground=MUTED)
+        style.configure('Card.TLabelframe', background=CARD, bordercolor=BORDER,
+                        relief='solid', borderwidth=1, padding=10)
+        style.configure('Card.TLabelframe.Label', background=CARD, foreground=TEXT,
+                        font=bold_font)
+        style.configure('Card.TRadiobutton', background=CARD, foreground=TEXT)
+        style.map('Card.TRadiobutton', background=[('active', CARD)])
+        style.configure('Card.TCheckbutton', background=CARD, foreground=TEXT)
+        style.map('Card.TCheckbutton', background=[('active', CARD)])
+        style.configure('TNotebook', background=BG, borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure('TNotebook.Tab', padding=(16, 8), font=bold_font,
+                        background='#dde4ee', foreground='#475569')
+        style.map('TNotebook.Tab',
+                  background=[('selected', CARD), ('active', '#e8eef7')],
+                  foreground=[('selected', ACCENT), ('!selected', '#475569')])
+        style.configure('Primary.TButton', background=ACCENT, foreground='#ffffff',
+                        font=bold_font, padding=(16, 6), borderwidth=0)
+        style.map('Primary.TButton',
+                  background=[('disabled', '#9dbaf3'), ('active', ACCENT_DARK)],
+                  foreground=[('disabled', '#eff6ff'), ('pressed', '#ffffff')])
+        style.configure('TButton', padding=(10, 5))
+        style.configure('TEntry', fieldbackground='#ffffff', padding=3)
+        style.configure('TCombobox', fieldbackground='#ffffff', padding=3)
+        style.configure('TProgressbar', troughcolor='#e2e8f0', background=ACCENT)
+        style.configure('Treeview', rowheight=24, font=base_font,
+                        background='#ffffff', fieldbackground='#ffffff')
+
     def _build_ui(self):
         tk, ttk = self.tk, self.ttk
         root = self.root
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
-        outer = ttk.Frame(root, padding=10)
+        outer = ttk.Frame(root, padding=(14, 12, 14, 10))
         outer.grid(row=0, column=0, sticky='nsew')
         outer.columnconfigure(0, weight=1)
-        outer.rowconfigure(6, weight=1)
+        outer.rowconfigure(2, weight=1)
 
-        # 连接
-        conn = ttk.LabelFrame(outer, text='连接', padding=8)
-        conn.grid(row=0, column=0, sticky='ew', pady=(0, 6))
-        conn.columnconfigure(1, weight=1)
-        conn.columnconfigure(4, weight=1)
-        ttk.Label(conn, text='目标网址').grid(row=0, column=0, sticky='w', padx=(0, 6))
-        ttk.Entry(conn, textvariable=self.v_base_url).grid(row=0, column=1, sticky='ew', padx=(0, 12))
-        ttk.Checkbutton(conn, text='忽略 HTTPS 证书', variable=self.v_insecure).grid(
-            row=0, column=2, sticky='w')
-        ttk.Label(conn, text='比赛 ID').grid(row=0, column=3, sticky='e', padx=(16, 6))
-        ttk.Entry(conn, textvariable=self.v_cid, width=10).grid(row=0, column=4, sticky='w')
-        ttk.Label(conn, text='账号').grid(row=1, column=0, sticky='w', padx=(0, 6), pady=(6, 0))
+        header = tk.Frame(outer, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        header.grid(row=0, column=0, sticky='ew', pady=(0, 10))
+        header.columnconfigure(0, weight=1)
+        tk.Label(header, text='BCM 压测工具', bg=CARD, fg=TEXT,
+                 font=('Microsoft YaHei UI', 15, 'bold')).grid(
+            row=0, column=0, sticky='w', padx=14, pady=(8, 0))
+        tk.Label(header, text='页面行为流 · 自动容量探测与复测 · 日志画像/分析 · 多进程 · WebSocket',
+                 bg=CARD, fg=MUTED, font=('Microsoft YaHei UI', 9)).grid(
+            row=1, column=0, sticky='w', padx=14, pady=(0, 8))
+        tk.Label(header, text=f'v{self.core.VERSION}', bg=CARD, fg=ACCENT,
+                 font=('Microsoft YaHei UI', 10, 'bold')).grid(
+            row=0, column=1, rowspan=2, sticky='e', padx=14)
+
+        notebook = ttk.Notebook(outer)
+        notebook.grid(row=1, column=0, sticky='ew')
+        self.notebook = notebook
+        tab1 = ttk.Frame(notebook, padding=12, style='Card.TFrame')
+        tab2 = ttk.Frame(notebook, padding=12, style='Card.TFrame')
+        tab3 = ttk.Frame(notebook, padding=12, style='Card.TFrame')
+        tab4 = ttk.Frame(notebook, padding=12, style='Card.TFrame')
+        notebook.add(tab1, text=' ① 连接与负载 ')
+        notebook.add(tab2, text=' ② 流量与阶段 ')
+        notebook.add(tab3, text=' ③ 容量探测 ')
+        notebook.add(tab4, text=' ④ 高级与输出 ')
+        self._build_tab_connection(tab1)
+        self._build_tab_traffic(tab2)
+        self._build_tab_auto(tab3)
+        self._build_tab_advanced(tab4)
+
+        controls = ttk.Frame(outer)
+        controls.grid(row=2, column=0, sticky='nsew')
+        controls.columnconfigure(0, weight=1)
+        controls.rowconfigure(2, weight=1)
+        btn_row = ttk.Frame(controls)
+        btn_row.grid(row=0, column=0, sticky='ew', pady=(12, 6))
+        self.btn_start = ttk.Button(btn_row, text='开始压测', command=self._start,
+                                    style='Primary.TButton')
+        self.btn_start.pack(side='left')
+        self.btn_stop = ttk.Button(btn_row, text='停止', command=self._stop, state='disabled')
+        self.btn_stop.pack(side='left', padx=(8, 0))
+        self.btn_analyze = ttk.Button(btn_row, text='分析网络日志', command=self._start_analysis)
+        self.btn_analyze.pack(side='left', padx=(8, 0))
+        self.btn_from_analysis = ttk.Button(
+            btn_row, text='载入分析建议…', command=self._load_analysis_suggestion)
+        self.btn_from_analysis.pack(side='left', padx=(8, 0))
+        self.btn_open = ttk.Button(btn_row, text='打开报告', command=self._open_report,
+                                   state='disabled')
+        self.btn_open.pack(side='left', padx=(8, 0))
+        self.lbl_status = ttk.Label(btn_row, text='填写参数后点击「开始压测」',
+                                    foreground='#475569')
+        self.lbl_status.pack(side='left', padx=(16, 0))
+        self.progress = ttk.Progressbar(controls, mode='determinate', maximum=100, value=0)
+        self.progress.grid(row=1, column=0, sticky='ew', pady=(0, 8))
+
+        bottom = ttk.Frame(controls)
+        bottom.grid(row=2, column=0, sticky='nsew')
+        bottom.columnconfigure(0, weight=2, uniform='bottom')
+        bottom.columnconfigure(1, weight=3, uniform='bottom')
+        bottom.rowconfigure(0, weight=1)
+        chart_card = tk.Frame(bottom, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        chart_card.grid(row=0, column=0, sticky='nsew', padx=(0, 8))
+        chart_card.columnconfigure(0, weight=1)
+        chart_card.rowconfigure(0, weight=1)
+        self.canvas = tk.Canvas(chart_card, width=360, height=140, bg=CARD, highlightthickness=0)
+        self.canvas.grid(row=0, column=0, sticky='nsew')
+        self.canvas.bind('<Configure>', self._on_canvas_configure)
+        log_card = tk.Frame(bottom, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        log_card.grid(row=0, column=1, sticky='nsew')
+        log_card.columnconfigure(0, weight=1)
+        log_card.rowconfigure(0, weight=1)
+        self.log_text = tk.Text(
+            log_card, width=30, height=6, state='disabled', wrap='word',
+            font=('Consolas', 9), bg='#fbfcfe', fg=TEXT, relief='flat', padx=8, pady=6)
+        self.log_text.grid(row=0, column=0, sticky='nsew')
+        scroll = ttk.Scrollbar(log_card, orient='vertical', command=self.log_text.yview)
+        scroll.grid(row=0, column=1, sticky='ns')
+        self.log_text.configure(yscrollcommand=scroll.set)
+        self._refresh_phase_tree()
+        self._reset_chart()
+
+    def _build_tab_connection(self, tab):
+        tk, ttk = self.tk, self.ttk
+        tab.columnconfigure(0, weight=1)
+        conn = ttk.LabelFrame(tab, text='连接', style='Card.TLabelframe')
+        conn.grid(row=0, column=0, sticky='ew', pady=(0, 8))
+        for col, weight in ((1, 3), (3, 2), (5, 1)):
+            conn.columnconfigure(col, weight=weight)
+        ttk.Label(conn, text='目标网址', style='Card.TLabel').grid(
+            row=0, column=0, sticky='w', padx=(0, 8), pady=(0, 7))
+        ttk.Entry(conn, textvariable=self.v_base_url).grid(
+            row=0, column=1, columnspan=4, sticky='ew', padx=(0, 10), pady=(0, 7))
+        ttk.Checkbutton(conn, text='忽略 HTTPS 证书', variable=self.v_insecure,
+                        style='Card.TCheckbutton').grid(row=0, column=5, sticky='e', pady=(0, 7))
+        ttk.Label(conn, text='账号', style='Card.TLabel').grid(
+            row=1, column=0, sticky='w', padx=(0, 8), pady=(0, 7))
         ttk.Entry(conn, textvariable=self.v_username).grid(
-            row=1, column=1, sticky='ew', padx=(0, 12), pady=(6, 0))
-        ttk.Label(conn, text='密码').grid(row=1, column=2, sticky='w', pady=(6, 0))
+            row=1, column=1, sticky='ew', padx=(0, 10), pady=(0, 7))
+        ttk.Label(conn, text='密码', style='Card.TLabel').grid(
+            row=1, column=2, sticky='w', padx=(0, 8), pady=(0, 7))
         ttk.Entry(conn, textvariable=self.v_password, show='*').grid(
-            row=1, column=3, sticky='ew', pady=(6, 0))
-        frame_timeout = ttk.Frame(conn)
-        frame_timeout.grid(row=1, column=4, sticky='e', pady=(6, 0))
-        ttk.Label(frame_timeout, text='超时(秒)').pack(side='left', padx=(8, 4))
-        ttk.Entry(frame_timeout, textvariable=self.v_timeout, width=6).pack(side='left')
+            row=1, column=3, sticky='ew', padx=(0, 10), pady=(0, 7))
+        ttk.Label(conn, text='比赛 ID', style='Card.TLabel').grid(
+            row=1, column=4, sticky='w', padx=(0, 8), pady=(0, 7))
+        ttk.Entry(conn, textvariable=self.v_cid, width=8).grid(
+            row=1, column=5, sticky='w', pady=(0, 7))
+        ttk.Label(conn, text='超时(秒)', style='Card.TLabel').grid(
+            row=2, column=0, sticky='w', padx=(0, 8))
+        ttk.Entry(conn, textvariable=self.v_timeout, width=7).grid(row=2, column=1, sticky='w')
+        ttk.Label(conn, text='密码仅本次使用、不保存；比赛 ID 留空自动挑选；超时默认 60 秒',
+                  style='Muted.TLabel').grid(row=2, column=2, columnspan=4, sticky='w', padx=(10, 0))
 
-        # 模式与负载
-        mode_frame = ttk.LabelFrame(outer, text='模式与负载', padding=8)
-        mode_frame.grid(row=1, column=0, sticky='ew', pady=(0, 6))
-        for col, (key, label) in enumerate(self.MODES):
-            ttk.Radiobutton(
-                mode_frame, text=label, value=key, variable=self.v_mode,
-                command=self._apply_mode_state).grid(row=0, column=col, sticky='w', padx=(0, 14))
-        mode_frame.columnconfigure(3, weight=1)
-        fields = ttk.Frame(mode_frame)
-        fields.grid(row=1, column=0, columnspan=4, sticky='ew', pady=(8, 0))
-        self.e_users = self._labeled_entry(fields, '并发用户 / 自动并发上限', self.v_users, 6)
-        self.e_duration = self._labeled_entry(fields, '持续秒数', self.v_duration, 7)
-        self.e_requests = self._labeled_entry(fields, '请求总数', self.v_requests, 8)
-        self.e_rps = self._labeled_entry(fields, '目标 RPS', self.v_rps, 7)
-        self.e_think = self._labeled_entry(fields, '思考均值(秒)', self.v_think, 6)
-        dist_wrap = ttk.Frame(fields)
-        dist_wrap.pack(side='left', padx=(0, 10))
-        ttk.Label(dist_wrap, text='思考分布').pack(side='left', padx=(0, 4))
+        mode_frame = ttk.LabelFrame(tab, text='模式与负载', style='Card.TLabelframe')
+        mode_frame.grid(row=1, column=0, sticky='ew')
+        mode_frame.columnconfigure(0, weight=1)
+        radios = ttk.Frame(mode_frame, style='Card.TFrame')
+        radios.grid(row=0, column=0, sticky='w')
+        for key, label in self.MODES:
+            ttk.Radiobutton(radios, text=label, value=key, variable=self.v_mode,
+                            command=self._apply_mode_state,
+                            style='Card.TRadiobutton').pack(side='left', padx=(0, 14))
+        fields = ttk.Frame(mode_frame, style='Card.TFrame')
+        fields.grid(row=1, column=0, sticky='ew', pady=(10, 0))
+        row1 = ttk.Frame(fields, style='Card.TFrame')
+        row1.pack(fill='x', pady=(0, 6))
+        self.e_users = self._labeled_entry(row1, '并发用户 / 自动上限', self.v_users, 8)
+        self.e_duration = self._labeled_entry(row1, '持续秒数', self.v_duration, 7)
+        self.e_requests = self._labeled_entry(row1, '请求总数', self.v_requests, 8)
+        self.e_rps = self._labeled_entry(row1, '目标 RPS', self.v_rps, 7)
+        row2 = ttk.Frame(fields, style='Card.TFrame')
+        row2.pack(fill='x')
+        self.e_think = self._labeled_entry(row2, '思考均值(秒)', self.v_think, 6)
+        dist_wrap = ttk.Frame(row2, style='Card.TFrame')
+        dist_wrap.pack(side='left', padx=(0, 14))
+        ttk.Label(dist_wrap, text='思考分布', style='Card.TLabel').pack(side='left', padx=(0, 5))
         self.cb_think_dist = ttk.Combobox(
             dist_wrap, textvariable=self.v_think_dist, state='readonly', width=16,
             values=[label for _, label in self.THINK_DISTS])
         self.cb_think_dist.pack(side='left')
-        self.e_client_procs = self._labeled_entry(fields, '发压进程', self.v_client_procs, 4)
+        self.e_client_procs = self._labeled_entry(row2, '发压进程', self.v_client_procs, 4)
+        ttk.Label(row2, text='（rps / auto 生效；WS 模式并发用户=连接数）',
+                  style='Muted.TLabel').pack(side='left', padx=(4, 0))
 
-        # 流量与节奏
-        traffic = ttk.LabelFrame(outer, text='流量与节奏', padding=8)
-        traffic.grid(row=2, column=0, sticky='ew', pady=(0, 6))
-        traffic.columnconfigure(1, weight=1)
-        ttk.Radiobutton(
-            traffic, text='页面行为流（真实，推荐）', value='journeys', variable=self.v_traffic,
-            command=self._apply_traffic_state).grid(row=0, column=0, sticky='w')
-        ttk.Radiobutton(
-            traffic, text='接口权重文件', value='weights', variable=self.v_traffic,
-            command=self._apply_traffic_state).grid(row=0, column=1, sticky='w')
+    def _build_tab_traffic(self, tab):
+        tk, ttk = self.tk, self.ttk
+        tab.columnconfigure(0, weight=1)
+        traffic = ttk.LabelFrame(tab, text='流量与节奏', style='Card.TLabelframe')
+        traffic.grid(row=0, column=0, sticky='ew', pady=(0, 8))
+        traffic.columnconfigure(2, weight=1)
+        ttk.Radiobutton(traffic, text='页面行为流（真实，推荐）', value='journeys',
+                        variable=self.v_traffic, command=self._apply_traffic_state,
+                        style='Card.TRadiobutton').grid(row=0, column=0, sticky='w', padx=(0, 12))
+        ttk.Radiobutton(traffic, text='接口权重文件', value='weights',
+                        variable=self.v_traffic, command=self._apply_traffic_state,
+                        style='Card.TRadiobutton').grid(row=0, column=1, sticky='w', padx=(0, 8))
         self.e_weights = ttk.Entry(traffic, textvariable=self.v_weights)
         self.e_weights.grid(row=0, column=2, sticky='ew', padx=(0, 6))
         self.btn_weights = ttk.Button(traffic, text='浏览…', command=self._browse_weights)
         self.btn_weights.grid(row=0, column=3, sticky='e')
-        traffic.columnconfigure(2, weight=1)
-
-        log_row = ttk.Frame(traffic)
-        log_row.grid(row=1, column=0, columnspan=4, sticky='w', pady=(8, 0))
+        log_row = ttk.Frame(traffic, style='Card.TFrame')
+        log_row.grid(row=1, column=0, columnspan=4, sticky='w', pady=(10, 0))
         self.cb_learn = ttk.Checkbutton(
             log_row, text='从网络日志学习真实流量（近', variable=self.v_learn_logs,
-            command=self._apply_traffic_state)
+            command=self._apply_traffic_state, style='Card.TCheckbutton')
         self.cb_learn.pack(side='left')
         self.e_log_days = ttk.Entry(log_row, textvariable=self.v_log_days, width=5)
-        self.e_log_days.pack(side='left', padx=4)
-        ttk.Label(log_row, text='天，最多').pack(side='left')
+        self.e_log_days.pack(side='left', padx=6)
+        ttk.Label(log_row, text='天，最多', style='Card.TLabel').pack(side='left')
         self.e_log_rows = ttk.Entry(log_row, textvariable=self.v_log_rows, width=7)
-        self.e_log_rows.pack(side='left', padx=4)
-        ttk.Label(log_row, text='条；勾选=按浏览器访问占比学习流量画像，右侧「分析网络日志」按钮=生成分析报告）').pack(side='left')
+        self.e_log_rows.pack(side='left', padx=6)
+        ttk.Label(log_row, text='条）', style='Card.TLabel').pack(side='left')
+        ttk.Label(traffic, text='勾选学习 = 按浏览器访问占比重排接口权重；「分析网络日志」= 生成分析报告（天数/行数共用）',
+                  style='Muted.TLabel', wraplength=980, justify='left').grid(
+            row=2, column=0, columnspan=4, sticky='w', pady=(6, 0))
 
-        # 多阶段压力曲线
         phase_frame = ttk.LabelFrame(
-            outer, text='多阶段压力曲线（可选，仅按时长 / 固定 RPS 模式生效）', padding=8)
-        phase_frame.grid(row=3, column=0, sticky='ew', pady=(0, 6))
+            tab, text='多阶段压力曲线（可选，仅按时长 / 固定 RPS 模式生效）', style='Card.TLabelframe')
+        phase_frame.grid(row=1, column=0, sticky='ew')
         phase_frame.columnconfigure(0, weight=1)
         self.phase_tree = ttk.Treeview(
             phase_frame, columns=('name', 'seconds', 'from', 'to'), show='headings', height=3)
@@ -6711,144 +7066,129 @@ class LoadTestApp:
             self.phase_tree.heading(col, text=text)
             self.phase_tree.column(col, width=width, anchor='center' if col != 'name' else 'w')
         self.phase_tree.grid(row=0, column=0, sticky='ew', padx=(0, 8))
-        phase_btns = ttk.Frame(phase_frame)
+        phase_btns = ttk.Frame(phase_frame, style='Card.TFrame')
         phase_btns.grid(row=0, column=1, sticky='n')
         self.btn_phase_del = ttk.Button(phase_btns, text='删除选中', command=self._delete_phase)
         self.btn_phase_del.pack(fill='x', pady=(0, 4))
-        self.btn_phase_sample = ttk.Button(
-            phase_btns, text='填入示例', command=self._sample_phases)
+        self.btn_phase_sample = ttk.Button(phase_btns, text='填入示例', command=self._sample_phases)
         self.btn_phase_sample.pack(fill='x')
-
-        phase_add = ttk.Frame(phase_frame)
+        phase_add = ttk.Frame(phase_frame, style='Card.TFrame')
         phase_add.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(8, 0))
-        ttk.Label(phase_add, text='名称').pack(side='left')
+        ttk.Label(phase_add, text='名称', style='Card.TLabel').pack(side='left')
         self.e_p_name = ttk.Entry(phase_add, textvariable=self.v_p_name, width=12)
         self.e_p_name.pack(side='left', padx=(4, 10))
-        ttk.Label(phase_add, text='秒数').pack(side='left')
+        ttk.Label(phase_add, text='秒数', style='Card.TLabel').pack(side='left')
         self.e_p_seconds = ttk.Entry(phase_add, textvariable=self.v_p_seconds, width=7)
         self.e_p_seconds.pack(side='left', padx=(4, 10))
-        ttk.Label(phase_add, text='起始倍率').pack(side='left')
+        ttk.Label(phase_add, text='起始倍率', style='Card.TLabel').pack(side='left')
         self.e_p_from = ttk.Entry(phase_add, textvariable=self.v_p_from, width=6)
         self.e_p_from.pack(side='left', padx=(4, 10))
-        ttk.Label(phase_add, text='结束倍率').pack(side='left')
+        ttk.Label(phase_add, text='结束倍率', style='Card.TLabel').pack(side='left')
         self.e_p_to = ttk.Entry(phase_add, textvariable=self.v_p_to, width=6)
         self.e_p_to.pack(side='left', padx=(4, 10))
         self.btn_phase_add = ttk.Button(phase_add, text='添加阶段', command=self._add_phase)
         self.btn_phase_add.pack(side='left')
         self.phase_input_widgets = [
             self.e_p_name, self.e_p_seconds, self.e_p_from, self.e_p_to, self.btn_phase_add]
-        self.lbl_phase_note = ttk.Label(phase_frame, text='', foreground='#6b7280')
-        self.lbl_phase_note.grid(row=2, column=0, columnspan=2, sticky='w', pady=(4, 0))
+        self.lbl_phase_note = ttk.Label(phase_frame, text='', style='Muted.TLabel')
+        self.lbl_phase_note.grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
-        # 自动容量探测与 SLO 阈值
+    def _build_tab_auto(self, tab):
+        tk, ttk = self.tk, self.ttk
+        tab.columnconfigure(0, weight=1)
         auto_frame = ttk.LabelFrame(
-            outer, text='自动容量探测与 SLO 阈值（仅自动阶梯模式生效：自动预热 → 逐档升压 → 二分细化找上限）',
-            padding=8)
-        auto_frame.grid(row=4, column=0, sticky='ew', pady=(0, 6))
-        self.auto_entries = []
-        dim_row = ttk.Frame(auto_frame)
-        dim_row.pack(fill='x')
-        ttk.Label(dim_row, text='加压方式').pack(side='left', padx=(0, 4))
+            tab, text='自动容量探测（预热 → 逐档升压粗扫 → 临界细化 → 上限复测）',
+            style='Card.TLabelframe')
+        auto_frame.grid(row=0, column=0, sticky='ew')
+        auto_frame.columnconfigure(0, weight=1)
+        dim_row = ttk.Frame(auto_frame, style='Card.TFrame')
+        dim_row.grid(row=0, column=0, sticky='w', pady=(0, 10))
+        ttk.Label(dim_row, text='加压方式', style='Card.TLabel').pack(side='left', padx=(0, 6))
         self.cb_auto_dim = ttk.Combobox(
             dim_row, textvariable=self.v_auto_dim, state='readonly', width=22,
             values=[label for _, label in self.auto_dims])
         self.cb_auto_dim.pack(side='left')
         self.cb_auto_confirm = ttk.Checkbutton(
-            dim_row, text='上限档复测确认', variable=self.v_auto_confirm)
-        self.cb_auto_confirm.pack(side='left', padx=(14, 0))
-        num_row = ttk.Frame(auto_frame)
-        num_row.pack(fill='x', pady=(6, 0))
-        for label, var, width in (
-                ('起始档位', self.v_auto_start, 6), ('每档倍率', self.v_auto_factor, 6),
-                ('最高档位', self.v_auto_max, 6), ('每档秒数', self.v_auto_step, 6),
-                ('细化次数', self.v_auto_refine, 5), ('预热秒数', self.v_auto_warmup, 5),
-                ('P95阈值(空=自动)', self.v_slo_p95, 6), ('错误率阈值(%)', self.v_slo_err, 6)):
-            wrap = ttk.Frame(num_row)
-            wrap.pack(side='left', padx=(0, 10))
-            ttk.Label(wrap, text=label).pack(side='left', padx=(0, 3))
-            entry = ttk.Entry(wrap, textvariable=var, width=width)
-            entry.pack(side='left')
+            dim_row, text='上限档复测确认', variable=self.v_auto_confirm,
+            style='Card.TCheckbutton')
+        self.cb_auto_confirm.pack(side='left', padx=(16, 0))
+        grid = ttk.Frame(auto_frame, style='Card.TFrame')
+        grid.grid(row=1, column=0, sticky='ew')
+        self.auto_entries = []
+        specs = (
+            ('起始档位', self.v_auto_start, 7), ('每档倍率', self.v_auto_factor, 7),
+            ('最高档位', self.v_auto_max, 7), ('每档秒数', self.v_auto_step, 7),
+            ('细化次数', self.v_auto_refine, 6), ('预热秒数', self.v_auto_warmup, 6),
+            ('P95阈值(空=自动)', self.v_slo_p95, 8), ('错误率阈值(%)', self.v_slo_err, 7),
+        )
+        for index, (label, var, width) in enumerate(specs):
+            entry = self._grid_labeled_entry(grid, label, var, width, index // 4, index % 4)
             self.auto_entries.append(entry)
-        ttk.Label(
-            auto_frame, foreground='#6b7280',
-            text='加压方式=目标 RPS 时上方「并发用户」作 worker 上限；加压方式=并发用户时'
-                 '按上方并发/思考时间跑真实页面行为流，起始/最高档位即用户数').pack(
-            anchor='w', pady=(4, 0))
+        ttk.Label(auto_frame, style='Muted.TLabel', wraplength=980, justify='left',
+                  text='加压方式=目标 RPS：上方「并发用户」作 worker 上限；加压方式=并发用户：'
+                       '按上方并发/思考时间跑真实页面行为流，起始/最高档位即用户数；'
+                       'P95 阈值留空则按基线 P95×3（≥200ms）自动推导').grid(
+            row=2, column=0, sticky='w', pady=(8, 0))
 
-        # 输出
-        output = ttk.LabelFrame(outer, text='输出', padding=8)
-        output.grid(row=5, column=0, sticky='ew', pady=(0, 6))
+    def _build_tab_advanced(self, tab):
+        tk, ttk = self.tk, self.ttk
+        tab.columnconfigure(0, weight=1)
+        adv = ttk.LabelFrame(tab, text='多账号 / 静态资源 / WebSocket / 写路径',
+                             style='Card.TLabelframe')
+        adv.grid(row=0, column=0, sticky='ew', pady=(0, 8))
+        adv.columnconfigure(1, weight=1)
+        ttk.Label(adv, text='账号池文件', style='Card.TLabel').grid(
+            row=0, column=0, sticky='w', padx=(0, 8), pady=(0, 7))
+        ttk.Entry(adv, textvariable=self.v_accounts).grid(
+            row=0, column=1, sticky='ew', padx=(0, 6), pady=(0, 7))
+        ttk.Button(adv, text='浏览…', command=self._browse_accounts).grid(
+            row=0, column=2, sticky='e', pady=(0, 7))
+        ttk.Label(adv, text='静态资源路径', style='Card.TLabel').grid(
+            row=1, column=0, sticky='w', padx=(0, 8), pady=(0, 7))
+        ttk.Entry(adv, textvariable=self.v_static_paths).grid(
+            row=1, column=1, columnspan=2, sticky='ew', pady=(0, 7))
+        ttk.Label(adv, text='WS 路径', style='Card.TLabel').grid(
+            row=2, column=0, sticky='w', padx=(0, 8), pady=(0, 7))
+        ttk.Entry(adv, textvariable=self.v_ws_path, width=36).grid(
+            row=2, column=1, sticky='w', pady=(0, 7))
+        ttk.Label(adv, text='/ws/notifications（WebSocket 模式）', style='Muted.TLabel').grid(
+            row=2, column=2, sticky='w', pady=(0, 7))
+        opts = ttk.Frame(adv, style='Card.TFrame')
+        opts.grid(row=3, column=0, columnspan=3, sticky='w', pady=(2, 0))
+        ttk.Checkbutton(opts, text='开启写路径（股票资金账户 CRUD，自动清理）',
+                        variable=self.v_writes, style='Card.TCheckbutton').pack(
+            side='left', padx=(0, 18))
+        ttk.Checkbutton(opts, text='报告匿名化（隐藏账号/用户名）', variable=self.v_anonymize,
+                        style='Card.TCheckbutton').pack(side='left')
+
+        output = ttk.LabelFrame(tab, text='输出与报告', style='Card.TLabelframe')
+        output.grid(row=1, column=0, sticky='ew')
         output.columnconfigure(1, weight=1)
-        ttk.Label(output, text='报告目录').grid(row=0, column=0, sticky='w', padx=(0, 6))
-        ttk.Entry(output, textvariable=self.v_report_dir).grid(row=0, column=1, sticky='ew')
+        ttk.Label(output, text='报告目录', style='Card.TLabel').grid(
+            row=0, column=0, sticky='w', padx=(0, 8), pady=(0, 7))
+        ttk.Entry(output, textvariable=self.v_report_dir).grid(
+            row=0, column=1, sticky='ew', pady=(0, 7))
         ttk.Button(output, text='浏览…', command=self._browse_report_dir).grid(
-            row=0, column=2, padx=(6, 0))
-        checks = ttk.Frame(output)
-        checks.grid(row=1, column=0, columnspan=3, sticky='w', pady=(6, 0))
-        ttk.Checkbutton(checks, text='生成 HTML 报告', variable=self.v_html).pack(side='left')
-        ttk.Checkbutton(
-            checks, text='与上次同模式报告对比', variable=self.v_compare).pack(
-            side='left', padx=(16, 0))
-        ttk.Checkbutton(checks, text='开启写路径', variable=self.v_writes).pack(
-            side='left', padx=(16, 0))
-        ttk.Checkbutton(checks, text='报告匿名化', variable=self.v_anonymize).pack(
-            side='left', padx=(16, 0))
-        extra_row = ttk.Frame(output)
-        extra_row.grid(row=2, column=0, columnspan=3, sticky='ew', pady=(6, 0))
-        extra_row.columnconfigure(1, weight=1)
-        ttk.Label(extra_row, text='账号池文件').grid(row=0, column=0, sticky='w', padx=(0, 6))
-        ttk.Entry(extra_row, textvariable=self.v_accounts).grid(row=0, column=1, sticky='ew')
-        ttk.Button(extra_row, text='浏览…', command=self._browse_accounts).grid(
-            row=0, column=2, padx=(6, 0))
-        ttk.Label(extra_row, text='静态资源').grid(row=0, column=3, sticky='e', padx=(16, 4))
-        ttk.Entry(extra_row, textvariable=self.v_static_paths, width=16).grid(row=0, column=4)
-        ttk.Label(extra_row, text='WS 路径').grid(row=0, column=5, sticky='e', padx=(16, 4))
-        ttk.Entry(extra_row, textvariable=self.v_ws_path, width=18).grid(row=0, column=6)
-
-        # 控制条 + 日志（日志区随窗口伸展）
-        controls = ttk.Frame(outer)
-        controls.grid(row=6, column=0, sticky='nsew')
-        controls.columnconfigure(0, weight=1)
-        controls.rowconfigure(3, weight=1)
-        btn_row = ttk.Frame(controls)
-        btn_row.grid(row=0, column=0, sticky='ew')
-        self.btn_start = ttk.Button(btn_row, text='开始压测', command=self._start)
-        self.btn_start.pack(side='left')
-        self.btn_stop = ttk.Button(btn_row, text='停止', command=self._stop, state='disabled')
-        self.btn_stop.pack(side='left', padx=(8, 0))
-        self.btn_open = ttk.Button(
-            btn_row, text='打开报告', command=self._open_report, state='disabled')
-        self.btn_open.pack(side='left', padx=(8, 0))
-        self.btn_analyze = ttk.Button(
-            btn_row, text='分析网络日志', command=self._start_analysis)
-        self.btn_analyze.pack(side='left', padx=(8, 0))
-        self.btn_from_analysis = ttk.Button(
-            btn_row, text='载入分析建议…', command=self._load_analysis_suggestion)
-        self.btn_from_analysis.pack(side='left', padx=(8, 0))
-        self.lbl_status = ttk.Label(btn_row, text='填写参数后点击「开始压测」', foreground='#4b5563')
-        self.lbl_status.pack(side='left', padx=(16, 0))
-        self.progress = ttk.Progressbar(controls, mode='determinate', maximum=100, value=0)
-        self.progress.grid(row=1, column=0, sticky='ew', pady=(6, 6))
-        self.canvas = tk.Canvas(
-            controls, height=140, bg='white', highlightthickness=1,
-            highlightbackground='#e5e7eb')
-        self.canvas.grid(row=2, column=0, sticky='ew', pady=(0, 6))
-        log_wrap = ttk.Frame(controls)
-        log_wrap.grid(row=3, column=0, sticky='nsew')
-        log_wrap.columnconfigure(0, weight=1)
-        log_wrap.rowconfigure(0, weight=1)
-        self.log_text = tk.Text(
-            log_wrap, height=8, state='disabled', wrap='word', font=('Consolas', 9))
-        self.log_text.grid(row=0, column=0, sticky='nsew')
-        scroll = ttk.Scrollbar(log_wrap, orient='vertical', command=self.log_text.yview)
-        scroll.grid(row=0, column=1, sticky='ns')
-        self.log_text.configure(yscrollcommand=scroll.set)
-        self._refresh_phase_tree()
+            row=0, column=2, padx=(6, 0), pady=(0, 7))
+        checks = ttk.Frame(output, style='Card.TFrame')
+        checks.grid(row=1, column=0, columnspan=3, sticky='w')
+        ttk.Checkbutton(checks, text='生成 HTML 报告', variable=self.v_html,
+                        style='Card.TCheckbutton').pack(side='left', padx=(0, 18))
+        ttk.Checkbutton(checks, text='与上次同模式报告对比', variable=self.v_compare,
+                        style='Card.TCheckbutton').pack(side='left')
 
     def _labeled_entry(self, parent, label, var, width):
-        wrap = self.ttk.Frame(parent)
-        wrap.pack(side='left', padx=(0, 10))
-        self.ttk.Label(wrap, text=label).pack(side='left', padx=(0, 4))
+        wrap = self.ttk.Frame(parent, style='Card.TFrame')
+        wrap.pack(side='left', padx=(0, 14))
+        self.ttk.Label(wrap, text=label, style='Card.TLabel').pack(side='left', padx=(0, 5))
+        entry = self.ttk.Entry(wrap, textvariable=var, width=width)
+        entry.pack(side='left')
+        return entry
+
+    def _grid_labeled_entry(self, parent, label, var, width, row, col):
+        wrap = self.ttk.Frame(parent, style='Card.TFrame')
+        wrap.grid(row=row, column=col, sticky='w', padx=(0, 20), pady=(0, 8))
+        self.ttk.Label(wrap, text=label, style='Card.TLabel').pack(side='left', padx=(0, 5))
         entry = self.ttk.Entry(wrap, textvariable=var, width=width)
         entry.pack(side='left')
         return entry
@@ -7306,48 +7646,87 @@ class LoadTestApp:
         try:
             stats = self.live_holder.get('stats')
             if self.running and stats is not None:
-                self._draw_live_chart(stats.live_series(window=90))
+                series = stats.live_series(window=90)
+                self._last_series = series
+                self._draw_live_chart(series)
         except Exception:
             pass
         self.root.after(400, self._poll_live)
 
+    def _on_canvas_configure(self, event=None):
+        try:
+            if getattr(self, '_last_series', None):
+                self._draw_live_chart(self._last_series)
+            elif not self._chart_drawn:
+                self._reset_chart()
+        except Exception:
+            pass
+
     def _reset_chart(self):
+        self._last_series = []
+        self._chart_drawn = False
+        self._draw_chart_message('实时吞吐曲线（开始压测后显示）')
+
+    def _draw_chart_message(self, text):
         canvas = self.canvas
         canvas.delete('all')
-        w = max(canvas.winfo_width(), 300)
-        canvas.create_text(w // 2, 70, text='实时吞吐曲线（开始压测后显示）', fill='#9ca3af')
-        self._chart_drawn = False
+        w = max(canvas.winfo_width(), 240)
+        h = max(canvas.winfo_height(), 100)
+        canvas.create_text(w // 2, h // 2, text=text, fill='#94a3b8',
+                           font=('Microsoft YaHei UI', 9))
+
+    @staticmethod
+    def _nice_axis_top(value: float) -> float:
+        value = max(1.0, float(value))
+        magnitude = 10 ** math.floor(math.log10(value))
+        for mult in (1, 2, 2.5, 4, 5, 8, 10):
+            top = mult * magnitude
+            if top >= value * 1.05:
+                return top
+        return 10 * magnitude
 
     def _draw_live_chart(self, series):
         canvas = self.canvas
         canvas.delete('all')
-        w = max(canvas.winfo_width(), 300)
-        h = max(canvas.winfo_height(), 100)
+        w = max(canvas.winfo_width(), 240)
+        h = max(canvas.winfo_height(), 110)
         if not series:
-            canvas.create_text(w // 2, h // 2, text='等待请求…', fill='#9ca3af')
+            self._draw_chart_message('等待请求…')
             return
-        left, right, top, bottom = 34, 10, 18, 6
-        plot_w = w - left - right
-        plot_h = h - top - bottom
-        max_count = max((count for _, count, _ in series), default=0) or 1
-        max_count = max_count * 1.15
+        left, right, top, bottom = 40, 12, 26, 22
+        plot_w = max(60, w - left - right)
+        plot_h = max(40, h - top - bottom)
+        counts = [c for _, c, _ in series]
+        max_count = max(counts) or 1
+        y_max = self._nice_axis_top(max_count)
+        canvas.create_text(left, 12, anchor='w', text='实时吞吐（每秒请求数，最近 90s）',
+                           fill='#475569', font=('Microsoft YaHei UI', 9))
+        recent_err = sum(e for _, _, e in series[-10:])
+        if recent_err:
+            canvas.create_text(w - right, 12, anchor='e', text=f'近 10s 错误 {recent_err}',
+                               fill='#dc2626', font=('Microsoft YaHei UI', 9, 'bold'))
+        for frac in (0.0, 0.5, 1.0):
+            y = top + plot_h * (1 - frac)
+            canvas.create_line(left, y, left + plot_w, y, fill='#eef2f7')
+            canvas.create_text(left - 6, y, anchor='e', text=f'{y_max * frac:g}',
+                               fill='#94a3b8', font=('Microsoft YaHei UI', 8))
         n = max(1, len(series))
-        bar_slot = plot_w / n
-        bar_w = max(1.0, bar_slot - 1.0)
-        canvas.create_text(left, 9, anchor='w', text='实时吞吐：每秒完成请求数（最近 90s）',
-                           fill='#374151', font=('Microsoft YaHei UI', 9))
-        canvas.create_line(left, top + plot_h, left + plot_w, top + plot_h, fill='#e5e7eb')
+        slot = plot_w / n
+        bar_w = max(1.5, slot - 1.2)
+        y_base = top + plot_h
         for index, (_, count, errors) in enumerate(series):
-            bar_h = plot_h * min(1.0, count / max_count)
-            x0 = left + index * bar_slot
-            y0 = top + plot_h - bar_h
-            canvas.create_rectangle(
-                x0, y0, x0 + bar_w, top + plot_h, fill='#3b82f6', outline='')
+            x0 = left + index * slot
+            bar_h = plot_h * min(1.0, count / y_max) if count else 0
+            if bar_h > 0:
+                canvas.create_rectangle(x0, y_base - bar_h, x0 + bar_w, y_base,
+                                        fill='#3b82f6', outline='')
             if errors:
-                canvas.create_rectangle(
-                    x0, max(top, y0 - 3), x0 + bar_w, y0, fill='#ef4444', outline='')
-        canvas.create_text(left + plot_w, top + plot_h + 2, anchor='se',
-                           text=f'峰值 {max_count / 1.15:.0f}/s', fill='#6b7280',
+                err_h = max(2.0, plot_h * min(1.0, errors / y_max))
+                canvas.create_rectangle(x0, y_base - err_h, x0 + bar_w, y_base,
+                                        fill='#ef4444', outline='')
+        canvas.create_line(left, y_base, left + plot_w, y_base, fill='#cbd5e1')
+        canvas.create_text(left + plot_w, y_base + 10, anchor='se',
+                           text=f'峰值 {max_count}/s', fill='#64748b',
                            font=('Microsoft YaHei UI', 8))
         self._chart_drawn = True
 
