@@ -268,6 +268,8 @@ curl -X POST \
 
 最后记录审计动作 `CONTRACT_MOD_SUBMIT`，载荷包含 `roundNo` 与 `stage = content`。
 
+> **检查失败响应（2026-12-22 起）**：对暂存的新输入/参与方重跑插件 `check()` 未通过时，接口返回 `400`，`details` 附 `{kind:'contractCheck', checkpoint:'MODIFY', checkpointLabel:'修改后新检查', passed:false, count, problems:[…], contractId}`；`message` 保持原一行文案。注意 `_validate_inputs` 的输入项/参与方校验失败仍是普通 `ContractError`（message 前缀「修改内容校验失败」），`details` 为 `null`。
+
 ### curl 示例
 
 ```bash
@@ -328,6 +330,8 @@ curl -X POST \
 | 超时统计 | 不纳入 | 纳入 `OVERDUE_STATUSES`，可触发催办 |
 
 `review_backfill` 会把 `action.lower() != 'reject'` 映射为 `approve`，然后调用 `engine.review_backfill(contract, user=request.user, approve=approve, note=...)`。通过后合同进入 DRAFT，由参与方确认后再落到 `POSTED`；驳回后则回退为 `DRAFT`，由发起方重新填写并提交。
+
+审核通过进入执行链后若补录基准检查未通过（`checkpoint=BACKFILL`），同样返回 `400` 且 `details` 附 `kind:'contractCheck'` 结构化问题清单（2026-12-22 起，详见合同生命周期接口页「检查失败留痕链路」）。
 
 ### curl 示例
 

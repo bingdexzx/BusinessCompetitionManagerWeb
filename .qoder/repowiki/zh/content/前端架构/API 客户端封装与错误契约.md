@@ -421,6 +421,8 @@ classDiagram
 
 `ApiErrorBody` 定义在后端契约对应的类型文件中：`code` 是业务错误码，`message` 是前端可读的中文说明，`details` 可用于诊断问题。前端 `toApiError` 保证了即使后端只返回部分字段或缺失 `message`，也不会把后端内部细节泄露给用户。
 
+`details` 同时是**结构化业务载荷的通道**（2026-12-22 起）：后端在合同检查未通过时返回 `details.kind='contractCheck'`（含 `checkpointLabel` 与插件原文 `problems` 列表）。`utils/errors.ts` 的 `contractCheckFailure(err)` 按 `kind` 判别并提取该载荷，`ContractDetailView.runAction` 命中后弹出完整问题清单对话框，未命中则维持 `errorMessage()` 的单行 toast，两类提示互不影响。
+
 本节源码依据
 - [types.ts:12-17](file://BusinessCompetitionManagerWebFrontend/src/api/types.ts#L12-L17)
 - [client.ts:100-145](file://BusinessCompetitionManagerWebFrontend/src/api/client.ts#L100-L145)

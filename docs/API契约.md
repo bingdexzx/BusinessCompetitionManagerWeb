@@ -42,6 +42,7 @@
 | **补录** 字段日志 | `GET /competitions/{cid}/logs/fields/companies`；字段日志查看改由 `view.fieldlogs` 能力控制（默认仅系统超管）（`fieldlogs/views.py` L24-56） |
 | **补录** 结算试算 / 导出 | `POST /settlement/preview`、`GET /settlement/export`（xlsx）（`settlement/urls.py` L11-12） |
 | **补录** 地图配置 / QGIS 导入 | `GET /basedata/map-settings`、`POST /basedata/map-import`（`.zip` / `.qgz`）（`basedata/urls.py` L9-10） |
+| **新增** 检查失败结构化响应（2026-12-22） | 合同五个检查触发接口（submit / confirm / retry-execute / modify/submit / backfill/review）在插件检查未通过时，400 响应的 `details` 附带结构化检查结果：`{kind:'contractCheck', checkpoint, checkpointLabel, passed:false, count, problems:[原文列表], contractId}`；`message` 保持原一行文案不变（`contracts/views.py` `_check_failure_details`） |
 | **补录** 股票模块 | `/competitions/{cid}/stock/*`（11 条路由：行情/交易/资金账户/同步），见 §12（`stock/urls.py`） |
 | **更名（2026-12-17）** 学校 → 商社 | 原「学校」概念全栈更名为「商社」：模型 `School`→`Firm`（应用 `firms`）、`User.school`→`User.firm`、`Competition.host_schools`→`Competition.host_firms`；接口 `/schools`→`/firms`、`schoolId`→`firmId`、`school`/`schoolName`→`firm`/`firmName`、`hostSchoolIds`/`hostSchoolNames`/`hostSchoolId`/`hostSchoolName`→`hostFirmIds`/`hostFirmNames`/`hostFirmId`/`hostFirmName`；原学校数据不迁移（商社记录与主办商社关系清空重建） |
 | **补录** 商社详情 / 我的纪念票 | `GET/PATCH/DELETE /firms/{id}`、`GET /me/tickets`（`firms/urls.py` L7、`profiles/urls.py` L7） |
@@ -149,18 +150,25 @@
 | GET | `/competitions/{cid}/contracts/{id}` | 详情 **含 timeline**（确认时间线：谁/何时/设备/IP）、**checks**（四检查点落库：`roundStatus: ACTIVE/HISTORY`，修改后按轮次回放当时的检查内容）与 `pendingModification`（进行中的修改申请/待审核的最终 `proposedInputs`/`proposedParties`）。timeline/checks 按 `audit_company_ids` 下发：**参赛代表不下发**；管理员只下发所辖公司相关的字段节点/依据；系统超管全量 |
 | PATCH | `.../contracts/{id}` | 草稿编辑 `{name?, parties?, inputs?}`（拒绝确认退回草稿后重新提交；仅超管/管理员，非系统超管须为发起方或参与方可操作者） |
 | DELETE | `.../contracts/{id}?rollback=1\|0` | 软删除：后端**忽略 `rollback` 参数**，固定按当前轮次回滚落账（补录合同同步值一并撤回）+ 解冻后置 `deleted_at`；允许 DRAFT/PENDING_PARTY/PENDING_EXEC/EXEC_FAILED/EXECUTED/POSTED；写 `CONTRACT_DELETE` 审计（仅系统超管） |
-| POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者） |
-| POST | `.../contracts/{id}/confirm` | T3 逐方确认（所辖该参与方的管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5） |
+| POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者）。检查未通过 → 400，`details` 附结构化问题清单（见下方「检查失败结构化响应」） |
+| POST | `.../contracts/{id}/confirm` | T3 逐方确认（所辖该参与方的管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5）。落账前再次检查未通过 → 400 + `details` 问题清单（`checkpointLabel=落账前再次检查`） |
 | POST | `.../contracts/{id}/reject` | T3' 拒绝确认 `{reason?}` → 退回草稿（所辖参与方的管理员；清空确认链） |
 | POST | `.../contracts/{id}/terminate` | 终止 `{reason?}`（所辖参与方的管理员或超管；已落账先回滚当前轮次并解冻） |
-| POST | `.../contracts/{id}/retry-execute` | 执行失败后重试（仅超管/管理员且须为参与方可操作者） |
+| POST | `.../contracts/{id}/retry-execute` | 执行失败后重试（仅超管/管理员且须为参与方可操作者）。再次检查未通过 → 400 + `details` 问题清单 |
 | GET | `.../contracts/{id}/effects` | 不可变落账审计（before/after/roundNo + `roundStatus: ACTIVE/ROLLED_BACK`）+ **重演值** `replayBefore/replayAfter`（按当前内容重算，上游修改后自动同步；与当时值不一致=上游被改过）。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
 | GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果；软删/已取消合同及区域字段效果不进入公司字段链，补录同步字段日志列入非合同变更。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量；页面随 contracts/companies/fiscal-years/stock/consumer-demands 资源事件重拉 |
 | POST | `.../contracts/{id}/request-modify` | T6 申请修改 `{reason}`（仅超管/管理员且须为参与方可操作者） |
 | POST | `.../contracts/{id}/modify/review` | 超级管理员审核 `{action: approve\|reject, note?}`：`MOD_APPLYING` 审修改申请；`MOD_REVIEWING` 审最终修改内容，通过后才回滚旧落账并重新落账 |
-| POST | `.../contracts/{id}/modify/submit` | 申请方提交最终修改内容 `{inputs?, parties?}`：先校验并暂存，进入 `MOD_REVIEWING` 等待超管审核（不立即回滚/落账；仅超管/管理员且须为参与方） |
-| POST | `.../contracts/{id}/backfill/review` | 补录合同超管审核 `{action: approve\|reject, note?}` |
+| POST | `.../contracts/{id}/modify/submit` | 申请方提交最终修改内容 `{inputs?, parties?}`：先校验并暂存，进入 `MOD_REVIEWING` 等待超管审核（不立即回滚/落账；仅超管/管理员且须为参与方）。新检查未通过 → 400 + `details` 问题清单（`checkpointLabel=修改后新检查`） |
+| POST | `.../contracts/{id}/backfill/review` | 补录合同超管审核 `{action: approve\|reject, note?}`。基准检查未通过 → 400 + `details` 问题清单 |
 | POST | `/competitions/{cid}/contracts/plugins/{key}/dry-run` | 合同插件试跑 `{pluginVersion?, inputs?, companyIds?}` → check/apply 结果（不写库；仅系统超管） |
+
+> **检查失败结构化响应（2026-12-22 起）**：插件 `check()` 未通过时，上述五个写接口统一返回
+> `{code:400, message:'…检查未通过：问题一；问题二', details:{…}}`，`details` 结构：
+> `{kind:'contractCheck', checkpoint:'SUBMIT'|'RECHECK'|'MODIFY'|'BACKFILL', checkpointLabel:'提交草稿检查'|'落账前再次检查'|'修改后新检查'|'补录基准检查', passed:false, count, problems:['问题一','问题二'], contractId}`。
+> `message` 维持原一行拼接文案（兼容既有断言），`problems` 为插件原文列表——前端据此弹完整问题清单，
+> 其余为普通 `ContractError` 时 `details` 为 `null`。前端消费：`utils/errors.ts` `contractCheckFailure()`。
+
 
 > **合同写权限（代码口径，2026-12 核对）**：创建 = 系统超管/管理员；提交/重试/申请修改/提交修改 =
 > 系统超管/管理员且须为参与方可操作者；确认/拒绝/终止 = 所辖参与方的管理员（系统超管天然可操作）；
