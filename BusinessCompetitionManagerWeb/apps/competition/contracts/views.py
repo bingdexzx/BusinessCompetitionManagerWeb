@@ -18,7 +18,7 @@ from apps.common.authority import (
 from apps.competition.audit import services as audit_services
 from apps.competition.contracts import engine
 from apps.competition.contracts.engine import ContractError
-from apps.competition.contracts.models import Contract
+from apps.competition.contracts.models import Contract, ContractCheck
 from apps.competition.contracts.presenters import _company_map_for, _contract_data
 from apps.common.errors import api_error
 
@@ -34,6 +34,33 @@ def _require_capability(request, cid, capability: str):
 
 def _error(message, code=400):
     return api_error(message, code)
+
+
+def _check_failure_details(exc) -> dict | None:
+    """插件检查失败（CheckFailedError）→ 结构化检查结果；其余异常返回 None。
+
+    message 保持引擎原文（兼容既有断言），完整问题清单放 details 供前端展开。
+    """
+    record = getattr(exc, 'check_record', None)
+    if not record:
+        return None
+    problems = [str(p) for p in record.get('problems') or []]
+    checkpoint = record.get('checkpoint') or ''
+    contract = record.get('contract')
+    return {
+        'kind': 'contractCheck',
+        'checkpoint': checkpoint,
+        'checkpointLabel': dict(ContractCheck.Checkpoint.choices).get(checkpoint, checkpoint),
+        'passed': False,
+        'count': len(problems),
+        'problems': problems,
+        'contractId': contract.id if contract is not None else None,
+    }
+
+
+def _contract_error(exc, code=400):
+    """ContractError → 统一错误响应；带检查留痕的异常在 details 里附带问题清单。"""
+    return api_error(str(exc), code, details=_check_failure_details(exc))
 
 
 def _visible_contracts(request):
@@ -309,7 +336,7 @@ class ContractSubmitView(ContractWriteView):
         try:
             engine.submit_contract(contract, user=request.user)
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_SUBMIT', actor=request.user, target=str(contract.id))
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
                                        company_map=_company_map_for([contract])))
@@ -332,7 +359,7 @@ class ContractConfirmView(ContractWriteView):
             engine.confirm_party(contract, user=request.user,
                                  party_role=request.data.get('partyRole'))
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_CONFIRM', actor=request.user, target=str(contract.id))
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
                                        company_map=_company_map_for([contract])))
@@ -397,7 +424,7 @@ class ContractRetryExecuteView(ContractWriteView):
         try:
             engine.retry_execute(contract, user=request.user)
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_RETRY_EXECUTE', actor=request.user,
                                   target=str(contract.id))
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
@@ -516,7 +543,7 @@ class ContractModifySubmitView(ContractWriteView):
                                   inputs=request.data.get('inputs'),
                                   parties=request.data.get('parties'))
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_MOD_SUBMIT', actor=request.user,
                                   target=str(contract.id),
                                   payload={'roundNo': contract.round_no, 'stage': 'content'})
@@ -535,7 +562,7 @@ class ContractBackfillReviewView(ContractWriteView):
             engine.review_backfill(contract, user=request.user, approve=approve,
                                    note=request.data.get('note') or '')
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_BACKFILL_REVIEW', actor=request.user,
                                   target=str(contract.id), payload={'approve': approve})
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,

@@ -63,3 +63,28 @@ export function errorMessage(err: unknown, fallback = '操作失败'): string {
   if (err !== null && err !== undefined) console.error('[未知错误]', err)
   return fallback
 }
+
+/** 合同插件检查失败的结构化结果（后端 details.kind === 'contractCheck'） */
+export interface ContractCheckFailure {
+  checkpointLabel: string
+  problems: string[]
+}
+
+/** 从异常中提取合同检查失败的结构化问题清单；非检查失败返回 null */
+export function contractCheckFailure(err: unknown): ContractCheckFailure | null {
+  if (!(err instanceof ApiError)) return null
+  const details = err.details as
+    | { kind?: string; checkpointLabel?: string; problems?: unknown }
+    | null
+    | undefined
+  if (!details || details.kind !== 'contractCheck' || !Array.isArray(details.problems)) {
+    return null
+  }
+  return {
+    checkpointLabel:
+      typeof details.checkpointLabel === 'string' && details.checkpointLabel
+        ? details.checkpointLabel
+        : '合同检查',
+    problems: details.problems.map((p) => String(p)).filter(Boolean),
+  }
+}

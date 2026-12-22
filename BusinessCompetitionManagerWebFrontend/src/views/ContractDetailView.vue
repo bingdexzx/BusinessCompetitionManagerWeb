@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -27,7 +27,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import { listTableOf, refTableOf, useListOptions } from '@/composables/useListOptions'
 import { useCatalog } from '@/composables/useCatalog'
-import { errorMessage } from '@/utils/errors'
+import { contractCheckFailure, errorMessage, type ContractCheckFailure } from '@/utils/errors'
 import { contractStatusMeta as statusMeta, type TagType } from '@/utils/status'
 const props = defineProps<{ cid: string; id: string }>()
 // 字段键 / 合同类型 / 输入项 / 参与方角色 → 中文名（均来自比赛包插件定义）
@@ -369,10 +369,33 @@ async function runAction(action: () => Promise<unknown>, success: string): Promi
     await loadEffects()
     await loadLedger()
   } catch (e) {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    const check = contractCheckFailure(e)
+    if (check) {
+      showCheckFailure(check)
+    } else {
+      ElMessage.error(errorMessage(e, '操作失败'))
+    }
   } finally {
     actionLoading.value = false
   }
+}
+/** 检查未通过：弹完整问题清单（单行 toast 装不下多条原因） */
+function showCheckFailure(failure: ContractCheckFailure): void {
+  void ElMessageBox.alert(
+    h('div', null, [
+      h('p', { style: 'margin:0 0 8px;font-weight:600;' },
+        `${failure.checkpointLabel}未通过，共 ${failure.problems.length} 项问题：`),
+      h(
+        'ol',
+        { style: 'margin:0 0 10px;padding-left:20px;max-height:40vh;overflow:auto;' },
+        failure.problems.map((p) => h('li', { style: 'margin:4px 0;line-height:1.5;' }, p)),
+      ),
+      h('p', { style: 'margin:0;color:var(--el-text-color-secondary);font-size:12px;' },
+        '修复上述问题后可重新操作。'),
+    ]),
+    '合同检查未通过',
+    { confirmButtonText: '我知道了', type: 'warning', customStyle: { maxWidth: '560px' } },
+  ).catch(() => undefined)
 }
 async function doReject(): Promise<void> {
   const result = await ElMessageBox.prompt('请填写拒绝原因（可留空）', '拒绝确认', {
