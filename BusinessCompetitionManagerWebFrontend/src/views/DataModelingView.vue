@@ -8,6 +8,10 @@
           导出配置
         </el-button>
         <el-button :icon="Upload" @click="openConfigImport">导入配置</el-button>
+        <el-button :icon="Download" :loading="exportingData" @click="handleExportData">
+          导出数据
+        </el-button>
+        <el-button :icon="Upload" @click="openDataImport">导入数据</el-button>
         <el-button type="primary" :icon="Plus" @click="openCreateType">新建类型</el-button>
       </template>
     </PageHeader>
@@ -497,6 +501,78 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="dataImportDialogVisible"
+      title="导入数据文件（记录 + 关系）"
+      width="560px"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="import-tip">
+        导入本系统导出的数据文件：包含各类型的记录与记录之间的关系。要求模型配置已先行导入（类型、字段、关系定义需已存在）。合并导入：记录按编码（其次名称）匹配，已存在跳过、缺失新建；关系按关系键和两端记录建立，已存在跳过。失败项逐条列出，不影响其他数据。
+      </div>
+      <div class="config-file-picker">
+        <el-button :disabled="importingData" @click="pickDataFile">
+          选择 .json 数据文件
+        </el-button>
+        <span
+          v-if="dataImportFile"
+          class="config-file-name"
+          :title="dataImportFile.name"
+        >
+          {{ dataImportFile.name }}
+        </span>
+        <input
+          ref="dataFileInput"
+          type="file"
+          accept=".json,application/json"
+          style="display: none"
+          @change="onDataImportFileChange"
+        />
+      </div>
+      <div v-if="dataImportError" class="import-error">{{ dataImportError }}</div>
+      <div v-if="dataImportPreview && !dataImportReport" class="config-import-preview">
+        <div>
+          包含 {{ dataImportPreview.types }} 个类型、{{ dataImportPreview.records }} 条记录、{{ dataImportPreview.relations }} 条关系
+        </div>
+      </div>
+      <div v-if="dataImportReport" class="import-report">
+        <div class="import-report-title">导入完成</div>
+        <div v-if="dataImportReport.typesMissing.length" class="import-error">
+          缺失类型（请先导入数据建模配置）：{{ dataImportReport.typesMissing.join('、') }}
+        </div>
+        <div>
+          记录：新建 {{ dataImportReport.recordsCreated }}，跳过 {{
+            dataImportReport.recordsSkipped
+          }}
+        </div>
+        <div>
+          关系：新建 {{ dataImportReport.linksCreated }}，跳过 {{
+            dataImportReport.linksSkipped
+          }}，未建立 {{ dataImportReport.linksMissing }}
+        </div>
+        <ul v-if="dataImportReport.errors.length" class="import-report-errors">
+          <li v-for="(item, index) in dataImportReport.errors" :key="index">
+            {{ item }}
+          </li>
+        </ul>
+      </div>
+      <template #footer>
+        <el-button @click="dataImportDialogVisible = false">
+          {{ dataImportReport ? '完成' : '取消' }}
+        </el-button>
+        <el-button
+          v-if="!dataImportReport"
+          type="primary"
+          :loading="importingData"
+          :disabled="!dataImportPreview"
+          @click="submitDataImport"
+        >
+          开始导入
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -517,11 +593,14 @@ import { errorMessage } from '@/utils/errors'
 import {
   DATA_MODEL_CONFIG_FORMAT,
   DATA_MODEL_CONFIG_VERSION,
+  DATA_MODEL_DATA_FORMAT,
+  DATA_MODEL_DATA_VERSION,
   dataModelApi,
   type DataField,
   type DataFieldPayload,
   type DataFieldType,
   type DataModelConfigImportReport,
+  type DataModelDataImportReport,
   type DataModelType,
   type DataRelationCardinality,
   type DataRelationPayload,
@@ -550,6 +629,14 @@ const configImportError = ref('')
 const configImportReport = ref<DataModelConfigImportReport | null>(null)
 const importingConfig = ref(false)
 const configFileInput = ref<HTMLInputElement | null>(null)
+const exportingData = ref(false)
+const dataImportDialogVisible = ref(false)
+const dataImportFile = ref<File | null>(null)
+const dataImportPreview = ref<DataImportPreview | null>(null)
+const dataImportError = ref('')
+const dataImportReport = ref<DataModelDataImportReport | null>(null)
+const importingData = ref(false)
+const dataFileInput = ref<HTMLInputElement | null>(null)
 const activeTab = ref('fields')
 const viewMode = ref<'design' | 'graph'>('design')
 const graphRef = ref<HTMLElement | null>(null)
@@ -559,6 +646,12 @@ let graphChart: EChartsInstance | null = null
 interface ConfigImportPreview {
   types: number
   fields: number
+  relations: number
+}
+
+interface DataImportPreview {
+  types: number
+  records: number
   relations: number
 }
 
@@ -1122,6 +1215,144 @@ async function submitConfigImport(): Promise<void> {
     ElMessage.error(configImportError.value)
   } finally {
     importingConfig.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 数据文件导入导出
+
+function dataDownloadName(): string {
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `数据文件-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.json`
+}
+
+async function handleExportData(): Promise<void> {
+  exportingData.value = true
+  try {
+    const dataFile = await dataModelApi.exportDataFile(props.cid)
+    saveBlob(
+      new Blob([JSON.stringify(dataFile, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      }),
+      dataDownloadName(),
+    )
+    ElMessage.success('数据文件（含记录与关系）已导出')
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '导出数据失败'))
+  } finally {
+    exportingData.value = false
+  }
+}
+
+function openDataImport(): void {
+  dataImportFile.value = null
+  dataImportPreview.value = null
+  dataImportError.value = ''
+  dataImportReport.value = null
+  importingData.value = false
+  dataImportDialogVisible.value = true
+}
+
+function pickDataFile(): void {
+  dataFileInput.value?.click()
+}
+
+function parseDataPreview(data: unknown): DataImportPreview {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    throw new Error('数据文件格式不正确')
+  }
+  const file = data as {
+    format?: unknown
+    version?: unknown
+    types?: unknown
+    relations?: unknown
+  }
+  if (file.format !== DATA_MODEL_DATA_FORMAT) {
+    throw new Error('不是有效的数据文件，请使用本系统导出的数据文件')
+  }
+  if (file.version !== DATA_MODEL_DATA_VERSION) {
+    throw new Error('数据文件版本不受支持，请使用当前版本导出的文件')
+  }
+  if (!Array.isArray(file.types) || !Array.isArray(file.relations)) {
+    throw new Error('数据文件缺少类型记录或关系列表')
+  }
+  let records = 0
+  for (const type of file.types) {
+    if (
+      typeof type === 'object'
+      && type !== null
+      && Array.isArray((type as { records?: unknown }).records)
+    ) {
+      records += (type as { records: unknown[] }).records.length
+    }
+  }
+  return {
+    types: file.types.length,
+    records,
+    relations: file.relations.length,
+  }
+}
+
+async function onDataImportFileChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  dataImportFile.value = null
+  dataImportPreview.value = null
+  dataImportError.value = ''
+  dataImportReport.value = null
+  if (!file) return
+  if (!file.name.toLowerCase().endsWith('.json')) {
+    dataImportError.value = '仅支持 .json 数据文件'
+    input.value = ''
+    return
+  }
+
+  let text: string
+  try {
+    text = (await file.text()).replace(/^\uFEFF/, '')
+  } catch {
+    dataImportError.value = '无法读取所选文件'
+    input.value = ''
+    return
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    dataImportError.value = '数据文件不是有效的 JSON'
+    input.value = ''
+    return
+  }
+  try {
+    dataImportFile.value = file
+    dataImportPreview.value = parseDataPreview(parsed)
+    input.value = ''
+  } catch (error) {
+    dataImportError.value =
+      error instanceof Error ? error.message : '数据文件格式不正确'
+    input.value = ''
+  }
+}
+
+async function submitDataImport(): Promise<void> {
+  if (!dataImportFile.value) return
+  importingData.value = true
+  dataImportError.value = ''
+  try {
+    const report = await dataModelApi.importDataFile(props.cid, dataImportFile.value)
+    dataImportReport.value = report
+    typeKeyword.value = ''
+    await loadTypes(selectedTypeId.value)
+    if (report.errors.length || report.typesMissing.length) {
+      ElMessage.warning('数据文件已导入，但部分条目失败，请查看报告')
+    } else {
+      ElMessage.success('数据文件已导入')
+    }
+  } catch (error) {
+    dataImportError.value = errorMessage(error, '导入数据失败')
+    ElMessage.error(dataImportError.value)
+  } finally {
+    importingData.value = false
   }
 }
 
@@ -1875,6 +2106,13 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 .import-report-title {
   color: var(--color-text-primary);
   font-weight: 600;
+}
+.import-report-errors {
+  max-height: 180px;
+  margin: 6px 0 0;
+  padding-left: 18px;
+  overflow-y: auto;
+  color: var(--color-danger);
 }
 @media (max-width: 960px) {
   .modeling-layout {

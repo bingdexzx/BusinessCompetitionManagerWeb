@@ -229,6 +229,15 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 
 导入在一个事务内执行；新类型默认未发布，导入后可在数据建模页「校验并发布」。
 
+**数据文件导出/导入（记录 + 关系链接，仅系统超管）**：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/competitions/{cid}/data-model/data/export` | 导出 `{format:'bcm-data-model-data', version:1, exportedAt, types, relations, skippedNonRecordLinks}`；`types[].records` 为 `{code,name,data}`（data 为字段值，不含内部 ID/物理表名/列名）；`relations[]` 为 `{relation, from:{typeKey,code,name}, to:{...}, attrs}`；两端不是动态记录的链接（如地图节点）不导出，数量计入 `skippedNonRecordLinks` |
+| POST | `/competitions/{cid}/data-model/data/import` | 导入同结构 JSON（上传 `.json` 文件或直接提交 JSON 请求体），要求模型配置已先行导入。合并导入、幂等：记录按「类型键 + 编码（其次名称）」匹配，已存在跳过、缺失新建（无编码时自动生成）；关系按「关系键 + 两端记录」建立，已存在跳过。单条失败跳过并计入 `errors`（上限 100 条），不回滚已成功项。文件格式/版本错误返回 400。单次上限 20000 条记录、20000 条关系。返回 `{ok,typesTotal,typesMissing,recordsTotal,recordsCreated,recordsSkipped,linksTotal,linksCreated,linksSkipped,linksMissing,errors[]}` |
+
+典型迁移顺序：目标比赛先导入数据建模配置（类型/字段/关系定义），再导入数据文件（记录与关系）。数据文件不携带模型定义，`typesMissing` 列出缺失类型。
+
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/competitions/{cid}/companies` | 公司列表（按可见性过滤；`?assigned=1` 仅已分配公司，`?all=1` 管理员/超管可取全部公司） |

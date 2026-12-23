@@ -18,6 +18,7 @@ from apps.common.authority import can_manage_competition, can_read_competition
 
 from . import dataschema as svc
 from . import dataschema_config
+from . import dataschema_data_transfer
 from . import dataschema_import
 from . import dataschema_storage as storage
 from .models import (
@@ -469,6 +470,25 @@ class DataModelLinkDetailView(APIView):
         return Response({'ok': True})
 
 
+def _json_payload(request, kind: str):
+    """从 multipart ``file``（.json）或 JSON 请求体解析数据；失败返回错误响应。"""
+    upload = request.FILES.get('file')
+    if upload is not None:
+        if upload.size > settings.UPLOAD_MAX_BYTES:
+            return None, _error(
+                f'文件过大，上限 {settings.UPLOAD_MAX_BYTES // 1024 // 1024}MB')
+        if not (upload.name or '').lower().endswith('.json'):
+            return None, _error(f'仅支持 .json {kind}')
+        try:
+            payload = json.loads(upload.read().decode('utf-8-sig'))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, _error(f'{kind}不是有效的 JSON')
+        return payload, None
+    if request.content_type and 'application/json' in request.content_type.lower():
+        return request.data, None
+    return None, _error(f'请上传{kind}')
+
+
 class DataModelConfigExportView(APIView):
     """GET .../data-model/config/export：导出类型、字段和关系定义（不含记录）。"""
 
@@ -488,23 +508,40 @@ class DataModelConfigImportView(APIView):
     def post(self, request, cid):
         if not _manager(request, cid):
             return _error('没有权限执行此操作', 403)
-        upload = request.FILES.get('file')
-        if upload is not None:
-            if upload.size > settings.UPLOAD_MAX_BYTES:
-                return _error(
-                    f'文件过大，上限 {settings.UPLOAD_MAX_BYTES // 1024 // 1024}MB')
-            if not (upload.name or '').lower().endswith('.json'):
-                return _error('仅支持 .json 配置文件')
-            try:
-                payload = json.loads(upload.read().decode('utf-8-sig'))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return _error('配置文件不是有效的 JSON')
-        elif request.content_type and 'application/json' in request.content_type.lower():
-            payload = request.data
-        else:
-            return _error('请上传数据建模配置文件')
+        payload, error = _json_payload(request, '数据建模配置文件')
+        if error is not None:
+            return error
         try:
             report = dataschema_config.import_config(payload)
+        except svc.DataSchemaError as exc:
+            return _conflict_or_bad(exc)
+        return Response(report)
+
+
+class DataModelDataExportView(APIView):
+    """GET .../data-model/data/export：导出全部类型的记录与关系链接。"""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, cid):
+        if not _manager(request, cid):
+            return _error('没有权限执行此操作', 403)
+        return Response(dataschema_data_transfer.export_data_file())
+
+
+class DataModelDataImportView(APIView):
+    """POST .../data-model/data/import：导入数据文件（记录 + 关系链接）。"""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, cid):
+        if not _manager(request, cid):
+            return _error('没有权限执行此操作', 403)
+        payload, error = _json_payload(request, '数据文件')
+        if error is not None:
+            return error
+        try:
+            report = dataschema_data_transfer.import_data_file(payload)
         except svc.DataSchemaError as exc:
             return _conflict_or_bad(exc)
         return Response(report)

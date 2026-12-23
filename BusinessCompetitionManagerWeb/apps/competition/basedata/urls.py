@@ -50,6 +50,10 @@ urlpatterns = [
          dm.DataModelConfigExportView.as_view()),
     path('competitions/<int:cid>/data-model/config/import',
          dm.DataModelConfigImportView.as_view()),
+    path('competitions/<int:cid>/data-model/data/export',
+         dm.DataModelDataExportView.as_view()),
+    path('competitions/<int:cid>/data-model/data/import',
+         dm.DataModelDataImportView.as_view()),
     # 旧基础数据接口（只读）由动态类型数据组装，供工具箱、合同下拉继续使用
     *_compat_patterns,
     path('competitions/<int:cid>/basedata/<str:table>', views.BasedataTableView.as_view()),

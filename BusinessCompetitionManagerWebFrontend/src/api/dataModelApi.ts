@@ -3,6 +3,8 @@ import { http } from './client'
 
 export const DATA_MODEL_CONFIG_FORMAT = 'bcm-data-model-config' as const
 export const DATA_MODEL_CONFIG_VERSION = 1 as const
+export const DATA_MODEL_DATA_FORMAT = 'bcm-data-model-data' as const
+export const DATA_MODEL_DATA_VERSION = 1 as const
 
 export type DataFieldType =
   | 'TEXT'
@@ -234,6 +236,53 @@ export interface DataModelConfigImportReport {
   relationsUpdated: number
 }
 
+export interface DataModelDataRecord {
+  code: string
+  name: string
+  data: Record<string, unknown>
+}
+
+export interface DataModelDataType {
+  key: string
+  records: DataModelDataRecord[]
+}
+
+export interface DataModelDataLinkEnd {
+  typeKey: string
+  code: string
+  name: string
+}
+
+export interface DataModelDataLink {
+  relation: string
+  from: DataModelDataLinkEnd
+  to: DataModelDataLinkEnd
+  attrs: Record<string, unknown>
+}
+
+export interface DataModelDataFile {
+  format: typeof DATA_MODEL_DATA_FORMAT
+  version: typeof DATA_MODEL_DATA_VERSION
+  exportedAt: string
+  types: DataModelDataType[]
+  relations: DataModelDataLink[]
+  skippedNonRecordLinks: number
+}
+
+export interface DataModelDataImportReport {
+  ok: boolean
+  typesTotal: number
+  typesMissing: string[]
+  recordsTotal: number
+  recordsCreated: number
+  recordsSkipped: number
+  linksTotal: number
+  linksCreated: number
+  linksSkipped: number
+  linksMissing: number
+  errors: string[]
+}
+
 const root = (cid: string | number) => `/competitions/${cid}/data-model`
 
 export const dataModelApi = {
@@ -329,6 +378,14 @@ export const dataModelApi = {
     const form = new FormData()
     form.append('file', file)
     return http.post<DataModelConfigImportReport>(`${root(cid)}/config/import`, form)
+  },
+  exportDataFile(cid: string | number) {
+    return http.get<DataModelDataFile>(`${root(cid)}/data/export`)
+  },
+  importDataFile(cid: string | number, file: File) {
+    const form = new FormData()
+    form.append('file', file)
+    return http.post<DataModelDataImportReport>(`${root(cid)}/data/import`, form)
   },
   importRecords(
     cid: string | number,

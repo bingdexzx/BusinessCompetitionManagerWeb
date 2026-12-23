@@ -12,6 +12,7 @@ from apps.competition.basedata.models import (
     DataModelField, DataModelRecord, DataModelRelation, DataModelRelationType,
     DataModelSchemaVersion, DataModelType,
 )
+from apps.competition.basedata import dataschema as svc
 from apps.competition.basedata import dataschema_storage as storage
 from apps.competition.basedata.dataschema_seed import seed_default_schema
 from apps.competition.basedata.testing import link, make_record
@@ -692,5 +693,260 @@ class DataModelingApiTests(CompetitionTestCase):
         self.assertEqual(
             self.client.post(
                 f'{self.base}/config/import', {'file': upload},
+                format='multipart').status_code,
+            403)
+
+
+class DataModelDataTransferTests(CompetitionTestCase):
+    """数据文件（记录 + 关系链接）导出/导入。"""
+
+    competition_name = '动态数据文件测试赛'
+    competition_code = 'DDF'
+
+    def setUp(self):
+        super().setUp()
+        self.admin = get_user_model().objects.create_superuser(
+            username='ddf_admin', password='x' * 12, email='ddf_admin@test.local')
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        self.base = f'/api/competitions/{self.competition.pk}/data-model'
+
+    def tearDown(self):
+        ctx.clear_request_context()
+
+    def _type(self, name, key=None):
+        body = {'name': name}
+        if key:
+            body['key'] = key
+        resp = self.client.post(f'{self.base}/types', body, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        return resp.json()
+
+    def _field(self, type_id, name, field_type='TEXT', options=None, **extra):
+        body = {'name': name, 'fieldType': field_type}
+        if options is not None:
+            body['options'] = options
+        body.update(extra)
+        resp = self.client.post(
+            f'{self.base}/types/{type_id}/fields', body, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        return resp.json()
+
+    def _record(self, type_id, name, data=None):
+        resp = self.client.post(
+            f'{self.base}/types/{type_id}/records',
+            {'name': name, 'data': data or {}}, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        return resp.json()
+
+    def _relation(self, key, from_key, to_key, attrs_schema=None):
+        resp = self.client.post(f'{self.base}/relations', {
+            'key': key, 'name': key, 'fromTypeKey': from_key,
+            'toTypeKey': to_key, 'cardinality': 'many_to_many',
+            'attrsSchema': attrs_schema or [],
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        return resp.json()
+
+    def _link(self, relation_type_id, from_record_id, to_record_id, attrs=None):
+        resp = self.client.post(
+            f'{self.base}/records/{from_record_id}/links',
+            {'relationTypeId': relation_type_id, 'fromRecordId': from_record_id,
+             'toRecordId': to_record_id, 'attrs': attrs or {}}, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        return resp.json()
+
+    def _export(self):
+        resp = self.client.get(f'{self.base}/data/export')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        return resp.json()
+
+    def _import(self, payload):
+        upload = SimpleUploadedFile(
+            'data-file.json',
+            json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+            content_type='application/json')
+        return self.client.post(
+            f'{self.base}/data/import', {'file': upload}, format='multipart')
+
+    def _sample_competition(self):
+        material = self._type('原料', key='material')
+        self._field(material['id'], '等级', 'ENUM', ['基础', '中级'], required=True)
+        part = self._type('零件', key='part')
+        relation = self._relation(
+            'material.part', material['key'], part['key'],
+            [{'key': 'ratio', 'name': '配比', 'fieldType': 'NUMBER',
+              'required': True}])
+        record_a = self._record(material['id'], '原料A', {'等级': '基础'})
+        self._record(material['id'], '原料B', {'等级': '中级'})
+        record_p = self._record(part['id'], '零件P')
+        self._link(
+            relation['id'], record_a['id'], record_p['id'], {'ratio': 2})
+        return material, part
+
+    def test_data_export_contains_records_and_links_without_internal_ids(self):
+        self._sample_competition()
+        data_file = self._export()
+        self.assertEqual(data_file['format'], 'bcm-data-model-data')
+        self.assertEqual(data_file['version'], 1)
+        self.assertTrue(data_file['exportedAt'])
+        self.assertEqual(
+            [t['key'] for t in data_file['types']], ['material', 'part'])
+        material = data_file['types'][0]
+        self.assertEqual(len(material['records']), 2)
+        record_a = next(
+            r for r in material['records'] if r['name'] == '原料A')
+        self.assertTrue(record_a['code'])
+        self.assertEqual(record_a['data'], {'等级': '基础'})
+        part = data_file['types'][1]
+        self.assertEqual(
+            part['records'],
+            [{'code': part['records'][0]['code'], 'name': '零件P', 'data': {}}])
+        self.assertEqual(len(data_file['relations']), 1)
+        exported_link = data_file['relations'][0]
+        self.assertEqual(exported_link['relation'], 'material.part')
+        self.assertEqual(
+            (exported_link['from']['typeKey'], exported_link['from']['name']),
+            ('material', '原料A'))
+        self.assertEqual(
+            (exported_link['to']['typeKey'], exported_link['to']['name']),
+            ('part', '零件P'))
+        self.assertEqual(exported_link['attrs'], {'ratio': 2.0})
+        self.assertEqual(data_file['skippedNonRecordLinks'], 0)
+        dumped = json.dumps(data_file, ensure_ascii=False)
+        self.assertNotIn('tableName', dumped)
+        self.assertNotIn('column_name', dumped)
+        self.assertNotIn('"id"', dumped)
+
+    def test_data_import_recreates_records_and_links_then_is_idempotent(self):
+        self._sample_competition()
+        data_file = self._export()
+        ctx.set_competition_context(self.competition.pk, ALIAS)
+        for record in DataModelRecord.objects.all():
+            svc.delete_record(record)
+        self.assertEqual(DataModelRecord.objects.count(), 0)
+        self.assertEqual(DataModelRelation.objects.count(), 0)
+
+        resp = self._import(data_file)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        report = resp.json()
+        self.assertEqual(report['typesMissing'], [])
+        self.assertEqual(report['recordsCreated'], 3)
+        self.assertEqual(report['recordsSkipped'], 0)
+        self.assertEqual(report['linksCreated'], 1)
+        self.assertEqual(report['linksSkipped'], 0)
+        ctx.set_competition_context(self.competition.pk, ALIAS)
+        material = DataModelType.objects.get(key='material')
+        record_a = DataModelRecord.objects.get(type=material, name='原料A')
+        self.assertEqual(record_a.data, {'等级': '基础'})
+        link = DataModelRelation.objects.get()
+        self.assertEqual(link.relation_type.key, 'material.part')
+        self.assertEqual(link.attrs, {'ratio': 2.0})
+
+        again = self._import(data_file).json()
+        self.assertEqual(again['recordsCreated'], 0)
+        self.assertEqual(again['recordsSkipped'], 3)
+        self.assertEqual(again['linksCreated'], 0)
+        self.assertEqual(again['linksSkipped'], 1)
+
+    def test_data_import_reports_missing_types(self):
+        payload = {
+            'format': 'bcm-data-model-data', 'version': 1,
+            'types': [{'key': 'ghost', 'records': [{'name': '幽灵'}]}],
+            'relations': [],
+        }
+        resp = self._import(payload)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        report = resp.json()
+        self.assertEqual(report['typesMissing'], ['ghost'])
+        self.assertEqual(report['recordsCreated'], 0)
+        self.assertTrue(any('ghost' in item for item in report['errors']))
+
+    def test_data_import_reports_missing_link_records(self):
+        material = self._type('原料', key='material')
+        part = self._type('零件', key='part')
+        self._relation('material.part', material['key'], part['key'])
+        self._record(material['id'], '原料A')
+        payload = {
+            'format': 'bcm-data-model-data', 'version': 1,
+            'types': [], 'relations': [
+                {'relation': 'material.part',
+                 'from': {'typeKey': 'material', 'code': '', 'name': '原料A'},
+                 'to': {'typeKey': 'part', 'code': '', 'name': '不存在的零件'},
+                 'attrs': {}},
+            ],
+        }
+        report = self._import(payload).json()
+        self.assertEqual(report['linksCreated'], 0)
+        self.assertEqual(report['linksMissing'], 1)
+        self.assertTrue(
+            any('端记录不存在' in item for item in report['errors']))
+        ctx.set_competition_context(self.competition.pk, ALIAS)
+        self.assertEqual(DataModelRelation.objects.count(), 0)
+
+    def test_data_import_skips_invalid_rows_and_duplicates(self):
+        material = self._type('原料', key='material')
+        self._field(material['id'], '等级', 'ENUM', ['基础', '中级'])
+        payload = {
+            'format': 'bcm-data-model-data', 'version': 1,
+            'types': [
+                {'key': 'material', 'records': [
+                    {'code': '', 'name': '原料A', 'data': {'等级': '基础'}},
+                    {'code': '', 'name': '原料A', 'data': {'等级': '中级'}},
+                    {'code': '', 'name': '原料坏', 'data': {'等级': '非法'}},
+                ]},
+            ],
+            'relations': [],
+        }
+        report = self._import(payload).json()
+        self.assertEqual(report['recordsCreated'], 1)
+        self.assertEqual(report['recordsSkipped'], 1)
+        self.assertEqual(len(report['errors']), 1)
+        self.assertIn('导入失败', report['errors'][0])
+        ctx.set_competition_context(self.competition.pk, ALIAS)
+        self.assertEqual(
+            DataModelRecord.objects.filter(type__key='material').count(), 1)
+
+    def test_data_import_validates_file_and_version(self):
+        self.assertEqual(
+            self._import({'format': 'wrong', 'version': 1}).status_code, 400)
+        self.assertEqual(
+            self._import({
+                'format': 'bcm-data-model-data', 'version': 2,
+            }).status_code, 400)
+        broken = SimpleUploadedFile(
+            'data.json', b'{not-json', content_type='application/json')
+        self.assertEqual(
+            self.client.post(
+                f'{self.base}/data/import', {'file': broken},
+                format='multipart').status_code, 400)
+        wrong_extension = SimpleUploadedFile(
+            'data.txt', b'{}', content_type='text/plain')
+        self.assertEqual(
+            self.client.post(
+                f'{self.base}/data/import', {'file': wrong_extension},
+                format='multipart').status_code, 400)
+        self.assertEqual(
+            self.client.post(
+                f'{self.base}/data/import', {}, format='multipart').status_code,
+            400)
+
+    def test_data_endpoints_require_superuser(self):
+        member = get_user_model().objects.create_user(
+            username='ddf_member', password='x' * 12,
+            email='ddf_member@test.local')
+        self.client.force_authenticate(member)
+        self.assertEqual(
+            self.client.get(f'{self.base}/data/export').status_code, 403)
+        upload = SimpleUploadedFile(
+            'data.json',
+            json.dumps({
+                'format': 'bcm-data-model-data', 'version': 1,
+                'types': [], 'relations': [],
+            }).encode('utf-8'),
+            content_type='application/json')
+        self.assertEqual(
+            self.client.post(
+                f'{self.base}/data/import', {'file': upload},
                 format='multipart').status_code,
             403)
