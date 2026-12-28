@@ -42,6 +42,7 @@ class Contract(models.Model):
     posted_at = models.DateTimeField('落账时间', null=True, blank=True)
     round_no = models.PositiveIntegerField('落账轮次', default=0)  # 每次修改 +1
     is_backfill = models.BooleanField('补录合同', default=False)
+    backfill_sync_tracked = models.BooleanField('补录当前值同步已启用追踪', default=False)
     # 比赛包重导入去重：同一条合同（类型+名称+参与方+输入）的指纹，已存在则跳过
     import_fingerprint = models.CharField(
         '导入指纹（重导入去重）', max_length=64, blank=True, db_index=True,
@@ -112,6 +113,7 @@ class ContractModRequest(models.Model):
         SUBMITTED = 'SUBMITTED', '修改内容待审核'
         APPROVED = 'APPROVED', '已完成'
         REJECTED = 'REJECTED', '已驳回'
+        CANCELLED = 'CANCELLED', '已取消'
 
     contract = models.ForeignKey(Contract, on_delete=models.CASCADE, related_name='mod_requests')
     requested_by = models.BigIntegerField('申请人（任意一方，全局库用户 ID）')
@@ -161,6 +163,14 @@ class ContractFieldEffect(models.Model):
     before_raw = models.JSONField('变更前值', null=True, blank=True)
     after_raw = models.JSONField('变更后值', null=True, blank=True)
     round_no = models.PositiveIntegerField('轮次', default=0)
+    definition_snapshot = models.JSONField(
+        '落账时字段定义快照', default=dict, blank=True,
+        help_text='落账时的字段表归属、定时器开关、类型、公式等快照，供回滚与补录同步按当时口径执行。',
+    )
+    backfill_sync_expected = models.BooleanField(
+        '补录需同步当前值', default=False,
+        help_text='落账时是否应写入当前值同步记录；用于强校验补录同步记录完整性。',
+    )
     created_at = models.DateTimeField('创建时间', auto_now_add=True)
 
     class Meta:
@@ -176,6 +186,62 @@ class ContractFieldEffect(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValueError('合同字段效果不可变（禁止删除）')
+
+
+class ContractBackfillSync(models.Model):
+    """补录效果同步到当前值/当前财年的独立记录，用于可校验的回滚。"""
+
+    contract = models.ForeignKey(
+        Contract, on_delete=models.CASCADE, related_name='backfill_syncs')
+    effect = models.OneToOneField(
+        ContractFieldEffect, on_delete=models.CASCADE,
+        related_name='backfill_sync',
+    )
+    fiscal_year = models.ForeignKey(
+        'fiscal.FiscalYear', verbose_name='同步目标财年', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='contract_backfill_syncs',
+    )
+    before_raw = models.JSONField('同步前当前值', null=True, blank=True)
+    after_raw = models.JSONField('同步后当前值', null=True, blank=True)
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+
+    class Meta:
+        verbose_name = '合同补录同步记录'
+        verbose_name_plural = '合同补录同步记录'
+        ordering = ['id']
+        indexes = [models.Index(fields=['contract', 'effect'])]
+
+
+class ContractRollback(models.Model):
+    """合同回滚操作记录：按合同+轮次+范围幂等，已完成则拒绝重复回滚。"""
+
+    class Scope(models.TextChoices):
+        ROUND = 'ROUND', '轮次效果'
+        BACKFILL_SYNC = 'BACKFILL_SYNC', '补录同步'
+
+    class Status(models.TextChoices):
+        COMPLETED = 'COMPLETED', '已完成'
+
+    contract = models.ForeignKey(
+        Contract, on_delete=models.CASCADE, related_name='rollbacks')
+    round_no = models.PositiveIntegerField('轮次', default=0)
+    scope = models.CharField('回滚范围', max_length=16, choices=Scope.choices)
+    status = models.CharField(
+        '状态', max_length=16, choices=Status.choices, default=Status.COMPLETED)
+    operator_id = models.BigIntegerField('操作者（全局库用户 ID）', null=True, blank=True)
+    operator_username = models.CharField('操作者用户名', max_length=150, blank=True)
+    created_at = models.DateTimeField('回滚时间', auto_now_add=True)
+
+    class Meta:
+        verbose_name = '合同回滚记录'
+        verbose_name_plural = '合同回滚记录'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['contract', 'round_no', 'scope'],
+                name='uniq_contract_rollback_round_scope',
+            ),
+        ]
 
 
 class NumberSequence(models.Model):

@@ -723,6 +723,10 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
             return 0.0
 
     changed = 0
+    from apps.competition.fieldlogs.models import FieldChange
+    from apps.competition.fieldlogs.services import record_field_change
+
+    chain_source = log_source or FieldLog.Source.CALC
     seen_states = set()
     max_passes = min(max(len(defs) + 1, 3), 25)
     for _pass in range(max_passes):
@@ -751,6 +755,13 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
                 defaults={'value': new_value, 'version': 1},
             )
             if _created:
+                record_field_change(
+                    target=FieldChange.Target.COMPANY,
+                    company=company, field_key=key, fiscal_year=target_fy,
+                    op='SET', value=new_value, before=None, after=new_value,
+                    source=chain_source, role=FieldChange.Role.OTHER,
+                    operator=operator,
+                )
                 if changed_keys is not None:
                     changed_keys.add(key)
                 pass_changed += 1
@@ -759,6 +770,13 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
                 row.value = new_value
                 row.version += 1
                 row.save(update_fields=['value', 'version', 'updated_at'])
+                record_field_change(
+                    target=FieldChange.Target.COMPANY,
+                    company=company, field_key=key, fiscal_year=target_fy,
+                    op='SET', value=new_value, before=old_value,
+                    after=new_value, source=chain_source,
+                    role=FieldChange.Role.OTHER, operator=operator,
+                )
                 if changed_keys is not None:
                     changed_keys.add(key)
                 pass_changed += 1

@@ -101,6 +101,17 @@ def write_field_value_in_tx(
             before_raw=before, after_raw=value,
             source=FieldLog.Source.STOCK,
         )
+        from apps.competition.fieldlogs.models import FieldChange
+        from apps.competition.fieldlogs.services import record_field_change
+
+        record_field_change(
+            target=FieldChange.Target.COMPANY,
+            company_id=company_id,
+            field_key=field_key, fiscal_year=fiscal_year,
+            op='SET', value=value, before=before, after=value,
+            source=FieldLog.Source.STOCK,
+            role=FieldChange.Role.OTHER,
+        )
 
 def _recompute_calc_after_cash_write(company_ids) -> None:
     """结算写入绑定字段后重算这些公司的计算字段（失败不拖垮整轮结算）。

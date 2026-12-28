@@ -140,3 +140,44 @@ def _definitions_lookup():
         return cache[company.id].get(field_key)
 
     return definition_for
+
+
+def company_definition_snapshot(definition):
+    """落账时产业字段定义快照；空表示旧数据，回滚时回退当前定义。"""
+    if definition is None:
+        return {}
+    return {
+        'scope': 'COMPANY',
+        'field_id': definition.pk,
+        'industry_key': definition.industry_key,
+        'field_type': definition.field_type,
+        'data_table': definition.data_table,
+        'formula': definition.formula,
+        'is_calculated': definition.is_calculated,
+        'default_value': definition.default_value,
+        'timer_enabled': definition.timer_enabled,
+        'timer_trigger': definition.timer_trigger,
+        'timer_op': definition.timer_op,
+        'timer_value': definition.timer_value,
+        'timer_value_field': definition.timer_value_field,
+        'plugin_key': definition.plugin_key,
+        'plugin_version': definition.plugin_version,
+    }
+
+
+def region_definition_snapshot(field):
+    """落账时区域字段定义快照。"""
+    if field is None:
+        return {}
+    return {
+        'scope': 'REGION',
+        'field_id': field.pk,
+        'field_type': field.field_type,
+        'default_value': field.default_value,
+        'formula': field.formula,
+        'timer_enabled': field.timer_enabled,
+        'timer_trigger': field.timer_trigger,
+        'timer_op': field.timer_op,
+        'timer_value': field.timer_value,
+        'timer_value_field': field.timer_value_field,
+    }

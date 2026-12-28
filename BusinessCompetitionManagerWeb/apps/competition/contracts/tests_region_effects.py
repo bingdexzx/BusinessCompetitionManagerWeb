@@ -5,7 +5,9 @@ from django.contrib.auth import get_user_model
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
+from apps.competition.contracts.errors import ContractError
 from apps.competition.contracts.models import Contract, ContractFieldEffect
+from apps.competition.contracts.freeze import freeze_contract
 from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue
@@ -68,6 +70,29 @@ class RegionFieldEffectTests(CompetitionTestCase):
         self.assertEqual(log.region_id, self.region.id)
         self.assertEqual(log.data_table, 'REGION')
         self.assertEqual(log.after_raw, 150)
+
+    def test_region_effect_blocked_by_other_contract_modification_freeze(self):
+        self._apply([
+            Effect('BUYER', 'market_capacity', 'ADD', 10, region='华东'),
+        ])
+        other = Contract.objects.create(
+            contract_type_key='PO', name='修改中的其他合同',
+            status=Contract.Status.MOD_APPLYING,
+            parties=[{'role': 'BUYER', 'companyId': self.company.id,
+                      'confirmOrder': 0}],
+            inputs={}, round_no=0, created_by=self.user.id)
+        freeze_contract(other)
+
+        with self.assertRaises(ContractError):
+            self._apply([
+                Effect('BUYER', 'market_capacity', 'ADD', 10, region='华东'),
+            ])
+        self.assertEqual(
+            region_services.read_region_value(
+                self.region.id, 'market_capacity'), 110)
+
+        with self.assertRaises(ContractError):
+            engine.rollback_round(self.contract, operator=self.user)
 
     def test_company_must_belong_to_region(self):
         """公司「所在区域」≠ 目标区域时，不能修改该区域字段。"""

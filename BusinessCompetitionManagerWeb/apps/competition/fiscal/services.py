@@ -306,7 +306,8 @@ def _snapshot_all_fields(fy: FiscalYear, *, stage: str) -> int:
 
 def refresh_field_snapshot_values(
         fy: FiscalYear, *, company_fields=(), region_fields=(),
-        stage: str = FiscalFieldSnapshot.Stage.CLOSE) -> int:
+        stage: str = FiscalFieldSnapshot.Stage.CLOSE,
+        data_table_overrides=None) -> int:
     """刷新指定财年快照中受影响字段的值（补录执行/修改/回滚时调用）。
 
     只更新已有的快照行，不重建整份快照：补录只对历史账做局部修正，未受影响的字段
@@ -324,6 +325,11 @@ def refresh_field_snapshot_values(
     region_fields = {
         (int(region_id), str(field_key))
         for region_id, field_key in region_fields
+    }
+    overrides = {
+        (int(company_id), str(field_key)): str(data_table)
+        for (company_id, field_key), data_table
+        in (data_table_overrides or {}).items()
     }
     if not company_fields and not region_fields:
         return 0
@@ -384,16 +390,24 @@ def refresh_field_snapshot_values(
             if snapshot is None:
                 continue
             definition = definitions_by_company.get(key[0], {}).get(key[1])
-            if definition is not None and (
-                    definition.data_table == IndustryField.DataTable.FINANCE):
+            data_table = overrides.get(key) or (
+                definition.data_table if definition is not None else None)
+            if data_table == IndustryField.DataTable.FINANCE:
                 if key in current_values:
                     value = current_values[key]
                 elif key in latest_values:
                     value = latest_values[key][1]
-                else:
+                elif definition is not None:
                     value = _timer_default(definition)
-            elif definition is not None:
-                value = entity_values[key] if key in entity_values else _timer_default(definition)
+                else:
+                    continue
+            elif data_table == IndustryField.DataTable.ENTITY:
+                if key in entity_values:
+                    value = entity_values[key]
+                elif definition is not None:
+                    value = _timer_default(definition)
+                else:
+                    continue
             elif key in current_values:
                 value = current_values[key]
             elif key in latest_values:
@@ -446,11 +460,50 @@ def refresh_field_snapshot_values(
     return len(changed)
 
 
+def refresh_fiscal_year_backup_values(fy: FiscalYear, *, company_fields=()) -> int:
+    """刷新已存在的财年末备份中受影响公司字段（合同回滚/修正后保持基准一致）。"""
+    by_company = {}
+    for company_id, field_key in company_fields:
+        by_company.setdefault(int(company_id), set()).add(str(field_key))
+    if not by_company:
+        return 0
+    updated = 0
+    for company_id, keys in by_company.items():
+        backup = FiscalYearBackup.objects.filter(
+            fiscal_year=fy, company_id=company_id).first()
+        if backup is None:
+            continue
+        snapshot = dict(backup.snapshot or {})
+        target_values = {}
+        legacy_values = {}
+        for row in CompanyFieldValue.objects.filter(
+                company_id=company_id, field_key__in=keys,
+        ).filter(Q(fiscal_year=fy) | Q(fiscal_year__isnull=True)):
+            if row.fiscal_year_id == fy.id:
+                target_values[row.field_key] = row.value
+            else:
+                legacy_values.setdefault(row.field_key, row.value)
+        for key in keys:
+            if key in target_values:
+                snapshot[key] = target_values[key]
+            elif key in legacy_values:
+                snapshot[key] = legacy_values[key]
+            else:
+                snapshot.pop(key, None)
+        if snapshot != (backup.snapshot or {}):
+            backup.snapshot = snapshot
+            backup.save(update_fields=['snapshot'])
+            updated += 1
+    return updated
+
+
 def _run_timers(fy: FiscalYear, *, trigger, user):
     """按字段的 timerOp 与 timerValue/timerValueField 在财年开始/结束时设置或增减字段值。"""
     from apps.competition.industries.services import (
         company_industry_field_map, recompute_company_fields,
         timer_field_problem)
+    from apps.competition.fieldlogs.models import FieldChange
+    from apps.competition.fieldlogs.services import record_field_change
     from plugins_runtime import ops
 
     all_fields = list(IndustryField.objects.all().order_by('id'))
@@ -508,6 +561,14 @@ def _run_timers(fy: FiscalYear, *, trigger, user):
             else:
                 continue
             touched = True
+            record_field_change(
+                target=FieldChange.Target.COMPANY,
+                company=company, field_key=field.field_key,
+                fiscal_year=target_fy, op=op, value=timer_value,
+                before=before, after=after,
+                source=FieldLog.Source.FY_TIMER, round_no=0,
+                role=FieldChange.Role.OTHER, operator=user,
+            )
             if after != before:
                 FieldLog.objects.create(
                     company=company, field_key=field.field_key,
@@ -623,8 +684,10 @@ def _run_region_timers(*, fy, trigger, user):
         timer_config_problem, timer_reference_problem)
     from apps.competition.regions.models import Region, RegionField, RegionFieldValue
     from apps.competition.regions.services import (
-        _write_region_value_raw, recompute_region_formulas,
+        _write_region_value_raw, lock_region_row, recompute_region_formulas,
     )
+    from apps.competition.fieldlogs.models import FieldChange
+    from apps.competition.fieldlogs.services import record_field_change
     from plugins_runtime import ops
 
     all_fields = list(RegionField.objects.all().order_by('id'))
@@ -653,6 +716,7 @@ def _run_region_timers(*, fy, trigger, user):
             source_fields[source_key] = fields_by_key[source_key]
     any_region_touched = False
     for region in Region.objects.all():
+        lock_region_row(region.id)
         snapshot = {}
         for field in fields:
             snapshot[field.field_key] = _region_timer_value(region, field, fy)
@@ -681,6 +745,13 @@ def _run_region_timers(*, fy, trigger, user):
             else:
                 continue
             touched = True
+            record_field_change(
+                target=FieldChange.Target.REGION,
+                region=region, field_key=field.field_key, fiscal_year=fy,
+                op=op, value=timer_value, before=before, after=after,
+                source=FieldLog.Source.FY_TIMER, round_no=0,
+                role=FieldChange.Role.OTHER, operator=user,
+            )
             if after != before:
                 FieldLog.objects.create(
                     company=None, region=region, field_key=field.field_key,

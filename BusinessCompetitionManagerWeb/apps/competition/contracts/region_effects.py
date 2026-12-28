@@ -8,7 +8,8 @@ from apps.competition.contracts.values import (
 )
 from apps.competition.regions.models import Region, RegionField
 from apps.competition.regions.services import (
-    company_belongs_to_region, read_region_value, write_region_value,
+    company_belongs_to_region, current_region_fiscal_year,
+    lock_region_value, read_region_value, write_region_value,
 )
 
 
@@ -43,18 +44,52 @@ def apply_region_effect(contract: Contract, effect, companies, *, source, operat
         raise ContractError(
             f'公司「{acting_company.name}」的所在区域不是「{region.name}」，不能修改该区域字段')
 
-    fiscal_year = contract.fiscal_year
+    from apps.competition.fieldlogs.models import FieldChange
+    from apps.competition.fieldlogs.services import record_field_change
+    from apps.competition.fiscal.services import current_open_fiscal_year
+    from apps.competition.contracts.base import region_definition_snapshot
+    from apps.competition.contracts.freeze import _assert_no_active_modification
+
+    _assert_no_active_modification(contract)
+
+    resolved_fy = contract.fiscal_year or current_region_fiscal_year()
+    target_fy, _locked_row = lock_region_value(
+        region.id, field.field_key, field.default_value,
+        fiscal_year=resolved_fy,
+    )
+    fiscal_year = target_fy
     before = read_region_value(
-        region.id, field.field_key, field.default_value, fiscal_year=fiscal_year)
+        region.id, field.field_key, field.default_value, fiscal_year=target_fy)
     after = effect_after(before, effect.op, effect.value)
-    write_region_value(region.id, field.field_key, after, fiscal_year=fiscal_year)
-    ContractFieldEffect.objects.create(
+    write_region_value(region.id, field.field_key, after, fiscal_year=target_fy)
+    current_open = current_open_fiscal_year()
+    sync_expected = bool(
+        contract.is_backfill
+        and current_open is not None
+        and not (
+            contract.fiscal_year_id
+            and contract.fiscal_year_id == current_open.id
+        )
+    )
+    contract_effect = ContractFieldEffect.objects.create(
         contract=contract, company=acting_company, region=region,
         field_key=field.field_key, op=effect.op, value_raw=effect.value,
         before_raw=before, after_raw=after, round_no=contract.round_no,
+        definition_snapshot=region_definition_snapshot(field),
+        backfill_sync_expected=sync_expected,
     )
     write_field_log(
         company=acting_company, region=region, field_key=field.field_key,
         op=effect.op, before=before, after=after, source=source, contract=contract,
         round_no=contract.round_no, operator=operator, fiscal_year=fiscal_year,
     )
+    record_field_change(
+        target=FieldChange.Target.REGION,
+        company=acting_company, region=region,
+        field_key=field.field_key, fiscal_year=target_fy,
+        op=effect.op, value=effect.value, before=before, after=after,
+        source=source, contract=contract, effect=contract_effect,
+        round_no=contract.round_no, role=FieldChange.Role.EFFECT,
+        operator=operator,
+    )
+    return contract_effect

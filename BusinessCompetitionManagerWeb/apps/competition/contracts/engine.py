@@ -427,21 +427,32 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
         _backfill_region_sync_bases(contract, effects)
         if contract.is_backfill else None
     )
-    apply_effects(contract, effects, source=source, operator=operator, basis=basis)
+    effect_rows = apply_effects(
+        contract, effects, source=source, operator=operator, basis=basis)
     if contract.is_backfill:
-        _backfill_sync(contract, effects, operator, bases=sync_bases)
+        _backfill_sync(
+            contract, effects, operator, bases=sync_bases,
+            effect_rows=effect_rows)
         _backfill_region_sync(
-            contract, effects, operator, bases=region_sync_bases)
+            contract, effects, operator, bases=region_sync_bases,
+            effect_rows=effect_rows)
+        contract.backfill_sync_tracked = True
     # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）实时重算；补录按目标财年重算
     changed_fields = {}
     recompute_after_post(
         contract, operator=operator, changed_fields=changed_fields)
-    if contract.is_backfill:
-        _refresh_backfill_snapshots(contract, changed_fields=changed_fields)
+    # 补录刷新目标财年快照；普通合同落到已关闭财年时也同步刷新 CLOSE 快照与备份。
+    _refresh_backfill_snapshots(
+        contract, changed_fields=changed_fields,
+        update_backup=not contract.is_backfill,
+    )
 
     contract.status = Contract.Status.POSTED
     contract.posted_at = timezone.now()
-    contract.save(update_fields=['status', 'posted_at', 'updated_at'])
+    update_fields = ['status', 'posted_at', 'updated_at']
+    if contract.is_backfill:
+        update_fields.append('backfill_sync_tracked')
+    contract.save(update_fields=update_fields)
 
 def execute_and_post(contract: Contract, *, operator=None):
     """PENDING_EXEC → EXECUTED(apply) → 再次检查 → POSTED(落账)；整体一个事务，失败不落半账。"""
@@ -505,6 +516,22 @@ def _terminate_contract(contract: Contract, *, user, reason: str = ''):
     if contract.effects.filter(round_no=contract.round_no).exists():
         rollback_round(contract, operator=user, round_no=contract.round_no)
         rollback_backfill_sync(contract, operator=user)
+    open_mods = contract.mod_requests.filter(
+        status__in=[
+            ContractModRequest.Status.APPLYING,
+            ContractModRequest.Status.EDITING,
+            ContractModRequest.Status.SUBMITTED,
+        ],
+    )
+    for mod in open_mods:
+        if mod.status == ContractModRequest.Status.SUBMITTED:
+            mod.content_review_note = '合同终止，自动取消'
+        else:
+            mod.review_note = '合同终止，自动取消'
+        mod.status = ContractModRequest.Status.CANCELLED
+        mod.save(update_fields=[
+            'status', 'review_note', 'content_review_note', 'updated_at',
+        ])
     unfreeze_contract(contract, reason='合同终止，资源解冻')
 
     contract.status = Contract.Status.CANCELLED

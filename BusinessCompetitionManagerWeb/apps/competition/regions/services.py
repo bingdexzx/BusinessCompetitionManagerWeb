@@ -310,21 +310,84 @@ def read_region_value(region_id: int, field_key: str, default=None, *,
     return legacy.value if legacy is not None else default
 
 
+def _region_write_in_atomic() -> bool:
+    from django.db import transaction
+
+    from apps.common import context as ctx
+
+    alias = ctx.get_competition_alias() or 'default'
+    return transaction.get_connection(alias).in_atomic_block
+
+
+def lock_region_row(region_id: int):
+    """事务内锁区域行，串行化同一区域的区域字段写入/回滚。"""
+    if not _region_write_in_atomic():
+        return
+    from apps.competition.regions.models import Region
+
+    list(Region.objects.select_for_update().filter(pk=region_id))
+
+
+def lock_region_value(region_id: int, field_key: str, default=None, *,
+                      fiscal_year=_UNSET):
+    """锁住区域字段值行；缺失时按当前语义建占位行，返回 (目标财年, 行)。"""
+    from apps.competition.regions.models import RegionFieldValue
+
+    target = (
+        current_region_fiscal_year()
+        if fiscal_year is _UNSET else fiscal_year
+    )
+    lock_region_row(region_id)
+    in_atomic = _region_write_in_atomic()
+    query = RegionFieldValue.objects.filter(
+        region_id=region_id, field_key=field_key, fiscal_year=target)
+    row = (query.select_for_update().first() if in_atomic else query.first())
+    if row is not None:
+        return target, row
+
+    if target is not None:
+        legacy_query = RegionFieldValue.objects.filter(
+            region_id=region_id, field_key=field_key, fiscal_year__isnull=True
+        ).order_by('id')
+        legacy = legacy_query.select_for_update().first() if in_atomic else legacy_query.first()
+        if legacy is not None:
+            # 与首次写入时的旧数据迁移口径一致：无财年行迁入目标财年。
+            legacy.fiscal_year = target
+            legacy.save(update_fields=['fiscal_year', 'updated_at'])
+            return target, legacy
+
+    row = RegionFieldValue.objects.create(
+        region_id=region_id, field_key=field_key, fiscal_year=target,
+        value=default, version=0,
+    )
+    if in_atomic:
+        row = RegionFieldValue.objects.select_for_update().get(pk=row.pk)
+    return target, row
+
+
 def write_region_value(region_id: int, field_key: str, value, *,
-                       fiscal_year=None):
+                       fiscal_year=_UNSET):
     """写区域字段值（version+1），随后按公式重算依赖该值的区域字段。"""
-    target = fiscal_year or current_region_fiscal_year()
+    lock_region_row(region_id)
+    target = (
+        current_region_fiscal_year()
+        if fiscal_year is _UNSET else fiscal_year
+    )
     row = _write_region_value_raw(region_id, field_key, value, fiscal_year=target)
     recompute_region_formulas(region_id, fiscal_year=target)
     return row
 
 
 def _write_region_value_raw(region_id: int, field_key: str, value, *,
-                            fiscal_year=None):
+                            fiscal_year=_UNSET):
     """只写值，不做公式重算（供公式重算内部使用，避免递归）。"""
     from apps.competition.regions.models import RegionFieldValue
 
-    target = fiscal_year or current_region_fiscal_year()
+    lock_region_row(region_id)
+    target = (
+        current_region_fiscal_year()
+        if fiscal_year is _UNSET else fiscal_year
+    )
     if target is None:
         row, created = RegionFieldValue.objects.get_or_create(
             region_id=region_id, field_key=field_key, fiscal_year=None,

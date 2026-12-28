@@ -312,6 +312,16 @@ def _apply_manual_field_change(company, field_key, value, definition, target_yea
                 operator_id=operator.id, operator_username=operator.username,
                 device_snapshot={'screen': device_screen},
             )
+            from apps.competition.fieldlogs.models import FieldChange
+            from apps.competition.fieldlogs.services import record_field_change
+
+            record_field_change(
+                target=FieldChange.Target.COMPANY,
+                company=company, field_key=field_key, fiscal_year=target_year,
+                op='SET', value=value, before=before, after=value,
+                source=FieldLog.Source.MANUAL,
+                role=FieldChange.Role.OTHER, operator=operator,
+            )
             # 手工改了基础字段 → 立刻重算依赖它的公式字段（不等下一次落账/财年）
             recompute_company_fields(
                 company,

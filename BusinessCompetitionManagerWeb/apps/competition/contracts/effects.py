@@ -12,13 +12,18 @@ from apps.competition.contracts.errors import (
     CheckFailedError, ContractError, ContractPermissionError,
 )
 from apps.competition.contracts.models import (
-    Contract, ContractConfirmation, ContractFieldEffect, ContractModRequest, NumberSequence,
+    Contract, ContractConfirmation, ContractFieldEffect,
+    ContractModRequest, ContractRollback, NumberSequence,
 )
 from apps.competition.contracts.region_effects import apply_region_effect
 from apps.competition.contracts.values import (
     effect_after, ensure_numeric_effect, resolve_effect_company,
 )
 from apps.competition.fieldlogs.models import FieldLog
+from apps.competition.fieldlogs.models import FieldChange
+from apps.competition.fieldlogs.services import (
+    record_field_change, revert_change_value,
+)
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from apps.competition.ledger.models import ContractFreeze
 from plugins_runtime import ops
@@ -26,6 +31,7 @@ from .base import (
     _definitions_lookup,
     _notify_companies_changed,
     _upsert_field_value_row,
+    company_definition_snapshot,
     party_company_map,
     recompute_contract_companies,
 )
@@ -40,26 +46,33 @@ from .backfill import (
     _refresh_backfill_snapshots,
 )
 
-def _write_value(company, field_key, value, fiscal_year):
-    """写字段值：财报写财年行、实体信息表写无财年行（version+1 供前端 CAS）；fiscal_year=None 时财报取最新财年行。"""
-    from apps.competition.industries.services import company_industry_field_map
-
-    definition = company_industry_field_map(
-        company, IndustryField.objects.filter(field_key=field_key)
-    ).get(field_key)
-    if definition and definition.data_table == IndustryField.DataTable.FINANCE:
+def _resolve_target_fy(company, field_key, fiscal_year, data_table):
+    if data_table == IndustryField.DataTable.FINANCE:
         if fiscal_year is not None:
-            target_fy = fiscal_year
-        else:
-            latest = (
-                CompanyFieldValue.objects
-                .filter(company=company, field_key=field_key, fiscal_year__isnull=False)
-                .order_by('-fiscal_year__year')
-                .first()
-            )
-            target_fy = latest.fiscal_year if latest else None
-    else:
-        target_fy = None
+            return fiscal_year
+        latest = (
+            CompanyFieldValue.objects
+            .filter(company=company, field_key=field_key, fiscal_year__isnull=False)
+            .order_by('-fiscal_year__year')
+            .first()
+        )
+        return latest.fiscal_year if latest else None
+    return None
+
+
+def _write_value(company, field_key, value, fiscal_year, *, data_table=None):
+    """写字段值：财报写财年行、实体信息表写无财年行（version+1 供前端 CAS）；fiscal_year=None 时财报取最新财年行。"""
+    if data_table is None:
+        from apps.competition.industries.services import company_industry_field_map
+
+        definition = company_industry_field_map(
+            company, IndustryField.objects.filter(field_key=field_key)
+        ).get(field_key)
+        data_table = (
+            definition.data_table if definition
+            else IndustryField.DataTable.ENTITY
+        )
+    target_fy = _resolve_target_fy(company, field_key, fiscal_year, data_table)
     return _upsert_field_value_row(company, field_key, target_fy, value)
 
 def _lock_company_field_rows(company_ids):
@@ -95,13 +108,25 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
     })
 
     overrides = {}
+    effect_rows = []
     for effect in effects:
         if getattr(effect, 'region', ''):
-            apply_region_effect(
+            effect_rows.append(apply_region_effect(
                 contract, effect, companies, source=source, operator=operator)
+            )
             continue
         company = resolve_effect_company(effect, companies)
         definition = definition_for(company, effect.field)
+        snapshot = company_definition_snapshot(definition)
+        data_table = snapshot.get('data_table') or (
+            definition.data_table if definition else IndustryField.DataTable.ENTITY)
+        snapshot['data_table'] = data_table
+        sync_expected = bool(
+            contract.is_backfill
+            and definition is not None
+            and data_table == IndustryField.DataTable.FINANCE
+            and not snapshot.get('timer_enabled')
+        )
         ensure_numeric_effect(
             definition.field_type if definition else '',
             effect.op, effect.value,
@@ -115,23 +140,43 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
             before = _read_value(company, effect.field, fiscal_year)
         after = effect_after(before, effect.op, effect.value)
 
+        wrote = False
         if basis is not None:
             overrides[key] = after
             skip_timer_entity = bool(
                 definition
-                and definition.data_table == IndustryField.DataTable.ENTITY
-                and definition.timer_enabled
+                and data_table == IndustryField.DataTable.ENTITY
+                and snapshot.get('timer_enabled')
             )
             if not skip_timer_entity:
-                _write_value(company, effect.field, after, fiscal_year)
+                _write_value(company, effect.field, after, fiscal_year,
+                             data_table=data_table)
+                wrote = True
         else:
-            _write_value(company, effect.field, after, fiscal_year)
+            _write_value(company, effect.field, after, fiscal_year,
+                         data_table=data_table)
+            wrote = True
 
-        ContractFieldEffect.objects.create(
+        contract_effect = ContractFieldEffect.objects.create(
             contract=contract, company=company, field_key=effect.field,
             op=effect.op, value_raw=effect.value,
             before_raw=before, after_raw=after, round_no=contract.round_no,
+            definition_snapshot=snapshot,
+            backfill_sync_expected=sync_expected,
         )
+        effect_rows.append(contract_effect)
+        if wrote:
+            target_fy = _resolve_target_fy(
+                company, effect.field, fiscal_year, data_table)
+            record_field_change(
+                target=FieldChange.Target.COMPANY,
+                company=company, field_key=effect.field,
+                fiscal_year=target_fy, op=effect.op, value=effect.value,
+                before=before, after=after, source=source,
+                contract=contract, effect=contract_effect,
+                round_no=contract.round_no, role=FieldChange.Role.EFFECT,
+                operator=operator,
+            )
         write_field_log(
             company=company, field_key=effect.field, op=effect.op,
             before=before, after=after, source=source, contract=contract,
@@ -145,28 +190,69 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
         emit_resource_changed_after_commit(
             ctx.get_competition_id(), 'regions', 'updated',
             {'reason': 'contract'})
+    return effect_rows
+
+def _effect_data_table(effect, company, definition_for):
+    snapshot = effect.definition_snapshot if isinstance(
+        effect.definition_snapshot, dict) else {}
+    if snapshot.get('data_table'):
+        return snapshot['data_table']
+    definition = definition_for(company, effect.field_key) if company else None
+    return (
+        definition.data_table if definition
+        else IndustryField.DataTable.ENTITY
+    )
+
+
+def _effect_backfill_timer_entity(effect, company, definition_for):
+    snapshot = effect.definition_snapshot if isinstance(
+        effect.definition_snapshot, dict) else {}
+    if snapshot:
+        return (
+            snapshot.get('data_table') == IndustryField.DataTable.ENTITY
+            and bool(snapshot.get('timer_enabled'))
+        )
+    definition = definition_for(company, effect.field_key) if company else None
+    return bool(
+        definition
+        and definition.data_table == IndustryField.DataTable.ENTITY
+        and definition.timer_enabled
+    )
+
+
+def _primary_field_change(effect):
+    return FieldChange.objects.filter(
+        effect=effect, role=FieldChange.Role.EFFECT,
+    ).order_by('id').first()
+
 
 def rollback_round(contract: Contract, *, operator, round_no=None):
-    """回滚旧落账 = 按效果审计逆序重放（修改 = 回滚 + 重做）。
-
-    算子语义在 ``plugins_runtime.ops``：数值走算术逆；容器字段 ``ADD``/``SUB`` 走
-    运算/补偿逆（不恢复整字段快照）；``SET`` 对字典按键级补偿，其余恢复落账前快照。
-    """
+    """回滚当前轮次：按落账快照/变更链重放，保留后续其他操作的语义。"""
     fiscal_year = contract.fiscal_year
     target_round = contract.round_no if round_no is None else round_no
-    effects = list(contract.effects.filter(round_no=target_round).order_by('-created_at', '-id'))
-    from apps.competition.regions.services import read_region_value, write_region_value
+    effects = list(contract.effects.filter(
+        round_no=target_round).order_by('-created_at', '-id'))
+    if not effects:
+        return
+    if ContractRollback.objects.filter(
+            contract=contract, round_no=target_round,
+            scope=ContractRollback.Scope.ROUND).exists():
+        raise ContractError('该轮次已回滚，不能重复回滚')
+
+    from apps.competition.companies.models import Company
+    from apps.competition.regions.services import (
+        current_region_fiscal_year, lock_region_value, write_region_value,
+    )
 
     # 其他合同的修改冻结期间禁止回滚改写字段（本合同自己的冻结除外——修改重落账流程需要）
-    _rollback_company_ids = {
-        effect.company_id for effect in effects
-        if effect.company_id and not effect.region_id
+    rollback_company_ids = {
+        effect.company_id for effect in effects if effect.company_id
     }
-    if _rollback_company_ids:
+    if rollback_company_ids:
         expire_stale_freezes()
         blocker = (
             ContractFreeze.objects
-            .filter(company_id__in=_rollback_company_ids, unfrozen_at__isnull=True)
+            .filter(company_id__in=rollback_company_ids, unfrozen_at__isnull=True)
             .exclude(contract=contract)
             .select_related('contract')
             .first()
@@ -176,60 +262,109 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
             raise ContractError(
                 f'其他合同正在修改（合同 {label}），资源冻结中，不能回滚本合同')
         # 行锁：与 apply_effects 同口径，防并发落账/回滚丢失更新
-        _lock_company_field_rows(_rollback_company_ids)
+        _lock_company_field_rows(rollback_company_ids)
 
     definition_for = _definitions_lookup()
+    primary_by_effect = {
+        effect.id: _primary_field_change(effect) for effect in effects
+    }
+    excluded_change_ids = {
+        change.id for change in primary_by_effect.values() if change is not None
+    }
 
     for effect in effects:
-        from apps.competition.companies.models import Company
         company = Company.objects.filter(pk=effect.company_id).first()
         if effect.region_id:
-            # 区域字段效果：回滚区域值（ADD/SUB 走运算逆；SET 字典按键级、其余恢复快照）
             region = effect.region
             if region is None:
                 continue
-            before = read_region_value(
-                region.id, effect.field_key, fiscal_year=fiscal_year)
-            after, inverse_op = ops.inverse_apply(
-                before, effect.op, effect.value_raw, effect.before_raw,
-                effect.after_raw)
+            primary = primary_by_effect.get(effect.id)
+            target_fy = (
+                primary.fiscal_year if primary is not None
+                else (fiscal_year or current_region_fiscal_year())
+            )
+            locked_fy, row = lock_region_value(
+                region.id, effect.field_key, None, fiscal_year=target_fy)
+            current = row.value
+            if primary is not None:
+                after, inverse_op, _used_chain = revert_change_value(
+                    primary, current, exclude_ids=excluded_change_ids)
+            else:
+                after, inverse_op = ops.inverse_apply(
+                    current, effect.op, effect.value_raw,
+                    effect.before_raw, effect.after_raw)
             write_region_value(
-                region.id, effect.field_key, after, fiscal_year=fiscal_year)
+                region.id, effect.field_key, after, fiscal_year=locked_fy)
+            rollback_change = record_field_change(
+                target=FieldChange.Target.REGION,
+                company=company, region=region, field_key=effect.field_key,
+                fiscal_year=locked_fy, op=ops.SET, value=after,
+                before=current, after=after,
+                source=FieldLog.Source.CONTRACT_ROLLBACK,
+                contract=contract, effect=effect, round_no=target_round,
+                role=FieldChange.Role.ROLLBACK, operator=operator,
+            )
+            excluded_change_ids.add(rollback_change.id)
             write_field_log(
-                company=company, region=region, field_key=effect.field_key, op=inverse_op,
-                before=before, after=after, source=FieldLog.Source.CONTRACT_ROLLBACK,
+                company=company, region=region, field_key=effect.field_key,
+                op=inverse_op, before=current, after=after,
+                source=FieldLog.Source.CONTRACT_ROLLBACK,
                 contract=contract, round_no=target_round, operator=operator,
-                fiscal_year=fiscal_year,
+                fiscal_year=locked_fy,
             )
             continue
         if company is None:
             continue
-        # 与 apply_effects 的 skip_timer_entity 同口径：补录合同的财年定时器实体字段
-        # 落账时只写审计、不回写当前值，回滚同样不能逆写当前值
-        definition = definition_for(company, effect.field_key)
-        if (contract.is_backfill and definition is not None
-                and definition.data_table == IndustryField.DataTable.ENTITY
-                and definition.timer_enabled):
+        if (contract.is_backfill
+                and _effect_backfill_timer_entity(
+                    effect, company, definition_for)):
             continue
-        before = _read_value(company, effect.field_key, fiscal_year)
-        after, inverse_op = ops.inverse_apply(
-            before, effect.op, effect.value_raw, effect.before_raw,
-            effect.after_raw)
-        _write_value(company, effect.field_key, after, fiscal_year)
+        primary = primary_by_effect.get(effect.id)
+        data_table = _effect_data_table(effect, company, definition_for)
+        target_fy = (
+            primary.fiscal_year if primary is not None
+            else _resolve_target_fy(
+                company, effect.field_key, fiscal_year, data_table)
+        )
+        row = CompanyFieldValue.objects.filter(
+            company=company, field_key=effect.field_key,
+            fiscal_year=target_fy,
+        ).first()
+        current = row.value if row is not None else _read_value(
+            company, effect.field_key, target_fy)
+        if primary is not None:
+            after, inverse_op, _used_chain = revert_change_value(
+                primary, current, exclude_ids=excluded_change_ids)
+        else:
+            after, inverse_op = ops.inverse_apply(
+                current, effect.op, effect.value_raw,
+                effect.before_raw, effect.after_raw)
+        _upsert_field_value_row(company, effect.field_key, target_fy, after)
+        rollback_change = record_field_change(
+            target=FieldChange.Target.COMPANY,
+            company=company, field_key=effect.field_key,
+            fiscal_year=target_fy, op=ops.SET, value=after,
+            before=current, after=after,
+            source=FieldLog.Source.CONTRACT_ROLLBACK,
+            contract=contract, effect=effect, round_no=target_round,
+            role=FieldChange.Role.ROLLBACK, operator=operator,
+        )
+        excluded_change_ids.add(rollback_change.id)
         write_field_log(
             company=company, field_key=effect.field_key, op=inverse_op,
-            before=before, after=after, source=FieldLog.Source.CONTRACT_ROLLBACK,
+            before=current, after=after,
+            source=FieldLog.Source.CONTRACT_ROLLBACK,
             contract=contract, round_no=target_round, operator=operator,
         )
 
-    # 回滚同样要重算公式（含补录目标财年），且补录需要同步刷新该财年快照。
     changed_fields = {}
     recompute_contract_companies(
         contract, operator=operator, log_source=FieldLog.Source.CONTRACT_ROLLBACK,
         changed_fields=changed_fields, round_no=target_round)
-    if contract.is_backfill:
-        _refresh_backfill_snapshots(
-            contract, round_no=target_round, changed_fields=changed_fields)
+    _refresh_backfill_snapshots(
+        contract, round_no=target_round, changed_fields=changed_fields,
+        update_backup=not contract.is_backfill,
+    )
     if any(effect.region_id is None for effect in effects):
         _notify_companies_changed(ctx.get_competition_id(), reason='contract')
     if any(effect.region_id is not None for effect in effects):
@@ -238,3 +373,9 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
         emit_resource_changed_after_commit(
             ctx.get_competition_id(), 'regions', 'updated',
             {'reason': 'contract-rollback'})
+    ContractRollback.objects.create(
+        contract=contract, round_no=target_round,
+        scope=ContractRollback.Scope.ROUND,
+        operator_id=getattr(operator, 'id', None),
+        operator_username=getattr(operator, 'username', ''),
+    )

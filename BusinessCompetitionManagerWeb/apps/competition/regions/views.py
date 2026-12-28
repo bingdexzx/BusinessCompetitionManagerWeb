@@ -788,16 +788,32 @@ class RegionFieldValueByNameView(APIView):
                 target_year = FiscalYear.objects.get(pk=int(fiscal_year_id))
             except (TypeError, ValueError, OverflowError, FiscalYear.DoesNotExist):
                 return _err(400, '指定财年不存在')
-        region, _created = Region.objects.get_or_create(name=name)
-        before = region_services.read_region_value(
-            region.id, key, field.default_value, fiscal_year=target_year)
-        row = region_services.write_region_value(
-            region.id, key, value, fiscal_year=target_year)
-        FieldLog.objects.create(
-            company=None, region=region, field_key=key, data_table='REGION',
-            event=FieldLog.Event.VALUE_CHANGE, op='SET',
-            before_raw=before, after_raw=value, source=FieldLog.Source.MANUAL,
-            fiscal_year=target_year,
-            operator_id=request.user.id, operator_username=request.user.username,
-        )
+        from django.db import transaction
+
+        from apps.common import context as ctx
+        from apps.competition.fieldlogs.models import FieldChange
+        from apps.competition.fieldlogs.services import record_field_change
+
+        with transaction.atomic(using=ctx.get_competition_alias() or 'default'):
+            region, _created = Region.objects.get_or_create(name=name)
+            target_year, _locked_row = region_services.lock_region_value(
+                region.id, key, field.default_value, fiscal_year=target_year)
+            before = region_services.read_region_value(
+                region.id, key, field.default_value, fiscal_year=target_year)
+            row = region_services.write_region_value(
+                region.id, key, value, fiscal_year=target_year)
+            FieldLog.objects.create(
+                company=None, region=region, field_key=key, data_table='REGION',
+                event=FieldLog.Event.VALUE_CHANGE, op='SET',
+                before_raw=before, after_raw=value, source=FieldLog.Source.MANUAL,
+                fiscal_year=target_year,
+                operator_id=request.user.id, operator_username=request.user.username,
+            )
+            record_field_change(
+                target=FieldChange.Target.REGION,
+                region=region, field_key=key, fiscal_year=target_year,
+                op='SET', value=value, before=before, after=value,
+                source=FieldLog.Source.MANUAL, role=FieldChange.Role.OTHER,
+                operator=request.user,
+            )
         return Response({'key': key, 'value': row.value, 'version': row.version})

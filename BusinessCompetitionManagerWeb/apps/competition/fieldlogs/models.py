@@ -74,3 +74,71 @@ class FieldLog(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValueError('字段日志只增不删（禁止删除）')
+
+
+class FieldChange(models.Model):
+    """可按顺序重放的字段变更链。
+
+    与 FieldLog 的展示审计不同，这里保存每次写入的算子语义（``op`` + ``value_raw``）
+    和目标值行（公司/区域、字段键、财年；无财年行为空），供旧的 SET 效果回滚后
+    重放后续人工、合同、股票、定时器、补录同步等修改。
+    """
+
+    class Target(models.TextChoices):
+        COMPANY = 'COMPANY', '公司字段'
+        REGION = 'REGION', '区域字段'
+
+    class Role(models.TextChoices):
+        EFFECT = 'EFFECT', '合同效果'
+        BACKFILL_SYNC = 'BACKFILL_SYNC', '补录同步'
+        ROLLBACK = 'ROLLBACK', '合同回滚'
+        OTHER = 'OTHER', '其他变更'
+
+    target = models.CharField('变更目标', max_length=16, choices=Target.choices)
+    company = models.ForeignKey(
+        'companies.Company', verbose_name='公司', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='field_changes',
+    )
+    region = models.ForeignKey(
+        'regions.Region', verbose_name='区域', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='field_changes',
+    )
+    field_key = models.CharField('字段键', max_length=64)
+    fiscal_year = models.ForeignKey(
+        'fiscal.FiscalYear', verbose_name='目标财年', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='field_changes',
+    )
+    op = models.CharField('操作', max_length=8)
+    value_raw = models.JSONField('操作值', null=True, blank=True)
+    before_raw = models.JSONField('操作前值', null=True, blank=True)
+    after_raw = models.JSONField('操作后值', null=True, blank=True)
+    source = models.CharField('来源动作', max_length=32, choices=FieldLog.Source.choices)
+    contract = models.ForeignKey(
+        'contracts.Contract', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='field_changes',
+    )
+    effect = models.ForeignKey(
+        'contracts.ContractFieldEffect', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='field_changes',
+    )
+    round_no = models.PositiveIntegerField('轮次', default=0)
+    role = models.CharField('变更角色', max_length=16, choices=Role.choices, default=Role.OTHER)
+    operator_id = models.BigIntegerField('操作者（全局库用户 ID）', null=True, blank=True)
+    operator_username = models.CharField('操作者用户名', max_length=150, blank=True)
+    created_at = models.DateTimeField('时间', auto_now_add=True)
+
+    class Meta:
+        verbose_name = '字段变更链'
+        verbose_name_plural = '字段变更链'
+        ordering = ['id']
+        indexes = [
+            models.Index(
+                fields=['target', 'company', 'field_key', 'fiscal_year', 'id'],
+                name='idx_fieldchange_company_chain',
+            ),
+            models.Index(
+                fields=['target', 'region', 'field_key', 'fiscal_year', 'id'],
+                name='idx_fieldchange_region_chain',
+            ),
+            models.Index(fields=['effect', 'role'], name='idx_fieldchange_effect_role'),
+        ]
