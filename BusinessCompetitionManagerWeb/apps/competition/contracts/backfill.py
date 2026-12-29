@@ -3,6 +3,7 @@
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+import copy
 import json
 import math
 import logging
@@ -267,13 +268,41 @@ def _backfill_region_sync(contract, effects, operator, *, bases=None,
         contract.save(update_fields=['backfill_sync_tracked'])
     return synced
 
+def _snapshot_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _shift_snapshot_value(value, before, after):
+    """按目标快照的增量平移当前 OPEN 快照，保留下一年自身已发生的变动。"""
+    if _snapshot_number(value) and _snapshot_number(before) and _snapshot_number(after):
+        return value + (after - before)
+    if isinstance(value, dict) and isinstance(before, dict) and isinstance(after, dict):
+        result = dict(value)
+        changed = False
+        for key in set(before) | set(after):
+            old = before.get(key, 0)
+            new = after.get(key, 0)
+            if not (_snapshot_number(old) and _snapshot_number(new)):
+                continue
+            delta = new - old
+            current = result.get(key, 0)
+            if delta and _snapshot_number(current):
+                result[key] = current + delta
+                changed = True
+        return result if changed else value
+    if value == before:
+        return copy.deepcopy(after)
+    return value
+
+
 def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
                                 changed_fields=None, update_backup=False):
-    """刷新目标财年 CLOSE 快照；普通合同回滚时可同步刷新财年末备份基准。"""
+    """刷新目标财年 CLOSE 快照；普通合同回滚时同步刷新备份与当前财年 OPEN 基准。"""
     if not contract.fiscal_year_id:
         return 0
     from apps.competition.fiscal.models import FiscalFieldSnapshot
     from apps.competition.fiscal.services import (
+        current_open_fiscal_year, notify_field_snapshots_changed,
         refresh_field_snapshot_values, refresh_fiscal_year_backup_values,
     )
 
@@ -312,6 +341,38 @@ def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
         )
     if not company_fields and not region_fields:
         return 0
+    current_fy = None
+    if update_backup:
+        candidate = current_open_fiscal_year()
+        if candidate is not None and contract.fiscal_year.year < candidate.year:
+            current_fy = candidate
+
+    def _snapshot_rows(fy, stage):
+        company_rows = {}
+        region_rows = {}
+        if company_fields and fy is not None:
+            company_ids = {company_id for company_id, _ in company_fields}
+            keys = {field_key for _, field_key in company_fields}
+            for row in FiscalFieldSnapshot.objects.filter(
+                    fiscal_year=fy, stage=stage,
+                    scope=FiscalFieldSnapshot.Scope.COMPANY,
+                    company_id__in=company_ids, field_key__in=keys):
+                company_rows[(row.company_id, row.field_key)] = row
+        if region_fields and fy is not None:
+            region_ids = {region_id for region_id, _ in region_fields}
+            keys = {field_key for _, field_key in region_fields}
+            for row in FiscalFieldSnapshot.objects.filter(
+                    fiscal_year=fy, stage=stage,
+                    scope=FiscalFieldSnapshot.Scope.REGION,
+                    region_id__in=region_ids, field_key__in=keys):
+                region_rows[(row.region_id, row.field_key)] = row
+        return company_rows, region_rows
+
+    before_close_company, before_close_region = _snapshot_rows(
+        contract.fiscal_year, FiscalFieldSnapshot.Stage.CLOSE) if current_fy else ({}, {})
+    before_open_company, before_open_region = _snapshot_rows(
+        current_fy, FiscalFieldSnapshot.Stage.OPEN) if current_fy else ({}, {})
+
     refreshed = refresh_field_snapshot_values(
         contract.fiscal_year,
         company_fields=company_fields,
@@ -322,6 +383,31 @@ def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
     if update_backup and company_fields:
         refresh_fiscal_year_backup_values(
             contract.fiscal_year, company_fields=company_fields)
+    if current_fy is not None:
+        # 回溯修改已结束财年后，按目标快照的增量平移当前进行中财年的
+        # OPEN 快照，保留下一年自身已发生的变动。
+        after_close_company, after_close_region = _snapshot_rows(
+            contract.fiscal_year, FiscalFieldSnapshot.Stage.CLOSE)
+        changed = []
+        for mappings in (
+            (before_open_company, before_close_company, after_close_company),
+            (before_open_region, before_close_region, after_close_region),
+        ):
+            open_map, before_close_map, after_close_map = mappings
+            for key, open_row in open_map.items():
+                before_row = before_close_map.get(key)
+                after_row = after_close_map.get(key)
+                if before_row is None or after_row is None:
+                    continue
+                value = _shift_snapshot_value(
+                    open_row.value, before_row.value, after_row.value)
+                if value != open_row.value:
+                    open_row.value = value
+                    changed.append(open_row)
+        if changed:
+            FiscalFieldSnapshot.objects.bulk_update(changed, ['value'])
+            notify_field_snapshots_changed()
+            refreshed += len(changed)
     return refreshed
 
 

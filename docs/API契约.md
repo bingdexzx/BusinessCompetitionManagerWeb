@@ -260,7 +260,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | GET | `.../fiscal-years/{id}/backups` | 备份快照（实体信息表+财务报表） |
 | GET | `.../fiscal-years/{id}/field-snapshots?stage=OPEN\|CLOSE` | 财年字段快照查询（公司实体/财务字段 + 区域字段；仅系统超级管理员） |
 
-财年字段快照存入 `fiscal_field_snapshots`：每次财年开始/结束，公司全部实体/财务字段和区域全部字段各记一行，可按财年、阶段（OPEN/CLOSE）、公司/区域、字段键读取。补录合同执行、修改、终止或删除后，会按目标财年重算受影响的公式字段，并刷新所补录财年 CLOSE 快照中被补录效果及其重算公式影响的字段（不重建 OPEN 快照、不改写其他财年；原财年末备份继续作为补录基准）；普通合同落到已关闭财年时的落账、修改、终止或删除也会刷新 CLOSE 快照与 `FiscalYearBackup.snapshot` 受影响字段；快照管理页通过 `fiscal-snapshots` 资源事件自动重拉。
+财年字段快照存入 `fiscal_field_snapshots`：每次财年开始/结束，公司全部实体/财务字段和区域全部字段各记一行，可按财年、阶段（OPEN/CLOSE）、公司/区域、字段键读取。补录合同执行、修改、终止或删除后，会按目标财年重算受影响的公式字段，并刷新所补录财年 CLOSE 快照中被补录效果及其重算公式影响的字段（不重建 OPEN 快照、不改写其他财年；原财年末备份继续作为补录基准）；普通合同落到已关闭财年时的落账、修改、终止或删除也会刷新 CLOSE 快照、`FiscalYearBackup.snapshot` 与当前进行中财年 OPEN 快照的受影响字段；快照管理页通过 `fiscal-snapshots` 资源事件自动重拉。
 
 补录合同：创建时 `isBackfill: true, fiscalYearId` → `BACKFILL_REVIEW` → 超管审核 → 正常确认链 →
 以**所补录财年末快照**为执行基准落账，**非财年定时器字段自动同步**（字段日志 source=BACKFILL_SYNC），并按目标财年重算受影响公司的公式字段。同步基准在落账前读取「当前数据」：优先无财年行，否则取落账前最新财年值；每条同步写入 `ContractBackfillSync` 独立记录并绑定 effect、目标财年和前后值，同时写入 `FieldChange` 变更链；合同终止、修改或删除时按同步记录强校验并逆运算撤回，记录缺失/不匹配会报错阻止操作。区域字段同样按财年存储；补录区域字段效果写入目标财年，并在存在进行中财年时同步当前财年（跳过公式字段；BACKFILL_SYNC 日志/同步记录带 fiscalYearId），终止/修改/删除时两处一起撤回。
