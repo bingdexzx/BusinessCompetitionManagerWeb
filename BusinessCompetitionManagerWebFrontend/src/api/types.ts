@@ -472,7 +472,7 @@ export interface Contract {
   cancelledBy?: string
   cancelReason?: string
   timeline?: TimelineNode[]
-  /** 四检查点落库；修改后按轮次回放当时的检查内容 */
+  /** 检查点落库；修改后按轮次回放当时的检查内容 */
   checks?: ContractCheck[]
   /** 当前进行中的修改流程（含待审核的最终修改内容） */
   pendingModification?: PendingModification
@@ -501,7 +501,7 @@ export interface PendingModification {
 export interface ContractCheck {
   id: number
   roundNo: number
-  checkpoint: 'SUBMIT' | 'RECHECK' | 'MODIFY' | 'BACKFILL'
+  checkpoint: 'CREATE' | 'SUBMIT' | 'RECHECK' | 'MODIFY' | 'BACKFILL'
   checkpointLabel: string
   problems: string[]
   passed: boolean

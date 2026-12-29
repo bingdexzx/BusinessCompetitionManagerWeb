@@ -177,9 +177,8 @@ class SupplyPurchaseContractTests(CompetitionTestCase):
         self.assertIn('数量', str(caught.exception))
 
     def test_all_lists_empty_rejected(self):
-        contract = self._create({})
         with self.assertRaises(engine.ContractError) as caught:
-            engine.submit_contract(contract, user=self.user)
+            self._create({})
         self.assertIn('至少要填写一项采购清单', str(caught.exception))
 
     def test_unknown_part_rejected(self):

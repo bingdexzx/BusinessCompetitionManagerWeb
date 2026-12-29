@@ -122,18 +122,16 @@ class MaterialPurchaseContractTests(CompetitionTestCase):
         self.assertEqual(self._value(self.buyer, 'yinhangzhanghu'), 910)  # 1000 - 90
         self.assertEqual(self._value(self.seller, 'yinhangzhanghu'), 90)
 
-    def test_check_blocks_when_stock_short(self):
-        contract = self._create([self._row(self.copper, 999)])
+    def test_create_blocks_when_stock_short(self):
         with self.assertRaises(engine.ContractError) as caught:
-            engine.submit_contract(contract, user=self.user)
+            self._create([self._row(self.copper, 999)])
         self.assertIn('库存不足', str(caught.exception))
 
-    def test_check_blocks_when_cash_short(self):
+    def test_create_blocks_when_cash_short(self):
         CompanyFieldValue.objects.filter(
             company=self.buyer, field_key='yinhangzhanghu').update(value=100)
-        contract = self._create([self._row(self.iron, 30)])
         with self.assertRaises(engine.ContractError) as caught:
-            engine.submit_contract(contract, user=self.user)
+            self._create([self._row(self.iron, 30)])
         self.assertIn('资金不足', str(caught.exception))
 
     def test_unknown_material_rejected(self):

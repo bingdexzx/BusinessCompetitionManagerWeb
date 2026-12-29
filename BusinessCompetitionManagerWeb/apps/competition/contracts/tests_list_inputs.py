@@ -250,7 +250,7 @@ class MaterialListStorageTests(CompetitionTestCase):
                 parties=[{'role': 'buyer', 'companyId': self.company.id}],
                 inputs={'materials': [{
                     'id': self.iron.id, 'name': '铁', 'quantity': 10}]},
-                user=mock.Mock(id=1))
+                user=mock.Mock(id=1, username='tester'))
             self.assertEqual(contract.inputs['materials'][0]['id'], self.iron.id)
             self.assertEqual(contract.inputs['materials'][0]['name'], '铁')
 
@@ -260,7 +260,7 @@ class MaterialListStorageTests(CompetitionTestCase):
                     parties=[{'role': 'buyer', 'companyId': self.company.id}],
                     inputs={'materials': [{
                         'id': 999999, 'name': '不存在', 'quantity': 1}]},
-                    user=mock.Mock(id=1))
+                    user=mock.Mock(id=1, username='tester'))
         self.assertIn('不存在', str(caught.exception))
 
     def test_plugin_reads_list_via_ctx(self):

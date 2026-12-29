@@ -170,7 +170,7 @@ def _competition():
 
 def create_contract(*, contract_type_key, plugin_version, name, parties, inputs,
                     user, is_backfill=False, fiscal_year=None):
-    """T1：创建合同草稿（参与方与输入满足 inputSchema）。"""
+    """T1：创建合同草稿；先校验输入并运行一次插件检查，通过后才保存。"""
     module = load_contract_module_simple(contract_type_key, plugin_version)
     parties = [dict(p, confirmOrder=i) for i, p in enumerate(parties)]
     problems = _validate_inputs(module, parties, inputs)
@@ -180,7 +180,8 @@ def create_contract(*, contract_type_key, plugin_version, name, parties, inputs,
         # 默认挂当前进行中的财年（财务报表按财年行记录）
         from apps.competition.fiscal.models import FiscalYear
         fiscal_year = FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).first()
-    return Contract.objects.create(
+
+    contract = Contract(
         contract_type_key=contract_type_key,
         plugin_version=plugin_version,
         name=name or '',
@@ -191,6 +192,18 @@ def create_contract(*, contract_type_key, plugin_version, name, parties, inputs,
         fiscal_year=fiscal_year,
         created_by=user.id,
     )
+    basis = _contract_basis(contract) if is_backfill else None
+    check_problems, check_basis = run_check_ex(module, contract, basis=basis)
+    if check_problems:
+        # 创建失败不留合同；问题清单仍通过 details 返回给创建界面。
+        exc = CheckFailedError('检查未通过：' + '；'.join(check_problems))
+        exc.check_record = dict(contract=None, checkpoint='CREATE',
+                                problems=check_problems, user=user, basis=check_basis)
+        raise exc
+    with comp_atomic():
+        contract.save()
+        record_check(contract, 'CREATE', check_problems, user=user, basis=check_basis)
+    return contract
 
 def load_contract_module_simple(contract_type_key, plugin_version):
     from apps.competition.contracts.services import contract_module_for

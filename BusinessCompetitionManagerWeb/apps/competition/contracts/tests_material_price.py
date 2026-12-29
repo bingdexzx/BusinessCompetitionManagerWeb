@@ -311,7 +311,7 @@ class MaterialRegionPriceEngineTests(CompetitionTestCase):
             contract = engine.create_contract(
                 contract_type_key='city_deal', plugin_version='1.0.0', name='采购',
                 parties=[{'role': '买方', 'companyId': self.company.id}],
-                inputs={}, user=mock.Mock(id=1))
+                inputs={}, user=mock.Mock(id=1, username='tester'))
         context = engine.build_context(contract)
         self.assertEqual(context.item_detail('warehouses', '原料仓')['type'], 'PART')
 
@@ -321,7 +321,7 @@ class MaterialRegionPriceEngineTests(CompetitionTestCase):
             contract = engine.create_contract(
                 contract_type_key='city_deal', plugin_version='1.0.0', name='原料采购',
                 parties=[{'role': '买方', 'companyId': self.company.id}],
-                inputs={}, user=mock.Mock(id=1))
+                inputs={}, user=mock.Mock(id=1, username='tester'))
         context = engine.build_context(contract)
         self.assertEqual(context.material_price('铁', '甲区'), 30)
         self.assertEqual(context.material_price('铁', '乙区'), 70)

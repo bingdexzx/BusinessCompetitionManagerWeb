@@ -151,7 +151,7 @@ def _pending_modification(contract: Contract) -> dict | None:
 
 
 def _checks_data(contract: Contract, company_ids=None) -> list:
-    """检查记录（四个检查点）：含依据快照与重演值（replayBasis，上游修改后按账本链重算）。
+    """检查记录：含依据快照与重演值（replayBasis，上游修改后按账本链重算）。
 
     ``company_ids`` 非空时只保留这些公司角色对应的依据。
     """

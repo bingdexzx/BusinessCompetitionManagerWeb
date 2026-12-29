@@ -256,9 +256,10 @@ class NumberSequence(models.Model):
 
 
 class ContractCheck(models.Model):
-    """检查记录（四个检查点）：落库留痕，修改后可按轮次回看当时的检查内容。"""
+    """检查记录：落库留痕，修改后可按轮次回看当时的检查内容。"""
 
     class Checkpoint(models.TextChoices):
+        CREATE = 'CREATE', '创建合同检查'
         SUBMIT = 'SUBMIT', '提交草稿检查'
         RECHECK = 'RECHECK', '落账前再次检查'
         MODIFY = 'MODIFY', '修改后新检查'

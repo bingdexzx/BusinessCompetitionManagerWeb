@@ -185,7 +185,7 @@ class ContractListCreateView(APIView):
         })
 
     def post(self, request, cid):
-        """创建合同草稿；补录合同进入超级管理员审核。"""
+        """创建合同草稿前先运行插件检查；补录合同进入超级管理员审核。"""
         denied = _require_capability(request, cid, 'act.contracts')
         if denied:
             return denied
@@ -218,7 +218,9 @@ class ContractListCreateView(APIView):
                 is_backfill=is_backfill,
                 fiscal_year=fiscal_year,
             )
-        except (ContractError, ValueError) as exc:
+        except ContractError as exc:
+            return _contract_error(exc)
+        except ValueError as exc:
             return _error(str(exc))
         audit_services.log_action('CONTRACT_CREATE', actor=request.user,
                                   target=str(contract.id), payload={'type': contract_type_key})

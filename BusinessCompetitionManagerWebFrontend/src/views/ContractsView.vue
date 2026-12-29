@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useListOptions } from '@/composables/useListOptions'
 import { loadFiscalYears } from '@/composables/useFiscalYears'
 import {
@@ -15,7 +15,8 @@ import {
 import { subscribeCompetition, useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import type { Company, Contract, ContractType, FiscalYear } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
+import { contractCheckFailure, errorMessage } from '@/utils/errors'
+import type { ContractCheckFailure } from '@/utils/errors'
 import {
   CONTRACT_STATUS_META as STATUS_META,
   contractStatusMeta as statusMeta,
@@ -282,6 +283,25 @@ function openCreate(): void {
   showCreate.value = true
 }
 
+/** 创建前检查未通过：弹完整问题清单 */
+function showCheckFailure(failure: ContractCheckFailure): void {
+  void ElMessageBox.alert(
+    h('div', null, [
+      h('p', { style: 'margin:0 0 8px;font-weight:600;' },
+        `${failure.checkpointLabel}未通过，共 ${failure.problems.length} 项问题：`),
+      h(
+        'ol',
+        { style: 'margin:0 0 10px;padding-left:20px;max-height:40vh;overflow:auto;' },
+        failure.problems.map((p) => h('li', { style: 'margin:4px 0;line-height:1.5;' }, p)),
+      ),
+      h('p', { style: 'margin:0;color:var(--el-text-color-secondary);font-size:12px;' },
+        '修复上述问题后可重新创建。'),
+    ]),
+    '合同创建检查未通过',
+    { confirmButtonText: '我知道了', type: 'warning', customStyle: { maxWidth: '560px' } },
+  ).catch(() => undefined)
+}
+
 async function submitCreate(): Promise<void> {
   const type = selectedType.value
   if (!type) {
@@ -395,7 +415,12 @@ async function submitCreate(): Promise<void> {
     await loadContracts()
     if (created?.id) openDetail(created)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '保存失败'))
+    const check = contractCheckFailure(e)
+    if (check) {
+      showCheckFailure(check)
+    } else {
+      ElMessage.error(errorMessage(e, '保存失败'))
+    }
   } finally {
     creating.value = false
   }
@@ -577,7 +602,8 @@ watch(
     </template>
 
     <el-dialog v-model="showCreate" title="创建合同" width="720px" append-to-body>
-      <el-form>
+      <!-- el-form 渲染为原生 form；拦截隐式提交，避免数字输入按回车刷新页面 -->
+      <el-form @submit.prevent>
         <el-form-item label="合同类型" required :error="createErrors.type">
           <el-select
             v-model="createTypeKey"

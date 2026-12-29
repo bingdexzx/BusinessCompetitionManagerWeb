@@ -148,8 +148,8 @@
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/competitions/{cid}/contracts` | 合同列表（**服务端分页 + 薄字段**）：`?page&pageSize&status&q`（`q` 匹配名称/统一编号）→ `{items, total, page, pageSize}`；**增量同步**：`?updatedAfter=<ISO>&limit=` → `{items, serverTime, hasMore, mode:'delta'}`（游标用上次 `serverTime`）。可见性：系统超管全量；其余按 `user_company_ids` 过滤（管理员=所辖∪本队∪本人创建的合同、参赛代表=本队），JSONB containment + GIN 索引 |
-| POST | `/competitions/{cid}/contracts` | 创建草稿 `{contractTypeKey, pluginVersion?, name?, parties[{role, companyId}], inputs{}, isBackfill?, fiscalYearId?}`（仅系统超管/管理员） |
-| GET | `/competitions/{cid}/contracts/{id}` | 详情 **含 timeline**（确认时间线：谁/何时/设备/IP）、**checks**（四检查点落库：`roundStatus: ACTIVE/HISTORY`，修改后按轮次回放当时的检查内容）与 `pendingModification`（进行中的修改申请/待审核的最终 `proposedInputs`/`proposedParties`）。timeline/checks 按 `audit_company_ids` 下发：**参赛代表不下发**；管理员只下发所辖公司相关的字段节点/依据；系统超管全量 |
+| POST | `/competitions/{cid}/contracts` | 创建草稿 `{contractTypeKey, pluginVersion?, name?, parties[{role, companyId}], inputs{}, isBackfill?, fiscalYearId?}`（仅系统超管/管理员）。创建前运行一次插件检查，通过后保存草稿并记录 `CREATE` 检查；未通过返回 400，`details` 附结构化问题清单，不创建合同 |
+| GET | `/competitions/{cid}/contracts/{id}` | 详情 **含 timeline**（确认时间线：谁/何时/设备/IP）、**checks**（创建/提交/落账前/修改后/补录基准检查点落库：`roundStatus: ACTIVE/HISTORY`，修改后按轮次回放当时的检查内容）与 `pendingModification`（进行中的修改申请/待审核的最终 `proposedInputs`/`proposedParties`）。timeline/checks 按 `audit_company_ids` 下发：**参赛代表不下发**；管理员只下发所辖公司相关的字段节点/依据；系统超管全量 |
 | PATCH | `.../contracts/{id}` | 草稿编辑 `{name?, parties?, inputs?}`（拒绝确认退回草稿后重新提交；仅超管/管理员，非系统超管须为发起方或参与方可操作者） |
 | DELETE | `.../contracts/{id}?rollback=1\|0` | 软删除：后端**忽略 `rollback` 参数**，固定按当前轮次回滚落账（补录合同同步值一并撤回）+ 解冻后置 `deleted_at`；允许 DRAFT/PENDING_PARTY/PENDING_EXEC/EXEC_FAILED/EXECUTED/POSTED；写 `CONTRACT_DELETE` 审计（仅系统超管） |
 | POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者）。检查未通过 → 400，`details` 附结构化问题清单（见下方「检查失败结构化响应」） |
