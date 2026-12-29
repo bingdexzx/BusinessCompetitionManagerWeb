@@ -54,6 +54,50 @@ class Effect:
         return cls(company=company, field=field, op=ops.SET, value=value, region=region)
 
 
+class _TrackedFields(dict):
+    """按实际读取记录字段键的字典；只整表遍历/复制时才视为读取全部字段。"""
+
+    def __init__(self, data, on_read):
+        super().__init__(data)
+        self._on_read = on_read
+
+    def __getitem__(self, key):
+        self._on_read(key)
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        self._on_read(key)
+        return super().get(key, default)
+
+    def __contains__(self, key):
+        self._on_read(key)
+        return super().__contains__(key)
+
+    def _mark_all(self):
+        for key in list(dict.keys(self)):
+            self._on_read(key)
+
+    def keys(self):
+        self._mark_all()
+        return super().keys()
+
+    def values(self):
+        self._mark_all()
+        return super().values()
+
+    def items(self):
+        self._mark_all()
+        return super().items()
+
+    def __iter__(self):
+        self._mark_all()
+        return super().__iter__()
+
+    def copy(self):
+        self._mark_all()
+        return super().copy()
+
+
 class ContractContext:
     """合同插件执行上下文：读取参与方、公司字段/历史、区域、基础数据与财年元信息。"""
 
@@ -103,6 +147,8 @@ class ContractContext:
         self._region_provider = region_provider
         self._company_cache = None
         self._region_cache = None
+        # 本次插件执行实际读取的参与方字段；检查依据只保存这些字段。
+        self._used_fields = set()
 
     def party(self, role: str) -> str | None:
         """参与方角色 → 公司名；未分配返回 ``None``。
@@ -153,6 +199,7 @@ class ContractContext:
         party_role = self._party_role(role)
         if fiscal_year is None:
             if party_role is not None:
+                self._mark_field_used(party_role, field)
                 return self._fields.get((party_role, field), default)
             info = self._provider_company(role)
             if info is None:
@@ -170,10 +217,13 @@ class ContractContext:
         party_role = self._party_role(role)
         if fiscal_year is None:
             if party_role is not None:
-                return {
-                    key: value for (current_role, key), value
-                    in self._fields.items() if current_role == party_role
-                }
+                return _TrackedFields(
+                    {
+                        key: value for (current_role, key), value
+                        in self._fields.items() if current_role == party_role
+                    },
+                    lambda key: self._mark_field_used(party_role, key),
+                )
             info = self._provider_company(role)
             if info is None:
                 return {}
@@ -392,6 +442,10 @@ class ContractContext:
         return self._basedata.get((table, code))
 
     # ------------------------------------------------------------ 上下文取数辅助
+    def _mark_field_used(self, party_role, field):
+        if (party_role, field) in self._fields:
+            self._used_fields.add((party_role, field))
+
     def _party_role(self, role):
         return role if isinstance(role, str) and role in self._parties else None
 

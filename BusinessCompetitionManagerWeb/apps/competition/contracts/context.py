@@ -374,7 +374,11 @@ def run_check_ex(module, contract: Contract, *, basis=None) -> tuple:
     problems = _call_plugin(module.check, context, 'check')
     problems = [str(p) for p in (problems or [])]
     snapshot = {}
+    used_fields = getattr(context, '_used_fields', None)
     for (role, field), value in getattr(context, '_fields', {}).items():
+        # 只留本次 check 真正读取过的字段，避免把产业全部字段带进检查依据。
+        if used_fields is not None and (role, field) not in used_fields:
+            continue
         snapshot.setdefault(role, {})[field] = value
     return problems, snapshot
 
