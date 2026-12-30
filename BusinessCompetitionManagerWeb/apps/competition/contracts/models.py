@@ -1,8 +1,8 @@
 """合同与状态机模型（比赛库）。
 
 状态：DRAFT → PENDING_PARTY_1..N → PENDING_EXEC → EXECUTED → POSTED
-修改环：POSTED → MOD_APPLYING → MOD_EDITING → MOD_REVIEWING → PENDING_EXEC
-（最终修改内容经超级管理员审核后才回滚旧落账并重执行）
+修改环：POSTED → MOD_APPLYING → MOD_EDITING → MOD_REVIEWING → MOD_SIGNING → PENDING_EXEC
+终止申请：POSTED → TERM_REVIEW → CANCELLED 或 POSTED
 补录：BACKFILL_REVIEW → DRAFT 确认链；执行失败：EXEC_FAILED（不落半账）
 """
 
@@ -23,6 +23,8 @@ class Contract(models.Model):
         MOD_APPLYING = 'MOD_APPLYING', '修改申请中'
         MOD_EDITING = 'MOD_EDITING', '修改中'
         MOD_REVIEWING = 'MOD_REVIEWING', '修改内容待审核'
+        MOD_SIGNING = 'MOD_SIGNING', '修改待重新签署'
+        TERM_REVIEW = 'TERM_REVIEW', '终止待审核'
         EXEC_FAILED = 'EXEC_FAILED', '执行失败'
         CANCELLED = 'CANCELLED', '已取消'
 
@@ -91,8 +93,9 @@ class Contract(models.Model):
             if index < len(parties):
                 party = parties[index]
                 parts.extend([index, party.get('role'), party.get('companyId')])
-        elif self.status in (self.Status.MOD_APPLYING, self.Status.MOD_REVIEWING):
-            mod = self.mod_requests.filter(status__in=['APPLYING', 'SUBMITTED']).order_by('-pk').first()
+        elif self.status in (self.Status.MOD_APPLYING, self.Status.MOD_REVIEWING,
+                             self.Status.MOD_SIGNING, self.Status.TERM_REVIEW):
+            mod = self.mod_requests.filter(status__in=['APPLYING', 'SUBMITTED', 'SIGNING']).order_by('-pk').first()
             if mod:
                 parts.extend([mod.pk, mod.status, mod.updated_at.isoformat()])
         return ':'.join(map(str, parts))
@@ -101,10 +104,28 @@ class Contract(models.Model):
         return f'{self.unified_number or self.contract_type_key} [{self.status}]'
 
 
+class ContractVersion(models.Model):
+    """按生效轮次留存合同正文。历史合同首次变更前补存仍可核实的当前版本。"""
+    contract = models.ForeignKey(Contract, on_delete=models.CASCADE, related_name='versions')
+    round_no = models.PositiveIntegerField()
+    name = models.CharField(max_length=200)
+    plugin_version = models.CharField(max_length=32, blank=True)
+    inputs = models.JSONField(default=dict)
+    parties = models.JSONField(default=list)
+    posted_at = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ['-round_no']
+        constraints = [
+            models.UniqueConstraint(fields=['contract', 'round_no'], name='uniq_contract_version_round'),
+        ]
+
+
 class ContractConfirmation(models.Model):
     """逐方确认链记录：谁在什么时候点击了确认。"""
 
     contract = models.ForeignKey(Contract, on_delete=models.CASCADE, related_name='confirmations')
+    modification = models.ForeignKey('ContractModRequest', null=True, on_delete=models.CASCADE)
     party_role = models.CharField('参与方角色', max_length=64)
     company = models.ForeignKey('companies.Company', on_delete=models.PROTECT, null=True, blank=True)
     confirmed_by = models.BigIntegerField('确认人（全局库用户 ID）')
@@ -127,11 +148,13 @@ class ContractModRequest(models.Model):
         APPLYING = 'APPLYING', '申请中'
         EDITING = 'EDITING', '修改中'
         SUBMITTED = 'SUBMITTED', '修改内容待审核'
+        SIGNING = 'SIGNING', '重新签署中'
         APPROVED = 'APPROVED', '已完成'
         REJECTED = 'REJECTED', '已驳回'
         CANCELLED = 'CANCELLED', '已取消'
 
     contract = models.ForeignKey(Contract, on_delete=models.CASCADE, related_name='mod_requests')
+    is_termination = models.BooleanField(default=False)
     requested_by = models.BigIntegerField('申请人（任意一方，全局库用户 ID）')
     requested_by_username = models.CharField('申请人用户名', max_length=150, blank=True)
     reason = models.TextField('申请理由')  # 必填（T6 守卫）
@@ -139,7 +162,7 @@ class ContractModRequest(models.Model):
     reviewed_by = models.BigIntegerField('审核人（超级管理员，全局库用户 ID）', null=True, blank=True)
     reviewed_at = models.DateTimeField('申请审核时间', null=True, blank=True)
     review_note = models.TextField('审核意见', blank=True)
-    # 修改内容审批：申请方先提交最终输入/参与方，超级管理员审核通过后才回滚并重新落账
+    # 修改内容审批：申请方先提交最终输入/参与方，超级管理员审核且新版全部签署后才回滚并重新落账
     proposed_inputs = models.JSONField('拟修改输入', null=True, blank=True)
     proposed_parties = models.JSONField('拟修改参与方', null=True, blank=True)
     submitted_at = models.DateTimeField('修改内容提交时间', null=True, blank=True)
