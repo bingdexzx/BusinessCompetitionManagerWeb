@@ -101,8 +101,17 @@ def warn(message: str) -> None:
     WARNINGS.append(message)
 
 
+def _output(message: str = '') -> None:
+    """兼容 Windows 重定向输出，不修改工坊宿主的标准输出设置。"""
+    try:
+        print(message)
+    except UnicodeEncodeError as exc:
+        text = str(message).replace('✓', '[OK]').replace('✗', '[ERROR]')
+        print(text.encode(exc.encoding, errors='backslashreplace').decode(exc.encoding))
+
+
 def ok(message: str) -> None:
-    print(f'  ✓ {message}')
+    _output(f'  ✓ {message}')
 
 
 def sha256_file(path: Path) -> str:
@@ -241,7 +250,7 @@ plugins/
 def cmd_init(args) -> int:
     root = Path(args.directory).resolve()
     if root.exists() and any(root.iterdir()):
-        print(f'目录非空，拒绝覆盖：{root}')
+        _output(f'目录非空，拒绝覆盖：{root}')
         return 1
     (root / 'plugins').mkdir(parents=True, exist_ok=True)
     (root / 'plugins' / 'contract_example.py').write_text(CONTRACT_TEMPLATE, encoding='utf-8')
@@ -280,8 +289,8 @@ def cmd_init(args) -> int:
     }
     (root / 'manifest.yaml').write_text(
         yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding='utf-8')
-    print(f'已创建比赛包工程：{root}')
-    print('下一步：python tools/package-tools/package_tools.py check ' + str(root))
+    _output(f'已创建比赛包工程：{root}')
+    _output('下一步：python tools/package-tools/package_tools.py check ' + str(root))
     return 0
 
 
@@ -856,19 +865,19 @@ def validate_optional_files(root: Path, manifest: dict) -> None:
 def check_directory(root: Path) -> int:
     ERRORS.clear()
     WARNINGS.clear()
-    print(f'校验包工程：{root}')
+    _output(f'校验包工程：{root}')
     manifest = validate_manifest(root)
     if manifest:
         validate_optional_files(root, manifest)
         ok(f'manifest.yaml：{len(manifest.get("plugins") or [])} 个插件')
     for message in WARNINGS:
-        print(f'  ! {message}')
+        _output(f'  ! {message}')
     if ERRORS:
-        print('\n发现错误：')
+        _output('\n发现错误：')
         for message in ERRORS:
-            print(f'  ✗ {message}')
+            _output(f'  ✗ {message}')
         return 1
-    print('\n校验通过 ✓')
+    _output('\n校验通过 ✓')
     return 0
 
 
@@ -897,10 +906,10 @@ def cmd_check(args) -> int:
             target = Path(tmp)
             if not extract_zip(source, target):
                 for message in ERRORS:
-                    print(f'  ✗ {message}')
+                    _output(f'  ✗ {message}')
                 return 1
             return check_directory(target)
-    print(f'路径不是目录或 zip：{source}')
+    _output(f'路径不是目录或 zip：{source}')
     return 1
 
 
@@ -919,9 +928,9 @@ def _load_sdk_runner():
             from bcm_plugin_sdk import runner
             return runner
         except ImportError as exc:
-            print(f'加载插件 SDK 失败：{exc}')
+            _output(f'加载插件 SDK 失败：{exc}')
             return None
-    print('未找到 plugin-sdk：缺少 tools/plugin-sdk/bcm_plugin_sdk/runner.py，'
+    _output('未找到 plugin-sdk：缺少 tools/plugin-sdk/bcm_plugin_sdk/runner.py，'
           '请先安装 SDK 或保留仓库里的 tools/plugin-sdk')
     return None
 
@@ -979,7 +988,7 @@ def _group_cases(cases: list[dict]) -> tuple[dict[str, list[dict]], list[str]]:
 def _test_directory(root: Path, args) -> int:
     status = check_directory(root)
     if status != 0:
-        print('\n包结构校验未通过，未执行插件试跑')
+        _output('\n包结构校验未通过，未执行插件试跑')
         return status
     package_warnings = len(WARNINGS)
 
@@ -993,16 +1002,16 @@ def _test_directory(root: Path, args) -> int:
         entry for entry in entries if str(entry.get('kind', '')).upper() == 'INDUSTRY'
     ]
     if not args.case:
-        print('\n未提供 --case：只完成包结构与静态校验，未执行合同插件 check/apply')
-        print(f'合同插件：{len(contracts)} 个')
+        _output('\n未提供 --case：只完成包结构与静态校验，未执行合同插件 check/apply')
+        _output(f'合同插件：{len(contracts)} 个')
         for entry in contracts.values():
-            print(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
+            _output(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
                   f'文件 {entry.get("file") or ""}')
-        print(f'产业插件：{len(industries)} 个')
+        _output(f'产业插件：{len(industries)} 个')
         for entry in industries:
-            print(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
+            _output(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
                   f'文件 {entry.get("file") or ""}')
-        print(f'包校验警告：{package_warnings} 条')
+        _output(f'包校验警告：{package_warnings} 条')
         return 1 if args.strict and package_warnings else 0
 
     case_path = Path(args.case)
@@ -1011,24 +1020,24 @@ def _test_directory(root: Path, args) -> int:
         if alt.exists():
             case_path = alt
     if not case_path.exists():
-        print(f'测试用例文件不存在：{args.case}')
+        _output(f'测试用例文件不存在：{args.case}')
         return 1
     try:
         cases = _read_cases_file(case_path)
     except ValueError as exc:
-        print(str(exc))
+        _output(str(exc))
         return 1
-    print(f'\n用例文件：{case_path}')
-    print(f'用例总数：{len(cases)} 个')
+    _output(f'\n用例文件：{case_path}')
+    _output(f'用例总数：{len(cases)} 个')
     grouped, case_problems = _group_cases(cases)
     if case_problems:
         for problem in case_problems:
-            print(f'  ✗ {problem}')
+            _output(f'  ✗ {problem}')
         return 1
     unknown = sorted(set(grouped) - set(contracts))
     if unknown:
         for key in unknown:
-            print(f'  ✗ 用例指向未列入 manifest 的合同插件：{key}')
+            _output(f'  ✗ 用例指向未列入 manifest 的合同插件：{key}')
         return 1
 
     runner = _load_sdk_runner()
@@ -1043,16 +1052,16 @@ def _test_directory(root: Path, args) -> int:
     missing_case_plugins: list[str] = []
     failed_check_cases: list[str] = []
     failed_precheck_cases: list[str] = []
-    print('\n合同插件试跑：本地执行插件代码 check/apply 并模拟落账，不写入数据库')
+    _output('\n合同插件试跑：本地执行插件代码 check/apply 并模拟落账，不写入数据库')
     for key, entry in contracts.items():
         plugin_cases = grouped.get(key) or []
-        print(f'\n合同插件 {key}')
-        print(f'  名称：{entry.get("name") or ""}')
-        print(f'  版本：{entry.get("version") or "未标版本"}')
-        print(f'  文件：{entry.get("file") or ""}')
-        print(f'  用例数：{len(plugin_cases)}')
+        _output(f'\n合同插件 {key}')
+        _output(f'  名称：{entry.get("name") or ""}')
+        _output(f'  版本：{entry.get("version") or "未标版本"}')
+        _output(f'  文件：{entry.get("file") or ""}')
+        _output(f'  用例数：{len(plugin_cases)}')
         if not plugin_cases:
-            print('  状态：未提供用例，跳过 check/apply')
+            _output('  状态：未提供用例，跳过 check/apply')
             missing_case_plugins.append(key)
             continue
         try:
@@ -1061,13 +1070,13 @@ def _test_directory(root: Path, args) -> int:
                 raise ValueError('插件路径越界')
             module = runner.load_plugin_local(plugin_path)
         except Exception as exc:  # noqa: BLE001
-            print(f'  执行结果：加载插件失败：{exc}')
+            _output(f'  执行结果：加载插件失败：{exc}')
             errors_count += 1
             continue
         results = [runner.run_contract_case(module, case) for case in plugin_cases]
         executed_cases += len(results)
-        print()
-        print(runner.format_results(results))
+        _output()
+        _output(runner.format_results(results))
         plugin_check_failed = 0
         plugin_precheck_failed = 0
         plugin_warnings = 0
@@ -1087,47 +1096,47 @@ def _test_directory(root: Path, args) -> int:
         check_failed += plugin_check_failed
         precheck_failed += plugin_precheck_failed
         runner_warning_count += plugin_warnings
-        print(
+        _output(
             f'插件汇总：用例 {len(results)} 个，check 通过 {len(results) - plugin_check_failed} 个，'
             f'check 未通过 {plugin_check_failed} 个，警告 {plugin_warnings} 条，'
             f'提交前校验未通过 {plugin_precheck_failed} 个，错误 {plugin_errors} 条'
         )
 
     if industries:
-        print('\n产业插件静态校验：')
+        _output('\n产业插件静态校验：')
         for entry in industries:
-            print(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
+            _output(f'  - {entry.get("key")}，版本 {entry.get("version") or "未标版本"}，'
                   f'文件 {entry.get("file") or ""}')
     else:
-        print('\n产业插件静态校验：无')
+        _output('\n产业插件静态校验：无')
 
     warning_count = package_warnings + runner_warning_count + len(missing_case_plugins)
-    print('\n整包试跑汇总：')
-    print(f'  包目录：{root}')
-    print(f'  包版本：{manifest.get("packageVersion") or ""}')
-    print(f'  合同插件：{len(contracts)} 个')
-    print(f'  产业插件：{len(industries)} 个')
-    print(f'  用例文件：{case_path}')
-    print(f'  用例总数：{len(cases)} 个')
-    print(f'  已执行用例：{executed_cases} 个')
-    print(f'  check 通过：{executed_cases - check_failed} 个')
-    print(f'  check 未通过：{check_failed} 个')
-    print(f'  提交前校验未通过：{precheck_failed} 个')
-    print(f'  用例警告：{runner_warning_count} 条')
-    print(f'  包校验警告：{package_warnings} 条')
-    print(f'  错误：{errors_count} 条')
-    print(f'  未提供用例的合同插件：{len(missing_case_plugins)} 个')
+    _output('\n整包试跑汇总：')
+    _output(f'  包目录：{root}')
+    _output(f'  包版本：{manifest.get("packageVersion") or ""}')
+    _output(f'  合同插件：{len(contracts)} 个')
+    _output(f'  产业插件：{len(industries)} 个')
+    _output(f'  用例文件：{case_path}')
+    _output(f'  用例总数：{len(cases)} 个')
+    _output(f'  已执行用例：{executed_cases} 个')
+    _output(f'  check 通过：{executed_cases - check_failed} 个')
+    _output(f'  check 未通过：{check_failed} 个')
+    _output(f'  提交前校验未通过：{precheck_failed} 个')
+    _output(f'  用例警告：{runner_warning_count} 条')
+    _output(f'  包校验警告：{package_warnings} 条')
+    _output(f'  错误：{errors_count} 条')
+    _output(f'  未提供用例的合同插件：{len(missing_case_plugins)} 个')
     if missing_case_plugins:
         for key in missing_case_plugins:
-            print(f'    - {key}')
+            _output(f'    - {key}')
     if failed_check_cases:
-        print('  check 未通过用例：')
+        _output('  check 未通过用例：')
         for item in failed_check_cases:
-            print(f'    - {item}')
+            _output(f'    - {item}')
     if failed_precheck_cases:
-        print('  提交前校验未通过用例：')
+        _output('  提交前校验未通过用例：')
         for item in failed_precheck_cases:
-            print(f'    - {item}')
+            _output(f'    - {item}')
     if errors_count or precheck_failed:
         return 1
     if args.strict and (check_failed or warning_count):
@@ -1144,10 +1153,10 @@ def cmd_test(args) -> int:
             target = Path(tmp)
             if not extract_zip(source, target):
                 for message in ERRORS:
-                    print(f'  ✗ {message}')
+                    _output(f'  ✗ {message}')
                 return 1
             return _test_directory(target, args)
-    print(f'路径不是目录或 zip：{source}')
+    _output(f'路径不是目录或 zip：{source}')
     return 1
 
 
@@ -1156,7 +1165,7 @@ def cmd_build(args) -> int:
     root = Path(args.directory).resolve()
     manifest_path = root / 'manifest.yaml'
     if not manifest_path.exists():
-        print('缺少 manifest.yaml，请先 init')
+        _output('缺少 manifest.yaml，请先 init')
         return 1
     manifest = yaml.safe_load(manifest_path.read_text(encoding='utf-8')) or {}
     for entry in manifest.get('plugins') or []:
@@ -1168,7 +1177,7 @@ def cmd_build(args) -> int:
 
     status = check_directory(root)
     if status != 0:
-        print('\n校验未通过，未打包')
+        _output('\n校验未通过，未打包')
         return status
 
     out = Path(args.out).resolve() if args.out else root.parent / f'{root.name}.zip'
@@ -1182,7 +1191,7 @@ def cmd_build(args) -> int:
             if any(part in exclude for part in path.relative_to(root).parts):
                 continue
             archive.write(path, path.relative_to(root))
-    print(f'\n已打包：{out}')
+    _output(f'\n已打包：{out}')
     return 0
 
 

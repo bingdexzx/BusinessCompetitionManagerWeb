@@ -1,6 +1,8 @@
 """比赛包工坊「测试」页签的纯逻辑与整包运行测试。"""
 
 import hashlib
+import io
+from contextlib import redirect_stdout
 import sys
 import tempfile
 import unittest
@@ -138,6 +140,20 @@ class StudioPackageTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn('check：通过', output)
         self.assertIn('"铁": 5.0', output)
+
+    def test_package_output_respects_stream_encoding(self):
+        import package_tools
+
+        for encoding, success, failure in (('gbk', '[OK]', '[ERROR]'), ('utf-8', '✓', '✗')):
+            with self.subTest(encoding=encoding):
+                data = io.BytesIO()
+                with io.TextIOWrapper(data, encoding=encoding, write_through=True) as stream:
+                    with redirect_stdout(stream):
+                        self.assertEqual(package_tools.check_directory(self.root), 0)
+                        self.assertEqual(package_tools.check_directory(self.root / '不存在'), 1)
+                    output = data.getvalue().decode(encoding)
+                    self.assertIn('校验通过 ' + success, output)
+                    self.assertIn(failure, output)
 
     def test_run_whole_package_and_ignore_tests_in_zip(self):
         core.write_test_cases(self.root, [self.case])
