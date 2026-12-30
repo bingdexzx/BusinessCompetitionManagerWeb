@@ -121,13 +121,10 @@ export function dryRunContractPlugin(
   )
 }
 
-// rollback=true「删除（回滚）」；false「不回滚删除」（仅限无落账效果）
-export function deleteContract(
-  cid: number | string,
-  id: number,
-  rollback = true,
-): Promise<{ ok: boolean; rolledBackRounds: number[] }> {
-  return http.delete<{ ok: boolean; rolledBackRounds: number[] }>(
-    `/competitions/${cid}/contracts/${id}?rollback=${rollback ? 1 : 0}`,
-  )
+export function deleteContract(cid: number | string, id: number) {
+  return http.delete<{ ok: boolean; id: number }>(`/competitions/${cid}/contracts/${id}`)
+}
+
+export function retryContractExecution(cid: number | string, id: number) {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/retry-execute`, {})
 }

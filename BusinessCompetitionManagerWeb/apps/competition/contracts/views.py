@@ -272,7 +272,7 @@ class ContractDetailView(APIView):
                                        company_map=_company_map_for([contract])))
 
     def delete(self, request, cid, pk):
-        """软删除合同：回滚当前生效轮次并置 deleted_at，保留效果/冻结/检查/确认。"""
+        """仅软删除未落账合同。"""
         if not (request.user.is_superuser or _is_competition_chair(request.user)):
             return _error('参赛选手只能查看合同', 403)
         denied = _require_capability(request, cid, 'act.contracts')
@@ -292,12 +292,10 @@ class ContractDetailView(APIView):
         contract_id = contract.id
         type_key = contract.contract_type_key
         number = contract.unified_number
-        round_no = contract.round_no
         audit_services.log_action(
             'CONTRACT_DELETE', actor=request.user, target=str(contract_id),
-            payload={'contractTypeKey': type_key, 'unifiedNumber': number,
-                     'rolledBackRound': round_no})
-        return Response({'ok': True, 'id': contract_id, 'rolledBackRound': round_no})
+            payload={'contractTypeKey': type_key, 'unifiedNumber': number})
+        return Response({'ok': True, 'id': contract_id})
 
 
 class ContractPluginDryRunView(APIView):
@@ -361,6 +359,11 @@ class ContractConfirmView(ContractWriteView):
             engine.confirm_party(contract, user=request.user,
                                  party_role=request.data.get('partyRole'))
         except ContractError as exc:
+            if contract.status == Contract.Status.EXEC_FAILED and getattr(exc, 'signature_saved', False):
+                from apps.common.broadcast import emit_resource_changed
+                audit_services.log_action('CONTRACT_CONFIRM', actor=request.user,
+                                          target=str(contract.id), payload={'status': contract.status})
+                emit_resource_changed(cid, 'contracts', 'updated', {'id': contract.id})
             return _contract_error(exc)
         audit_services.log_action('CONTRACT_CONFIRM', actor=request.user, target=str(contract.id))
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
@@ -516,7 +519,10 @@ class ContractModifyReviewView(ContractWriteView):
         if not can_manage_competition(request.user, cid):
             return _error('仅超级管理员可操作', 403)
         contract = get_object_or_404(Contract, pk=pk)
-        approve = str(request.data.get('action') or '').lower() != 'reject'
+        action = request.data.get('action')
+        if action not in ('approve', 'reject'):
+            return _error('审核操作必须为 approve 或 reject')
+        approve = action == 'approve'
         stage = (
             'content' if contract.status == Contract.Status.MOD_REVIEWING else 'request')
         try:
@@ -559,7 +565,10 @@ class ContractBackfillReviewView(ContractWriteView):
         if not can_manage_competition(request.user, cid):
             return _error('仅超级管理员可操作', 403)
         contract = get_object_or_404(Contract, pk=pk)
-        approve = str(request.data.get('action') or '').lower() != 'reject'
+        action = request.data.get('action')
+        if action not in ('approve', 'reject'):
+            return _error('审核操作必须为 approve 或 reject')
+        approve = action == 'approve'
         try:
             engine.review_backfill(contract, user=request.user, approve=approve,
                                    note=request.data.get('note') or '')

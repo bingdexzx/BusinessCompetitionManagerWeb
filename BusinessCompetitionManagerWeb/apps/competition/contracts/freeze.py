@@ -118,7 +118,7 @@ def freeze_contract(contract: Contract):
     companies = {p.get('companyId') for p in contract.parties if p.get('companyId')}
     for company_id in companies:
         ContractFreeze.objects.get_or_create(
-            contract=contract, company_id=company_id, field_key=ALL_FIELDS,
+            contract=contract, company_id=company_id, field_key=ALL_FIELDS, unfrozen_at__isnull=True,
             defaults={'reason': f'合同 {label} 修改中，资源冻结'},
         )
 

@@ -12,6 +12,7 @@ import {
   getContractLedger,
   getTeams,
   requestContractModify,
+  retryContractExecution,
   reviewBackfill,
   reviewContractModify,
   rejectContract,
@@ -267,14 +268,20 @@ const statusTrack = computed<TrackStep[]>(() => {
     state: i < index ? 'done' : i === index ? 'active' : 'todo',
   }))
 })
+const closedOrdinary = computed(() => contract.value?.fiscalYearClosed && !contract.value.isBackfill)
 const trackNote = computed(() => {
   const c = contract.value
   if (!c) return ''
+  if (closedOrdinary.value && c.status !== 'CANCELLED') {
+    return c.postedAt || c.status === 'POSTED'
+      ? '所属财年已关闭，已落账合同保留历史记录，不能直接修改或回滚。'
+      : '所属财年已关闭，请在当前财年重新创建合同或申请补录。'
+  }
   if (c.status === 'MOD_APPLYING') return '修改申请中：等待超级管理员审核'
   if (c.status === 'MOD_EDITING') return '修改中：申请方填写最终修改内容，提交后等待超级管理员审核'
   if (c.status === 'MOD_REVIEWING') return '修改内容待审核：超级管理员审核通过后才会回滚旧效果并重新落账'
   if (c.status === 'BACKFILL_REVIEW') return '补录合同：等待超级管理员审核后进入确认链'
-  if (c.status === 'EXEC_FAILED') return '执行失败：合同未落半账，请核对原因后再处理'
+  if (c.status === 'EXEC_FAILED') return '签署和编号已保留，本次未落账。请核对失败原因后重试执行。'
   if (c.status === 'CANCELLED') return '合同已取消'
   if (c.status === 'PENDING_PARTY' && pendingParty.value) {
     return `等待「${
@@ -360,7 +367,7 @@ const canActForPending = computed(() => {
   return myCompanyIds.value === null || myCompanyIds.value.has(companyId)
 })
 const actionLoading = ref(false)
-async function runAction(action: () => Promise<unknown>, success: string): Promise<void> {
+async function runAction(action: () => Promise<unknown>, success: string, refreshOnError = false): Promise<void> {
   actionLoading.value = true
   try {
     await action()
@@ -375,6 +382,7 @@ async function runAction(action: () => Promise<unknown>, success: string): Promi
     } else {
       ElMessage.error(errorMessage(e, '操作失败'))
     }
+    if (refreshOnError) await load()
   } finally {
     actionLoading.value = false
   }
@@ -419,13 +427,13 @@ function doSubmit(): void {
   void runAction(() => submitContract(props.cid, Number(props.id)), '合同已提交')
 }
 function doConfirm(): void {
-  void runAction(() => confirmContract(props.cid, Number(props.id)), '已确认，末方确认后自动编号并落账')
+  void runAction(() => confirmContract(props.cid, Number(props.id)), '已确认，末方确认后自动编号并落账', true)
 }
-// 删除（回滚）先回滚已落账效果；不回滚删除仅限无落账效果
-async function removeContract(rollback: boolean): Promise<void> {
-  const tip = rollback
-    ? '删除（回滚）会先回滚该合同已落账的字段效果再删除，确定继续？'
-    : '「不回滚删除」仅允许删除无落账效果的合同（草稿/失败态），确定继续？'
+function retryExecution(): void {
+  void runAction(() => retryContractExecution(props.cid, Number(props.id)), '重试成功，合同已落账', true)
+}
+async function removeContract(): Promise<void> {
+  const tip = '删除后将从列表中移除这份未落账合同，确定继续？'
   try {
     await ElMessageBox.confirm(tip, '删除合同', {
       type: 'warning',
@@ -437,7 +445,7 @@ async function removeContract(rollback: boolean): Promise<void> {
   }
   actionLoading.value = true
   try {
-    await deleteContract(props.cid, Number(props.id), rollback)
+    await deleteContract(props.cid, Number(props.id))
     ElMessage.success('合同已删除')
     void router.push(`/competitions/${props.cid}/contracts`)
   } catch (e) {
@@ -770,11 +778,11 @@ function onMoreCommand(command: unknown): void {
     void terminate()
     return
   }
-  void removeContract(command === 'rollback')
+  if (command === 'delete') void removeContract()
 }
 async function terminate(): Promise<void> {
   const result = await ElMessageBox.prompt(
-    '终止后合同作废，已落账的字段效果会回滚。请填写终止原因（可留空）',
+    '终止后合同作废，已落账的字段效果会回滚，合同及历史记录会保留。请填写终止原因（可留空）',
     '终止合同',
     {
       confirmButtonText: '终止合同',
@@ -832,7 +840,10 @@ async function terminate(): Promise<void> {
           </div>
         </div>
         <div v-if="canOperateContract" class="page-actions" role="group" aria-label="合同操作">
-          <template v-if="contract?.status === 'DRAFT'">
+          <template v-if="closedOrdinary && contract?.status !== 'CANCELLED'">
+            <el-tag type="info">财年已关闭</el-tag>
+          </template>
+          <template v-else-if="contract?.status === 'DRAFT'">
             <el-button :loading="actionLoading" @click="openDraftEdit">编辑草稿</el-button>
             <el-button type="primary" :loading="actionLoading" @click="doSubmit">提交</el-button>
           </template>
@@ -855,6 +866,11 @@ async function terminate(): Promise<void> {
                 }}」
               </template>
             </span>
+          </template>
+          <template v-else-if="contract?.status === 'EXEC_FAILED'">
+            <el-button type="primary" :loading="actionLoading" @click="retryExecution">
+              重试执行
+            </el-button>
           </template>
           <template v-else-if="contract?.status === 'POSTED'">
             <el-button type="warning" :loading="actionLoading" @click="openModifyDialog">
@@ -910,18 +926,23 @@ async function terminate(): Promise<void> {
             <span v-else class="action-hint">待超级管理员审核</span>
           </template>
           <span v-else class="action-hint">暂无可用操作</span>
-          <el-dropdown trigger="click" class="more-dropdown" @command="onMoreCommand">
+          <el-dropdown
+            v-if="contract && contract.status !== 'CANCELLED' && !(closedOrdinary && (contract.postedAt || contract.status === 'POSTED'))"
+            trigger="click"
+            class="more-dropdown"
+            @command="onMoreCommand"
+          >
             <el-button plain>更多</el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item v-if="contract?.status !== 'CANCELLED'" command="terminate">
+                <el-dropdown-item command="terminate">
                   终止合同
                 </el-dropdown-item>
-                <el-dropdown-item v-if="canReview" command="rollback">
-                  删除（回滚）
-                </el-dropdown-item>
-                <el-dropdown-item v-if="canReview" command="plain">
-                  不回滚删除
+                <el-dropdown-item
+                  v-if="canReview && ['DRAFT', 'PENDING_PARTY', 'PENDING_EXEC', 'EXEC_FAILED'].includes(contract.status)"
+                  command="delete"
+                >
+                  删除未落账合同
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>

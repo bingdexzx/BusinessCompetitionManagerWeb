@@ -32,6 +32,11 @@ test('多角色办赛：合同、删除同步、回退提示、结算导出和�
     await login(player, 'buyer')
     await manager.goto(base + '/contracts')
     await expect(manager.getByText('验收借款').first()).toBeVisible()
+    await director.goto(base + '/contracts')
+    await director.getByText('验收借款').first().click()
+    await expect(director.getByText('财年已关闭', { exact: true })).toBeVisible()
+    await expect(director.getByText(/已落账合同保留历史记录/)).toBeVisible()
+    await expect(director.getByRole('group', { name: '合同操作' }).getByRole('button')).toHaveCount(0)
     const events: string[] = []
     player.on('websocket', socket => {
       events.push('opened')

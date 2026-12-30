@@ -463,6 +463,7 @@ export interface Contract {
   isBackfill: boolean
   fiscalYearId: number | null
   fiscalYear: number | null
+  fiscalYearClosed?: boolean
   createdBy: number
   createdAt: string
   /** 待审批超过 24 小时（修改申请 / 补录审核） */

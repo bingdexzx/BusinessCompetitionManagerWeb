@@ -236,10 +236,34 @@ def _submit_contract(contract: Contract, *, user):
     _notify_pending_party(contract)
     return contract
 
+def _posting_year(contract):
+    """与开关财年用同一把事务锁，普通合同可并行，禁止写入关账期。"""
+    from apps.competition.fiscal.models import FiscalYear
+    if contract.is_backfill:
+        return contract.fiscal_year
+    connection = transaction.get_connection(ctx.get_competition_alias() or 'default')
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock_shared(hashtext('gipfel.fiscal.transition'), 0)")
+        if not cursor.fetchone()[0]:
+            raise ContractError('正在切换财年，请稍后重试')
+    opened = FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).order_by('-year').first()
+    if contract.fiscal_year_id:
+        if not opened or opened.pk != contract.fiscal_year_id:
+            raise ContractError('合同所属财年已关闭，请在当前财年重新创建合同或申请补录')
+    elif not opened and FiscalYear.objects.exists():
+        raise ContractError('当前没有开放财年，请先开启财年或申请补录')
+    return opened
+
+
 def confirm_party(contract: Contract, *, user, party_role=None):
     """T3/T4：参与方按顺序确认（事务内锁合同行，防双击重复确认）。"""
-    return run_locked(
+    result = run_locked(
         contract, lambda c: _confirm_party(c, user=user, party_role=party_role))
+    # 先提交签署记录、编号和失败状态，再把执行错误交给接口展示。
+    if isinstance(result, ContractError):
+        result.signature_saved = True
+        raise result
+    return result
 
 def _confirm_party(contract: Contract, *, user, party_role=None):
     """T3：参与方按顺序确认；T4：确认链完成 → 生成统一编号并自动执行。"""
@@ -258,6 +282,7 @@ def _confirm_party(contract: Contract, *, user, party_role=None):
     if not can_act_for_company(user, current.get('companyId')):
         raise ContractPermissionError('你无权确认当前参与方')
 
+    posting_year = _posting_year(contract)
     snapshot = ctx.get_device_snapshot() or {}
     ContractConfirmation.objects.create(
         contract=contract,
@@ -281,10 +306,10 @@ def _confirm_party(contract: Contract, *, user, party_role=None):
         _notify_pending_party(contract)
         return contract
 
+    contract.fiscal_year = posting_year
     contract.status = Contract.Status.PENDING_EXEC
-    contract.save(update_fields=['parties', 'pending_party_index', 'status', 'updated_at'])
-    _auto_number_and_execute(contract)
-    return contract
+    contract.save(update_fields=['parties', 'pending_party_index', 'fiscal_year', 'status', 'updated_at'])
+    return _auto_number_and_execute(contract)
 
 def reject_party(contract: Contract, *, user, reason: str = ''):
     """T3'：任一方拒绝确认 → 退回草稿（事务内锁合同行）。"""
@@ -373,16 +398,22 @@ def _auto_number_and_execute(contract: Contract):
         contract.save(update_fields=['unified_number', 'numbered_at', 'updated_at'])
     try:
         execute_and_post(contract)
-    except ContractError as exc:
+    except Exception as exc:
+        if not isinstance(exc, ContractError):
+            logger.exception('合同自动执行失败 contract=%s', contract.pk)
+            exc = ContractError('执行失败，请检查后台日志后重试')
         contract.status = Contract.Status.EXEC_FAILED
         contract.save(update_fields=['status', 'updated_at'])
         from apps.competition.messages.services import send_message
-        send_message(
-            contract.created_by, kind='CONTRACT_EXEC_FAILED',
-            title=f'合同 {contract.unified_number} 自动执行失败',
-            body=str(exc), payload={'contractId': contract.id},
+        from functools import partial
+        transaction.on_commit(
+            partial(send_message, contract.created_by, kind='CONTRACT_EXEC_FAILED',
+                    title=f'合同 {contract.unified_number} 自动执行失败',
+                    body=str(exc), payload={'contractId': contract.id}),
+            using=ctx.get_competition_alias(), robust=True,
         )
-        raise
+        return exc
+    return contract
 
 def retry_execute(contract: Contract, *, user):
     """EXEC_FAILED → 重试执行：不重新生成统一编号（编号已存在），重跑 execute_and_post。"""
@@ -404,16 +435,14 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     _assert_no_active_modification(contract)
     if contract.is_backfill:
         _assert_backfill_backup(contract)
-    if contract.fiscal_year_id is None and not contract.is_backfill:
-        # 拷问决策③：创建时无进行中财年的合同，落账时动态挂当前 OPEN 财年
-        # （效果写入/字段日志/公式重算全部跟随），避免财务字段落进「最新（可能已关闭）财年行」
-        from apps.competition.fiscal.services import current_open_fiscal_year
-
-        posting_fy = current_open_fiscal_year()
-        if posting_fy is not None:
-            contract.fiscal_year = posting_fy
-            contract.save(update_fields=['fiscal_year', 'updated_at'])
-    module = load_contract_module(contract)
+    posting_fy = _posting_year(contract)
+    if not contract.fiscal_year_id and posting_fy:
+        contract.fiscal_year = posting_fy
+        contract.save(update_fields=['fiscal_year', 'updated_at'])
+    try:
+        module = load_contract_module(contract)
+    except ValueError as exc:
+        raise ContractError(str(exc)) from exc
     basis = None
     if contract.is_backfill and contract.fiscal_year_id:
         basis = _contract_basis(contract)
@@ -454,7 +483,7 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
     changed_fields = {}
     recompute_after_post(
         contract, operator=operator, changed_fields=changed_fields)
-    # 补录刷新目标财年快照；普通合同落到已关闭财年时也同步刷新 CLOSE 快照与备份。
+    # 补录刷新目标财年快照。
     _refresh_backfill_snapshots(
         contract, changed_fields=changed_fields,
         update_backup=not contract.is_backfill,
@@ -503,18 +532,16 @@ DELETABLE_STATUSES = {
     Contract.Status.PENDING_PARTY,
     Contract.Status.PENDING_EXEC,
     Contract.Status.EXEC_FAILED,
-    Contract.Status.EXECUTED,
-    Contract.Status.POSTED,
 }
 
+
 def delete_contract(contract: Contract, *, user):
-    """软删除合同：回滚、补录同步撤回、解冻与置 deleted_at 同一事务完成。"""
+    """只允许软删除从未落账的合同，旧客户端的回滚参数不能改变此规则。"""
     def _impl(locked: Contract):
+        if locked.status == Contract.Status.POSTED or locked.posted_at or locked.effects.exists():
+            raise ContractError('已落账合同不能删除，请使用终止合同并保留历史记录')
         if locked.status not in DELETABLE_STATUSES:
-            raise ContractError(
-                f'当前状态 {locked.get_status_display()} 不允许删除')
-        rollback_round(locked, operator=user, round_no=locked.round_no)
-        rollback_backfill_sync(locked, operator=user)
+            raise ContractError(f'当前状态 {locked.get_status_display()} 不允许删除')
         unfreeze_contract(locked, reason='合同删除')
         locked.deleted_at = timezone.now()
         locked.save(update_fields=['deleted_at', 'updated_at'])
@@ -527,6 +554,7 @@ def _terminate_contract(contract: Contract, *, user, reason: str = ''):
         raise ContractError('合同已终止，无需重复操作')
     # 首轮落账的 round_no 是 0，不能拿它当真假判断，只看当前轮次有没有效果
     if contract.effects.filter(round_no=contract.round_no).exists():
+        _posting_year(contract)
         rollback_round(contract, operator=user, round_no=contract.round_no)
         rollback_backfill_sync(contract, operator=user)
     open_mods = contract.mod_requests.filter(
@@ -591,6 +619,7 @@ def _request_modify(contract: Contract, *, user, reason: str):
     """T6：任意一方申请修改（须填写申请理由）。"""
     if contract.status != Contract.Status.POSTED:
         raise ContractError(f'当前状态 {contract.status} 不允许申请修改')
+    _posting_year(contract)
     if not (reason or '').strip():
         raise ContractError('申请理由必填')
     # 同一公司同一时间只允许一个合同处于修改流程（否则两份合同互相冻结、谁也无法落账）
@@ -688,6 +717,7 @@ def _review_modify_content(contract: Contract, *, user, approve: bool, note: str
             f'审核人 {user.username}：{note or "请修改后重新提交"}')
         return mod
 
+    _posting_year(contract)
     new_inputs = mod.proposed_inputs if mod.proposed_inputs is not None else contract.inputs
     new_parties = mod.proposed_parties if mod.proposed_parties is not None else contract.parties
     module = load_contract_module(contract)

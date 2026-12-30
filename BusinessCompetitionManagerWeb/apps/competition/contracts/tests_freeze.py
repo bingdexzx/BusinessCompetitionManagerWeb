@@ -60,6 +60,15 @@ class FreezeScopeTests(CompetitionTestCase):
             contract=self.contract, unfrozen_at__isnull=True).exists())
         engine.assert_field_writable(self.company.id, 'cash')
 
+    def test_second_request_creates_fresh_freeze(self):
+        engine.request_modify(self.contract, user=self.user, reason='第一次')
+        engine.review_modify(self.contract, user=self.user, approve=False)
+        engine.request_modify(self.contract, user=self.user, reason='第二次')
+        self.assertEqual(self.contract.freezes.count(), 2)
+        self.assertEqual(self.contract.freezes.filter(unfrozen_at=None).count(), 1)
+        with self.assertRaises(engine.ContractError):
+            engine.assert_field_writable(self.company.id, 'cash')
+
     def test_approve_keeps_frozen_until_completion(self):
         engine.request_modify(self.contract, user=self.user, reason='测试修改')
         engine.review_modify(self.contract, user=self.user, approve=True)

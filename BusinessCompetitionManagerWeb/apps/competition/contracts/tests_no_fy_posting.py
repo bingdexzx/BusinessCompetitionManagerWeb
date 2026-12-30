@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
+from apps.competition.contracts.models import Contract
 from apps.competition.fiscal import services as fiscal_services
 from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
@@ -80,6 +81,30 @@ class NoFiscalYearPostingTests(CompetitionTestCase):
             company=self.company, field_key='cash', fiscal_year=fy).first()
         self.assertIsNotNone(row)
         self.assertEqual(row.value, 1100)
+
+    def test_between_years_cannot_fall_back_to_closed_finance_values(self):
+        fy = fiscal_services.open_fiscal_year(user=self.user)
+        fiscal_services.close_fiscal_year(user=self.user)
+        contract = self._create_contract()
+        engine.submit_contract(contract, user=self.user)
+        rows = CompanyFieldValue.objects.filter(company=self.company, field_key='cash', fiscal_year=fy)
+        before = list(rows.values_list('value', flat=True))
+        with self.assertRaisesMessage(engine.ContractError, '当前没有开放财年'):
+            engine.confirm_party(contract, user=self.user)
+        self.assertEqual(list(rows.values_list('value', flat=True)), before)
+        self.assertFalse(contract.effects.exists())
+
+    def test_closed_year_blocks_termination_and_modification(self):
+        fiscal_services.open_fiscal_year(user=self.user)
+        contract = self._create_contract()
+        engine.submit_contract(contract, user=self.user)
+        engine.confirm_party(contract, user=self.user)
+        fiscal_services.close_fiscal_year(user=self.user)
+        for action in (engine.terminate_contract, engine.request_modify):
+            with self.assertRaisesMessage(engine.ContractError, '财年已关闭'):
+                action(contract, user=self.user, reason='跨年')
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, Contract.Status.POSTED)
 
     def test_posting_without_any_fiscal_year_keeps_legacy_behavior(self):
         contract = self._create_contract()

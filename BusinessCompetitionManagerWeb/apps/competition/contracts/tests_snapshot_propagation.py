@@ -1,4 +1,4 @@
-"""回溯修改已结束财年后，当前财年的 OPEN 快照要跟随上年 CLOSE 更新。"""
+"""普通合同不能跨年改写关账快照与下一年期初值。"""
 
 from unittest import mock
 
@@ -48,7 +48,7 @@ class SnapshotPropagationTests(CompetitionTestCase):
             fiscal_year=fy, stage=stage, scope=FiscalFieldSnapshot.Scope.COMPANY,
             company=self.company, field_key='bank').value
 
-    def test_backdated_posting_refreshes_current_open_snapshot(self):
+    def test_pending_contract_cannot_change_closed_snapshots(self):
         with mock.patch.object(
                 engine, 'load_contract_module_simple', return_value=_AddBankModule), \
                 mock.patch.object(
@@ -58,15 +58,17 @@ class SnapshotPropagationTests(CompetitionTestCase):
                 name='跨年快照合同',
                 parties=[{'role': 'buyer', 'companyId': self.company.id}],
                 inputs={'amount': 10}, user=self.user)
+            engine.submit_contract(contract, user=self.user)
             fiscal_services.close_fiscal_year(user=self.user)
             fy1 = fiscal_services.open_fiscal_year(user=self.user)
-            engine.submit_contract(contract, user=self.user)
-            engine.confirm_party(contract, user=self.user)
+            with self.assertRaisesMessage(engine.ContractError, '财年已关闭'):
+                engine.confirm_party(contract, user=self.user)
+            self.assertFalse(contract.confirmations.exists())
 
         self.assertEqual(self._snapshot(self.fy0, 'OPEN'), 0)
-        self.assertEqual(self._snapshot(self.fy0, 'CLOSE'), 110)
+        self.assertEqual(self._snapshot(self.fy0, 'CLOSE'), 100)
         # 当前财年开始快照 = 上年结束快照（受影响字段）
-        self.assertEqual(self._snapshot(fy1, 'OPEN'), 110)
+        self.assertEqual(self._snapshot(fy1, 'OPEN'), 100)
         backup = FiscalYearBackup.objects.get(
             fiscal_year=self.fy0, company=self.company)
-        self.assertEqual(backup.snapshot['bank'], 110)
+        self.assertEqual(backup.snapshot['bank'], 100)

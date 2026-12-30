@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 
 from apps.competition.companies.models import Company
 from apps.competition.contracts import engine
-from apps.competition.contracts.models import Contract
+from apps.competition.contracts.models import Contract, ContractConfirmation, ContractFieldEffect, ContractCheck
 from apps.global_.memberships.models import CompetitionMembership
 from apps.common.testing import CompetitionTestCase
 
@@ -75,6 +75,27 @@ class ContractCheckResponseTests(CompetitionTestCase):
         self.assertEqual(details['count'], 2)
         self.assertEqual(details['problems'], ['买方资金不足', '买方信用等级不够'])
         self.assertEqual(details['contractId'], contract.id)
+
+    def test_auto_failure_retains_signature_and_retry_reuses_number(self):
+        contract = self._contract(status=Contract.Status.PENDING_PARTY)
+        with mock.patch.object(engine, 'load_contract_module', return_value=_FailingModule):
+            response = self._post('confirm', contract)
+            self.assertEqual(response.status_code, 400, response.content)
+            contract.refresh_from_db(using=self.alias)
+            self.assertEqual(contract.status, Contract.Status.EXEC_FAILED)
+            self.assertFalse(ContractFieldEffect.objects.using(self.alias).filter(contract=contract).exists())
+            self.assertEqual(ContractCheck.objects.using(self.alias).filter(
+                contract=contract, checkpoint='RECHECK').count(), 1)
+            number = contract.unified_number
+            self.assertTrue(number)
+            with mock.patch.object(_FailingModule, 'check', return_value=[]):
+                retry = self._post('retry-execute', contract)
+                self.assertEqual(retry.status_code, 200, retry.content)
+                self.assertEqual(self._post('retry-execute', contract).status_code, 400)
+        contract.refresh_from_db(using=self.alias)
+        self.assertEqual(contract.status, Contract.Status.POSTED)
+        self.assertEqual(contract.unified_number, number)
+        self.assertEqual(ContractConfirmation.objects.using(self.alias).filter(contract=contract).count(), 1)
 
     def test_recheck_failure_labels_recheck_checkpoint(self):
         contract = self._contract(

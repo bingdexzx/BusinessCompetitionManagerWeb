@@ -1,4 +1,4 @@
-"""合同删除测试：软删除 / 当前生效轮次回滚 / 状态守卫 / 权限 / 审计 / 补录拒绝。
+"""合同删除测试：软删除 / 已落账合同终止与历史保留 / 状态守卫 / 权限 / 审计 / 补录拒绝。
 
 比赛域模型走多库路由：alias 在导入期注册（系统检查需要），Django 自动建 test 库；
 事务回滚不重置序列，URL 用 self.cid 拼接。
@@ -64,6 +64,20 @@ class ContractDeleteTests(CompetitionTestCase):
                 defaults={'value': 150, 'version': 1})
         return contract
 
+    def test_review_requires_explicit_decision(self):
+        for path, state in [('backfill/review', Contract.Status.BACKFILL_REVIEW),
+                            ('modify/review', Contract.Status.MOD_APPLYING)]:
+            ctx.set_competition_context(self.cid, ALIAS)
+            contract = Contract.objects.create(
+                contract_type_key='PO', status=state, created_by=self.manager.id,
+                is_backfill=state == Contract.Status.BACKFILL_REVIEW)
+            for data in ({}, {'action': 'typo'}, {'action': False}):
+                response = self.client.post(self._url(contract.id) + '/' + path, data, format='json')
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn('approve', response.json()['message'])
+                contract.refresh_from_db(using=ALIAS)
+                self.assertEqual(contract.status, state)
+
     def test_delete_draft_soft_deletes(self):
         """草稿删除：软删除（置 deleted_at），行仍存在，详情 404，列表不出现。"""
         contract = self._make_contract()
@@ -92,40 +106,40 @@ class ContractDeleteTests(CompetitionTestCase):
         self.assertIsNone(contract.deleted_at)
         self.assertTrue(Contract.objects.filter(pk=contract.id).exists())
 
-    def test_delete_with_rollback_restores_values_and_keeps_effects(self):
-        """删除（回滚）：回滚当前生效轮次恢复字段值；软删但**保留**效果行与审计。"""
+    def test_posted_contract_cannot_be_deleted_even_with_rollback(self):
         contract = self._make_contract(status=Contract.Status.POSTED, with_effect=True)
-        resp = self.client.delete(self._url(contract.id))
-        self.assertEqual(resp.status_code, 200, resp.content)
-        self.assertEqual(resp.json()['rolledBackRound'], 1)
-        ctx.set_competition_context(self.cid, ALIAS)
-        contract.refresh_from_db()
-        self.assertIsNotNone(contract.deleted_at)
-        self.assertTrue(Contract.objects.filter(pk=contract.id).exists())
-        # 效果行保留（软删除不级联删除效果）
-        self.assertEqual(ContractFieldEffect.objects.filter(contract=contract).count(), 1)
-        # 字段值恢复：ADD 50 被回滚
-        row = CompanyFieldValue.objects.get(
-            company=self.company, field_key='cash', fiscal_year__isnull=True)
-        self.assertEqual(float(row.value), 100.0)
-        self.assertTrue(AuditLog.objects.filter(action='CONTRACT_DELETE').exists())
-
-    def test_delete_is_atomic_when_rollback_part_fails(self):
-        contract = self._make_contract(
-            status=Contract.Status.POSTED, with_effect=True)
-        with mock.patch.object(
-                engine, 'rollback_backfill_sync',
-                side_effect=engine.ContractError('模拟补录同步撤回失败')):
-            resp = self.client.delete(self._url(contract.id))
-        self.assertEqual(resp.status_code, 400, resp.content)
+        for query in ('', '?rollback=0', '?rollback=1'):
+            response = self.client.delete(self._url(contract.id) + query)
+            self.assertEqual(response.status_code, 400, response.content)
+            self.assertIn('终止合同', response.json()['message'])
         ctx.set_competition_context(self.cid, ALIAS)
         contract.refresh_from_db()
         self.assertIsNone(contract.deleted_at)
-        row = CompanyFieldValue.objects.get(
-            company=self.company, field_key='cash', fiscal_year__isnull=True)
-        self.assertEqual(float(row.value), 150.0)
-        self.assertEqual(
-            ContractFieldEffect.objects.filter(contract=contract).count(), 1)
+        self.assertEqual(contract.effects.count(), 1)
+        self.assertEqual(CompanyFieldValue.objects.get(company=self.company).value, 150)
+        self.assertFalse(AuditLog.objects.filter(action='CONTRACT_DELETE').exists())
+
+    def test_terminate_then_delete_preserves_history(self):
+        contract = self._make_contract(status=Contract.Status.POSTED, with_effect=True)
+        engine.terminate_contract(contract, user=self.manager, reason='撤销')
+        response = self.client.delete(self._url(contract.id) + '?rollback=1')
+        self.assertEqual(response.status_code, 400)
+        ctx.set_competition_context(self.cid, ALIAS)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, Contract.Status.CANCELLED)
+        self.assertIsNone(contract.deleted_at)
+        self.assertEqual(contract.effects.count(), 1)
+        self.assertEqual(CompanyFieldValue.objects.get(company=self.company).value, 100)
+
+    def test_terminate_is_atomic_when_rollback_part_fails(self):
+        contract = self._make_contract(status=Contract.Status.POSTED, with_effect=True)
+        with mock.patch.object(engine, 'rollback_backfill_sync',
+                               side_effect=engine.ContractError('同步撤回失败')):
+            with self.assertRaises(engine.ContractError):
+                engine.terminate_contract(contract, user=self.manager)
+        contract.refresh_from_db()
+        self.assertEqual(contract.status, Contract.Status.POSTED)
+        self.assertEqual(CompanyFieldValue.objects.get(company=self.company).value, 150)
 
     def test_requires_super_admin(self):
         contract = self._make_contract()
