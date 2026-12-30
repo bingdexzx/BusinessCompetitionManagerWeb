@@ -111,11 +111,11 @@ def initial_values():
 DASHBOARD = {
     'title': '经营看板',
     'components': [
-        {'id': 'cash', 'type': 'number', 'title': '现金合计',
-         'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'sum'}, 'suffix': '元'},
-        {'id': 'capacity', 'type': 'number', 'title': '产能合计',
-         'bind': {'table': 'entity', 'fieldKey': 'capacity', 'aggregate': 'sum'}},
-        {'id': 'loan', 'type': 'table', 'title': '各公司贷款额度',
+        {'id': 'cash', 'type': 'number', 'title': '现金余额',
+         'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'latest'}, 'suffix': '元'},
+        {'id': 'capacity', 'type': 'number', 'title': '产能',
+         'bind': {'table': 'entity', 'fieldKey': 'capacity', 'aggregate': 'latest'}},
+        {'id': 'loan', 'type': 'table', 'title': '贷款额度',
          'bind': {'table': 'finance', 'fieldKey': 'loan_limit', 'aggregate': 'latest'}},
         {'id': 'note', 'type': 'text', 'title': '说明', 'text': '示例仪表盘，可自行修改 dashboard.json'},
     ],
@@ -124,7 +124,7 @@ DASHBOARD = {
             'title': '制造业',
             'components': [
                 {'id': 'm_cash', 'type': 'number', 'title': '制造业现金',
-                 'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'sum'}},
+                 'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'latest'}},
                 {'id': 'm_capacity', 'type': 'gauge', 'title': '制造业产能',
                  'bind': {'table': 'entity', 'fieldKey': 'capacity',
                           'aggregate': 'latest', 'max': 100}},
