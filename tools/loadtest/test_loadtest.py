@@ -522,6 +522,13 @@ class CoreHelperTests(unittest.TestCase):
         self.assertEqual(step['errors'], 1)
         self.assertEqual(step['statuses'][200], 2)
 
+    def test_users_stage_rejects_drain_timeout_even_without_request_errors(self):
+        metric = {'count': 75, 'errors': 0, 'statuses': {200: 75}, 'p95': 3.0}
+        reason, _ = lt._evaluate_stage(
+            metric, qps=150.0, target=20.0, dimension='users',
+            args=types.SimpleNamespace(), drained=False, aborted=False)
+        self.assertIn('排空超时', reason)
+
     def test_evaluate_stage_client_bottleneck_hint(self):
         args = types.SimpleNamespace(slo_p95=1000.0, slo_error_rate=1.0)
         metric = {'count': 50, 'errors': 0, 'statuses': {200: 50}, 'p50': 5.0,
@@ -848,10 +855,15 @@ class CoreHelperTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- 端到端（模拟服务端）
+class MockHTTPServer(ThreadingHTTPServer):
+    # 默认仅排队 5 个连接，20 人同时建连时可能测到模拟服务的监听队列上限。
+    request_queue_size = 64
+
+
 class MockServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), MockHandler)
+        cls.server = MockHTTPServer(('127.0.0.1', 0), MockHandler)
         cls.server.daemon_threads = True
         cls.server.requests = []
         cls.server.log_rows = list(DEFAULT_LOG_ROWS)
