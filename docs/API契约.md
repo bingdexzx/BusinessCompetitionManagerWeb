@@ -135,8 +135,8 @@
 
 状态：`BACKFILL_REVIEW → DRAFT → PENDING_PARTY → PENDING_EXEC → EXECUTED → POSTED`；
 修改环 `POSTED → MOD_APPLYING → MOD_EDITING → MOD_REVIEWING(最终修改内容待审核)
-→ PENDING_EXEC(回滚重执行) → POSTED`；`EXEC_FAILED / CANCELLED`。
-即申请方提交的最终输入/参与方必须先由系统超管审核通过，才会回滚旧落账并重新落账。
+→ MOD_SIGNING(新版参与方重新签署) → PENDING_EXEC(回滚重执行) → POSTED`；`EXEC_FAILED / CANCELLED`。
+申请方提交的最终输入和参与方经系统超管审核后，由新版各方依次重新签署。末方签署成功才替换原合同。已落账合同的终止申请进入 TERM_REVIEW，审批驳回回到 POSTED，通过后进入 CANCELLED。超时只提醒，不自动解除冻结。
 
 > **账本口径**：`ledger` 模块只存合同冻结（`ContractFreeze`）；真正的“账”是
 > `ContractFieldEffect` 不可变效果链——按 `round_no` 重放当前轮次效果得到 `replayValue`，
@@ -150,20 +150,24 @@
 | GET | `/competitions/{cid}/contracts` | 合同列表（**服务端分页 + 薄字段**）：`?page&pageSize&status&q`（`q` 匹配名称/统一编号）→ `{items, total, page, pageSize}`；**增量同步**：`?updatedAfter=<ISO>&limit=` → `{items, serverTime, hasMore, mode:'delta'}`（游标用上次 `serverTime`）。可见性：系统超管全量；其余按 `user_company_ids` 过滤（管理员=所辖∪本队∪本人创建的合同、参赛代表=本队），JSONB containment + GIN 索引 |
 | POST | `/competitions/{cid}/contracts` | 创建草稿 `{contractTypeKey, pluginVersion?, name?, parties[{role, companyId}], inputs{}, isBackfill?, fiscalYearId?}`（仅系统超管/管理员）。创建前运行一次插件检查，通过后保存草稿并记录 `CREATE` 检查；未通过返回 400，`details` 附结构化问题清单，不创建合同 |
 | GET | `/competitions/{cid}/contracts/{id}` | 详情 **含 timeline**（确认时间线：谁/何时/设备/IP）、**checks**（创建/提交/落账前/修改后/补录基准检查点落库：`roundStatus: ACTIVE/HISTORY`，修改后按轮次回放当时的检查内容）与 `pendingModification`（进行中的修改申请/待审核的最终 `proposedInputs`/`proposedParties`）。timeline/checks 按 `audit_company_ids` 下发：**参赛代表不下发**；管理员只下发所辖公司相关的字段节点/依据；系统超管全量 |
-| PATCH | `.../contracts/{id}` | 草稿编辑 `{name?, parties?, inputs?}`（拒绝确认退回草稿后重新提交；仅超管/管理员，非系统超管须为发起方或参与方可操作者） |
-| DELETE | `.../contracts/{id}?rollback=1\|0` | 软删除：后端**忽略 `rollback` 参数**，固定按当前轮次回滚落账（补录合同同步值一并撤回）+ 解冻后置 `deleted_at`；允许 DRAFT/PENDING_PARTY/PENDING_EXEC/EXEC_FAILED/EXECUTED/POSTED；写 `CONTRACT_DELETE` 审计（仅系统超管） |
+| PATCH | `.../contracts/{id}` | 草稿编辑 `{name?, parties?, inputs?}`（拒绝确认退回草稿后重新提交；仅超管/管理员，非系统超管须为所辖参与方管理员） |
+| DELETE | `.../contracts/{id}` | 仅未落账的草稿、待确认、待执行或执行失败合同允许软删除。已落账或曾有落账记录的合同禁止删除，包括旧客户端携带 rollback 参数的请求。 |
 | POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者）。检查未通过 → 400，`details` 附结构化问题清单（见下方「检查失败结构化响应」） |
-| POST | `.../contracts/{id}/confirm` | T3 逐方确认（所辖该参与方的管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5）。落账前再次检查未通过 → 400 + `details` 问题清单（`checkpointLabel=落账前再次检查`） |
-| POST | `.../contracts/{id}/reject` | T3' 拒绝确认 `{reason?}` → 退回草稿（所辖参与方的管理员；清空确认链） |
-| POST | `.../contracts/{id}/terminate` | 终止 `{reason?}`（所辖参与方的管理员或超管；已落账先回滚当前轮次并解冻；挂起的修改申请自动置为已取消） |
+| POST | `.../contracts/{id}/confirm` | 初签或新版重签，逐方确认（所辖该参与方的管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5）。落账前再次检查未通过 → 400 + `details` 问题清单（`checkpointLabel=落账前再次检查`） |
+| POST | `.../contracts/{id}/reject` | T3' 拒绝确认 `{reason?}` → 初次签署退回草稿，新版拒签取消本次修改并保留原合同（所辖参与方的管理员；清空确认链） |
+| POST | `.../contracts/{id}/terminate` | 提交 `{actionVersion, reason}`，原因必填且不超过 200 字。已落账时所辖管理员发起终止申请，进入 TERM_REVIEW；超管可直接终止。 |
+| POST | `.../contracts/{id}/terminate/review` | 超管提交 `{actionVersion, action, note?}`，批准后回滚并留存合同，驳回后恢复 POSTED。 |
+| POST | `.../contracts/{id}/withdraw` | 发起人或超管提交 `{actionVersion}` 撤销修改或终止申请，解除冻结，保留原合同。 |
 | POST | `.../contracts/{id}/retry-execute` | 执行失败后重试（仅超管/管理员且须为参与方可操作者）。再次检查未通过 → 400 + `details` 问题清单 |
 | GET | `.../contracts/{id}/effects` | 不可变落账审计（before/after/roundNo + `roundStatus: ACTIVE/ROLLED_BACK`）+ **重演值** `replayBefore/replayAfter`（按当前内容重算，上游修改后自动同步；与当时值不一致=上游被改过）。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
 | GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，按编号顺序重放生效效果；软删/已取消合同及区域字段效果不进入公司字段链，补录同步字段日志列入非合同变更。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量；页面随 contracts/companies/fiscal-years/stock/consumer-demands 资源事件重拉 |
 | POST | `.../contracts/{id}/request-modify` | T6 申请修改 `{reason}`（仅超管/管理员且须为参与方可操作者） |
-| POST | `.../contracts/{id}/modify/review` | 超级管理员审核 `{action: approve\|reject, note?}`：`MOD_APPLYING` 审修改申请；`MOD_REVIEWING` 审最终修改内容，通过后才回滚旧落账并重新落账 |
+| POST | `.../contracts/{id}/modify/review` | 超级管理员审核 `{action: approve\|reject, note?}`：`MOD_APPLYING` 审修改申请；`MOD_REVIEWING` 审最终修改内容，通过后进入 MOD_SIGNING，新版各方按顺序重签，末方签署后原子替换原落账 |
 | POST | `.../contracts/{id}/modify/submit` | 申请方提交最终修改内容 `{inputs?, parties?}`：先校验并暂存，进入 `MOD_REVIEWING` 等待超管审核（不立即回滚/落账；仅超管/管理员且须为参与方）。新检查未通过 → 400 + `details` 问题清单（`checkpointLabel=修改后新检查`） |
 | POST | `.../contracts/{id}/backfill/review` | 补录合同超管审核 `{action: approve\|reject, note?}`。基准检查未通过 → 400 + `details` 问题清单 |
 | POST | `/competitions/{cid}/contracts/plugins/{key}/dry-run` | 合同插件试跑 `{pluginVersion?, inputs?, companyIds?}` → check/apply 结果（不写库；仅系统超管） |
+
+确认、拒签、终止、撤销与审批均须回传本次核对的合同详情中的 `actionVersion`，版本过期返回 409。审批只接受 `approve` 或 `reject`。超级管理员可查看 `versions` 内的历次生效内容。普通管理员创建、提交合同至少需要一方属于自己的辖区。
 
 > **检查失败结构化响应（2026-12-22 起）**：插件 `check()` 未通过时，上述五个写接口统一返回
 > `{code:400, message:'…检查未通过：问题一；问题二', details:{…}}`，`details` 结构：
@@ -265,7 +269,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 补录合同：创建时 `isBackfill: true, fiscalYearId` → `BACKFILL_REVIEW` → 超管审核 → 正常确认链 →
 以**所补录财年末快照**为执行基准落账，**非财年定时器字段自动同步**（字段日志 source=BACKFILL_SYNC），并按目标财年重算受影响公司的公式字段。同步基准在落账前读取「当前数据」：优先无财年行，否则取落账前最新财年值；每条同步写入 `ContractBackfillSync` 独立记录并绑定 effect、目标财年和前后值，同时写入 `FieldChange` 变更链；合同终止、修改或删除时按同步记录强校验并逆运算撤回，记录缺失/不匹配会报错阻止操作。区域字段同样按财年存储；补录区域字段效果写入目标财年，并在存在进行中财年时同步当前财年（跳过公式字段；BACKFILL_SYNC 日志/同步记录带 fiscalYearId），终止/修改/删除时两处一起撤回。
 
-**无财年合同**：创建时未指定 `fiscalYearId` 且非补录的合同，落账时若存在进行中财年会自动挂到该 OPEN 财年（效果、字段日志、公式重算一并跟随），不再写入已关闭财年行；无进行中财年时维持原行为。**回滚冻结与并发守卫**：其他合同修改冻结期间，回滚本合同涉及被冻结公司字段/区域字段会被拒绝（400）；区域字段写入前锁区域行及值行（缺失时建占位行）；本合同自身的修改重落账不受影响。
+**无财年合同**：创建时未指定 `fiscalYearId` 且非补录的合同，落账时若存在进行中财年会自动挂到该 OPEN 财年（效果、字段日志、公式重算一并跟随），不再写入已关闭财年行；从未开过财年时保留建档口径，已关账但未开新财年时阻止落账。**回滚冻结与并发守卫**：其他合同修改冻结期间，回滚本合同涉及被冻结公司字段/区域字段会被拒绝（400）；区域字段写入前锁区域行及值行（缺失时建占位行）；本合同自身的修改重落账不受影响。
 
 ## 8. 结算 / 获奖 / 奖牌（M5；2026-10 需求变更）
 
@@ -408,7 +412,7 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 **合同删除**
 | 方法 | 路径 | 说明 | 权限 |
 |------|------|------|------|
-| DELETE | `/api/competitions/{cid}/contracts/{id}?rollback=1\|0` | 软删除：`rollback` 参数由前端携带但后端**不读取**，固定按当前轮次回滚落账（含补录同步值）+ 解冻后置 `deleted_at`；允许 DRAFT/PENDING_PARTY/PENDING_EXEC/EXEC_FAILED/EXECUTED/POSTED；写 CONTRACT_DELETE 审计 | 系统超管 |
+| DELETE | `/api/competitions/{cid}/contracts/{id}` | 仅未落账的草稿、待确认、待执行或执行失败合同允许软删除。已落账或曾有落账记录的合同禁止删除，包括旧客户端携带 rollback 参数的请求。 | 系统超管 |
 
 **系统管理**
 | 方法 | 路径 | 说明 | 权限 |
