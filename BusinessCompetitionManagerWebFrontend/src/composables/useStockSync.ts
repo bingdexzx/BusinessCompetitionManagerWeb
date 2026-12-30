@@ -1,7 +1,8 @@
 // 股票同步客户端：snapshot 起步 → delta 游标合并，游标用上一响应的 cursor（缺省回退 serverTime），按 code/id 幂等覆盖。
 // 去抖 1.5s + in-flight 去重，页面隐藏退避 10s，增量失败自动回退 snapshot 重试一次。
 // 性能红线：大列表一律 shallowRef 整体替换（不做逐项响应式代理），视图按 50/页切片，只走 /stock/sync。
-import { ref, shallowRef, toValue, type MaybeRefOrGetter } from 'vue'
+import { ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
+import { useResourceChanged } from './useNotifications'
 import { syncStockMarket } from '@/api'
 import { ApiError } from '@/api/client'
 import { errorMessage } from '@/utils/errors'
@@ -128,8 +129,7 @@ async function syncOnce(full: boolean): Promise<void> {
   // 首次载入（游标为空）与强制重拉都是 snapshot 起步：整轮续拉都用快照上限，避免 500/页串行拉十几趟
   const snapshot = full || !cursor
   if (full) {
-    cursor = '' // 游标作废 → since 空 = snapshot
-    clearLocal()
+    cursor = '' // 成功取得第一页后再替换缓存，失败时保留上次行情
   }
   let since = snapshot ? '' : cursor
   const pageLimit = snapshot ? SNAPSHOT_LIMIT : SYNC_LIMIT
@@ -137,6 +137,7 @@ async function syncOnce(full: boolean): Promise<void> {
     // 快照一次拉足（limit 用服务端上限）；增量按 500 分批，hasMore 用响应 cursor 续拉
     const page = await syncStockMarket(targetCid, since, pageLimit)
     if (targetCid !== boundCid) return // 比赛已切换：丢弃过期响应
+    if (i === 0 && (snapshot || page.mode === 'snapshot')) clearLocal()
     applyPage(page)
     const nextCursor = page.cursor || page.serverTime
     if (nextCursor) {
@@ -237,6 +238,7 @@ function onVisibilityChange(): void {
 }
 
 function startChannel(): void {
+  if (refCount === 0) fullPending = true
   refCount += 1
   if (refCount === 1 && typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange)
@@ -254,7 +256,7 @@ function stopChannel(): void {
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', onVisibilityChange)
   }
-  // 数据与游标保留：下次进入可直接走 delta，不拉全量
+  // 无订阅期间可能发生物理删除，下次进入需重新校准。
 }
 
 function applyLocalOrder(order: StockOrder): void {
@@ -284,6 +286,24 @@ export function useStockSync(cid: MaybeRefOrGetter<string | number | undefined>)
   function bind(): void {
     switchCid(String(toValue(cid) ?? ''))
   }
+
+  function refreshSnapshot(): void {
+    bind()
+    void syncNow(true).catch(() => undefined) // runSync 将错误写入 lastError
+  }
+
+  // 增量协议不含被物理删除的行。撤单也是 DELETE，但只更新订单状态。
+  const { connected } = useResourceChanged((events) => {
+    const current = String(toValue(cid) ?? '')
+    if (events.some((ev) =>
+      String(ev.competitionId) === current &&
+      ev.resource === 'stock' && ev.action === 'deleted' &&
+      !String(ev.payload?.path ?? '').includes('/stock/orders/'),
+    )) refreshSnapshot()
+  })
+  watch(connected, (online) => {
+    if (online && refCount > 0) refreshSnapshot()
+  })
 
   return {
     stocks,

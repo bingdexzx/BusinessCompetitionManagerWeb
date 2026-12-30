@@ -205,7 +205,7 @@ async function loadCandles(code: string): Promise<void> {
 
 // 同步后只补拉选中股的新增轮次
 watch(lastSyncAt, () => {
-  if (selectedCode.value) void loadCandles(selectedCode.value)
+  if (selectedStock.value) void loadCandles(selectedCode.value)
 })
 
 const chartRef = ref<HTMLElement | null>(null)
@@ -457,6 +457,15 @@ function onResize(): void {
   chart?.resize()
 }
 
+watch(syncing, (busy) => {
+  if (busy || lastError.value) return
+  const codes = new Set(stocks.value.map((stock) => stock.code))
+  for (const code of candleCache.keys()) {
+    if (!codes.has(code)) candleCache.delete(code)
+  }
+  if (!selectedStock.value) selectedCode.value = ''
+})
+
 // 取消选中时销毁图表，避免挂在已移除的 DOM 上
 watch(selectedStock, (value) => {
   if (!value && chart) {
@@ -467,7 +476,7 @@ watch(selectedStock, (value) => {
 
 async function manualSync(): Promise<void> {
   try {
-    await syncNow(false)
+    await syncNow(true)
   } catch (e) {
     ElMessage.error(errorMessage(e, '操作失败'))
   }
@@ -502,7 +511,7 @@ onMounted(() => {
   start()
   window.addEventListener('resize', onResize)
   void loadMarket()
-  // 无游标走快照起步，有游标走增量
+  // 重新进入页面时校准离开期间的删除
   void syncNow(false).catch((e) => {
     ElMessage.error(errorMessage(e, '操作失败'))
   })

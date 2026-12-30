@@ -1,5 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { ResourceChangeEvent } from '../useNotifications'
+
+let notify: (events: ResourceChangeEvent[]) => void
+vi.mock('../useNotifications', async () => {
+  const { ref } = await import('vue')
+  return {
+    useResourceChanged(handler: typeof notify) {
+      notify = handler
+      return { connected: ref(false) }
+    },
+  }
+})
+
 vi.mock('@/api', () => ({
   syncStockMarket: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 }))
@@ -110,5 +123,50 @@ describe('useStockSync', () => {
 
     expect(mocked).toHaveBeenNthCalledWith(1, '42', '', 2000)
     expect(mocked).toHaveBeenNthCalledWith(2, '42', 'v2.token-1', 2000)
+  })
+
+  it('只对本比赛的物理删除重拉快照，并移除股票、K 线和资金账户', async () => {
+    const { syncStockMarket } = await import('@/api')
+    const request = vi.mocked(syncStockMarket)
+    request.mockResolvedValueOnce({
+      mode: 'snapshot', cursor: 'first', stocks: [{ code: 'AAA' }],
+      candles: [{ stockCode: 'AAA', round: 1 }], accounts: [{ id: 1 }],
+    } as never).mockResolvedValueOnce({
+      mode: 'snapshot', cursor: 'next', stocks: [{ code: 'BBB' }],
+    } as never)
+    const { useStockSync } = await import('../useStockSync')
+    const sync = useStockSync(() => '42')
+    await sync.syncNow()
+    expect(sync.accounts.value).toHaveLength(1)
+    expect(sync.candles.value).toHaveLength(1)
+    const event = { resource: 'stock', action: 'deleted', competitionId: 42 }
+    notify([{ ...event, competitionId: 43 }, { ...event, payload: { path: '/stock/orders/9' } }])
+    expect(request).toHaveBeenCalledTimes(1)
+    notify(['accounts/1', 'stocks/AAA'].map(path => ({
+      ...event, payload: { path: '/api/competitions/42/stock/' + path },
+    })))
+    await vi.waitFor(() => expect(sync.syncing.value).toBe(false))
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request).toHaveBeenLastCalledWith('42', '', 2000)
+    expect(sync.stocks.value.map(s => s.code)).toEqual(['BBB'])
+    expect(sync.accounts.value).toEqual([])
+    expect(sync.candles.value).toEqual([])
+  })
+
+  it('离开后重新进入时清除期间被删的账户', async () => {
+    const { syncStockMarket } = await import('@/api')
+    const request = vi.mocked(syncStockMarket)
+    request.mockResolvedValueOnce({ cursor: 'old', accounts: [{ id: 7 }] } as never)
+      .mockResolvedValueOnce({ cursor: 'new', accounts: [] } as never)
+    const { useStockSync } = await import('../useStockSync')
+    const sync = useStockSync(() => '42')
+    sync.start()
+    await sync.syncNow()
+    sync.stop()
+    sync.start()
+    await sync.syncNow()
+    sync.stop()
+    expect(request).toHaveBeenLastCalledWith('42', '', 2000)
+    expect(sync.accounts.value).toEqual([])
   })
 })

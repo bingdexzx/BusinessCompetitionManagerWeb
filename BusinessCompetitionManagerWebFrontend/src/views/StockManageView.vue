@@ -204,6 +204,13 @@ const form = reactive({
   quantity: 100,
 })
 
+watch(syncing, (busy) => {
+  if (!busy && !lastError.value && form.code && !priceByCode.value.has(form.code)) {
+    form.code = ''
+    form.price = 0
+  }
+})
+
 // 上千股票用虚拟滚动下拉，避免一次性渲染卡顿
 const stockOptions = computed(() =>
   stocks.value.map((s) => ({ label: `${s.code}  ${s.name}`, value: String(s.code) })),
@@ -319,18 +326,18 @@ async function onCancelOrder(row: StockOrder): Promise<void> {
 
 async function manualSync(): Promise<void> {
   try {
-    await syncNow(false)
+    await syncNow(true)
   } catch (e) {
     ElMessage.error(errorMessage(e, '操作失败'))
   }
 }
 
 // 股票变更后增量重拉，保留分页/筛选
-useResourceRefresh(['stock', 'companies', 'fiscal-years'], manualSync)
+useResourceRefresh(['stock', 'companies', 'fiscal-years'], scheduleSync)
 
 onMounted(() => {
   start()
-  // 无游标走快照起步，有游标走增量
+  // 重新进入页面时校准离开期间的删除
   void syncNow(false).catch((e) => {
     ElMessage.error(errorMessage(e, '操作失败'))
   })
