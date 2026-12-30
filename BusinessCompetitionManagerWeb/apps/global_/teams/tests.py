@@ -75,6 +75,10 @@ class TeamCompanyAssignTests(CompetitionTestCase):
 
         self.client = APIClient()
         self.client.force_authenticate(self.manager)
+        # 测试注册表不含真实插件文件，仅替换文件加载，保留初始化流程。
+        self.module_loader = self.enterContext(mock.patch(
+            'apps.competition.industries.services.get_industry_module'))
+        self.module_loader.return_value.initial_values.return_value = {}
 
     # ------------------------------------------------------------ 工具
 
@@ -92,6 +96,49 @@ class TeamCompanyAssignTests(CompetitionTestCase):
         return Company.objects.filter(pk=pk).first()
 
     # ------------------------------------------------------------ 分配
+
+    def test_plugin_failure_does_not_assign_empty_company(self):
+        self.module_loader.return_value.initial_values.side_effect = ValueError('bad plugin')
+        response = self._assign()
+        self.assertEqual(response.status_code, 400)
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.assertFalse(Company.objects.filter(team_id=self.team.pk).exists())
+        self.team.refresh_from_db()
+        self.assertFalse(self.team.industry_final)
+
+    def test_initialization_failure_rolls_back_both_databases(self):
+        with mock.patch('apps.competition.industries.services.initialize_company_values',
+                        side_effect=RuntimeError('init failed')):
+            with self.assertRaisesRegex(RuntimeError, 'init failed'):
+                self._assign()
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.team.refresh_from_db()
+        self.assertFalse(self.team.industry_final)
+        self.assertIsNone(self.team.company_id)
+        self.assertFalse(Company.objects.filter(team_id=self.team.pk).exists())
+        self.assertEqual(self._assign().status_code, 200)
+
+    def test_link_failure_rolls_back_company(self):
+        original = Team.save
+
+        def fail_link(team, *args, **kwargs):
+            if team.company_id:
+                raise RuntimeError('link failed')
+            return original(team, *args, **kwargs)
+
+        with mock.patch.object(Team, 'save', fail_link):
+            with self.assertRaisesRegex(RuntimeError, 'link failed'):
+                self._assign()
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.assertFalse(Company.objects.filter(team_id=self.team.pk).exists())
+        self.assertEqual(self._assign().status_code, 200)
+
+    def test_retry_recovers_unlinked_company(self):
+        existing = Company.objects.create(name='未关联', team_id=self.team.pk, industry_key='industry1')
+        response = self._assign()
+        self.assertEqual(response.json()['companyId'], existing.id)
+        self.team.refresh_from_db()
+        self.assertEqual(self.team.company_id, existing.id)
 
     def test_assign_creates_company_with_given_name(self):
         resp = self._assign()

@@ -399,26 +399,28 @@ def get_industry_module(competition, industry_key):
     if link is None:
         return None
     from django.core.files.storage import default_storage
-    try:
-        module, problems = loader.load_plugin(default_storage.path(link.plugin.file_path))
-    except Exception:
-        # 不向上抛：缺插件只应导致「没有初始字段值」，不应 500。
-        return None
+    module, problems = loader.load_plugin(default_storage.path(link.plugin.file_path))
     return None if problems else module
 
 
+class IndustryInitializationError(Exception):
+    """产业插件不能提供有效初始值。"""
+
+
 def industry_initial_values(competition, industry_key) -> dict:
-    """产业初始值（插件 initial_values()）。"""
-    module = get_industry_module(competition, industry_key)
-    if module is None:
-        return {}
-    func = getattr(module, 'initial_values', None)
-    if callable(func):
-        try:
-            return func() or {}
-        except Exception:
-            return {}
-    return {f['key']: f.get('default') for f in module.FIELDS}
+    """插件故障不得当作空初始值提交，否则重试时会跳过初始化。"""
+    try:
+        module = get_industry_module(competition, industry_key)
+        if module is None:
+            raise ValueError('产业插件不存在或校验失败')
+        func = getattr(module, 'initial_values', None)
+        initial = func() if callable(func) else {f['key']: f.get('default') for f in module.FIELDS}
+        if not isinstance(initial, dict):
+            raise ValueError('产业初始值必须为字典')
+        return initial
+    except Exception as exc:
+        raise IndustryInitializationError(
+            f'产业「{industry_key}」初始化失败，请检查插件文件和初始值后重试') from exc
 
 
 # ---------------------------------------------------------------- 公式重算

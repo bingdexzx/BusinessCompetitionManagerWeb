@@ -25,6 +25,7 @@ from apps.global_.competitions.models import Competition
 from apps.global_.memberships.models import CompetitionMembership
 from apps.global_.teams.models import Team, TeamJoinCode, TeamMember
 from apps.common.errors import api_error
+from apps.competition.industries.services import IndustryInitializationError
 
 
 def _team_data(t: Team, company_name: str = '') -> dict:
@@ -240,15 +241,19 @@ class TeamIndustryAdjustView(APIView):
         industry_final = (request.data.get('industryFinal') or '').strip()
         if industry_final and not _industry_available(team.competition, industry_final):
             return api_error(f'产业「{industry_final}」尚未在本比赛导入（请先在比赛包中导入该产业插件）')
-        team.industry_final = industry_final
-        if 'industryChoice' in request.data:
-            team.industry_choice = request.data.get('industryChoice') or []
-        if 'industryAdjustAccepted' in request.data:
-            team.industry_adjust_accepted = request.data.get('industryAdjustAccepted') or []
-        team.save()
-
-        if industry_final:
-            _sync_team_company(team, request.user)
+        try:
+            with transaction.atomic():
+                team = Team.objects.select_for_update().get(pk=team.pk)
+                team.industry_final = industry_final
+                if 'industryChoice' in request.data:
+                    team.industry_choice = request.data.get('industryChoice') or []
+                if 'industryAdjustAccepted' in request.data:
+                    team.industry_adjust_accepted = request.data.get('industryAdjustAccepted') or []
+                team.save()
+                if industry_final:
+                    _sync_team_company_locked(team)
+        except IndustryInitializationError as exc:
+            return api_error(str(exc))
         return Response(_team_data(team))
 
 
@@ -278,26 +283,18 @@ class TeamCompanyAssignView(APIView):
         if not _industry_available(team.competition, industry_key):
             return api_error(f'产业「{industry_key}」尚未在本比赛导入（请先在比赛包中导入该产业插件）')
 
-        team.industry_final = industry_key
-        team.save(update_fields=['industry_final', 'updated_at'])
-        company = _sync_team_company(team, request.user, company_name=company_name)
+        try:
+            with transaction.atomic():
+                team = Team.objects.select_for_update().get(pk=team.pk)
+                team.industry_final = industry_key
+                team.save(update_fields=['industry_final', 'updated_at'])
+                company = _sync_team_company_locked(team, company_name=company_name)
+        except IndustryInitializationError as exc:
+            return api_error(str(exc))
         return Response(_team_data(team, company.name))
 
 
-def _sync_team_company(team: Team, operator, company_name: str = ''):
-    """锁队伍行后同步公司：避免并发分配给同一队伍建出两家公司。"""
-    from django.db import transaction
-
-    with transaction.atomic():
-        locked = Team.objects.select_for_update().get(pk=team.pk)
-        company = _sync_team_company_locked(locked, operator, company_name=company_name)
-        # 调用方可能继续用原对象拼响应：把锁定行上的结果同步回去
-        team.company_id = company.id
-        team.industry_final = locked.industry_final
-        return company
-
-
-def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
+def _sync_team_company_locked(team: Team, company_name: str = ''):
     """队伍 → 公司（比赛库）：创建/更新公司并初始化产业字段值。
 
     ``company_name`` 为空时退回队伍名（兼容「调整产业」入口）。
@@ -313,40 +310,35 @@ def _sync_team_company_locked(team: Team, operator, company_name: str = ''):
     previous_id = ctx.get_competition_id()
     previous_alias = ctx.get_competition_alias()
     ctx.set_competition_context(competition.id, alias)
-    fiscal_year = current_open_fiscal_year()
     try:
-        if team.company_id:
-            company = Company.objects.filter(pk=team.company_id).first()
-        else:
-            company = None
-        if company is None:
-            company = Company.objects.create(
-                name=name, industry_key=team.industry_final, team_id=team.id,
-            )
-            initial = industry_services.industry_initial_values(competition, team.industry_final)
-            industry_services.initialize_company_values(
-                company, initial, fiscal_year=fiscal_year)
-            industry_services.recompute_company_fields(
-                company, fiscal_year=fiscal_year, log_source='CALC')
-        else:
-            old_key = company.industry_key
+        with transaction.atomic(using=alias):
+            fiscal_year = current_open_fiscal_year()
+            # 比赛库先提交。若全局库提交中断，重试时按唯一 team_id 找回公司。
+            companies = Company.objects.select_for_update()
+            company = companies.filter(team_id=team.id).first()
+            if company is None and team.company_id:
+                company = companies.filter(pk=team.company_id, team_id__isnull=True).first()
+            initialize = (company is None or company.id != team.company_id
+                          or company.industry_key != team.industry_final)
+            if company is None:
+                company = Company(team_id=team.id)
             company.name = name
             company.industry_key = team.industry_final
             company.team_id = team.id
             company.save()
-            if old_key != team.industry_final:
+            if initialize:
                 initial = industry_services.industry_initial_values(competition, team.industry_final)
                 industry_services.initialize_company_values(
                     company, initial, fiscal_year=fiscal_year)
                 industry_services.recompute_company_fields(
                     company, fiscal_year=fiscal_year, log_source='CALC')
-        team.company_id = company.id
-        team.save(update_fields=['company_id'])
+            team.company_id = company.id
+            team.save(update_fields=['company_id'])
         from apps.common.broadcast import emit_resource_changed_after_commit
 
         emit_resource_changed_after_commit(
             ctx.get_competition_id(), 'companies', 'updated',
-            {'reason': 'team-sync'})
+            {'reason': 'team-sync'}, using='default')
     finally:
         # 恢复请求原有的比赛上下文（而非清空整个请求上下文，
         # 否则同请求的网络日志丢失归属、后续比赛域访问直接 500）
