@@ -406,6 +406,8 @@ function showCheckFailure(failure: ContractCheckFailure): void {
   ).catch(() => undefined)
 }
 async function doReject(): Promise<void> {
+  const version = contract.value?.actionVersion
+  if (!version) return
   const result = await ElMessageBox.prompt('请填写拒绝原因（可留空）', '拒绝确认', {
     confirmButtonText: '拒绝并退回草稿',
     cancelButtonText: '取消',
@@ -414,8 +416,8 @@ async function doReject(): Promise<void> {
   }).catch(() => null)
   if (!result) return
   await runAction(
-    () => rejectContract(props.cid, Number(props.id), String(result.value ?? '')),
-    '已退回草稿，修改后可重新提交',
+    () => rejectContract(props.cid, Number(props.id), version, String(result.value ?? '')),
+    '已退回草稿，修改后可重新提交', true,
   )
 }
 /** 弹窗模式：提交修改 / 编辑草稿（草稿编辑走 PATCH 草稿接口） */
@@ -426,8 +428,17 @@ function openDraftEdit(): void {
 function doSubmit(): void {
   void runAction(() => submitContract(props.cid, Number(props.id)), '合同已提交')
 }
-function doConfirm(): void {
-  void runAction(() => confirmContract(props.cid, Number(props.id)), '已确认，末方确认后自动编号并落账', true)
+async function doConfirm(): Promise<void> {
+  const version = contract.value?.actionVersion
+  const party = pendingParty.value
+  if (!version || !party || actionLoading.value) return
+  const label = partyRoleLabel(contract.value?.contractTypeKey, party.role)
+  const ok = await ElMessageBox.confirm(
+    `确定代表${party.companyName || ''}（${label}）签署？末方确认后将自动执行合同。`,
+    '确认签署', { confirmButtonText: '签署', cancelButtonText: '取消' },
+  ).catch(() => false)
+  if (!ok) return
+  await runAction(() => confirmContract(props.cid, Number(props.id), version), '已确认签署', true)
 }
 function retryExecution(): void {
   void runAction(() => retryContractExecution(props.cid, Number(props.id)), '重试成功，合同已落账', true)
@@ -473,6 +484,7 @@ function submitModifyRequest(): void {
 }
 type ReviewMode = 'modify' | 'modifyContent' | 'backfill'
 const showReviewDialog = ref(false)
+const reviewVersion = ref('')
 const reviewMode = ref<ReviewMode>('modify')
 const reviewAction = ref<'approve' | 'reject'>('approve')
 const reviewNote = ref('')
@@ -482,12 +494,19 @@ const REVIEW_TITLES: Record<ReviewMode, string> = {
   backfill: '补录审核',
 }
 function openReview(mode: ReviewMode, action: 'approve' | 'reject'): void {
+  reviewVersion.value = contract.value?.actionVersion ?? ''
   reviewMode.value = mode
   reviewAction.value = action
   reviewNote.value = ''
   showReviewDialog.value = true
 }
 function submitReview(): void {
+  const version = reviewVersion.value
+  if (!version || version !== contract.value?.actionVersion) {
+    showReviewDialog.value = false
+    ElMessage.warning('审批内容已变更，请重新核对')
+    return
+  }
   const cid = props.cid
   const id = Number(props.id)
   const action = reviewAction.value
@@ -503,9 +522,9 @@ function submitReview(): void {
         : '已驳回'
   const apiCall =
     reviewMode.value === 'backfill'
-      ? () => reviewBackfill(cid, id, action, note)
-      : () => reviewContractModify(cid, id, action, note)
-  void runAction(apiCall, label)
+      ? () => reviewBackfill(cid, id, version, action, note)
+      : () => reviewContractModify(cid, id, version, action, note)
+  void runAction(apiCall, label, true)
 }
 interface EditField {
   key: string

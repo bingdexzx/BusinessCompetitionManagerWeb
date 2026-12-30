@@ -58,7 +58,7 @@ class ContractCheckResponseTests(CompetitionTestCase):
     def _post(self, action, contract):
         return self.client.post(
             f'/api/competitions/{self.cid}/contracts/{contract.id}/{action}',
-            {}, format='json', HTTP_HOST='127.0.0.1')
+            {'actionVersion': contract.action_version}, format='json', HTTP_HOST='127.0.0.1')
 
     def test_submit_check_failure_returns_structured_problems(self):
         contract = self._contract(status=Contract.Status.DRAFT)

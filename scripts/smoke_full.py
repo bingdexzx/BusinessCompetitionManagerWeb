@@ -39,6 +39,11 @@ def check(name, ok, detail=''):
 
 
 def post(client, url, payload, auth, raw=False):
+    if '/contracts/' in url and url.endswith(('/confirm', '/reject', '/modify/review', '/backfill/review')):
+        detail = url.split('/contracts/')[0] + '/contracts/' + url.split('/contracts/')[1].split('/')[0]
+        current = client.get(detail, **auth)
+        if current.status_code == 200:
+            payload = {**payload, 'actionVersion': current.json()['actionVersion']}
     resp = client.post(url, data=json.dumps(payload), content_type='application/json', **auth)
     return resp if raw else (resp.json() if resp.content else {})
 

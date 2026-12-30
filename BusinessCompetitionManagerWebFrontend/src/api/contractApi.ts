@@ -33,8 +33,8 @@ export function submitContract(cid: number | string, id: number): Promise<Contra
   return http.post<Contract>(`/competitions/${cid}/contracts/${id}/submit`, {})
 }
 
-export function confirmContract(cid: number | string, id: number): Promise<Contract> {
-  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/confirm`, {})
+export function confirmContract(cid: number | string, id: number, actionVersion: string): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/confirm`, { actionVersion })
 }
 
 export function getContractEffects(cid: number | string, id: number): Promise<ContractEffect[]> {
@@ -65,9 +65,10 @@ export function terminateContract(
 export function rejectContract(
   cid: number | string,
   id: number,
+  actionVersion: string,
   reason?: string,
 ): Promise<Contract> {
-  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/reject`, { reason })
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/reject`, { reason, actionVersion })
 }
 
 export function updateContractDraft(
@@ -81,10 +82,12 @@ export function updateContractDraft(
 export function reviewContractModify(
   cid: number | string,
   id: number,
+  actionVersion: string,
   action: 'approve' | 'reject',
   note?: string,
 ): Promise<Contract> {
   return http.post<Contract>(`/competitions/${cid}/contracts/${id}/modify/review`, {
+    actionVersion,
     action,
     note,
   })
@@ -101,10 +104,12 @@ export function submitContractChanges(
 export function reviewBackfill(
   cid: number | string,
   id: number,
+  actionVersion: string,
   action: 'approve' | 'reject',
   note?: string,
 ): Promise<Contract> {
   return http.post<Contract>(`/competitions/${cid}/contracts/${id}/backfill/review`, {
+    actionVersion,
     action,
     note,
   })

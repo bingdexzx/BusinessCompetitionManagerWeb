@@ -192,9 +192,12 @@ class CompetitionLifecycleTests(TransactionTestCase):
         self.api('contracts', contract, who='buyer', status=403)
         draft = self.api('contracts', contract, who='manager')
         path = f"contracts/{draft['id']}"
-        self.assertEqual(self.api(path + '/submit', {}, who='manager')['status'], 'PENDING_PARTY')
-        self.api(path + '/confirm', {'partyRole': 'lender'}, who='manager')
-        posted = self.api(path + '/confirm', {'partyRole': 'borrower'}, who='manager')
+        pending = self.api(path + '/submit', {}, who='manager')
+        self.assertEqual(pending['status'], 'PENDING_PARTY')
+        confirm = {'actionVersion': pending['actionVersion']}
+        first = self.api(path + '/confirm', confirm, who='manager')
+        self.api(path + '/confirm', confirm, who='manager', status=409)
+        posted = self.api(path + '/confirm', {'actionVersion': first['actionVersion']}, who='manager')
         self.assertEqual(posted['status'], 'POSTED', posted)
         self.assertTrue(posted['unifiedNumber'])
         cash = dict(CompanyFieldValue.objects.using(ALIAS).filter(

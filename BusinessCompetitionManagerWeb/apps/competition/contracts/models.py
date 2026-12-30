@@ -81,6 +81,22 @@ class Contract(models.Model):
             ),
         ]
 
+    @property
+    def action_version(self):
+        """锁内校验的单次操作版本，重新提交同一申请也会更新。"""
+        parts = [self.pk, self.status, self.round_no, self.updated_at.isoformat()]
+        if self.status == self.Status.PENDING_PARTY:
+            parties = sorted(self.parties, key=lambda p: p.get('confirmOrder', 0))
+            index = self.pending_party_index
+            if index < len(parties):
+                party = parties[index]
+                parts.extend([index, party.get('role'), party.get('companyId')])
+        elif self.status in (self.Status.MOD_APPLYING, self.Status.MOD_REVIEWING):
+            mod = self.mod_requests.filter(status__in=['APPLYING', 'SUBMITTED']).order_by('-pk').first()
+            if mod:
+                parts.extend([mod.pk, mod.status, mod.updated_at.isoformat()])
+        return ':'.join(map(str, parts))
+
     def __str__(self):
         return f'{self.unified_number or self.contract_type_key} [{self.status}]'
 

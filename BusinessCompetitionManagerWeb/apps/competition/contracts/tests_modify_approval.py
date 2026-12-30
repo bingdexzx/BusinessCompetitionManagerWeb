@@ -58,6 +58,18 @@ class ModifyContentApprovalTests(CompetitionTestCase):
                 self.contract, user=self.reviewer, inputs={'amount': amount})
         self.contract.refresh_from_db()
 
+    def test_old_decision_cannot_approve_resubmitted_content(self):
+        self._stage(2)
+        stale = self.contract.action_version
+        engine.review_modify(self.contract, user=self.reviewer, approve=False, expected_version=stale)
+        self._stage(3)
+        with self.assertRaises(engine.ContractConflict):
+            engine.review_modify(self.contract, user=self.reviewer, approve=True, expected_version=stale)
+        self.contract.refresh_from_db()
+        self.assertEqual(self.contract.status, Contract.Status.MOD_REVIEWING)
+        self.assertEqual(self.contract.inputs, {'amount': 1})
+        self.assertFalse(self.contract.effects.exists())
+
     def test_submit_waits_for_review_and_does_not_apply(self):
         self._stage()
         mod = ContractModRequest.objects.get(contract=self.contract)

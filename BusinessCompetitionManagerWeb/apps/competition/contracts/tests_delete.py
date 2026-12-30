@@ -78,6 +78,16 @@ class ContractDeleteTests(CompetitionTestCase):
                 contract.refresh_from_db(using=ALIAS)
                 self.assertEqual(contract.status, state)
 
+    def test_backfill_requires_matching_version(self):
+        contract = self._make_contract(status=Contract.Status.BACKFILL_REVIEW)
+        url = self._url(contract.id) + '/backfill/review'
+        for version in (None, 'old'):
+            response = self.client.post(url, {'action': 'approve', 'actionVersion': version}, format='json')
+            self.assertEqual(response.status_code, 409, response.content)
+        payload = {'action': 'approve', 'actionVersion': contract.action_version}
+        self.assertEqual(self.client.post(url, payload, format='json').status_code, 200)
+        self.assertEqual(self.client.post(url, payload, format='json').status_code, 409)
+
     def test_delete_draft_soft_deletes(self):
         """草稿删除：软删除（置 deleted_at），行仍存在，详情 404，列表不出现。"""
         contract = self._make_contract()

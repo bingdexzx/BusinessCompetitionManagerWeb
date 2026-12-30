@@ -16,7 +16,7 @@ import logging
 from apps.common import context as ctx
 from apps.competition.contracts.audit import write_field_log
 from apps.competition.contracts.errors import (
-    CheckFailedError, ContractError, ContractPermissionError,
+    CheckFailedError, ContractConflict, ContractError, ContractPermissionError,
 )
 from apps.competition.contracts.models import (
     Contract, ContractConfirmation, ContractFieldEffect, ContractModRequest, NumberSequence,
@@ -104,6 +104,7 @@ from .backfill import (  # noqa: F401  (re-export: 兼容既有引用路径)
 )
 from .effects import (  # noqa: F401  (re-export: 兼容既有引用路径)
     _lock_company_field_rows,
+    lock_resources,
     _write_value,
     apply_effects,
     rollback_round,
@@ -126,7 +127,7 @@ def lock_contract(contract: Contract) -> Contract:
         raise ContractError('合同不存在或已删除')
     return locked
 
-def run_locked(contract: Contract, fn):
+def run_locked(contract: Contract, fn, *, expected_version=None):
     """在比赛库事务内锁住合同行后执行 fn(locked)，并把最新状态回写到传入对象。
 
     检查失败留痕（record_check）与业务变更同事务会一起回滚：CheckFailedError 携带
@@ -135,6 +136,8 @@ def run_locked(contract: Contract, fn):
     try:
         with comp_atomic():
             locked = lock_contract(contract)
+            if expected_version is not None and expected_version != locked.action_version:
+                raise ContractConflict('合同或审批内容已变更，请刷新并核对后重新操作')
             result = fn(locked)
             contract.refresh_from_db()
             return result
@@ -239,13 +242,13 @@ def _submit_contract(contract: Contract, *, user):
 def _posting_year(contract):
     """与开关财年用同一把事务锁，普通合同可并行，禁止写入关账期。"""
     from apps.competition.fiscal.models import FiscalYear
-    if contract.is_backfill:
-        return contract.fiscal_year
     connection = transaction.get_connection(ctx.get_competition_alias() or 'default')
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_xact_lock_shared(hashtext('gipfel.fiscal.transition'), 0)")
         if not cursor.fetchone()[0]:
             raise ContractError('正在切换财年，请稍后重试')
+    if contract.is_backfill:
+        return contract.fiscal_year
     opened = FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).order_by('-year').first()
     if contract.fiscal_year_id:
         if not opened or opened.pk != contract.fiscal_year_id:
@@ -255,10 +258,11 @@ def _posting_year(contract):
     return opened
 
 
-def confirm_party(contract: Contract, *, user, party_role=None):
+def confirm_party(contract: Contract, *, user, party_role=None, expected_version=None):
     """T3/T4：参与方按顺序确认（事务内锁合同行，防双击重复确认）。"""
     result = run_locked(
-        contract, lambda c: _confirm_party(c, user=user, party_role=party_role))
+        contract, lambda c: _confirm_party(c, user=user, party_role=party_role),
+        expected_version=expected_version)
     # 先提交签署记录、编号和失败状态，再把执行错误交给接口展示。
     if isinstance(result, ContractError):
         result.signature_saved = True
@@ -311,9 +315,10 @@ def _confirm_party(contract: Contract, *, user, party_role=None):
     contract.save(update_fields=['parties', 'pending_party_index', 'fiscal_year', 'status', 'updated_at'])
     return _auto_number_and_execute(contract)
 
-def reject_party(contract: Contract, *, user, reason: str = ''):
+def reject_party(contract: Contract, *, user, reason: str = '', expected_version=None):
     """T3'：任一方拒绝确认 → 退回草稿（事务内锁合同行）。"""
-    return run_locked(contract, lambda c: _reject_party(c, user=user, reason=reason))
+    return run_locked(contract, lambda c: _reject_party(c, user=user, reason=reason),
+                      expected_version=expected_version)
 
 def _reject_party(contract: Contract, *, user, reason: str = ''):
     """任一参与方拒绝确认 → 退回草稿，发起方可修改后重新提交。
@@ -432,10 +437,11 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
 
     ``recheck_error`` 为再次检查未通过时的错误前缀（首落账 / 修改后重落账文案不同）。
     """
+    posting_fy = _posting_year(contract)
+    lock_resources(contract)
     _assert_no_active_modification(contract)
     if contract.is_backfill:
         _assert_backfill_backup(contract)
-    posting_fy = _posting_year(contract)
     if not contract.fiscal_year_id and posting_fy:
         contract.fiscal_year = posting_fy
         contract.save(update_fields=['fiscal_year', 'updated_at'])
@@ -555,6 +561,7 @@ def _terminate_contract(contract: Contract, *, user, reason: str = ''):
     # 首轮落账的 round_no 是 0，不能拿它当真假判断，只看当前轮次有没有效果
     if contract.effects.filter(round_no=contract.round_no).exists():
         _posting_year(contract)
+        lock_resources(contract, rollback=True)
         rollback_round(contract, operator=user, round_no=contract.round_no)
         rollback_backfill_sync(contract, operator=user)
     open_mods = contract.mod_requests.filter(
@@ -622,6 +629,8 @@ def _request_modify(contract: Contract, *, user, reason: str):
     _posting_year(contract)
     if not (reason or '').strip():
         raise ContractError('申请理由必填')
+    lock_resources(contract)
+    expire_stale_freezes()
     # 同一公司同一时间只允许一个合同处于修改流程（否则两份合同互相冻结、谁也无法落账）
     company_ids = {p.get('companyId') for p in contract.parties if p.get('companyId')}
     if company_ids:
@@ -652,10 +661,11 @@ def _request_modify(contract: Contract, *, user, reason: str):
     )
     return mod
 
-def review_modify(contract: Contract, *, user, approve: bool, note: str = ''):
+def review_modify(contract: Contract, *, user, approve: bool, note: str = '', expected_version=None):
     """T7/T7'：超级管理员审核修改申请（事务内锁合同行）。"""
     return run_locked(
-        contract, lambda c: _review_modify(c, user=user, approve=approve, note=note))
+        contract, lambda c: _review_modify(c, user=user, approve=approve, note=note),
+        expected_version=expected_version)
 
 def _review_modify(contract: Contract, *, user, approve: bool, note: str = ''):
     """超级管理员审核：先审“修改申请”，再审“最终修改内容”。"""
@@ -720,6 +730,7 @@ def _review_modify_content(contract: Contract, *, user, approve: bool, note: str
     _posting_year(contract)
     new_inputs = mod.proposed_inputs if mod.proposed_inputs is not None else contract.inputs
     new_parties = mod.proposed_parties if mod.proposed_parties is not None else contract.parties
+    lock_resources(contract, proposed=new_parties, rollback=True)
     module = load_contract_module(contract)
     problems = _validate_inputs(module, new_parties, new_inputs)
     if problems:
@@ -828,10 +839,11 @@ def _execute_after_modify(contract: Contract):
     _notify_mod_parties(contract, '修改完成，合同已重新落账',
                         f'统一编号 {contract.unified_number}（第 {contract.round_no} 轮）')
 
-def review_backfill(contract: Contract, *, user, approve: bool, note: str = ''):
+def review_backfill(contract: Contract, *, user, approve: bool, note: str = '', expected_version=None):
     """补录审核（事务内锁合同行）。"""
     return run_locked(
-        contract, lambda c: _review_backfill(c, user=user, approve=approve, note=note))
+        contract, lambda c: _review_backfill(c, user=user, approve=approve, note=note),
+        expected_version=expected_version)
 
 def _review_backfill(contract: Contract, *, user, approve: bool, note: str = ''):
     """补录合同需超级管理员审核：通过 → DRAFT 确认链；驳回 → 取消。"""

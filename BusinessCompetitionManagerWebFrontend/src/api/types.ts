@@ -446,6 +446,8 @@ export interface TimelineNode {
 }
 
 export interface Contract {
+  /** 详情或操作响应携带，列表不提供。 */
+  actionVersion?: string
   id: number
   contractTypeKey: string
   pluginVersion: string

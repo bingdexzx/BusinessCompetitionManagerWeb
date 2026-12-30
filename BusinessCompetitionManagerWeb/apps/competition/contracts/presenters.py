@@ -96,6 +96,7 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
     if not thin or with_timeline:
         data['inputs'] = contract.inputs
     if not thin:
+        data['actionVersion'] = contract.action_version
         pending = _pending_modification(contract)
         if pending is not None:
             data['pendingModification'] = pending

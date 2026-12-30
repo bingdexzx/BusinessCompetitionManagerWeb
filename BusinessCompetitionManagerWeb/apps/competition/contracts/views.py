@@ -18,6 +18,7 @@ from apps.common.authority import (
 from apps.competition.audit import services as audit_services
 from apps.competition.contracts import engine
 from apps.competition.contracts.engine import ContractError
+from apps.competition.contracts.errors import ContractConflict
 from apps.competition.contracts.models import Contract, ContractCheck
 from apps.competition.contracts.presenters import _company_map_for, _contract_data
 from apps.common.errors import api_error
@@ -60,7 +61,8 @@ def _check_failure_details(exc) -> dict | None:
 
 def _contract_error(exc, code=400):
     """ContractError → 统一错误响应；带检查留痕的异常在 details 里附带问题清单。"""
-    return api_error(str(exc), code, details=_check_failure_details(exc))
+    return api_error(str(exc), 409 if isinstance(exc, ContractConflict) else code,
+                     details=_check_failure_details(exc))
 
 
 def _visible_contracts(request):
@@ -357,6 +359,7 @@ class ContractConfirmView(ContractWriteView):
             return _error('你无权确认当前参与方', 403)
         try:
             engine.confirm_party(contract, user=request.user,
+                                 expected_version=request.data.get('actionVersion') or '',
                                  party_role=request.data.get('partyRole'))
         except ContractError as exc:
             if contract.status == Contract.Status.EXEC_FAILED and getattr(exc, 'signature_saved', False):
@@ -404,11 +407,12 @@ class ContractRejectView(ContractWriteView):
         contract = get_object_or_404(Contract, pk=pk)
         try:
             engine.reject_party(contract, user=request.user,
+                                expected_version=request.data.get('actionVersion') or '',
                                 reason=request.data.get('reason') or '')
         except engine.ContractPermissionError as exc:
             return _error(str(exc), 403)
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_REJECT', actor=request.user,
                                   target=str(contract.id),
                                   payload={'reason': request.data.get('reason') or ''})
@@ -527,9 +531,10 @@ class ContractModifyReviewView(ContractWriteView):
             'content' if contract.status == Contract.Status.MOD_REVIEWING else 'request')
         try:
             engine.review_modify(contract, user=request.user, approve=approve,
+                                 expected_version=request.data.get('actionVersion') or '',
                                  note=request.data.get('note') or '')
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_MOD_REVIEW', actor=request.user,
                                   target=str(contract.id),
                                   payload={'approve': approve, 'stage': stage})
@@ -571,6 +576,7 @@ class ContractBackfillReviewView(ContractWriteView):
         approve = action == 'approve'
         try:
             engine.review_backfill(contract, user=request.user, approve=approve,
+                                   expected_version=request.data.get('actionVersion') or '',
                                    note=request.data.get('note') or '')
         except ContractError as exc:
             return _contract_error(exc)

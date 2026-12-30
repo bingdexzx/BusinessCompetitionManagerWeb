@@ -86,8 +86,32 @@ def _lock_company_field_rows(company_ids):
     alias = ctx.get_competition_alias() or 'default'
     if not transaction.get_connection(alias).in_atomic_block:
         return
-    list(CompanyFieldValue.objects.filter(
-        company_id__in=company_ids).select_for_update())
+    list(CompanyFieldValue.objects.filter(company_id__in=company_ids)
+         .order_by('company_id', 'pk').select_for_update().values_list('pk', flat=True))
+
+
+def lock_resources(contract, *, proposed=(), rollback=False):
+    """在检查插件前按固定顺序锁定公司、字段和所属区域，修改时覆盖新旧双方。"""
+    from apps.competition.companies.models import Company
+    from apps.competition.regions.models import Region
+    from apps.competition.regions.services import company_region_names
+
+    ids = {p['companyId'] for p in [*contract.parties, *proposed] if p.get('companyId')}
+    regions = set()
+    if rollback:
+        for company, region in contract.effects.filter(round_no=contract.round_no).values_list(
+                'company_id', 'region_id'):
+            ids.add(company)
+            if region:
+                regions.add(region)
+    companies = list(Company.objects.filter(pk__in=ids).order_by('pk').select_for_update())
+    _lock_company_field_rows(ids)
+    names = {name for company in companies for name in company_region_names(company)}
+    if names:
+        regions.update(Region.objects.filter(name__in=names).values_list('pk', flat=True))
+    if regions:
+        list(Region.objects.filter(pk__in=regions).order_by('pk').select_for_update()
+             .values_list('pk', flat=True))
 
 def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
     """落账：单事务内读当前值 → 计算后值 → 写字段值 + 不可变审计 + 字段日志。
