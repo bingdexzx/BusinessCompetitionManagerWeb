@@ -45,7 +45,6 @@ ZONE_LABELS = {'top': '顶部 top', 'bottom': '底部 bottom'}
 BIND_TABLES = ('entity', 'finance')
 BIND_LABELS = {'entity': '实体信息 entity', 'finance': '财务报表 finance'}
 AGGREGATES = ('sum', 'latest', 'average')
-AGG_LABELS = {'sum': '求和 sum', 'latest': '最新 latest', 'average': '平均 average'}
 FIELD_TYPES = ('NUMBER', 'TEXT', 'BOOL', 'DATE')
 
 
@@ -167,8 +166,8 @@ class JsonTab(ttk.Frame):
                 'title': '经营看板',
                 'components': [
                     {
-                        'id': 'cash', 'type': 'number', 'title': '现金合计',
-                        'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'sum'},
+                        'id': 'cash', 'type': 'number', 'title': '现金余额',
+                        'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'latest'},
                     },
                     {'id': 'note', 'type': 'text', 'title': '说明', 'text': '在这里写看板说明'},
                 ],
@@ -293,7 +292,6 @@ class _DashboardVisual(ttk.Frame):
         self.var_field_display = tk.StringVar()
         self.field_display_map: dict[str, str] = {}
         self.field_key_display: dict[str, str] = {}
-        self.var_agg = tk.StringVar(value='latest')
         self.var_max = tk.StringVar()
         self.var_suffix = tk.StringVar()
         self.var_desc = tk.StringVar()
@@ -321,9 +319,6 @@ class _DashboardVisual(ttk.Frame):
             values=[BIND_LABELS[t] for t in BIND_TABLES]))
         add_row('field', '字段键', lambda p: ttk.Combobox(
             p, textvariable=self.var_field_display))
-        add_row('agg', '聚合', lambda p: ttk.Combobox(
-            p, textvariable=self.var_agg, state='readonly',
-            values=[AGG_LABELS[a] for a in AGGREGATES]))
         add_row('max', '上限（gauge）', lambda p: ttk.Entry(p, textvariable=self.var_max))
         add_row('suffix', '单位后缀', lambda p: ttk.Entry(p, textvariable=self.var_suffix))
         add_row('desc', '说明', lambda p: ttk.Entry(p, textvariable=self.var_desc))
@@ -334,7 +329,7 @@ class _DashboardVisual(ttk.Frame):
         self.txt_text.pack(side='left', fill='both', expand=True)
 
         for var in (self.var_id, self.var_title, self.var_type, self.var_zone,
-                    self.var_table, self.var_field, self.var_agg, self.var_max,
+                    self.var_table, self.var_field, self.var_max,
                     self.var_suffix, self.var_desc):
             var.trace_add('write', lambda *a: self._commit_form())
         self.txt_text.bind('<KeyRelease>', lambda e: self._commit_form())
@@ -438,7 +433,7 @@ class _DashboardVisual(ttk.Frame):
         for i, component in enumerate(self._components()):
             bind = component.get('bind') or {}
             text = (f"{bind.get('table', '')} · {bind.get('fieldKey', '')} · "
-                    f"{bind.get('aggregate', '')}" if component.get('type') != 'text' else '（文本）')
+                    "本公司最新值" if component.get('type') != 'text' else '（文本）')
             self.tree.insert('', 'end', iid=str(i), values=(
                 component.get('id', ''), component.get('type', ''),
                 component.get('title', ''), component.get('zone', 'top'), text))
@@ -485,7 +480,6 @@ class _DashboardVisual(ttk.Frame):
             self.var_field.set(field_key)
             self.var_field_display.set(
                 self.field_key_display.get(field_key, field_key))
-            self.var_agg.set(AGG_LABELS.get(str(bind.get('aggregate') or 'latest'), '最新 latest'))
             self.var_max.set(_fmt(bind.get('max')))
             self.var_suffix.set(str(component.get('suffix') or ''))
             self.var_desc.set(str(component.get('description') or ''))
@@ -509,7 +503,7 @@ class _DashboardVisual(ttk.Frame):
 
     def _sync_visibility(self, component_type):
         """按组件类型显示/隐藏属性行，并保持固定顺序（pack 重新装回会排到末尾）。"""
-        order = ('id', 'title', 'type', 'zone', 'table', 'field', 'agg',
+        order = ('id', 'title', 'type', 'zone', 'table', 'field',
                  'max', 'suffix', 'desc')
         for key in order:
             self.rows[key][0].pack_forget()
@@ -517,7 +511,7 @@ class _DashboardVisual(ttk.Frame):
         for key in order:
             if key == 'max':
                 visible = component_type == 'gauge'
-            elif key in ('table', 'field', 'agg', 'suffix'):
+            elif key in ('table', 'field', 'suffix'):
                 visible = component_type != 'text'
             else:
                 visible = True
@@ -617,8 +611,7 @@ class _DashboardVisual(ttk.Frame):
             bind['table'] = {v: k for k, v in BIND_LABELS.items()}.get(
                 self.var_table.get(), 'finance')
             bind['fieldKey'] = self.var_field.get().strip()
-            bind['aggregate'] = {v: k for k, v in AGG_LABELS.items()}.get(
-                self.var_agg.get(), 'latest')
+            bind['aggregate'] = 'latest'
             if component_type == 'gauge':
                 raw_max = self.var_max.get().strip()
                 if raw_max:
@@ -774,7 +767,7 @@ class _DashboardVisual(ttk.Frame):
                         problems.append(f'{scope}：组件 {label} 的 bind.table 非法')
                     if not str(bind.get('fieldKey') or '').strip():
                         problems.append(f'{scope}：组件 {label} 未绑定字段键')
-                    if bind.get('aggregate') not in AGGREGATES:
+                    if bind.get('aggregate', 'latest') not in AGGREGATES:
                         problems.append(f'{scope}：组件 {label} 的 bind.aggregate 非法')
                 if str(component.get('zone') or 'top') not in ZONES:
                     problems.append(f'{scope}：组件 {label} 的 zone 非法')
