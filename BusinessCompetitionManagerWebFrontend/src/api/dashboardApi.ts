@@ -4,6 +4,7 @@ import { http } from './client'
 export interface DashboardBind {
   table: 'entity' | 'finance'
   fieldKey: string
+  /** 兼容旧包。每个组件只取所属公司自身的最新值。 */
   aggregate?: 'sum' | 'latest' | 'average'
   max?: number
 }
@@ -21,9 +22,9 @@ export interface DashboardComponent {
 
 export interface DashboardLayout {
   title: string
-  /** 通用区（「全部」页签，聚合全部可操作公司） */
+  /** 无专属组件时使用的通用公司模板 */
   components: DashboardComponent[]
-  /** 按产业分屏：产业key → 该产业专属布局（只聚合该产业公司、绑定该产业字段） */
+  /** 产业键对应的公司模板，同一产业的各家公司独立渲染 */
   industries?: Record<string, { title?: string; components: DashboardComponent[] }>
   updatedAt: string
 }
