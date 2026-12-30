@@ -243,7 +243,7 @@ const jobMessage = ref('')
 async function startSettlement(): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      '确定开始结算？将按当前评分准则计算各公司得分与名次；奖项需在下方「奖项发放」中人工发放。'
+      '确定开始结算？仅计算权重大于 0 的指标，缺失或无效的指标值会阻止结算；奖项需在下方「奖项发放」中人工发放。'
       + '\n结算在后台执行，页面会显示进度。',
       '开始结算',
       {
@@ -671,6 +671,12 @@ onMounted(() => {
           </div>
         </div>
       </template>
+      <el-alert
+        v-if="result?.incompleteDetail"
+        type="warning"
+        title="本次历史结算有同名指标，无法还原其分项得分。已隐藏受影响的明细，总分和名次保持原记录。"
+        :closable="false"
+      />
       <div v-loading="resultLoading">
         <div v-if="resultLoading && !result" class="result-skeleton">
           <div v-for="i in 3" :key="i" class="skeleton skeleton-card" />
@@ -988,6 +994,7 @@ onMounted(() => {
           </el-form-item>
           <el-form-item label="权重">
             <el-input-number v-model="form.weight" :min="0" :step="0.1" style="width: 100%" />
+            <span>权重为 0 时不参与试算和结算</span>
           </el-form-item>
         </template>
         <template v-else>

@@ -89,3 +89,55 @@ class SettlementPreviewTests(CompetitionTestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0][0], 1)
         self.assertEqual(rows[0][1], '乙公司')
+
+    def _post(self, action, **data):
+        return self.client.post(f'/api/competitions/{self.cid}/settlement/{action}',
+                                data, format='json', HTTP_HOST='127.0.0.1')
+
+    def test_weight_validation(self):
+        data = {'name': '成本', 'fieldKey': 'cost'}
+        for value in (0, '0', 1):
+            response = self._post('config', **data, **({} if value == 1 else {'weight': value}))
+            self.assertEqual(response.status_code, 201)
+            ctx.set_competition_context(self.cid, ALIAS)
+            self.assertEqual(ScoringCriterion.objects.get(pk=response.json()['id']).weight, float(value))
+        for value in (-1, 'NaN', 'Infinity', None, True):
+            self.assertEqual(self._post('config', **data, weight=value).status_code, 400)
+
+    def test_no_effective_rules_and_missing_values(self):
+        ScoringCriterion.objects.update(weight=0)
+        for action in ('preview', 'run'):
+            self.assertEqual(self._post(action).status_code, 400)
+        ctx.set_competition_context(self.cid, ALIAS)
+        ScoringCriterion.objects.update(weight=1, direction='LOWER_BETTER')
+        CompanyFieldValue.objects.filter(value=100).delete()
+        for action in ('preview', 'run'):
+            response = self._post(action)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn('revenue', str(response.data))
+        ctx.set_competition_context(self.cid, ALIAS)
+        self.assertFalse(SettlementRun.objects.exists())
+
+    def test_duplicate_names_and_zero_weight(self):
+        ScoringCriterion.objects.create(name='营收', field_key='revenue', weight=2)
+        ScoringCriterion.objects.create(name='未填', field_key='missing', weight=0)
+        first = self._post('preview').json()['entries'][0]
+        self.assertEqual(first['score'], 300)
+        self.assertEqual([v['score'] for v in first['detail'].values()], [100, 200])
+        self.assertEqual(self._post('run').status_code, 201)
+        base = f'/api/competitions/{self.cid}/settlement/'
+        result = self.client.get(base + 'result', HTTP_HOST='127.0.0.1').json()
+        self.assertEqual(result['entries'][0], first)
+        report = self.client.get(base + 'export', HTTP_HOST='127.0.0.1')
+        sheet = load_workbook(BytesIO(report.content)).active
+        self.assertEqual([cell.value for cell in sheet[2]][2:], [300, 100, 200])
+
+    def test_legacy_result_does_not_repeat_overwritten_detail(self):
+        criteria = [{'id': i, 'name': name, 'weight': 1}
+                    for i, name in enumerate(['成本', '成本', '营收'])]
+        SettlementRun.objects.create(status='SUCCESS', criteria_snapshot=criteria, result={
+            'entries': [{'detail': {'成本': {'score': 10}, '营收': {'score': 20}}}]})
+        response = self.client.get(f'/api/competitions/{self.cid}/settlement/result',
+                                   HTTP_HOST='127.0.0.1').json()
+        self.assertTrue(response['incompleteDetail'])
+        self.assertEqual(response['entries'][0]['detail'], {'营收': {'score': 20}})

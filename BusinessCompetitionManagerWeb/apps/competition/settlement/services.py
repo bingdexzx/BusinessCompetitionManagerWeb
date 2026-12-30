@@ -4,6 +4,7 @@
 """
 
 import logging
+import math
 
 from django.db import transaction
 from django.db.models import Q
@@ -26,57 +27,73 @@ class AwardError(Exception):
     """奖项发放/撤销的业务错误（视图映射为 400）。"""
 
 
-def _company_metric(company: Company, field_key: str, aggregation: str):
-    """取公司在该指标上的聚合值（FINANCE 字段按财年行展开）。"""
-    qs = CompanyFieldValue.objects.filter(
-        company=company, field_key=field_key, fiscal_year__isnull=False,
-    ).order_by('fiscal_year__year')
-    values = []
-    for row in qs:
-        try:
-            values.append(float(row.value))
-        except (TypeError, ValueError):
-            continue
-    if not values:
-        # 无财年行时回退到实体字段值（fiscal_year 为空的行），没有则 0
-        row = CompanyFieldValue.objects.filter(
-            company=company, field_key=field_key, fiscal_year__isnull=True,
-        ).first()
-        try:
-            return float(row.value) if row and row.value is not None else 0.0
-        except (TypeError, ValueError):
-            return 0.0
+class SettlementError(ValueError):
+    """评分配置或数据不足，不能生成有效排名。"""
+
+
+def _metric(values, aggregation):
+    numbers = [float(v) for v in values if not isinstance(v, bool)]
+    if not numbers or len(numbers) != len(values) or not all(map(math.isfinite, numbers)):
+        raise ValueError
     if aggregation == ScoringCriterion.Aggregation.LATEST:
-        return values[-1]
-    if aggregation == ScoringCriterion.Aggregation.AVERAGE:
-        return sum(values) / len(values)
-    return sum(values)
+        return numbers[-1]
+    total = math.fsum(numbers)
+    return total / len(numbers) if aggregation == ScoringCriterion.Aggregation.AVERAGE else total
 
 
 def _compute_settlement():
-    """结算计算（不落库）：返回 (criteria, scored)。试算与正式结算共用同一套算法。"""
-    criteria = [c for c in ScoringCriterion.objects.all() if c.enabled]
+    criteria = list(ScoringCriterion.objects.filter(enabled=True))
+    for c in criteria:
+        if (not math.isfinite(c.weight) or c.weight < 0
+                or c.direction not in ScoringCriterion.Direction.values
+                or c.aggregation not in ScoringCriterion.Aggregation.values):
+            raise SettlementError(f'请检查评分准则「{c.name}」的权重、方向与聚合方式')
+    criteria = [c for c in criteria if c.weight > 0]
+    if not criteria:
+        raise SettlementError('请至少启用一项权重大于 0 的评分准则')
     companies = list(Company.objects.filter(status=Company.Status.ACTIVE))
+    if not companies:
+        raise SettlementError('没有可参与结算的公司')
 
-    raw = {}
-    for company in companies:
-        raw[company.id] = {
-            c.id: _company_metric(company, c.field_key, c.aggregation) for c in criteria
-        }
+    # 财年序列优先，仅在完全没有财年行时读取实体值。
+    rows = CompanyFieldValue.objects.filter(
+        company_id__in=[co.id for co in companies], field_key__in=[c.field_key for c in criteria],
+    ).order_by('fiscal_year__year').values_list('company_id', 'field_key', 'fiscal_year_id', 'value')
+    annual, entity = {}, {}
+    for cid, key, year, value in rows:
+        target = entity if year is None else annual
+        target.setdefault((cid, key), []).append(value)
+    raw, bounds = {}, {}
+    for c in criteria:
+        values = {}
+        for co in companies:
+            key = (co.id, c.field_key)
+            series = annual.get(key, entity.get(key, []))
+            try:
+                values[co.id] = _metric(series, c.aggregation)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise SettlementError(
+                    f'「{co.name}」的「{c.name}」（{c.field_key}）缺失或数值无效，请核对后重试') from exc
+        raw[c.id] = values
+        bounds[c.id] = min(values.values()), max(values.values())
 
     scored = []
     for company in companies:
         total, detail = 0.0, {}
         for c in criteria:
-            values = [raw[co.id][c.id] for co in companies]
-            lo, hi = min(values), max(values)
-            norm = 0.5 if hi == lo else (raw[company.id][c.id] - lo) / (hi - lo)
+            lo, hi = bounds[c.id]
+            value = raw[c.id][company.id]
+            if not math.isfinite(hi - lo):
+                raise SettlementError(f'「{c.name}」的数值超出计算范围')
+            norm = 0.5 if hi == lo else (value - lo) / (hi - lo)
             if c.direction == ScoringCriterion.Direction.LOWER_BETTER:
                 norm = 1 - norm
             contrib = c.weight * norm * 100
             total += contrib
-            detail[c.name] = {
-                'value': raw[company.id][c.id], 'normalized': round(norm, 4),
+            if not math.isfinite(total):
+                raise SettlementError('评分总分超出范围，请检查权重')
+            detail[str(c.id)] = {
+                'value': value, 'normalized': round(norm, 4),
                 'weight': c.weight, 'score': round(contrib, 2),
             }
         scored.append({'company': company, 'score': round(total, 2), 'detail': detail})
@@ -105,7 +122,7 @@ def preview_settlement() -> dict:
     criteria, scored = _compute_settlement()
     return {
         'criteria': [
-            {'id': c.id, 'name': c.name, 'fieldKey': c.field_key,
+            {'id': c.id, 'detailKey': str(c.id), 'name': c.name, 'fieldKey': c.field_key,
              'aggregation': c.aggregation, 'direction': c.direction, 'weight': c.weight}
             for c in criteria
         ],
@@ -123,7 +140,7 @@ def run_settlement(*, competition, user=None) -> SettlementRun:
         run = SettlementRun.objects.create(
             status=SettlementRun.Status.SUCCESS,
             criteria_snapshot=[
-                {'id': c.id, 'name': c.name, 'fieldKey': c.field_key,
+                {'id': c.id, 'detailKey': str(c.id), 'name': c.name, 'fieldKey': c.field_key,
                  'aggregation': c.aggregation,
                  'direction': c.direction, 'weight': c.weight}
                 for c in criteria

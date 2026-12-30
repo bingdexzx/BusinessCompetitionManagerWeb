@@ -753,6 +753,7 @@ export interface SettlementPreview {
 }
 
 export interface SettlementResult {
+  incompleteDetail?: boolean
   run: { id: number; createdAt: string; criteria: unknown[] } | null
   entries: SettlementEntry[]
 }

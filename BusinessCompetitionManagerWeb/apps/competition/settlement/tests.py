@@ -63,6 +63,8 @@ class SettlementAwardTests(CompetitionTestCase):
         # 无队伍公司（用于集体奖拒绝分支）
         self.lonely = Company.objects.create(name='乙公司')
 
+        for company in (self.company, self.lonely):
+            CompanyFieldValue.objects.create(company=company, field_key='revenue', value=0, version=1)
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
 
@@ -92,7 +94,7 @@ class SettlementAwardTests(CompetitionTestCase):
 
         run = SettlementRun.objects.get(pk=resp.json()['runId'])
         entries = run.result['entries']
-        self.assertEqual(len(entries), 4)  # 含 setUp 里的甲/乙公司（营收缺失 → 0）
+        self.assertEqual(len(entries), 4)  # 含 setUp 里的甲/乙公司（营收为 0）
         by_name = {e['companyName']: e for e in entries}
         # min-max 归一：营收 0/0/100/300 → 低营收归一 1/3 → 33.33，高营收 1.0 → 100
         self.assertEqual(by_name['高营收']['score'], 100.0)

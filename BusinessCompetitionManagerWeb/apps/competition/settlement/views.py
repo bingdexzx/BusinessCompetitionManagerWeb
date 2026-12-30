@@ -11,6 +11,9 @@
 个人获奖记录与电子奖牌经 ``/api/me/awards``、``/api/me/medals`` 在个人档案查看。
 """
 
+import math
+from collections import Counter
+
 from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
@@ -97,16 +100,22 @@ class ScoringConfigView(APIView):
             field_key = (request.data.get('fieldKey') or '').strip()
             if not name or not field_key:
                 return _err('准则名称与字段键必填')
+            if len(name) > 100 or len(field_key) > 64:
+                return _err('准则名称最长 100 字，字段键最长 64 字')
+            raw_weight = request.data.get('weight', 1.0)
             try:
-                weight = float(request.data.get('weight') or 1.0)
-            except (TypeError, ValueError):
+                weight = float(raw_weight)
+            except (TypeError, ValueError, OverflowError):
                 return _err('权重必须是数字')
+            if isinstance(raw_weight, bool) or not math.isfinite(weight) or weight < 0:
+                return _err('权重必须是非负有限数字')
+            aggregation = request.data.get('aggregation', ScoringCriterion.Aggregation.SUM)
+            direction = request.data.get('direction', ScoringCriterion.Direction.HIGHER_BETTER)
+            if aggregation not in ScoringCriterion.Aggregation.values or direction not in ScoringCriterion.Direction.values:
+                return _err('聚合方式或评分方向无效')
             item = ScoringCriterion.objects.create(
-                name=name, field_key=field_key,
-                aggregation=request.data.get('aggregation') or ScoringCriterion.Aggregation.SUM,
-                direction=request.data.get('direction') or ScoringCriterion.Direction.HIGHER_BETTER,
-                weight=weight,
-            )
+                name=name, field_key=field_key, aggregation=aggregation,
+                direction=direction, weight=weight)
             return Response({'id': item.id}, status=201)
 
         # 奖项定义
@@ -153,6 +162,33 @@ class ScoringConfigDeleteView(APIView):
 # ---------------------------------------------------------------- 结算
 
 
+def _score_columns(criteria):
+    """新快照按 ID 查分，旧快照按名称查分。同名旧列无法还原，禁止重复显示。"""
+    counts = Counter(c['name'] for c in criteria)
+    labels = set(counts)
+    columns = []
+    for c in criteria:
+        name = c['name']
+        label = name
+        if counts[name] > 1:
+            label = f"#{c['id']} {name}"
+            while label in labels:
+                label = '#' + label
+            labels.add(label)
+        key = c.get('detailKey', name)
+        if 'detailKey' not in c and counts[name] > 1:
+            key = None
+        columns.append((label, key, c['weight']))
+    return columns
+
+
+def _display_entries(entries, columns):
+    # 保留页面使用的名称键，持久化明细使用稳定的准则 ID。
+    return [{**e, 'detail': {
+        label: e['detail'][key] for label, key, _ in columns if key in e['detail']
+    }} for e in entries]
+
+
 class SettlementRunView(APIView):
     """开始结算（只计算得分与名次；奖项另行人工发放）。"""
 
@@ -161,8 +197,11 @@ class SettlementRunView(APIView):
     def post(self, request, cid):
         if not can_manage_competition(request.user, cid):
             return _err('仅超级管理员可操作', 403)
-        run = settlement_services.run_settlement(
-            competition=_competition(cid), user=request.user)
+        try:
+            run = settlement_services.run_settlement(
+                competition=_competition(cid), user=request.user)
+        except settlement_services.SettlementError as exc:
+            return _err(str(exc))
         return Response({'runId': run.id, 'status': run.status}, status=201)
 
 
@@ -175,7 +214,12 @@ class SettlementPreviewView(APIView):
         denied = _manager_only(request, cid)
         if denied:
             return denied
-        return Response(settlement_services.preview_settlement())
+        try:
+            data = settlement_services.preview_settlement()
+        except settlement_services.SettlementError as exc:
+            return _err(str(exc))
+        data['entries'] = _display_entries(data['entries'], _score_columns(data['criteria']))
+        return Response(data)
 
 
 class SettlementExportView(APIView):
@@ -195,8 +239,9 @@ class SettlementExportView(APIView):
         from apps.common.xlsx import xlsx_response
 
         criteria = run.criteria_snapshot or []
+        columns = _score_columns(criteria)
         headers = ['名次', '公司', '总分'] + [
-            f"{c.get('name') or c.get('fieldKey')}（权重 {c.get('weight')}）" for c in criteria
+            f'{label}（权重 {weight}）' for label, _, weight in columns
         ]
         rows = []
         for entry in (run.result or {}).get('entries') or []:
@@ -206,7 +251,8 @@ class SettlementExportView(APIView):
                 entry.get('companyName'),
                 entry.get('score'),
             ] + [
-                (detail.get(c.get('name')) or {}).get('score') for c in criteria
+                detail[key]['score'] if key in detail else '历史明细缺失'
+                for _, key, _ in columns
             ])
         return xlsx_response(
             filename=f'结算报告-{run.id}.xlsx', sheet='结算',
@@ -225,10 +271,12 @@ class SettlementResultView(APIView):
         run = SettlementRun.objects.filter(status=SettlementRun.Status.SUCCESS).first()
         if run is None:
             return Response({'run': None, 'entries': []})
+        columns = _score_columns(run.criteria_snapshot or [])
         return Response({'run': {
             'id': run.id, 'createdAt': run.created_at.isoformat(),
             'criteria': run.criteria_snapshot,
-        }, 'entries': (run.result or {}).get('entries') or []})
+        }, 'entries': _display_entries((run.result or {}).get('entries') or [], columns),
+            'incompleteDetail': any(key is None for _, key, _ in columns)})
 
 
 class AwardListView(APIView):
