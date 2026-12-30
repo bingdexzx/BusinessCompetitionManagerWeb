@@ -84,11 +84,21 @@ def current_open_fiscal_year():
     return FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).order_by('-year').first()
 
 
+def _lock_fiscal_transition():
+    """每场比赛独立数据库。事务锁在首个财年尚无可锁行时也能排斥其他开关请求。"""
+    connection = transaction.get_connection(ctx.get_competition_alias() or 'default')
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock(hashtext('gipfel.fiscal.transition'), 0)")
+        if not cursor.fetchone()[0]:
+            raise FiscalError('正在开启或结束财年，请刷新后重试')
+    # 保留与其他持有财年行锁的业务操作之间的互斥。
+    list(FiscalYear.objects.select_for_update().order_by('id'))
+
+
 def open_fiscal_year(*, user) -> FiscalYear:
     """开启财年（超级管理员）：触发 FY_START 财年定时器字段并生成 OPEN 字段快照。"""
     with comp_atomic():
-        # 行锁串行化开/关财年：检查与创建同事务，防并发开出两个进行中财年
-        list(FiscalYear.objects.select_for_update().order_by('id'))
+        _lock_fiscal_transition()
         if FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).exists():
             raise FiscalError('已有进行中的财年')
         last = FiscalYear.objects.order_by('-year').first()
@@ -113,9 +123,7 @@ def open_fiscal_year(*, user) -> FiscalYear:
 def close_fiscal_year(*, user) -> FiscalYear:
     """结束财年：执行 FY_END 定时器、公司字段备份和 CLOSE 字段快照。"""
     with comp_atomic():
-        # 行锁串行化开/关财年：并发关闭时第二次在这里看到已无进行中财年，
-        # FY_END 定时器/备份/快照不会被重复执行
-        list(FiscalYear.objects.select_for_update().order_by('id'))
+        _lock_fiscal_transition()
         fy = FiscalYear.objects.filter(status=FiscalYear.Status.OPEN).first()
         if fy is None:
             raise FiscalError('没有进行中的财年')

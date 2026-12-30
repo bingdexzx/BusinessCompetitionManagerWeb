@@ -27,6 +27,30 @@ class FiscalYearSequenceTests(CompetitionTestCase):
     def tearDown(self):
         ctx.clear_request_context()
 
+    def test_first_open_excludes_another_connection_before_year_exists(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import connections
+
+        # 当前连接在外层测试事务持锁，另一线程使用独立的 PostgreSQL 连接。
+        with fiscal_services.comp_atomic():
+            fiscal_services._lock_fiscal_transition()
+
+            def competing_open():
+                ctx.set_competition_context(self.cid, self.alias)
+                try:
+                    fiscal_services.open_fiscal_year(user=self.user)
+                finally:
+                    connections.close_all()
+                    ctx.clear_request_context()
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with self.assertRaisesRegex(fiscal_services.FiscalError, '正在开启或结束'):
+                    pool.submit(competing_open).result(timeout=10)
+            self.assertFalse(FiscalYear.objects.exists())
+            self.assertFalse(FiscalFieldSnapshot.objects.exists())
+        self.assertEqual(fiscal_services.open_fiscal_year(user=self.user).year, 0)
+        self.assertEqual(FiscalYear.objects.count(), 1)
+
     def test_first_year_is_zero_then_increments(self):
         first = fiscal_services.open_fiscal_year(user=self.user)
         self.assertEqual(first.year, 0)
