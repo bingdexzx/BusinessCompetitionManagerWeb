@@ -135,11 +135,22 @@ function seqKey(scope: string | number): string {
 }
 
 function loadSeq(scope: string | number): number {
-  return Number(window.localStorage.getItem(seqKey(scope)) || 0)
+  const key = seqKey(scope)
+  // 新标签页只在首次订阅时借用历史进度。其他标签页收到的事件不能替本页确认。
+  const current = window.sessionStorage.getItem(key)
+  if (current !== null) return Number(current)
+  const initial = window.localStorage.getItem(key) || '0'
+  window.sessionStorage.setItem(key, initial)
+  return Number(initial)
 }
 
 function saveSeq(scope: string | number, seq: number): void {
-  if (seq > 0) window.localStorage.setItem(seqKey(scope), String(seq))
+  if (seq <= 0) return
+  const key = seqKey(scope)
+  window.sessionStorage.setItem(key, String(seq))
+  if (seq > Number(window.localStorage.getItem(key) || 0)) {
+    window.localStorage.setItem(key, String(seq))
+  }
 }
 
 function queueResourceEvents(events: ResourceChangeEvent[]): void {

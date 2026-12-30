@@ -42,6 +42,34 @@ describe('useNotifications replay', () => {
     vi.stubGlobal('WebSocket', FakeSocket)
   })
 
+  it('其他标签页推进进度后，本页仍能收到同一条股票删除事件', async () => {
+    const key = 'gipfel:resource-seq:123:42'
+    localStorage.setItem('bcm.userId', '123')
+    localStorage.setItem(key, '10')
+    const { startNotifications, stopNotifications, subscribeCompetition } = await import('../useNotifications')
+    try {
+      subscribeCompetition(42)
+      startNotifications()
+      await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
+      const socket = FakeSocket.instances[0]!
+      socket.onopen?.()
+      expect(sessionStorage.getItem(key)).toBe('10')
+      localStorage.setItem(key, '12')
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'resource:changed', competitionId: 42, seq: 11, resource: 'stock', action: 'deleted',
+        }),
+      } as MessageEvent)
+      await vi.waitFor(() => expect(sessionStorage.getItem(key)).toBe('11'))
+      expect(localStorage.getItem(key)).toBe('12')
+    } finally {
+      stopNotifications()
+      sessionStorage.removeItem(key)
+      localStorage.removeItem(key)
+      localStorage.removeItem('bcm.userId')
+    }
+  })
+
   it('hasMore=true 时带最后一条 seq 继续请求重放', async () => {
     const { startNotifications, stopNotifications } = await import('../useNotifications')
     startNotifications()
