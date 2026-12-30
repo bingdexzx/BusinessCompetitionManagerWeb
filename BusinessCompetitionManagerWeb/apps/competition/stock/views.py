@@ -23,9 +23,9 @@ from apps.common.authority import (
 from apps.common.capabilities import has_capability
 from apps.competition.audit import services as audit_services
 
+from . import scheduling
 from .engine import (
     StockError,
-    advance_round,
     effective_pe,
     random_pe,
     resolve_effective_pbs,
@@ -504,6 +504,28 @@ class OrderItemView(APIView):
         return Response({'id': order.id, 'status': order.status})
 
 
+class AutoAdvanceView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, cid):
+        if not can_manage_competition(request.user, cid):
+            return _error('仅超级管理员可操作', 403)
+        plan = scheduling.StockAdvanceSchedule.objects.filter(competition_id=cid).first()
+        return Response(scheduling.schedule_data(plan))
+
+    def post(self, request, cid):
+        if not can_manage_competition(request.user, cid):
+            return _error('仅超级管理员可操作', 403)
+        enabled = request.data.get('enabled')
+        if not isinstance(enabled, bool):
+            return _error('请选择开启或停止自动推进')
+        try:
+            return Response(scheduling.configure(
+                cid, request.user, enabled, request.data.get('intervalSeconds')))
+        except StockError as exc:
+            return _error(str(exc), exc.status_code)
+
+
 class AdvanceRoundView(APIView):
     """POST /stock/round/advance —— 推进轮次（超级管理员）：单事务撮合+定价+K线+做市商，
     成功后由 engine 广播 stock-updated 信号。
@@ -528,7 +550,7 @@ class AdvanceRoundView(APIView):
             except (TypeError, ValueError):
                 return _error('expectedRound 不是合法整数')
         try:
-            result = advance_round(
+            result = scheduling.manual_advance(
                 competition_id=cid,
                 stock_ids=stock_ids,
                 market_maker=data.get('marketMaker'),

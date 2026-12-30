@@ -77,6 +77,17 @@ class Competition(models.Model):
         self.save(update_fields=['status', 'updated_at'])
 
 
+class StockAdvanceSchedule(models.Model):
+    """每场比赛最多一个推进计划，next_at 为空表示已停止。"""
+
+    competition = models.OneToOneField(Competition, primary_key=True, on_delete=models.CASCADE)
+    interval_seconds = models.PositiveIntegerField(default=60)
+    next_at = models.DateTimeField(null=True, db_index=True)
+    expected_round = models.PositiveIntegerField(default=0)
+    operator_id = models.BigIntegerField()
+    last_error = models.CharField(max_length=240, blank=True)
+
+
 class CompetitionStatusEvent(models.Model):
     """比赛状态变更审计（前进一步、回退、取消都留痕）。"""
 

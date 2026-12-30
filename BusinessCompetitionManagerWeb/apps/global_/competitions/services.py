@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.competition import provisioning
-from apps.global_.competitions.models import Competition, CompetitionStatusEvent
+from apps.global_.competitions.models import Competition, CompetitionStatusEvent, StockAdvanceSchedule
 
 STATUS_ORDER = [
     Competition.Status.CREATED,
@@ -17,6 +17,8 @@ STATUS_ORDER = [
 
 
 def _log_status(competition, *, from_status, to_status, action, actor, note=''):
+    if from_status == Competition.Status.RUNNING and to_status != from_status:
+        StockAdvanceSchedule.objects.filter(competition=competition).update(next_at=None, last_error='')
     CompetitionStatusEvent.objects.create(
         competition=competition,
         from_status=from_status,

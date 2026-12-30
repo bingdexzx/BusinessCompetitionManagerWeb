@@ -21,6 +21,7 @@ from apps.common.testing import repo_root, temporary_dir
 from apps.competition import provisioning
 from apps.competition.industries.models import CompanyFieldValue
 from apps.competition.stock.models import StockHolding
+from apps.competition.stock.scheduling import run_due
 from apps.global_.jobs.services import run_pending
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 
@@ -128,6 +129,7 @@ class CompetitionLifecycleTests(TransactionTestCase):
                 ], cwd=frontend, env=env, timeout=130, check=True)
                 # 页面提交的任务需要 worker，主测试线程只消费本次测试库的队列。
                 while not wait([browser], timeout=0.5).done:
+                    run_due()
                     run_pending()
                 browser.result()
         finally:
@@ -209,7 +211,8 @@ class CompetitionLifecycleTests(TransactionTestCase):
         self.assertIn('E2E', [s['code'] for s in self.api('stock/sync', who='buyer')['stocks']])
         self.api('stock/stocks/E2E', method='delete', who='buyer', status=403)
         self.assertEqual(self.api('fiscal-years/close', {})['status'], 'CLOSED')
-        self.transition('SETTLING')
+        if not BROWSER:
+            self.transition('SETTLING')
         self.api('settlement/run', {}, status=400)
         self.api('settlement/config', {'name': '期末现金', 'fieldKey': 'cash',
                                        'aggregation': 'LATEST', 'weight': 1})

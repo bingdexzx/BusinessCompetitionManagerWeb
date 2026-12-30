@@ -3,7 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, TrendCharts, VideoPlay } from '@element-plus/icons-vue'
+import { Refresh, Timer, TrendCharts, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 // echarts 按需注册，避免全量打包
 import * as echarts from 'echarts/core'
 import { BarChart, CandlestickChart, LineChart } from 'echarts/charts'
@@ -17,6 +17,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { advanceStockRound, getStockCandles, getStockMarket } from '@/api'
 import type { Stock, StockCandle, StockMarketOverview } from '@/api/types'
 import { useStockSync } from '@/composables/useStockSync'
+import { useStockAutoAdvance } from '@/composables/useStockAutoAdvance'
 import { useCountUp, useFlash } from '@/composables/useMotion'
 import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import { useAuthStore } from '@/stores/auth'
@@ -54,6 +55,9 @@ const {
   start,
   stop,
 } = useStockSync(() => props.cid)
+
+const auto = useStockAutoAdvance(() => canManage.value ? props.cid : null, scheduleSync)
+const { enabled, dialog, interval, saving, seconds, warning, plan } = auto
 
 // WS 信号只当触发器，去抖合并成一次增量同步
 useNotifications((message) => {
@@ -475,6 +479,7 @@ watch(selectedStock, (value) => {
 })
 
 async function manualSync(): Promise<void> {
+  void auto.refresh()
   try {
     await syncNow(true)
   } catch (e) {
@@ -485,6 +490,8 @@ async function manualSync(): Promise<void> {
 const advancing = ref(false)
 
 async function onAdvanceRound(): Promise<void> {
+  const cid = props.cid
+  const expectedRound = overviewRound.value
   try {
     await ElMessageBox.confirm(
       '确定推进轮次？将撮合挂单、生成 K 线并推进股票轮次。',
@@ -494,9 +501,10 @@ async function onAdvanceRound(): Promise<void> {
   } catch {
     return
   }
+  if (cid !== props.cid || enabled.value) return
   advancing.value = true
   try {
-    await advanceStockRound(props.cid, round.value || undefined)
+    await advanceStockRound(cid, expectedRound)
     ElMessage.success('轮次已推进')
     await loadMarket()
     await syncNow(false)
@@ -579,14 +587,46 @@ watch(
           v-if="canManage"
           type="primary"
           :loading="advancing"
-          :disabled="noStocks"
+          :disabled="noStocks || enabled || saving"
           @click="onAdvanceRound"
         >
           <el-icon><VideoPlay /></el-icon>
           <span>推进轮次</span>
         </el-button>
+        <template v-if="canManage">
+          <el-button
+            v-if="!enabled"
+            :icon="Timer"
+            :disabled="noStocks || advancing || saving || !plan"
+            @click="dialog = true"
+          >自动推进</el-button>
+          <template v-else>
+            <el-tag :type="seconds < -10 ? 'warning' : 'success'">
+              每 {{ plan?.intervalSeconds }} 秒 ·
+              {{ seconds > 0 ? `下轮还有 ${seconds} 秒` : seconds < -10 ? '等待后台任务，请检查服务' : '等待推进' }}
+            </el-tag>
+            <el-button :icon="VideoPause" type="danger" plain :loading="saving" @click="auto.toggle(false)">
+              停止自动推进
+            </el-button>
+          </template>
+        </template>
       </template>
     </PageHeader>
+    <el-alert v-if="canManage && warning" type="warning" :title="warning" show-icon :closable="false" />
+    <el-dialog v-model="dialog" title="自动推进股票轮次" width="min(420px, 92vw)" append-to-body>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="推进间隔（秒）">
+          <el-input-number v-model="interval" :min="10" :max="86400" :precision="0" :step="10" />
+        </el-form-item>
+      </el-form>
+      比赛进行中可开启。首次推进会等待一个间隔，每轮撮合完成后重新计时。离开页面后仍会继续，进入结算时自动停止。
+      <template #footer>
+        <el-button :disabled="saving" @click="dialog = false">取消</el-button>
+        <el-button type="primary" :disabled="!interval" :loading="saving" @click="auto.toggle(true)">
+          开启自动推进
+        </el-button>
+      </template>
+    </el-dialog>
 
     <div
       class="metric-grid overview-grid anim-fade-in-up"
@@ -726,6 +766,10 @@ watch(
 </template>
 
 <style scoped lang="scss">
+.stock-market-page :deep(.page-actions) {
+  max-width: 100%;
+}
+
 .overview-grid {
   margin-bottom: 16px;
 }

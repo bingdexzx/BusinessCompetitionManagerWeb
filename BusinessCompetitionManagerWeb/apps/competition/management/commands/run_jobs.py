@@ -1,14 +1,17 @@
 """后台任务 worker：把待执行任务跑掉（可挂计划任务，常驻用 --watch）。"""
 
+import logging
 import time
 
 from django.core.management.base import BaseCommand
+from django.db import close_old_connections
 
+from apps.competition.stock.scheduling import run_due
 from apps.global_.jobs import services as job_services
 
 
 class Command(BaseCommand):
-    help = '执行后台任务队列（结算 / 财年开启结束）'
+    help = '执行后台任务队列及到期的股票自动推进计划'
 
     def add_arguments(self, parser):
         parser.add_argument('--limit', type=int, default=5, help='单次最多执行多少个任务')
@@ -21,6 +24,11 @@ class Command(BaseCommand):
         interval = max(float(options.get('interval') or 3.0), 0.5)
 
         while True:
+            close_old_connections()
+            try:
+                run_due()
+            except Exception:
+                logging.getLogger(__name__).exception('检查股票自动推进计划失败')
             jobs = job_services.run_pending(limit=limit)
             for job in jobs:
                 state = job.get_status_display()

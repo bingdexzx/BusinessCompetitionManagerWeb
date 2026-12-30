@@ -22,6 +22,7 @@ urlpatterns = [
     path('competitions/<int:cid>/stock/orders', views.OrderListCreateView.as_view()),
     path('competitions/<int:cid>/stock/orders/<int:pk>', views.OrderItemView.as_view()),
     path('competitions/<int:cid>/stock/round/advance', views.AdvanceRoundView.as_view()),
+    path('competitions/<int:cid>/stock/round/auto', views.AutoAdvanceView.as_view()),
     path('competitions/<int:cid>/stock/market', views.MarketView.as_view()),
     # 同步协议（核心性能项）
     path('competitions/<int:cid>/stock/sync', views.SyncView.as_view()),

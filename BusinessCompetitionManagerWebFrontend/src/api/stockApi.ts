@@ -71,8 +71,27 @@ export function advanceStockRound(
 ): Promise<StockRoundAdvanceResult> {
   return http.post<StockRoundAdvanceResult>(
     `/competitions/${cid}/stock/round/advance`,
-    expectedRound ? { expectedRound } : {},
+    expectedRound !== undefined ? { expectedRound } : {},
   )
+}
+
+export interface StockAutoAdvance {
+  enabled: boolean
+  intervalSeconds: number
+  nextAt: string | null
+  serverTime: string
+  lastError: string
+}
+
+export function getStockAutoAdvance(cid: string) {
+  return http.get<StockAutoAdvance>(`/competitions/${cid}/stock/round/auto`)
+}
+
+export function setStockAutoAdvance(cid: string, enabled: boolean, intervalSeconds?: number) {
+  return http.post<StockAutoAdvance>(`/competitions/${cid}/stock/round/auto`, {
+    enabled,
+    intervalSeconds,
+  })
 }
 
 export function getStockMarket(cid: number | string): Promise<StockMarketOverview> {
