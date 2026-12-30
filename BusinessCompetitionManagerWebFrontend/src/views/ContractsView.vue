@@ -398,6 +398,11 @@ async function submitCreate(): Promise<void> {
   const parties = type.partyRoles
     .filter((p) => createParties.value[p.role] != null)
     .map((p) => ({ role: p.role, companyId: createParties.value[p.role] as number }))
+  const managed = auth.memberships.find((m) => String(m.id) === String(props.cid))?.managedCompanies ?? []
+  if (!auth.isSuperuser && !parties.some((p) => managed.includes(p.companyId))) {
+    ElMessage.warning('至少一方必须是你所辖的公司，其他方可跨辖区选择')
+    return
+  }
 
   creating.value = true
   try {

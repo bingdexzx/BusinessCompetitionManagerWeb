@@ -420,6 +420,8 @@ export type ContractStatus =
   | 'MOD_APPLYING'
   | 'MOD_EDITING'
   | 'MOD_REVIEWING'
+  | 'MOD_SIGNING'
+  | 'TERM_REVIEW'
   | 'EXEC_FAILED'
   | 'CANCELLED'
 
@@ -479,11 +481,20 @@ export interface Contract {
   checks?: ContractCheck[]
   /** 当前进行中的修改流程（含待审核的最终修改内容） */
   pendingModification?: PendingModification
+  versions?: Array<{
+    roundNo: number
+    postedAt: string | null
+    pluginVersion: string
+    inputs: Record<string, unknown>
+    parties: ContractParty[]
+  }>
 }
 
 export interface PendingModification {
   id: number
-  status: 'APPLYING' | 'EDITING' | 'SUBMITTED'
+  status: 'APPLYING' | 'EDITING' | 'SUBMITTED' | 'SIGNING'
+  requestedBy: number
+  isTermination: boolean
   statusLabel: string
   reason: string
   requestedByUsername: string
@@ -492,7 +503,7 @@ export interface PendingModification {
   reviewedAt?: string | null
   reviewNote?: string
   proposedInputs?: Record<string, unknown> | null
-  proposedParties?: Array<{ role: string; companyId: number | null }> | null
+  proposedParties?: ContractParty[] | null
   submittedAt?: string | null
   submittedByUsername?: string
   contentReviewedBy?: number | null

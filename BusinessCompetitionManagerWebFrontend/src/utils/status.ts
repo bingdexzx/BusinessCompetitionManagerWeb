@@ -17,6 +17,8 @@ export const CONTRACT_STATUS_META: Record<string, StatusMeta> = {
   MOD_APPLYING: { label: '修改申请中', type: 'warning' },
   MOD_EDITING: { label: '修改中', type: 'warning' },
   MOD_REVIEWING: { label: '修改内容待审核', type: 'warning' },
+  MOD_SIGNING: { label: '修改待重新签署', type: 'warning' },
+  TERM_REVIEW: { label: '终止待审核', type: 'warning' },
   EXEC_FAILED: { label: '执行失败', type: 'danger' },
   CANCELLED: { label: '已取消', type: 'info' },
 }

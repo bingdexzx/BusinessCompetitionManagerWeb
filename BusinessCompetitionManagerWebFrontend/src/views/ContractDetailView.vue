@@ -10,11 +10,12 @@ import {
   getContract,
   getContractEffects,
   getContractLedger,
-  getTeams,
   requestContractModify,
   retryContractExecution,
   reviewBackfill,
   reviewContractModify,
+  reviewTermination,
+  withdrawContractRequest,
   rejectContract,
   submitContract,
   terminateContract,
@@ -62,7 +63,7 @@ const loaded = ref(false)
 const loadError = ref('')
 const initialLoading = computed(() => !loaded.value)
 // 标签页：审计类标签仅对超级管理员可见（参赛代表只看合同内容）
-type TabKey = 'basic' | 'timeline' | 'checks' | 'effects'
+type TabKey = 'basic' | 'timeline' | 'checks' | 'effects' | 'versions'
 const activeTab = ref<TabKey>('basic')
 async function load(): Promise<void> {
   loading.value = true
@@ -236,6 +237,10 @@ const confirmedPercent = computed(() => {
 })
 const pendingParty = computed<ContractParty | null>(() => {
   const c = contract.value
+  if (c?.status === 'MOD_SIGNING') {
+    const p = pendingParties.value[c.pendingPartyIndex]
+    return p ? { ...p, companyName: companyNameById.value.get(p.companyId ?? -1) || `公司 #${p.companyId}` } : null
+  }
   if (!c || c.status !== 'PENDING_PARTY') return null
   return sortedParties.value[c.pendingPartyIndex] ?? null
 })
@@ -252,6 +257,8 @@ const TRACK_INDEX: Record<string, number> = {
   MOD_APPLYING: 4,
   MOD_EDITING: 4,
   MOD_REVIEWING: 4,
+  MOD_SIGNING: 4,
+  TERM_REVIEW: 4,
   EXEC_FAILED: 3,
   CANCELLED: 4,
 }
@@ -279,7 +286,9 @@ const trackNote = computed(() => {
   }
   if (c.status === 'MOD_APPLYING') return '修改申请中：等待超级管理员审核'
   if (c.status === 'MOD_EDITING') return '修改中：申请方填写最终修改内容，提交后等待超级管理员审核'
-  if (c.status === 'MOD_REVIEWING') return '修改内容待审核：超级管理员审核通过后才会回滚旧效果并重新落账'
+  if (c.status === 'MOD_REVIEWING') return '修改内容通过审核后，新版全部参与方需重新签署。'
+  if (c.status === 'MOD_SIGNING') return `等待${pendingParty.value?.companyName}签署新版，签齐前原合同继续生效。`
+  if (c.status === 'TERM_REVIEW') return `终止申请待审核，原合同继续生效。申请理由：${c.pendingModification?.reason}`
   if (c.status === 'BACKFILL_REVIEW') return '补录合同：等待超级管理员审核后进入确认链'
   if (c.status === 'EXEC_FAILED') return '签署和编号已保留，本次未落账。请核对失败原因后重试执行。'
   if (c.status === 'CANCELLED') return '合同已取消'
@@ -315,7 +324,7 @@ const timelineNodes = computed<DisplayNode[]>(() => {
       at: '',
       title: `等待 ${waiting.companyName || partyRoleLabel(contract.value?.contractTypeKey, waiting.role)} 确认`,
       actor: '—',
-      detail: `按确认顺序第 ${waiting.confirmOrder} 位参与方尚未确认`,
+      detail: `按确认顺序第 ${waiting.confirmOrder + 1} 位参与方尚未确认`,
       waiting: true,
     })
   }
@@ -323,49 +332,19 @@ const timelineNodes = computed<DisplayNode[]>(() => {
 })
 // 权限仅前端预判，最终以后端校验为准
 const canReview = computed(() => auth.isSuperuser)
-/** 合同写操作：仅系统超级管理员 / 管理员；参赛选手只读 */
-const canOperateContract = computed(
-  () =>
-    auth.isSuperuser ||
-    auth.memberships.some((m) => String(m.id) === props.cid && m.identity === 'ADMIN'),
+const membership = computed(() =>
+  auth.memberships.find((m) => String(m.id) === props.cid && m.identity === 'ADMIN'),
 )
-// 管理员：审计信息只到所辖公司（后端按 audit_company_ids 过滤）
-const isCommitteeAdmin = computed(() =>
-  auth.memberships.some(
-    (m) => String(m.id) === props.cid && m.identity === 'ADMIN',
-  ),
-)
-// 「效果与账本」「确认时间线」「检查记录」：参赛代表一律不可见；
-// 系统超级管理员看全部；管理员看所辖公司那部分
-const canViewAudit = computed(() => canReview.value || isCommitteeAdmin.value)
-// 可操作公司：参赛代表=本队公司，管理员=所辖公司；null=未知按放开
-const myCompanyIds = ref<Set<number> | null>(null)
-async function loadMyCompanies(): Promise<void> {
-  try {
-    const teams = await getTeams(props.cid)
-    const uid = auth.user?.id
-    const ids = new Set<number>()
-    for (const team of teams) {
-      if (team.companyId != null && team.members.some((mm) => mm.userId === uid)) {
-        ids.add(team.companyId)
-      }
-    }
-    myCompanyIds.value = ids
-  } catch {
-    myCompanyIds.value = null // 未知：按放开处理，由后端最终校验
-  }
+const canViewAudit = computed(() => canReview.value || !!membership.value)
+function represents(companyId?: number | null): boolean {
+  return auth.isSuperuser || (companyId != null && !!membership.value?.managedCompanies?.includes(companyId))
 }
-const canActForPending = computed(() => {
-  const user = auth.user
-  if (!user) return true
-  if (auth.isSuperuser) return true
-  const m = auth.memberships.find((x) => String(x.id) === props.cid)
-  if (!m) return true
-  const companyId = pendingParty.value?.companyId
-  if (companyId == null) return true
-  if (m.identity === 'ADMIN') return (m.managedCompanies ?? []).includes(companyId)
-  return myCompanyIds.value === null || myCompanyIds.value.has(companyId)
+const canOperateContract = computed(() => {
+  if (canReview.value) return true
+  const parties = contract.value?.status === 'MOD_SIGNING' ? pendingParties.value : contract.value?.parties
+  return !!parties?.some((p) => represents(p.companyId))
 })
+const canActForPending = computed(() => represents(pendingParty.value?.companyId))
 const actionLoading = ref(false)
 async function runAction(action: () => Promise<unknown>, success: string, refreshOnError = false): Promise<void> {
   actionLoading.value = true
@@ -406,6 +385,7 @@ function showCheckFailure(failure: ContractCheckFailure): void {
   ).catch(() => undefined)
 }
 async function doReject(): Promise<void> {
+  const signing = contract.value?.status === 'MOD_SIGNING'
   const version = contract.value?.actionVersion
   if (!version) return
   const result = await ElMessageBox.prompt('请填写拒绝原因（可留空）', '拒绝确认', {
@@ -417,7 +397,7 @@ async function doReject(): Promise<void> {
   if (!result) return
   await runAction(
     () => rejectContract(props.cid, Number(props.id), version, String(result.value ?? '')),
-    '已退回草稿，修改后可重新提交', true,
+    signing ? '已拒签新版，原合同继续生效' : '已退回草稿，修改后可重新提交', true,
   )
 }
 /** 弹窗模式：提交修改 / 编辑草稿（草稿编辑走 PATCH 草稿接口） */
@@ -482,7 +462,7 @@ function submitModifyRequest(): void {
     '修改申请已提交，等待超级管理员审核',
   )
 }
-type ReviewMode = 'modify' | 'modifyContent' | 'backfill'
+type ReviewMode = 'modify' | 'modifyContent' | 'backfill' | 'termination'
 const showReviewDialog = ref(false)
 const reviewVersion = ref('')
 const reviewMode = ref<ReviewMode>('modify')
@@ -492,6 +472,7 @@ const REVIEW_TITLES: Record<ReviewMode, string> = {
   modify: '修改申请审核',
   modifyContent: '修改内容审核',
   backfill: '补录审核',
+  termination: '终止申请审核',
 }
 function openReview(mode: ReviewMode, action: 'approve' | 'reject'): void {
   reviewVersion.value = contract.value?.actionVersion ?? ''
@@ -523,7 +504,9 @@ function submitReview(): void {
   const apiCall =
     reviewMode.value === 'backfill'
       ? () => reviewBackfill(cid, id, version, action, note)
-      : () => reviewContractModify(cid, id, version, action, note)
+      : reviewMode.value === 'termination'
+        ? () => reviewTermination(cid, id, version, action, note)
+        : () => reviewContractModify(cid, id, version, action, note)
   void runAction(apiCall, label, true)
 }
 interface EditField {
@@ -548,6 +531,7 @@ function isValidSelectionId(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
 const showChangesDialog = ref(false)
+const editParties = ref<Array<{ role: string; companyId: number }>>([])
 const editFields = ref<EditField[]>([])
 const editNumbers = ref<Record<string, number | undefined>>({})
 const editBools = ref<Record<string, boolean>>({})
@@ -586,6 +570,8 @@ function kindOfInputType(type: string): EditField['kind'] {
 function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
   changesMode.value = mode
   const pending = contract.value?.pendingModification
+  editParties.value = (pending?.proposedParties ?? contract.value?.parties ?? [])
+    .map((p) => ({ role: p.role, companyId: Number(p.companyId) }))
   const inputs =
     mode === 'changes' && pending?.status === 'EDITING' && pending.proposedInputs
       ? pending.proposedInputs
@@ -770,7 +756,7 @@ function submitChanges(): void {
     return
   }
   void runAction(
-    () => submitContractChanges(props.cid, Number(props.id), { inputs }),
+    () => submitContractChanges(props.cid, Number(props.id), { inputs, parties: editParties.value }),
     '修改内容已提交，等待超级管理员审核',
   )
 }
@@ -778,7 +764,6 @@ onMounted(() => {
   void load()
   void loadEffects()
   void loadLedger()
-  void loadMyCompanies()
 })
 watch(
   () => props.id,
@@ -799,12 +784,24 @@ function onMoreCommand(command: unknown): void {
   }
   if (command === 'delete') void removeContract()
 }
+async function withdraw(): Promise<void> {
+  const version = contract.value?.actionVersion
+  if (!version) return
+  const ok = await ElMessageBox.confirm('撤销后解除冻结，原合同继续生效。', '撤销申请').catch(() => false)
+  if (ok) await runAction(() => withdrawContractRequest(props.cid, Number(props.id), version), '已撤销申请', true)
+}
+const needsApproval = computed(() => !canReview.value && contract.value?.status === 'POSTED')
 async function terminate(): Promise<void> {
+  const version = contract.value?.actionVersion
+  if (!version) return
+  const apply = needsApproval.value
+  const title = apply ? '申请终止' : '终止合同'
   const result = await ElMessageBox.prompt(
-    '终止后合同作废，已落账的字段效果会回滚，合同及历史记录会保留。请填写终止原因（可留空）',
-    '终止合同',
+    apply ? '请填写原因。审批通过前原合同继续生效，相关资源冻结。' : '终止后回滚已落账效果，保留历史记录。请填写终止原因。',
+    title,
     {
-      confirmButtonText: '终止合同',
+      confirmButtonText: title,
+      inputValidator: (value) => (!!value?.trim() && value.length <= 200) || '请填写 1 至 200 字的原因',
       cancelButtonText: '取消',
       inputType: 'textarea',
       inputPlaceholder: '例如：比赛规则调整，该合同不再执行',
@@ -812,8 +809,8 @@ async function terminate(): Promise<void> {
   ).catch(() => null)
   if (!result) return
   await runAction(
-    () => terminateContract(props.cid, Number(props.id), String(result.value ?? '')),
-    '合同已终止',
+    () => terminateContract(props.cid, Number(props.id), version, result.value.trim()),
+    apply ? '已提交终止申请' : '合同已终止', true,
   )
 }
 </script>
@@ -836,7 +833,7 @@ async function terminate(): Promise<void> {
                   {{ statusMeta(contract?.status ?? '').label }}
                 </el-tag>
                 <el-tag v-if="contract?.isBackfill" type="primary" effect="plain">补录</el-tag>
-                <el-tag v-if="contract?.overdue" type="danger" effect="plain">待审批超时</el-tag>
+                <el-tag v-if="contract?.overdue" type="danger" effect="plain">等待处理超时</el-tag>
                 <el-tag v-if="(contract?.roundNo ?? 0) > 0" type="info" effect="plain">
                   第 {{ contract?.roundNo }} 轮
                 </el-tag>
@@ -866,18 +863,25 @@ async function terminate(): Promise<void> {
             <el-button :loading="actionLoading" @click="openDraftEdit">编辑草稿</el-button>
             <el-button type="primary" :loading="actionLoading" @click="doSubmit">提交</el-button>
           </template>
-          <template v-else-if="contract?.status === 'PENDING_PARTY'">
+          <template v-else-if="contract?.status === 'TERM_REVIEW'">
+            <template v-if="canReview">
+              <el-button type="danger" @click="openReview('termination', 'approve')">批准终止</el-button>
+              <el-button @click="openReview('termination', 'reject')">驳回终止</el-button>
+            </template>
+            <span v-else>等待超级管理员审核终止申请</span>
+          </template>
+          <template v-else-if="contract?.status === 'PENDING_PARTY' || contract?.status === 'MOD_SIGNING'">
             <el-button
               type="primary"
               :loading="actionLoading"
               :disabled="!canActForPending"
               @click="doConfirm"
             >
-              确认
+              {{ contract.status === 'MOD_SIGNING' ? '签署新版' : '确认' }}
             </el-button>
             <el-button :loading="actionLoading" @click="doReject">拒绝确认</el-button>
             <span class="action-hint">
-              <template v-if="canActForPending">末方确认后自动编号并落账</template>
+              <template v-if="canActForPending">末方签署后自动落账</template>
               <template v-else>
                 当前不是待确认方「{{
                   pendingParty?.companyName ||
@@ -909,10 +913,10 @@ async function terminate(): Promise<void> {
             <span v-else class="action-hint">待超级管理员审核</span>
           </template>
           <template v-else-if="contract?.status === 'MOD_EDITING'">
-            <el-button type="primary" :loading="actionLoading" @click="openChangesDialog">
+            <el-button type="primary" :loading="actionLoading" @click="openChangesDialog('changes')">
               提交修改
             </el-button>
-            <span class="action-hint">提交后由超级管理员审核最终修改内容，审核通过后才会重新落账</span>
+            <span class="action-hint">审核通过后需新版全部参与方重新签署</span>
           </template>
           <template v-else-if="contract?.status === 'MOD_REVIEWING'">
             <template v-if="canReview">
@@ -945,8 +949,13 @@ async function terminate(): Promise<void> {
             <span v-else class="action-hint">待超级管理员审核</span>
           </template>
           <span v-else class="action-hint">暂无可用操作</span>
+          <el-button
+            v-if="contract?.pendingModification && (canReview || contract.pendingModification.requestedBy === auth.user?.id)"
+            :loading="actionLoading"
+            @click="withdraw"
+          >撤销申请</el-button>
           <el-dropdown
-            v-if="contract && contract.status !== 'CANCELLED' && !(closedOrdinary && (contract.postedAt || contract.status === 'POSTED'))"
+            v-if="contract && !contract.pendingModification && contract.status !== 'CANCELLED' && !(closedOrdinary && (contract.postedAt || contract.status === 'POSTED'))"
             trigger="click"
             class="more-dropdown"
             @command="onMoreCommand"
@@ -955,7 +964,7 @@ async function terminate(): Promise<void> {
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="terminate">
-                  终止合同
+                  {{ needsApproval ? '申请终止' : '终止合同' }}
                 </el-dropdown-item>
                 <el-dropdown-item
                   v-if="canReview && ['DRAFT', 'PENDING_PARTY', 'PENDING_EXEC', 'EXEC_FAILED'].includes(contract.status)"
@@ -1048,12 +1057,12 @@ async function terminate(): Promise<void> {
               </div>
               <el-empty v-else :image-size="72" description="暂无参与方" />
               <div
-                v-if="contract?.status === 'MOD_REVIEWING' && pendingInputEntries.length"
+                v-if="contract?.status === 'MOD_REVIEWING' || contract?.status === 'MOD_SIGNING'"
                 class="pending-mod-block"
               >
                 <div class="block-head">
-                  <h3 class="block-title">待审核的修改内容</h3>
-                  <span class="block-note">通过后才会回滚旧效果并重新落账</span>
+                  <h3 class="block-title">{{ contract.status === 'MOD_SIGNING' ? '待签署的新版内容' : '待审核的修改内容' }}</h3>
+                  <span class="block-note">签齐后才会替换当前版本并重新落账</span>
                 </div>
                 <div class="input-grid">
                   <div
@@ -1072,7 +1081,7 @@ async function terminate(): Promise<void> {
                     </span>
                   </div>
                 </div>
-                <div v-if="pendingPartiesChanged" class="pending-parties">
+                <div v-if="pendingPartiesChanged || contract.status === 'MOD_SIGNING'" class="pending-parties">
                   <span class="input-key">拟修改参与方：</span>
                   <span
                     v-for="party in pendingParties"
@@ -1081,6 +1090,9 @@ async function terminate(): Promise<void> {
                   >
                     {{ partyRoleLabel(contract?.contractTypeKey, party.role) }}：
                     {{ companyNameById.get(party.companyId ?? -1) || `公司 #${party.companyId}` }}
+                    <template v-if="contract.status === 'MOD_SIGNING'">
+                      {{ party.confirmedBy ? '已签署 · ' + party.confirmedBy : '待签署' }}
+                    </template>
                   </span>
                 </div>
               </div>
@@ -1120,6 +1132,26 @@ async function terminate(): Promise<void> {
                 </div>
               </div>
               <el-empty v-else :image-size="72" description="暂无输入项" />
+            </el-tab-pane>
+            <el-tab-pane v-if="canReview && contract?.versions?.length" name="versions" label="生效版本">
+              <el-collapse>
+                <el-collapse-item
+                  v-for="v in contract.versions" :key="v.roundNo"
+                  :title="`第 ${v.roundNo + 1} 版 · ${formatDateTime(v.postedAt)} · 插件 ${v.pluginVersion || '默认'}`"
+                >
+                  <p v-for="p in v.parties" :key="p.role">
+                    {{ partyRoleLabel(contract.contractTypeKey, p.role) }} ·
+                    {{ companyNameById.get(p.companyId ?? -1) || '#' + p.companyId }} ·
+                    {{ p.confirmedBy || '未记录签署人' }} {{ formatDateTime(p.confirmAt) }}
+                  </p>
+                  <div class="input-grid">
+                    <div v-for="(value, key) in v.inputs" :key="key" class="input-item">
+                      <span class="input-key">{{ inputLabel(contract.contractTypeKey, String(key)) }}</span>
+                      <span class="input-value">{{ inputDisplay(String(key), value) }}</span>
+                    </div>
+                  </div>
+                </el-collapse-item>
+              </el-collapse>
             </el-tab-pane>
             <el-tab-pane v-if="canViewAudit" name="timeline" label="确认时间线">
               <el-timeline v-if="timelineNodes.length > 0" class="confirm-timeline">
@@ -1429,7 +1461,10 @@ async function terminate(): Promise<void> {
       append-to-body
     >
       <p v-if="reviewMode === 'modifyContent'" class="review-tip">
-        通过后将按申请方提交的最终内容回滚旧效果并重新落账；驳回后申请方可修改后重新提交。
+        审核通过后需由新版全部参与方重新签署，签齐前原合同继续生效。
+      </p>
+      <p v-if="reviewMode === 'termination'" class="review-tip">
+        申请理由：{{ contract?.pendingModification?.reason }}。批准后将回滚当前合同效果并保留历史。
       </p>
       <el-form>
         <el-form-item label="审核意见">
@@ -1459,6 +1494,13 @@ async function terminate(): Promise<void> {
       append-to-body
     >
       <el-form>
+        <template v-if="changesMode === 'changes'">
+          <el-form-item v-for="p in editParties" :key="p.role" :label="partyRoleLabel(contract?.contractTypeKey, p.role)">
+            <el-select v-model="p.companyId" filterable>
+              <el-option v-for="company in companies" :key="company.id" :label="company.name" :value="company.id" />
+            </el-select>
+          </el-form-item>
+        </template>
         <el-form-item
           v-for="f in editFields"
           :key="f.key"
@@ -1534,7 +1576,7 @@ async function terminate(): Promise<void> {
           <el-input v-else v-model="editTexts[f.key]" />
         </el-form-item>
         <el-empty
-          v-if="editFields.length === 0"
+          v-if="editFields.length === 0 && changesMode === 'draft'"
           :image-size="72"
           description="该合同暂无可修改的数据字段"
         />

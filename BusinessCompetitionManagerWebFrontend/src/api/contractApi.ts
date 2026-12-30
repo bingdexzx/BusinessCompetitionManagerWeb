@@ -57,9 +57,22 @@ export function requestContractModify(
 export function terminateContract(
   cid: number | string,
   id: number,
-  reason?: string,
+  actionVersion: string,
+  reason: string,
 ): Promise<Contract> {
-  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate`, { reason })
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate`, { reason, actionVersion })
+}
+
+export function withdrawContractRequest(cid: string, id: number, actionVersion: string) {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/withdraw`, { actionVersion })
+}
+
+export function reviewTermination(
+  cid: string, id: number, actionVersion: string, action: 'approve' | 'reject', note?: string,
+) {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate/review`, {
+    actionVersion, action, note,
+  })
 }
 
 export function rejectContract(
