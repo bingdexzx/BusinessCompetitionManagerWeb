@@ -9,6 +9,8 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from apps.common import context as ctx
@@ -263,6 +265,42 @@ class SettlementAwardTests(CompetitionTestCase):
                     grant=grant, competition_id=self.cid)
         self.assertEqual(AwardRecord.objects.filter(grant_id=grant.id).count(), 2)
         self.assertTrue(AwardGrant.objects.filter(pk=grant.id).exists())
+
+    def test_collective_write_and_reconciliation_are_batched(self):
+        award = AwardDefinition.objects.create(
+            name='团队奖', kind=AwardDefinition.Kind.COLLECTIVE, medal_level='一等奖')
+        with CaptureQueriesContext(connection) as queries:
+            grant = settlement_services.grant_award(
+                competition=self.competition, award=award, company=self.company)
+        table = AwardRecord._meta.db_table
+        inserts = [q for q in queries if q['sql'].startswith('INSERT') and table in q['sql']]
+        self.assertEqual(len(inserts), 1)
+        records = AwardRecord.objects.filter(grant_id=grant.id)
+        self.assertEqual(records.count(), 2)
+        records.delete()
+        with CaptureQueriesContext(connection) as queries:
+            result = settlement_services.reconcile_award_records(self.cid)
+        self.assertEqual(result['created'], 2)
+        inserts = [q for q in queries if q['sql'].startswith('INSERT') and table in q['sql']]
+        self.assertEqual(len(inserts), 1)
+        self.assertEqual(records.filter(medal__isnull=False).count(), 2)
+        self.assertEqual(settlement_services.reconcile_award_records(self.cid)['created'], 0)
+
+    def test_failed_definition_delete_restores_each_grant(self):
+        award = AwardDefinition.objects.create(name='个人奖', kind=AwardDefinition.Kind.INDIVIDUAL)
+        for user in (self.player, self.mate):
+            settlement_services.grant_award(
+                competition=self.competition, award=award, target_user=user, note=user.username)
+        fields = ('grant_id', 'user_id', 'detail')
+        before = list(AwardRecord.objects.order_by('grant_id').values_list(*fields))
+        with mock.patch.object(AwardDefinition, 'delete', side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                settlement_services.revoke_award_definition(award=award, competition_id=self.cid)
+        self.assertEqual(list(AwardRecord.objects.order_by('grant_id').values_list(*fields)), before)
+
+    def test_candidate_miss_skips_team_and_company_lookup(self):
+        with self.assertNumQueries(1), self.assertNumQueries(0, using=ALIAS):
+            self.assertEqual(settlement_services.list_candidates(self.cid, 'absent-user'), [])
 
     def test_kind_must_match_recipient(self):
         individual = AwardDefinition.objects.create(

@@ -51,7 +51,7 @@ def _compute_settlement():
     criteria = [c for c in criteria if c.weight > 0]
     if not criteria:
         raise SettlementError('请至少启用一项权重大于 0 的评分准则')
-    companies = list(Company.objects.filter(status=Company.Status.ACTIVE))
+    companies = list(Company.objects.filter(status=Company.Status.ACTIVE).only('id', 'name'))
     if not companies:
         raise SettlementError('没有可参与结算的公司')
 
@@ -60,7 +60,7 @@ def _compute_settlement():
         company_id__in=[co.id for co in companies], field_key__in=[c.field_key for c in criteria],
     ).order_by('fiscal_year__year').values_list('company_id', 'field_key', 'fiscal_year_id', 'value')
     annual, entity = {}, {}
-    for cid, key, year, value in rows:
+    for cid, key, year, value in rows.iterator(chunk_size=2000):
         target = entity if year is None else annual
         target.setdefault((cid, key), []).append(value)
     raw, bounds = {}, {}
@@ -75,7 +75,10 @@ def _compute_settlement():
                 raise SettlementError(
                     f'「{co.name}」的「{c.name}」（{c.field_key}）缺失或数值无效，请核对后重试') from exc
         raw[c.id] = values
-        bounds[c.id] = min(values.values()), max(values.values())
+        lo, hi = min(values.values()), max(values.values())
+        if not math.isfinite(hi - lo):
+            raise SettlementError(f'「{c.name}」的数值超出计算范围')
+        bounds[c.id] = lo, hi
 
     scored = []
     for company in companies:
@@ -83,8 +86,6 @@ def _compute_settlement():
         for c in criteria:
             lo, hi = bounds[c.id]
             value = raw[c.id][company.id]
-            if not math.isfinite(hi - lo):
-                raise SettlementError(f'「{c.name}」的数值超出计算范围')
             norm = 0.5 if hi == lo else (value - lo) / (hi - lo)
             if c.direction == ScoringCriterion.Direction.LOWER_BETTER:
                 norm = 1 - norm
@@ -166,12 +167,9 @@ def company_recipient_ids(company: Company | None) -> list:
     """
     if company is None or not company.team_id:
         return []
-    from apps.global_.teams.models import Team
+    from apps.global_.teams.models import TeamMember
 
-    team = Team.objects.filter(pk=company.team_id).first()
-    if team is None:
-        return []
-    return list(team.members.values_list('user_id', flat=True))
+    return list(TeamMember.objects.filter(team_id=company.team_id).values_list('user_id', flat=True))
 
 
 def list_candidates(competition_id: int, keyword: str = '') -> list:
@@ -182,7 +180,6 @@ def list_candidates(competition_id: int, keyword: str = '') -> list:
     qs = (
         CompetitionMembership.objects
         .filter(competition_id=competition_id, is_active=True)
-        .select_related('user')
         .order_by('user__username')
     )
     keyword = (keyword or '').strip()
@@ -190,30 +187,28 @@ def list_candidates(competition_id: int, keyword: str = '') -> list:
         qs = qs.filter(
             Q(user__username__icontains=keyword) | Q(user__display_name__icontains=keyword))
 
-    # 用户 → 所属公司（该比赛内，取其队伍映射的公司；一人多队时取第一个）
-    user_company: dict = {}
-    for uid, company_id in (
-        TeamMember.objects.filter(team__competition_id=competition_id)
-        .values_list('user_id', 'team__company_id')
-    ):
-        if company_id and uid not in user_company:
-            user_company[uid] = company_id
-    names = {
-        c.id: c.name
-        for c in Company.objects.filter(pk__in=set(user_company.values()))
-    }
+    # 先筛选并截取候选人，跨库查询只涉及本页的队伍和公司。
+    candidates = list(qs.values_list(
+        'user_id', 'user__username', 'user__display_name')[:CANDIDATE_LIMIT])
+    if not candidates:
+        return []
+    memberships = TeamMember.objects.filter(
+        team__competition_id=competition_id, user_id__in=[row[0] for row in candidates],
+        team__company_id__isnull=False,
+    ).values_list('user_id', 'team__company_id')
+    user_company = {}
+    for uid, company_id in memberships:
+        user_company.setdefault(uid, company_id)
+    names = dict(Company.objects.filter(
+        pk__in=set(user_company.values())).values_list('id', 'name'))
 
-    out = []
-    for m in qs[:CANDIDATE_LIMIT]:
-        company_id = user_company.get(m.user_id)
-        out.append({
-            'userId': m.user_id,
-            'username': m.user.username,
-            'displayName': m.user.display_name or m.user.username,
-            'companyId': company_id,
-            'companyName': names.get(company_id, '') if company_id else '',
-        })
-    return out
+    return [{
+        'userId': uid,
+        'username': username,
+        'displayName': display_name or username,
+        'companyId': user_company.get(uid),
+        'companyName': names.get(user_company.get(uid), ''),
+    } for uid, username, display_name in candidates]
 
 
 def _medal_for(award: AwardDefinition):
@@ -231,24 +226,31 @@ def _medal_for(award: AwardDefinition):
     return medal
 
 
+def _profile_record(grant, award, competition, medal, user_id, company_name):
+    from apps.global_.profiles.models import AwardRecord
+
+    return AwardRecord(
+        user_id=user_id, competition_id=competition.id, grant_id=grant.id,
+        competition_name=competition.name, team_name=company_name,
+        award_name=award.name, award_kind=award.kind, medal=medal,
+        detail={'source': 'MANUAL', 'awardId': award.id, 'note': grant.note},
+    )
+
+
 def _write_profile_records(*, grant, award, competition, medal, recipients) -> int:
     from apps.global_.profiles.models import AwardRecord
 
-    written = 0
-    for user_id, _user_name, company_name in recipients:
-        AwardRecord.objects.update_or_create(
-            user_id=user_id, competition_id=competition.id, grant_id=grant.id,
-            defaults={
-                'competition_name': competition.name,
-                'team_name': company_name,
-                'award_name': award.name,
-                'award_kind': award.kind,
-                'medal': medal,
-                'detail': {'source': 'MANUAL', 'awardId': award.id, 'note': grant.note},
-            },
-        )
-        written += 1
-    return written
+    # 与 uniq_user_comp_grant 一致。只更新人工发奖字段，保留历史名次、分数及创建时间。
+    records = [
+        _profile_record(grant, award, competition, medal, user_id, company_name)
+        for user_id, _user_name, company_name in recipients
+    ]
+    AwardRecord.objects.bulk_create(
+        records, batch_size=500, update_conflicts=True,
+        unique_fields=['user', 'competition_id', 'grant_id'],
+        update_fields=['competition_name', 'team_name', 'award_name', 'award_kind', 'medal', 'detail'],
+    )
+    return len(records)
 
 
 def grant_award(*, competition, award: AwardDefinition, granted_by=None,
@@ -277,7 +279,7 @@ def grant_award(*, competition, award: AwardDefinition, granted_by=None,
         user_ids = company_recipient_ids(company)
         if not user_ids:
             raise AwardError(f'公司「{company.name}」没有对应队伍成员，无法发放集体奖')
-        users = list(get_user_model().objects.filter(pk__in=user_ids))
+        users = list(get_user_model().objects.filter(pk__in=user_ids).only('id', 'username'))
         recipients = [(u.id, u.username, company.name) for u in users]
         grant_fields = {
             'kind': AwardGrant.Kind.COLLECTIVE,
@@ -362,15 +364,13 @@ def revoke_award_definition(*, award: AwardDefinition, competition_id: int) -> i
     from apps.global_.profiles.models import AwardRecord
 
     award_id = award.pk
-    grants = list(award.grants.select_related('award'))
-    for grant in grants:
-        grant.award = award
-    snapshots = [
-        (grant, list(AwardRecord.objects.filter(
-            competition_id=competition_id, grant_id=grant.id)))
-        for grant in grants
-    ]
     grant_ids = list(award.grants.values_list('id', flat=True))
+    snapshots = {}
+    records = AwardRecord.objects.filter(
+        competition_id=competition_id, grant_id__in=grant_ids,
+    ).values_list('grant_id', 'user_id', 'team_name')
+    for grant_id, user_id, team_name in records:
+        snapshots.setdefault(grant_id, []).append((user_id, '', team_name))
     with transaction.atomic(using='default'):
         removed = _delete_profile_records(competition_id, grant_ids)
     alias = ctx.get_competition_alias() or 'default'
@@ -385,18 +385,13 @@ def revoke_award_definition(*, award: AwardDefinition, competition_id: int) -> i
             live_award = AwardDefinition.objects.using(alias).filter(pk=award_id).first()
             if live_award is not None:
                 competition = Competition.objects.using('default').get(pk=competition_id)
-                for grant, records in snapshots:
-                    live_grant = (AwardGrant.objects.using(alias)
-                                  .filter(pk=grant.pk).first())
-                    if live_grant is None:
-                        continue
+                medal = _medal_for(live_award)
+                for live_grant in AwardGrant.objects.using(alias).filter(pk__in=snapshots.keys()):
                     with transaction.atomic(using='default'):
                         _write_profile_records(
                             grant=live_grant, award=live_award,
-                            competition=competition, medal=_medal_for(live_award),
-                            recipients=[
-                                (row.user_id, '', row.team_name) for row in records
-                            ])
+                            competition=competition, medal=medal,
+                            recipients=snapshots[live_grant.pk])
         except Exception:
             logger.exception('删除奖项定义时恢复档案记录失败 award=%s', award_id)
         raise
@@ -461,27 +456,18 @@ def reconcile_award_records(competition_id: int, *, dry_run: bool = False) -> di
         if remove_ids:
             AwardRecord.objects.using('default').filter(
                 id__in=remove_ids).delete()
+        medals, missing = {}, []
         for grant, user_id in create_rows:
             award = grant.award
-            AwardRecord.objects.using('default').get_or_create(
-                user_id=user_id, competition_id=competition_id,
-                grant_id=grant.id,
-                defaults={
-                    'competition_name': competition.name,
-                    'team_name': (
-                        grant.company.name
-                        if grant.kind == AwardGrant.Kind.COLLECTIVE
-                        and grant.company is not None else ''
-                    ),
-                    'award_name': award.name,
-                    'award_kind': award.kind,
-                    'medal': _medal_for(award),
-                    'detail': {
-                        'source': 'MANUAL', 'awardId': award.id,
-                        'note': grant.note,
-                    },
-                },
-            )
+            if award.medal_level not in medals:
+                medals[award.medal_level] = _medal_for(award)
+            company_name = (grant.company.name if grant.kind == AwardGrant.Kind.COLLECTIVE
+                            and grant.company is not None else '')
+            missing.append(_profile_record(
+                grant, award, competition, medals[award.medal_level], user_id, company_name))
+        # 对账仅补缺，不能覆盖并发写入的档案。
+        AwardRecord.objects.using('default').bulk_create(
+            missing, batch_size=500, ignore_conflicts=True)
     return {
         'created': len(create_rows), 'removed': len(remove_ids),
         'grants': len(grants),

@@ -8,7 +8,9 @@ from rest_framework.test import APIClient
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
+from apps.competition.fiscal.models import FiscalYear
 from apps.competition.industries.models import CompanyFieldValue
+from apps.competition.settlement.services import preview_settlement
 from apps.competition.settlement.models import ScoringCriterion, SettlementRun
 from apps.global_.memberships.models import CompetitionMembership
 from apps.common.testing import CompetitionTestCase
@@ -44,6 +46,33 @@ class SettlementPreviewTests(CompetitionTestCase):
 
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
+
+    def test_preview_query_count_and_annual_aggregation(self):
+        with self.assertNumQueries(3, using=ALIAS):
+            preview_settlement()
+
+        Company.objects.bulk_create([Company(name=f'公司{i}') for i in range(98)])
+        companies = list(Company.objects.order_by('id'))
+        years = [FiscalYear.objects.create(year=i) for i in range(3)]
+        fields = ['revenue'] + [f'field{i}' for i in range(1, 10)]
+        ScoringCriterion.objects.bulk_create([
+            ScoringCriterion(name=key, field_key=key,
+                             aggregation=['SUM', 'LATEST', 'AVERAGE'][i % 3])
+            for i, key in enumerate(fields[1:], 1)
+        ])
+        CompanyFieldValue.objects.bulk_create([
+            CompanyFieldValue(company=company, field_key=key, fiscal_year=year,
+                              value=i + year.year)
+            for i, company in enumerate(companies) for key in fields for year in years
+        ])
+        # 100 家公司、10 项指标、3 个财年，仍只查准则、公司和字段各一次。
+        with self.assertNumQueries(3, using=ALIAS):
+            result = preview_settlement()
+        first, last = result['entries'][0], result['entries'][-1]
+        self.assertEqual((first['rank'], first['score']), (1, 1000))
+        self.assertEqual((last['rank'], last['score']), (100, 0))
+        # 原有实体值不应参与存在财年数据的指标。
+        self.assertEqual([d['value'] for d in last['detail'].values()][:3], [3, 2, 1])
 
     def test_preview_does_not_persist(self):
         response = self.client.post(
