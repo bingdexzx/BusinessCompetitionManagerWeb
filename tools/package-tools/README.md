@@ -78,7 +78,7 @@ python -m bcm_plugin_sdk check --all plugins/
 **dashboard.json（可选）**
 
 - `components[]`：`type ∈ number/gauge/table/text`，`title` 非空；
-- 非 text 组件必须有 `bind.table(entity|finance)`、`bind.fieldKey`、`bind.aggregate(sum|latest|average)`；
+- 非 text 组件必须有 `bind.table(entity|finance)`、`bind.fieldKey`。按公司读取最新值，`bind.aggregate` 缺省为 `latest`，兼容旧包的 `sum` 和 `average`；
 - `industries.<产业key>.components` 的 key 必须对应 INDUSTRY 插件。
 
 **region-fields.json（可选）**

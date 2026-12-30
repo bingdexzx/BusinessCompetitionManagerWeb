@@ -189,8 +189,8 @@ FIELDS: list[IndustryFieldSpec] = [
 DASHBOARD_TEMPLATE = {
     'title': '经营看板',
     'components': [
-        {'id': 'cash', 'type': 'number', 'title': '现金合计',
-         'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'sum'}},
+        {'id': 'cash', 'type': 'number', 'title': '现金余额',
+         'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'latest'}},
         {'id': 'capacity', 'type': 'gauge', 'title': '产能',
          'bind': {'table': 'entity', 'fieldKey': 'capacity',
                   'aggregate': 'latest', 'max': 100}},
@@ -201,7 +201,7 @@ DASHBOARD_TEMPLATE = {
             'title': '示例产业',
             'components': [
                 {'id': 'i_cash', 'type': 'number', 'title': '产业现金',
-                 'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'sum'}},
+                 'bind': {'table': 'finance', 'fieldKey': 'cash', 'aggregate': 'latest'}},
             ],
         },
     },
