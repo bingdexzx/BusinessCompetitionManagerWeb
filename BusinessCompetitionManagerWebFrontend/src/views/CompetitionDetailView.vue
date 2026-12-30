@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -127,19 +127,36 @@ const rollbackTargets = computed(() => {
 })
 
 async function doRollback(target: string): Promise<void> {
+  const cid = props.cid
+  let summary
+  try {
+    summary = await api.getRollbackSummary(cid)
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '无法读取回退前的数据概况，请重试'))
+    return
+  }
+  if (props.cid !== cid) return
   let note = ''
   try {
     const result = await ElMessageBox.prompt(
-      `确认回退到「${statusText(target)}」？回退会留审计记录。`,
+      h('div', [
+        h('strong', `确认将比赛状态回退到「${statusText(target)}」？`),
+        h('p', '回退只改变比赛状态，不会恢复历史经营数据，也不会撤销交易、结算或颁奖。'),
+        h('p', `当前保留 ${summary.companies} 家公司、${summary.contracts} 份合同、${summary.effects} 条合同效果记录、${summary.fiscalYears} 个财年、${summary.settlements} 次结算和 ${summary.grants} 条授奖记录。`),
+        h('p', '本次操作将写入状态审计记录。'),
+      ]),
       '回退比赛状态',
-      { confirmButtonText: '回退', cancelButtonText: '取消', inputPlaceholder: '回退原因（可选）' },
+      { type: 'warning', confirmButtonText: '仅回退状态', cancelButtonText: '取消', inputPlaceholder: '回退原因（可选）' },
     )
     note = result.value || ''
   } catch {
     return
   }
   try {
-    competition.value = await api.rollbackCompetition(props.cid, target, note)
+    if (props.cid !== cid) return
+    const updated = await api.rollbackCompetition(cid, target, note)
+    if (props.cid !== cid) return
+    competition.value = updated
     ElMessage.success(`比赛已回退至「${statusText(target)}」`)
   } catch (err) {
     ElMessage.error(errorMessage(err, '回退失败'))

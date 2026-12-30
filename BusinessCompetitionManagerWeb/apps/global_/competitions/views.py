@@ -197,6 +197,22 @@ class CompetitionRollbackView(APIView):
 
     permission_classes = [IsSystemOrCompetitionSuperAdmin]
 
+    def get(self, request, cid):
+        """状态回退不会还原这些业务记录，供确认框显示当前保留数量。"""
+        from apps.competition.companies.models import Company
+        from apps.competition.contracts.models import Contract, ContractFieldEffect
+        from apps.competition.fiscal.models import FiscalYear
+        from apps.competition.settlement.models import AwardGrant, SettlementRun
+
+        return Response({
+            'companies': Company.objects.count(),
+            'contracts': Contract.objects.count(),
+            'effects': ContractFieldEffect.objects.count(),
+            'fiscalYears': FiscalYear.objects.count(),
+            'settlements': SettlementRun.objects.count(),
+            'grants': AwardGrant.objects.count(),
+        })
+
     def post(self, request, cid):
         competition = get_object_or_404(Competition, pk=cid)
         target = request.data.get('target') or ''

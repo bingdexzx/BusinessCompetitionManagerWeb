@@ -72,6 +72,17 @@ export function transitionCompetition(id: number | string, target: string): Prom
   return http.post<Competition>(`/competitions/${id}/transition`, { target })
 }
 
+export function getRollbackSummary(id: number | string) {
+  return http.get<{
+    companies: number
+    contracts: number
+    effects: number
+    fiscalYears: number
+    settlements: number
+    grants: number
+  }>(`/competitions/${id}/rollback`)
+}
+
 export function rollbackCompetition(
   id: number | string,
   target: string,

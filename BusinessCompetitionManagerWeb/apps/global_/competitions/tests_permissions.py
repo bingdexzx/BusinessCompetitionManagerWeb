@@ -43,6 +43,23 @@ class PermissionMatrixTests(CompetitionTestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.root)
 
+    def test_rollback_summary_is_read_only_and_restricted(self):
+        from apps.competition.fiscal.models import FiscalYear
+        FiscalYear.objects.create(year=0)
+        url = f'/api/competitions/{self.cid}/rollback'
+        client = APIClient()
+        for user in (self.admin, self.player):
+            client.force_authenticate(user)
+            self.assertEqual(client.get(url, HTTP_HOST='127.0.0.1').status_code, 403)
+        client.force_authenticate(self.root)
+        response = client.get(url, HTTP_HOST='127.0.0.1')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            'companies': 1, 'contracts': 1, 'effects': 0, 'fiscalYears': 1,
+            'settlements': 0, 'grants': 0,
+        })
+        self.assertFalse(self.competition.status_events.exists())
+
     def _matrix_url(self):
         return f'/api/competitions/{self.cid}/permissions'
 
