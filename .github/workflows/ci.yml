@@ -67,6 +67,19 @@ jobs:
         working-directory: BusinessCompetitionManagerWeb
         run: ../.venv/bin/python manage.py test --noinput
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: BusinessCompetitionManagerWebFrontend/package-lock.json
+
+      - name: Competition lifecycle (Chromium + Django + PostgreSQL)
+        working-directory: BusinessCompetitionManagerWebFrontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:e2e
+
   frontend:
     name: Frontend (Vue + Vite)
     runs-on: ubuntu-latest

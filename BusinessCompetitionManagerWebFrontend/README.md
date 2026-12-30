@@ -40,7 +40,7 @@ npm run dev          # http://localhost:5173
 | `npm run lint` | oxlint + ESLint（均带 `--fix`） |
 | `npm run format` | Prettier（`src/`） |
 | `npm run test:unit` | Vitest 单元测试（`src/**/__tests__/*.spec.ts`） |
-| `npm run test:e2e` | Playwright（`testDir: ./e2e`；当前 `e2e/` 仅含 `tsconfig.json`，尚无用例） |
+| `npm run test:e2e` | 构建前端并通过 Django 独立测试库运行多角色办赛验收，首次使用见[环境准备](../docs/开发与运维.md#多角色办赛验收) |
 
 ## 目录结构
 
