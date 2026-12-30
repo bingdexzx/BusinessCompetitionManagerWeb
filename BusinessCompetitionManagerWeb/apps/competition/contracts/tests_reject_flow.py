@@ -70,6 +70,20 @@ class RejectFlowTests(CompetitionTestCase):
             captain=user, company_id=company.id)
         return user
 
+    def test_create_requires_at_least_one_managed_company(self):
+        client = APIClient(HTTP_HOST='127.0.0.1')
+        client.force_authenticate(self.buyer_manager)
+        url = f'/api/competitions/{self.cid}/contracts'
+        payload = {'contractTypeKey': 'purchase', 'inputs': {'quantity': 1},
+                   'parties': [{'role': 'buyer', 'companyId': self.seller.pk},
+                               {'role': 'seller', 'companyId': self.seller.pk}]}
+        self.assertEqual(client.post(url, payload, format='json').status_code, 403)
+        payload['parties'][0]['companyId'] = self.buyer.pk
+        with mock.patch.object(engine, 'load_contract_module_simple', return_value=_FakeModule), \
+                mock.patch.object(engine, 'run_check_ex', return_value=([], {})):
+            response = client.post(url, payload, format='json')
+            self.assertEqual(response.status_code, 201, response.content)
+
     def test_reject_returns_to_draft_and_clears_chain(self):
         engine.reject_party(self.contract, user=self.buyer_manager, reason='价格不对')
         self.contract.refresh_from_db()

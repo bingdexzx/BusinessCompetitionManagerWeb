@@ -2,9 +2,9 @@
 
 from django.conf import settings
 
-from django.utils import timezone
 
 from apps.common import context as ctx
+from .freeze import is_overdue
 from apps.common.authority import audit_company_ids
 from apps.common.labels import op_label
 from apps.competition.contracts.models import Contract, ContractModRequest
@@ -79,10 +79,7 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
         'executedAt': contract.executed_at.isoformat() if contract.executed_at else None,
         'postedAt': contract.posted_at.isoformat() if contract.posted_at else None,
         'roundNo': contract.round_no,
-        'overdue': contract.status in ('MOD_APPLYING', 'MOD_REVIEWING', 'BACKFILL_REVIEW')
-        and contract.updated_at is not None
-        and (timezone.now() - contract.updated_at).total_seconds()
-        > settings.CONTRACT_OVERDUE_HOURS * 3600,
+        'overdue': is_overdue(contract),
         'isBackfill': contract.is_backfill,
         'fiscalYearId': contract.fiscal_year_id,
         'fiscalYear': contract.fiscal_year.year if contract.fiscal_year_id else None,
@@ -100,6 +97,11 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
         pending = _pending_modification(contract)
         if pending is not None:
             data['pendingModification'] = pending
+    if with_timeline and viewer and viewer.is_superuser:
+        data['versions'] = [
+            {'roundNo': v.round_no, 'name': v.name, 'pluginVersion': v.plugin_version,
+             'inputs': v.inputs, 'parties': v.parties, 'postedAt': v.posted_at}
+            for v in contract.versions.all()]
     if with_timeline:
         scope = audit_company_ids(viewer, ctx.get_competition_id())
         if scope:
@@ -126,12 +128,15 @@ def _pending_modification(contract: Contract) -> dict | None:
             ContractModRequest.Status.APPLYING,
             ContractModRequest.Status.EDITING,
             ContractModRequest.Status.SUBMITTED,
+            ContractModRequest.Status.SIGNING,
         ],
     ).order_by('-created_at').first()
     if mod is None:
         return None
     return {
         'id': mod.id,
+        'isTermination': mod.is_termination,
+        'requestedBy': mod.requested_by,
         'status': mod.status,
         'statusLabel': mod.get_status_display(),
         'reason': mod.reason,
@@ -246,7 +251,8 @@ def _timeline(contract: Contract, company_ids=None) -> list:
         snapshot = localize_snapshot(c.device_snapshot)
         nodes.append({
             'type': 'CONFIRM', 'at': c.confirmed_at.isoformat(),
-            'title': f'参与方 {role_labels.get(c.party_role, c.party_role)} 确认',
+            'title': (f'修改申请 #{c.modification_id} 重新签署 · ' if c.modification_id else '')
+                     + f'参与方 {role_labels.get(c.party_role, c.party_role)} 确认',
             'actor': c.confirmed_by_username or user_label(c.confirmed_by),
             'detail': f'IP {c.ip or "-"} / 设备 {snapshot.get("browser") or "未知"}',
             'traceId': c.trace_id,
@@ -268,16 +274,22 @@ def _timeline(contract: Contract, company_ids=None) -> list:
             'detail': '再次运行检查通过，合同落账生效',
         })
     for mod in mod_requests:
+        purpose = '终止' if mod.is_termination else '修改'
+        if mod.status == ContractModRequest.Status.CANCELLED:
+            nodes.append({
+                'type': 'REQUEST_CANCELLED', 'at': mod.updated_at.isoformat(),
+                'title': f'{purpose}申请已取消', 'actor': '', 'detail': mod.content_review_note or mod.review_note,
+            })
         nodes.append({
             'type': 'MOD_APPLY', 'at': mod.created_at.isoformat(),
-            'title': f'申请修改（{mod.requested_by_username}）',
+            'title': f'申请{purpose}（{mod.requested_by_username}）',
             'actor': mod.requested_by_username, 'detail': f'理由：{mod.reason}',
         })
         if mod.reviewed_by:
             nodes.append({
                 'type': 'MOD_REVIEW',
                 'at': (mod.reviewed_at or mod.updated_at).isoformat(),
-                'title': '超级管理员审核修改申请：'
+                'title': f'超级管理员审核{purpose}申请：'
                 + ('驳回' if mod.status == ContractModRequest.Status.REJECTED else '通过'),
                 'actor': user_label(mod.reviewed_by), 'detail': mod.review_note,
             })
@@ -292,7 +304,7 @@ def _timeline(contract: Contract, company_ids=None) -> list:
             nodes.append({
                 'type': 'MOD_CONTENT_REVIEW', 'at': mod.content_reviewed_at.isoformat(),
                 'title': '超级管理员审核修改内容：'
-                + ('通过' if mod.status == ContractModRequest.Status.APPROVED else '驳回'),
+                + ('驳回' if mod.status == ContractModRequest.Status.EDITING else '通过'),
                 'actor': user_label(mod.content_reviewed_by),
                 'detail': mod.content_review_note,
             })

@@ -81,6 +81,8 @@ def _contract_basis(contract: Contract):
                 Contract.Status.MOD_APPLYING,
                 Contract.Status.MOD_EDITING,
                 Contract.Status.MOD_REVIEWING,
+                Contract.Status.MOD_SIGNING,
+                Contract.Status.TERM_REVIEW,
             ],
             round_no=F('contract__round_no'),
             region__isnull=True,

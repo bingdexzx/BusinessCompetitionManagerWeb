@@ -81,11 +81,70 @@ class ModifyContentApprovalTests(CompetitionTestCase):
         self.assertEqual(self.contract.round_no, 1)
         self.assertFalse(ContractFieldEffect.objects.filter(contract=self.contract).exists())
 
+    def test_withdraw_releases_freeze_and_preserves_current_version(self):
+        self._stage()
+        engine.withdraw_request(self.contract, user=self.reviewer, expected_version=self.contract.action_version)
+        self.assertEqual(self.contract.status, Contract.Status.POSTED)
+        self.assertEqual(self.contract.inputs, {'amount': 1})
+        self.assertFalse(self.contract.freezes.filter(unfrozen_at=None).exists())
+
+    def test_rejection_during_signing_preserves_active_version(self):
+        self._stage()
+        with mock.patch.object(engine, 'load_contract_module', return_value=_FakeModule):
+            engine.review_modify(self.contract, user=self.reviewer, approve=True)
+        engine.reject_party(self.contract, user=self.reviewer, reason='不接受')
+        self.assertEqual(self.contract.status, Contract.Status.POSTED)
+        self.assertEqual(self.contract.inputs, {'amount': 1})
+        self.assertEqual(self.contract.round_no, 1)
+        self.assertFalse(self.contract.freezes.filter(unfrozen_at=None).exists())
+
+    def test_new_parties_sign_in_sequence_and_last_failure_is_atomic(self):
+        from apps.global_.memberships.models import CompetitionMembership
+        from rest_framework.test import APIClient
+        new = Company.objects.create(name='新供货方')
+        operator = User.objects.create_user(username='new_mgr', email='new_mgr@example.test')
+        CompetitionMembership.objects.create(
+            user=operator, competition=self.competition, identity=CompetitionMembership.Identity.ADMIN,
+            managed_companies=[new.pk])
+        parties = [{'role': 'buyer', 'companyId': self.company.pk},
+                   {'role': 'seller', 'companyId': new.pk, 'confirmedBy': '错误签署人'}]
+        with mock.patch.object(_FakeModule, 'PARTY_ROLES', [{'role': 'buyer'}, {'role': 'seller'}]), \
+                mock.patch.object(engine, 'load_contract_module', return_value=_FakeModule):
+            engine.submit_changes(self.contract, user=self.reviewer, parties=parties)
+            engine.review_modify(self.contract, user=self.reviewer, approve=True)
+            with self.assertRaises(engine.ContractPermissionError):
+                engine.confirm_party(self.contract, user=operator)
+            engine.confirm_party(self.contract, user=self.reviewer)
+            self.assertEqual(len(self.contract.parties), 1)
+            self.assertEqual(self.contract.status, 'MOD_SIGNING')
+            with mock.patch.object(_FakeModule, 'check', return_value=['资金不足']):
+                with self.assertRaises(engine.CheckFailedError):
+                    engine.confirm_party(self.contract, user=operator)
+            self.contract.refresh_from_db()
+            self.assertEqual(self.contract.confirmations.count(), 1)
+            self.assertEqual(self.contract.pending_party_index, 1)
+            self.assertEqual(self.contract.round_no, 1)
+            client = APIClient(HTTP_HOST='127.0.0.1')
+            client.force_authenticate(operator)
+            url = f'/api/competitions/{self.cid}/contracts/{self.contract.id}'
+            response = client.get(url)
+            self.assertEqual(response.status_code, 200, response.content)
+            body = response.json()
+            self.assertNotIn('confirmedBy', body['pendingModification']['proposedParties'][1])
+            response = client.post(url + '/confirm', {'actionVersion': body['actionVersion']}, format='json')
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()['status'], 'POSTED')
+            self.assertEqual(response.json()['parties'][1]['confirmedBy'], 'new_mgr')
+
     def test_approval_applies_final_content(self):
         self._stage()
         with mock.patch.object(engine, 'load_contract_module', return_value=_FakeModule):
             engine.review_modify(
                 self.contract, user=self.reviewer, approve=True, note='内容无误')
+            self.assertEqual(self.contract.status, Contract.Status.MOD_SIGNING)
+            self.assertEqual(self.contract.inputs, {'amount': 1})
+            engine.confirm_party(self.contract, user=self.reviewer)
+            self.assertEqual(list(self.contract.versions.values_list('round_no', flat=True)), [2, 1])
         self.contract.refresh_from_db()
         mod = ContractModRequest.objects.get(contract=self.contract)
         self.assertEqual(self.contract.status, Contract.Status.POSTED)

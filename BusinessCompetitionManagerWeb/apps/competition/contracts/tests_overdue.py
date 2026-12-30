@@ -34,7 +34,7 @@ class OverdueReviewTests(CompetitionTestCase):
         contract = Contract.objects.create(
             contract_type_key='purchase', name='超时合同', status=status,
             parties=[{'role': 'buyer', 'companyId': self.company.id, 'confirmOrder': 0}],
-            inputs={}, unified_number='OVD-FY0-00001', round_no=1,
+            inputs={}, unified_number=f'OVD-{status}-00001', round_no=1,
             created_by=self.applicant.id)
         if with_mod and status == 'MOD_APPLYING':
             ContractModRequest.objects.create(
@@ -75,6 +75,16 @@ class OverdueReviewTests(CompetitionTestCase):
         # 第二次不再重复提醒
         self.assertEqual(engine.notify_overdue(contract), 0)
         self.assertEqual(self._messages('CONTRACT_OVERDUE').count(), 1)
+
+    def test_pending_signatures_and_termination_remain_open_after_notification(self):
+        for status in ('MOD_SIGNING', 'TERM_REVIEW', 'MOD_EDITING'):
+            contract = self._contract(status=status, hours_ago=30, with_mod=False)
+            engine.freeze_contract(contract)
+            self.assertGreater(engine.notify_overdue(contract), 0)
+            contract.refresh_from_db()
+            self.assertEqual(contract.status, status)
+            self.assertTrue(contract.freezes.filter(unfrozen_at=None).exists())
+            engine.unfreeze_contract(contract)
 
     def test_notify_skips_fresh(self):
         contract = self._contract(hours_ago=2)

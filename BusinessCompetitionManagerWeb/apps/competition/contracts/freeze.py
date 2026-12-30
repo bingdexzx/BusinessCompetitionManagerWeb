@@ -1,34 +1,17 @@
-"""合同冻结与超时：修改流程冻结窗口、字段可写校验、超时自动过期。"""
+"""合同冻结与超时提醒。冻结只在流程明确结束后解除。"""
 
 from django.conf import settings
-from django.db import transaction
 from django.utils import timezone
-import json
-import math
-import logging
-from apps.common import context as ctx
-from apps.competition.contracts.audit import write_field_log
-from apps.competition.contracts.errors import (
-    CheckFailedError, ContractError, ContractPermissionError,
-)
-from apps.competition.contracts.models import (
-    Contract, ContractConfirmation, ContractFieldEffect, ContractModRequest, NumberSequence,
-)
-from apps.competition.contracts.region_effects import apply_region_effect
-from apps.competition.contracts.values import (
-    effect_after, ensure_numeric_effect, resolve_effect_company,
-)
-from apps.competition.fieldlogs.models import FieldLog
-from apps.competition.industries.models import CompanyFieldValue, IndustryField
+from .errors import ContractError
+from .models import Contract, ContractModRequest
 from apps.competition.ledger.models import ContractFreeze
-from plugins_runtime import ops
 
 ALL_FIELDS = '*'  # ContractFreeze.field_key 哨兵：整公司全部资源
 
 # 审批超时：修改申请/补录审核超过该小时数仍未处理即催办
 OVERDUE_HOURS = settings.CONTRACT_OVERDUE_HOURS
 
-OVERDUE_STATUSES = ('MOD_APPLYING', 'MOD_REVIEWING', 'BACKFILL_REVIEW')
+OVERDUE_STATUSES = ('MOD_APPLYING', 'MOD_EDITING', 'MOD_REVIEWING', 'MOD_SIGNING', 'TERM_REVIEW', 'BACKFILL_REVIEW')
 
 def is_overdue(contract: Contract, *, now=None) -> bool:
     """待审批单据是否已超过 OVERDUE_HOURS 未处理。"""
@@ -49,12 +32,7 @@ def notify_overdue(contract: Contract, *, now=None) -> int:
         return 0
 
     label = contract.unified_number or contract.name or f'合同 #{contract.id}'
-    if contract.status == 'MOD_APPLYING':
-        kind_label = '修改申请'
-    elif contract.status == 'MOD_REVIEWING':
-        kind_label = '修改内容审核'
-    else:
-        kind_label = '补录审核'
+    kind_label = contract.get_status_display()
     hours = OVERDUE_HOURS
 
     # 催办超管
@@ -70,18 +48,21 @@ def notify_overdue(contract: Contract, *, now=None) -> int:
         )
         sent += 1
 
-    # 提示申请方：还在排队
+    # 重签时也通知正在等待的签署方。
     applicant_id = None
-    waiting_status = (
-        ContractModRequest.Status.SUBMITTED
-        if contract.status == 'MOD_REVIEWING'
-        else ContractModRequest.Status.APPLYING
-    )
-    mod = contract.mod_requests.filter(status=waiting_status).first()
+    mod = contract.mod_requests.filter(status__in=['APPLYING', 'SUBMITTED', 'EDITING', 'SIGNING']).first()
     if mod is not None:
         applicant_id = mod.submitted_by if contract.status == 'MOD_REVIEWING' else mod.requested_by
         applicant_id = applicant_id or mod.requested_by
     applicant_id = applicant_id or contract.created_by
+    if mod and contract.status == 'MOD_SIGNING':
+        from .permissions import signing_managers
+        parties = mod.proposed_parties or []
+        if contract.pending_party_index < len(parties):
+            for uid in set(signing_managers(parties[contract.pending_party_index]['companyId'])) - {applicant_id}:
+                send_message(uid, kind='CONTRACT_SIGN_WAIT', title=f'合同 {label} 等待重新签署',
+                             body='请核对新版内容后签署或拒签。', payload={'contractId': contract.pk})
+                sent += 1
     if applicant_id:
         send_message(
             applicant_id, kind='CONTRACT_OVERDUE_WAIT',
@@ -96,42 +77,47 @@ def notify_overdue(contract: Contract, *, now=None) -> int:
     contract.save(update_fields=['overdue_notified_at'])
     return sent
 
-# 冻结超时：合同修改流程挂住（超管没批也没驳）时，到期自动解冻，避免全公司停摆
-FREEZE_TIMEOUT_HOURS = settings.CONTRACT_FREEZE_TIMEOUT_HOURS
+def assert_available(contract, resources):
+    """同公司仅互斥重叠字段。无法推断范围的合同仍与该公司所有字段互斥。"""
+    for company_id, keys in resources.items():
+        blocked = ContractFreeze.objects.filter(company_id=company_id, unfrozen_at=None).exclude(contract=contract)
+        if ALL_FIELDS not in keys:
+            blocked = blocked.filter(field_key__in=keys | {ALL_FIELDS})
+        if blocked.exists():
+            raise ContractError('其他合同正在修改或等待终止，相关资源已冻结')
 
-def expire_stale_freezes() -> int:
-    """把超时未处理的冻结标记为已解冻（写 reason 留痕），返回解冻条数。"""
-    from datetime import timedelta
 
-    cutoff = timezone.now() - timedelta(hours=FREEZE_TIMEOUT_HOURS)
-    return (ContractFreeze.objects
-            .filter(unfrozen_at__isnull=True, frozen_at__lt=cutoff)
-            .update(unfrozen_at=timezone.now(),
-                    reason=f'修改流程超过 {FREEZE_TIMEOUT_HOURS} 小时未处理，自动解冻'))
+def freeze_contract(contract, *, proposed=None):
+    from collections import defaultdict
+    resources = defaultdict(set)
+    for company_id, field, region in contract.effects.filter(round_no=contract.round_no).values_list(
+            'company_id', 'field_key', 'region_id'):
+        resources[company_id].add(ALL_FIELDS if region else field)
+    # 没有效果明细时保守地冻结全部参与方，新参与方没有历史效果也按整公司保护。
+    if not resources:
+        for p in contract.parties:
+            if p.get('companyId'):
+                resources[p['companyId']].add(ALL_FIELDS)
+    for p in proposed or []:
+        if p['companyId'] not in resources:
+            resources[p['companyId']].add(ALL_FIELDS)
+    assert_available(contract, resources)
+    for cid, keys in resources.items():
+        for key in keys:
+            ContractFreeze.objects.get_or_create(
+                contract=contract, company_id=cid, field_key=key, unfrozen_at__isnull=True,
+                defaults={'reason': f'合同 {contract.unified_number or contract.pk} 审批或签署中'})
 
-def freeze_contract(contract: Contract):
-    """合同进入修改流程：冻结参与方公司的全部资源（哨兵 ``field_key='*'``）。
-
-    落账本身不冻结，仅覆盖该合同修改期间；修改完成或驳回由 ``unfreeze_contract`` 解除。
-    """
-    label = contract.unified_number or contract.id
-    companies = {p.get('companyId') for p in contract.parties if p.get('companyId')}
-    for company_id in companies:
-        ContractFreeze.objects.get_or_create(
-            contract=contract, company_id=company_id, field_key=ALL_FIELDS, unfrozen_at__isnull=True,
-            defaults={'reason': f'合同 {label} 修改中，资源冻结'},
-        )
 
 def unfreeze_contract(contract: Contract, reason: str = ''):
     now = timezone.now()
     contract.freezes.filter(unfrozen_at__isnull=True).update(unfrozen_at=now, reason=reason[:200])
 
 def assert_field_writable(company_id, field_key):
-    """手工/非合同写入路径守卫：公司有合同正在修改时，全部资源禁止修改。
+    """手工/非合同写入路径守卫：检查指定字段是否被冻结。
 
     只要存在未解除的冻结行（``field_key='*'`` 或该字段本身）就说明修改流程进行中。
     """
-    expire_stale_freezes()
     freeze = (
         ContractFreeze.objects
         .filter(company_id=company_id, field_key__in=[field_key, ALL_FIELDS],
@@ -150,7 +136,6 @@ def _assert_no_active_modification(contract: Contract):
     company_ids = {p.get('companyId') for p in contract.parties if p.get('companyId')}
     if not company_ids:
         return
-    expire_stale_freezes()
     blocker = (
         ContractFreeze.objects
         .filter(company_id__in=company_ids, field_key=ALL_FIELDS, unfrozen_at__isnull=True)

@@ -1,4 +1,4 @@
-"""冻结超时与插件异常包装：超时自动解冻，插件异常转业务错误。"""
+"""超时只提醒，插件异常转业务错误。"""
 
 from datetime import timedelta
 from unittest import mock
@@ -67,15 +67,14 @@ class FreezeAndPluginTests(CompetitionTestCase):
         with self.assertRaises(engine.ContractError):
             engine.assert_field_writable(self.company.id, 'cash')
 
-    def test_stale_freeze_auto_expires(self):
-        self._freeze(hours_ago=engine.FREEZE_TIMEOUT_HOURS + 1)
-        engine.assert_field_writable(self.company.id, 'cash')  # 不抛异常
-        freeze = ContractFreeze.objects.get(contract=self.contract)
-        self.assertIsNotNone(freeze.unfrozen_at)
-        self.assertIn('自动解冻', freeze.reason)
+    def test_overdue_freeze_still_blocks_writes(self):
+        self._freeze(hours_ago=engine.OVERDUE_HOURS + 1)
+        with self.assertRaises(engine.ContractError):
+            engine.assert_field_writable(self.company.id, 'cash')
+        self.assertIsNone(ContractFreeze.objects.get(contract=self.contract).unfrozen_at)
 
-    def test_stale_freeze_does_not_block_execution(self):
-        self._freeze(hours_ago=engine.FREEZE_TIMEOUT_HOURS + 1)
+    def test_overdue_freeze_still_blocks_execution(self):
+        self._freeze(hours_ago=engine.OVERDUE_HOURS + 1)
         other = Contract.objects.create(
             contract_type_key='purchase', name='另一张合同',
             status=Contract.Status.PENDING_EXEC,
@@ -83,8 +82,9 @@ class FreezeAndPluginTests(CompetitionTestCase):
             inputs={}, unified_number='FRZ-FY0-00002', round_no=0,
             created_by=self.user.id)
         with mock.patch.object(engine, 'load_contract_module', return_value=_OkModule):
-            engine.execute_and_post(other, operator=self.user)
-        self.assertEqual(other.status, Contract.Status.POSTED)
+            with self.assertRaises(engine.ContractError):
+                engine.execute_and_post(other, operator=self.user)
+        self.assertEqual(other.status, Contract.Status.PENDING_EXEC)
 
     def test_plugin_exception_becomes_business_error(self):
         draft = Contract.objects.create(

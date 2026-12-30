@@ -146,7 +146,7 @@ class ContractDeleteTests(CompetitionTestCase):
         with mock.patch.object(engine, 'rollback_backfill_sync',
                                side_effect=engine.ContractError('同步撤回失败')):
             with self.assertRaises(engine.ContractError):
-                engine.terminate_contract(contract, user=self.manager)
+                engine.terminate_contract(contract, user=self.manager, reason='终止测试')
         contract.refresh_from_db()
         self.assertEqual(contract.status, Contract.Status.POSTED)
         self.assertEqual(CompanyFieldValue.objects.get(company=self.company).value, 150)

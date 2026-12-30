@@ -99,7 +99,7 @@ class BackfillSyncTests(CompetitionTestCase):
         self.assertEqual(self._value('cash'), 480.0)
         self.assertEqual(self._value('bonus'), 630.0)
 
-        engine.terminate_contract(contract, user=self.user)
+        engine.terminate_contract(contract, user=self.user, reason='终止测试')
         self.assertEqual(self._value('cash'), 500.0)
         self.assertEqual(self._value('bonus'), 600.0)
         self.assertEqual(self._value('cash', target=True), 100.0)
@@ -108,7 +108,7 @@ class BackfillSyncTests(CompetitionTestCase):
     def test_terminate_restores_target_and_current_values(self):
         contract = self._create()
         self._post(contract)
-        engine.terminate_contract(contract, user=self.user)
+        engine.terminate_contract(contract, user=self.user, reason='终止测试')
         self.assertEqual(self._value('cash', target=True), 100.0)
         self.assertEqual(self._value('bonus', target=True), 100.0)
         self.assertEqual(self._value('cash'), 100.0)
@@ -121,6 +121,7 @@ class BackfillSyncTests(CompetitionTestCase):
         engine.review_modify(contract, user=self.user, approve=True)
         engine.submit_changes(contract, user=self.user, inputs={'mode': 'cash_only'})
         engine.review_modify(contract, user=self.user, approve=True)
+        engine.confirm_party(contract, user=self.user)
         contract.refresh_from_db()
         self.assertEqual(contract.status, Contract.Status.POSTED)
         self.assertEqual(self._value('cash', target=True), 80.0)

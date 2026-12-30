@@ -25,7 +25,6 @@ from apps.competition.fieldlogs.services import (
     record_field_change, revert_change_value,
 )
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
-from apps.competition.ledger.models import ContractFreeze
 from plugins_runtime import ops
 from .base import (
     _definitions_lookup,
@@ -35,9 +34,7 @@ from .base import (
     party_company_map,
     recompute_contract_companies,
 )
-from .freeze import (
-    expire_stale_freezes,
-)
+from .freeze import assert_available, ALL_FIELDS
 from .context import (
     _basis_value,
     _read_value,
@@ -131,6 +128,11 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
         company.id for company in companies.values() if company is not None
     })
 
+    resources = {}
+    for item in effects:
+        owner = resolve_effect_company(item, companies)
+        resources.setdefault(owner.pk, set()).add(ALL_FIELDS if getattr(item, 'region', '') else item.field)
+    assert_available(contract, resources)
     overrides = {}
     effect_rows = []
     for effect in effects:
@@ -273,18 +275,10 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
         effect.company_id for effect in effects if effect.company_id
     }
     if rollback_company_ids:
-        expire_stale_freezes()
-        blocker = (
-            ContractFreeze.objects
-            .filter(company_id__in=rollback_company_ids, unfrozen_at__isnull=True)
-            .exclude(contract=contract)
-            .select_related('contract')
-            .first()
-        )
-        if blocker is not None:
-            label = blocker.contract.unified_number or blocker.contract.id
-            raise ContractError(
-                f'其他合同正在修改（合同 {label}），资源冻结中，不能回滚本合同')
+        resources = {}
+        for item in effects:
+            resources.setdefault(item.company_id, set()).add(ALL_FIELDS if item.region_id else item.field_key)
+        assert_available(contract, resources)
         # 行锁：与 apply_effects 同口径，防并发落账/回滚丢失更新
         _lock_company_field_rows(rollback_company_ids)
 

@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.authority import (
-    audit_company_ids, can_act_for_company, can_manage_competition, user_company_ids,
+    audit_company_ids, can_manage_competition, user_company_ids,
 )
 from apps.competition.audit import services as audit_services
 from apps.competition.contracts import engine
@@ -74,17 +74,22 @@ def _visible_contracts(request):
     if '*' in ids:
         return qs
     q = Q()
+    chair = _is_competition_chair(request.user)
     has_scope = False
+    managed = audit_company_ids(request.user) if chair else set()
     for company_id in sorted(ids):
         q |= Q(parties__contains=[{'companyId': int(company_id)}])
+        if company_id in managed:
+            q |= Q(status=Contract.Status.MOD_SIGNING, mod_requests__status='SIGNING',
+                   mod_requests__proposed_parties__contains=[{'companyId': int(company_id)}])
         has_scope = True
-    if _is_competition_chair(request.user):
-        # 管理员创建合同时可为全部公司选参与方，因此也要能看到自己创建的合同
+    if chair:
+        # 保留历史发起人的查看权限
         q |= Q(created_by=request.user.id)
         has_scope = True
     if not has_scope:
         return qs.none()
-    return qs.filter(q)
+    return qs.filter(q).distinct()
 
 
 def _visible_contract_or_none(request, pk):
@@ -127,7 +132,7 @@ class ContractWriteView(APIView):
 
 def _is_party_actor(user, contract) -> bool:
     """是否为该合同某参与方的**可操作**者（所辖该公司的管理员或超管；参赛代表只读）。"""
-    return any(can_act_for_company(user, p.get('companyId')) for p in contract.parties)
+    return any(engine.can_represent(user, p.get('companyId')) for p in contract.parties)
 
 
 class ContractListCreateView(APIView):
@@ -200,9 +205,16 @@ class ContractListCreateView(APIView):
         if not (request.user.is_superuser or _is_competition_chair(request.user)):
             return _error('仅管理员可创建合同', 403)
         parties = request.data.get('parties') or []
-        if not (request.user.is_superuser or _is_competition_chair(request.user)
-                or any(can_act_for_company(request.user, p.get('companyId')) for p in parties)):
-            return _error('只能为可操作的公司创建合同', 403)
+        if not isinstance(parties, list) or not all(
+                isinstance(p, dict) and type(p.get('companyId')) is int for p in parties):
+            return _error('参与公司格式错误')
+        if not request.user.is_superuser and not any(
+                engine.can_represent(request.user, p['companyId']) for p in parties):
+            return _error('至少一方必须是你所辖的公司', 403)
+        from apps.competition.companies.models import Company
+        ids = {p['companyId'] for p in parties}
+        if Company.objects.filter(pk__in=ids).count() != len(ids):
+            return _error('参与公司不存在')
 
         fiscal_year = None
         fiscal_year_id = request.data.get('fiscalYearId')
@@ -253,9 +265,13 @@ class ContractDetailView(APIView):
             contract = Contract.objects.filter(pk=pk, deleted_at__isnull=True).first()
             if contract is None:
                 return _error('合同不存在或无权查看', 404)
-            if not (_is_party_actor(request.user, contract)
-                    or contract.created_by == request.user.id):
-                return _error('只有发起方或参与方可以编辑草稿', 403)
+            if not _is_party_actor(request.user, contract):
+                return _error('仅所辖参与方可编辑草稿', 403)
+            if 'parties' in request.data and not any(
+                    isinstance(p, dict) and type(p.get('companyId')) is int
+                    and engine.can_represent(request.user, p['companyId'])
+                    for p in (request.data.get('parties') or [])):
+                return _error('至少一方必须是你所辖的公司', 403)
         contract = Contract.objects.filter(pk=pk, deleted_at__isnull=True).first()
         if contract is None:
             return _error('合同不存在', 404)
@@ -354,13 +370,15 @@ class ContractConfirmView(ContractWriteView):
         contract = get_object_or_404(Contract, pk=pk)
         index = contract.pending_party_index
         parties = sorted(contract.parties, key=lambda p: p.get('confirmOrder', 0))
-        if index < len(parties) and not can_act_for_company(
+        if contract.status == Contract.Status.PENDING_PARTY and index < len(parties) and not engine.can_represent(
                 request.user, parties[index].get('companyId')):
             return _error('你无权确认当前参与方', 403)
         try:
             engine.confirm_party(contract, user=request.user,
                                  expected_version=request.data.get('actionVersion') or '',
                                  party_role=request.data.get('partyRole'))
+        except engine.ContractPermissionError as exc:
+            return _error(str(exc), 403)
         except ContractError as exc:
             if contract.status == Contract.Status.EXEC_FAILED and getattr(exc, 'signature_saved', False):
                 from apps.common.broadcast import emit_resource_changed
@@ -388,13 +406,51 @@ class ContractTerminateView(ContractWriteView):
             return _error('只有参与方或超级管理员可以终止合同', 403)
         reason = request.data.get('reason') or ''
         try:
-            engine.terminate_contract(contract, user=request.user, reason=reason)
+            engine.terminate_contract(contract, user=request.user, reason=reason,
+                                      expected_version=request.data.get('actionVersion') or '')
         except ContractError as exc:
-            return _error(str(exc))
-        audit_services.log_action('CONTRACT_TERMINATE', actor=request.user,
+            return _contract_error(exc)
+        action = 'CONTRACT_TERM_REQUEST' if contract.status == Contract.Status.TERM_REVIEW else 'CONTRACT_TERMINATE'
+        audit_services.log_action(action, actor=request.user,
                                   target=str(contract.id), payload={'reason': reason})
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
                                        company_map=_company_map_for([contract])))
+
+
+class ContractWithdrawView(ContractWriteView):
+    def post(self, request, cid, pk):
+        denied = _require_capability(request, cid, 'act.contracts')
+        if denied:
+            return denied
+        contract = get_object_or_404(_visible_contracts(request), pk=pk)
+        try:
+            engine.withdraw_request(contract, user=request.user,
+                                    expected_version=request.data.get('actionVersion') or '')
+        except engine.ContractPermissionError as exc:
+            return _error(str(exc), 403)
+        except ContractError as exc:
+            return _contract_error(exc)
+        audit_services.log_action('CONTRACT_WITHDRAW', actor=request.user, target=str(pk))
+        return Response(_contract_data(contract, viewer=request.user))
+
+
+class ContractTerminationReviewView(ContractWriteView):
+    def post(self, request, cid, pk):
+        if not can_manage_competition(request.user, cid):
+            return _error('仅超级管理员可操作', 403)
+        contract = get_object_or_404(Contract, pk=pk, deleted_at__isnull=True)
+        action = request.data.get('action')
+        if action not in ('approve', 'reject'):
+            return _error('审核操作必须为 approve 或 reject')
+        try:
+            engine.review_termination(contract, user=request.user, approve=action == 'approve',
+                                      note=request.data.get('note') or '',
+                                      expected_version=request.data.get('actionVersion') or '')
+        except ContractError as exc:
+            return _contract_error(exc)
+        audit_services.log_action('CONTRACT_TERM_REVIEW', actor=request.user,
+                                  target=str(pk), payload={'action': action})
+        return Response(_contract_data(contract, viewer=request.user))
 
 
 class ContractRejectView(ContractWriteView):
@@ -427,7 +483,7 @@ class ContractRetryExecuteView(ContractWriteView):
         if denied:
             return denied
         contract = get_object_or_404(Contract, pk=pk, deleted_at__isnull=True)
-        if not any(can_act_for_company(request.user, p.get('companyId'))
+        if not any(engine.can_represent(request.user, p.get('companyId'))
                    for p in contract.parties):
             return _error('只有参与方可以重试执行', 403)
         try:
@@ -499,7 +555,7 @@ class ContractRequestModifyView(ContractWriteView):
         if denied:
             return denied
         contract = get_object_or_404(Contract, pk=pk)
-        if not any(can_act_for_company(request.user, p.get('companyId'))
+        if not any(engine.can_represent(request.user, p.get('companyId'))
                    for p in contract.parties):
             return _error('只有参与方可以申请修改', 403)
         try:

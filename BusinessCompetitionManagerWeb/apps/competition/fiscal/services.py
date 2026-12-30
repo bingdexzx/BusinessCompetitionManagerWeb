@@ -35,13 +35,11 @@ def comp_atomic():
 
 def _assert_no_contract_modification():
     """合同修改冻结期间禁止开/关财年，避免定时器写入冻结公司的资源。"""
-    from apps.competition.contracts import engine as contract_engine
     from apps.competition.ledger.models import ContractFreeze
 
-    contract_engine.expire_stale_freezes()
     freeze = (
         ContractFreeze.objects
-        .filter(field_key=contract_engine.ALL_FIELDS, unfrozen_at__isnull=True)
+        .filter(unfrozen_at__isnull=True)
         .select_related('contract')
         .first()
     )
