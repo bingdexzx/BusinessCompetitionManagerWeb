@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import DashboardView from '@/views/DashboardView.vue'
+import type { DashboardLayout } from '@/api/dashboardApi'
+
+type TableRow = {
+  company: typeof a
+  fields: { key: string; values: Record<string, unknown> }[]
+}
 
 const api = vi.hoisted(() => ({
-  companies: vi.fn(),
-  tables: vi.fn(),
-  layout: vi.fn(),
-  refresh: vi.fn(),
+  companies: vi.fn<(cid: string) => Promise<(typeof a)[]>>(),
+  tables: vi.fn<(cid: string, table: 'entity' | 'finance') => Promise<TableRow[]>>(),
+  layout: vi.fn<(cid: string) => Promise<Partial<DashboardLayout>>>(),
+  refresh: vi.fn<(events: string[], reload: () => Promise<void>) => void>(),
 }))
 vi.mock('@/api', () => ({ getCompanies: api.companies, getCompaniesTables: api.tables }))
 vi.mock('@/api/dashboardApi', () => ({ getDashboardLayout: api.layout }))
@@ -14,7 +20,7 @@ vi.mock('@/composables/useCatalog', () => ({
   useCatalog: () => ({ industryLabel: (key: string) => key }),
 }))
 vi.mock('@/composables/useNotifications', () => ({
-  subscribeCompetition: vi.fn(),
+  subscribeCompetition: vi.fn<(cid: number | string) => void>(),
   useResourceRefresh: (events: string[], reload: () => Promise<void>) =>
     api.refresh(events, reload),
 }))
@@ -27,18 +33,18 @@ const balance = {
   title: '余额',
   suffix: '元',
   bind: { table: 'entity', fieldKey: 'cash', aggregate: 'sum' },
-}
+} as const
 const stock = {
   type: 'table',
   title: '库存',
   suffix: 'kg',
   bind: { table: 'entity', fieldKey: 'stock' },
-}
+} as const
 const profit = {
   type: 'number',
   title: '净利润',
   bind: { table: 'finance', fieldKey: 'profit', aggregate: 'average' },
-}
+} as const
 const data = [
   {
     company: a,
@@ -131,7 +137,7 @@ describe('按公司展示经营看板', () => {
       components: [{ ...balance, bind: { ...balance.bind, aggregate: 'latest' } }],
     })
     api.tables.mockResolvedValue([
-      data[0],
+      data[0]!,
       { company: b, fields: [{ key: 'cash', values: { null: null } }] },
     ])
     const wrapper = render()
