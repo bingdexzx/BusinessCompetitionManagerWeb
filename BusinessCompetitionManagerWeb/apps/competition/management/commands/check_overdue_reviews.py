@@ -7,6 +7,9 @@
 """
 
 from django.core.management.base import BaseCommand
+from django.db import transaction
+from django.utils import timezone
+from datetime import timedelta
 
 from apps.common import context as ctx
 from apps.competition.contracts import engine
@@ -27,7 +30,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         competition_id = options.get('competition') or 0
         dry_run = bool(options.get('dry_run'))
-        competitions = Competition.objects.using('default').all()
+        competitions = Competition.objects.using('default').filter(archived_at__isnull=True)
         if competition_id:
             competitions = competitions.filter(pk=competition_id)
 
@@ -39,6 +42,8 @@ class Command(BaseCommand):
                 register_competition_db(competition.db_name)
                 ctx.set_competition_context(competition.id, competition.db_name)
                 pending = Contract.objects.filter(status__in=engine.OVERDUE_STATUSES,
+                                                  overdue_notified_at=None,
+                                                  updated_at__lte=timezone.now() - timedelta(hours=engine.OVERDUE_HOURS),
                                                   deleted_at__isnull=True)
                 checked = 0
                 notified = 0
@@ -48,7 +53,10 @@ class Command(BaseCommand):
                         if engine.is_overdue(contract):
                             notified += 1
                         continue
-                    notified += engine.notify_overdue(contract)
+                    with transaction.atomic(using=competition.db_name):
+                        locked = pending.select_for_update(skip_locked=True).filter(pk=contract.pk).first()
+                        if locked:
+                            notified += engine.notify_overdue(locked)
                 total_checked += checked
                 total_notified += notified
                 if checked:

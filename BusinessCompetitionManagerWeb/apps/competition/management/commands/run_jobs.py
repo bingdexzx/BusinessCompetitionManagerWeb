@@ -4,6 +4,7 @@ import logging
 import time
 
 from django.core.management.base import BaseCommand
+from django.core.management import call_command
 from django.db import close_old_connections
 
 from apps.competition.stock.scheduling import run_due
@@ -23,6 +24,7 @@ class Command(BaseCommand):
         watch = bool(options.get('watch'))
         interval = max(float(options.get('interval') or 3.0), 0.5)
 
+        next_reminder = 0
         while True:
             close_old_connections()
             try:
@@ -30,6 +32,12 @@ class Command(BaseCommand):
             except Exception:
                 logging.getLogger(__name__).exception('检查股票自动推进计划失败')
             jobs = job_services.run_pending(limit=limit)
+            if watch and time.monotonic() >= next_reminder:
+                next_reminder = time.monotonic() + 300
+                try:
+                    call_command('check_overdue_reviews', stdout=self.stdout, stderr=self.stderr)
+                except Exception:
+                    logging.getLogger(__name__).exception('检查合同超时提醒失败')
             for job in jobs:
                 state = job.get_status_display()
                 detail = job.error or job.result
