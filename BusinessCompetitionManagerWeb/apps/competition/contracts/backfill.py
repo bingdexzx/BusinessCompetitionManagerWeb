@@ -59,7 +59,7 @@ def _backup_basis(contract: Contract):
         basis[backup.company_id] = backup.snapshot or {}
     return basis
 
-def _contract_basis(contract: Contract):
+def _contract_basis(contract: Contract, *, include_current=False):
     """补录合同的历史基准（所补录财年末快照）；非补录返回 None。
 
     同一财年可能有多张已落账补录：快照是财年末原始状态，需按时间顺序重放这些补录效果，
@@ -87,9 +87,10 @@ def _contract_basis(contract: Contract):
             round_no=F('contract__round_no'),
             region__isnull=True,
         )
-        .exclude(contract_id=contract.id)
         .order_by('contract__posted_at', 'contract__id', 'id')
     )
+    if not include_current:
+        prior = prior.exclude(contract_id=contract.id)
     for effect in prior:
         snap = basis.setdefault(effect.company_id, {})
         current = snap.get(effect.field_key, 0)

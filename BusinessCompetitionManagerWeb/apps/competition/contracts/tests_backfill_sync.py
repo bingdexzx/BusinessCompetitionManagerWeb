@@ -147,6 +147,18 @@ class BackfillSyncTests(CompetitionTestCase):
     def test_later_set_shadows_earlier_add(self):
         self._check_later_set(Effect.add('buyer', 'cash', 30))
 
+    def test_closed_sync_blocks_modification_before_freeze(self):
+        from .permissions import available_actions
+        year = FiscalYear.objects.create(year=1, status='OPEN')
+        contract = self._create()
+        self._post(contract)
+        year.status = 'CLOSED'
+        year.save()
+        self.assertNotIn('requestModify', available_actions(contract, self.user))
+        with self.assertRaisesMessage(engine.ContractError, '同步财年已关闭'):
+            engine.request_modify(contract, user=self.user, reason='更新')
+        self.assertFalse(contract.freezes.exists())
+
     def test_history_and_live_formulas_have_separate_inputs(self):
         live = FiscalYear.objects.create(year=1, status='OPEN')
         for key, table, formula in [('rate', 'FINANCE', ''), ('total', 'FINANCE', 'cash + rate'),

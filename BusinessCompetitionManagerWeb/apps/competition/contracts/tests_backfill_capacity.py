@@ -110,6 +110,14 @@ class BackfillCapacityScenarioTests(CompetitionTestCase):
         stock.refresh_from_db()
         self.assertEqual(stock.value, 60)
 
+    def test_later_set_masks_historical_termination_impact(self):
+        from unittest.mock import patch
+        first = self._create_backfill(1)
+        for contract, amount in [(first, 200), (self._create_backfill(1), 150)]:
+            with patch.object(_BackfillModule, 'apply', return_value=[Effect.set('buyer', 'capacity', amount)]):
+                self._post(contract)
+        self.assertEqual(engine.termination_preview(first, self.user)['changes'], [])
+
     def test_backfill_uses_fiscal_backup_and_keeps_timer_value(self):
         contract = self._create_backfill(100)
         engine.review_backfill(contract, user=self.user, approve=True)

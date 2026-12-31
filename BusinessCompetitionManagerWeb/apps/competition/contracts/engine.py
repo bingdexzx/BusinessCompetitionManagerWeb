@@ -99,7 +99,7 @@ from .backfill import (  # noqa: F401  (re-export: 兼容既有引用路径)
     _write_base_value,
     rollback_backfill_sync,
 )
-from .permissions import can_represent, signing_managers
+from .permissions import can_represent, signing_managers, reversal_block
 from .effects import (  # noqa: F401  (re-export: 兼容既有引用路径)
     _lock_company_field_rows,
     lock_resources,
@@ -262,9 +262,10 @@ def _submit_contract(contract: Contract, *, user):
                                 problems=problems, user=user, basis=check_basis)
         raise exc
     record_check(contract, 'SUBMIT', problems, user=user, basis=check_basis)  # 通过留痕
+    contract.parties = _clean_parties(sorted(contract.parties, key=lambda p: p.get('confirmOrder', 0)))
     contract.status = Contract.Status.PENDING_PARTY
     contract.pending_party_index = 0
-    contract.save(update_fields=['status', 'fiscal_year', 'pending_party_index', 'updated_at'])
+    contract.save(update_fields=['status', 'parties', 'fiscal_year', 'pending_party_index', 'updated_at'])
     _archive_content(contract, user, 'CONTRACT_SIGNING_CONTENT')
     _notify_pending_party(contract)
     return contract
@@ -605,15 +606,21 @@ def _actor(contract: Contract):
     from django.contrib.auth import get_user_model
     return get_user_model().objects.filter(pk=contract.created_by).first()
 
-def _verify_impact(contract, user, expected):
-    if expected is None:  # 内部调用可直接执行；HTTP 入口必须核对已展示的影响。
-        return
+def _verify_impact(contract, user, expected, confirm_negative):
+    blocked = reversal_block(contract)
+    if blocked:
+        raise ContractError(blocked)
+    if expected is None and not user.is_superuser:
+        return  # 内部申请不直接改账，审批时仍须核对完整影响。
     lock_resources(contract, rollback=True)
-    if not expected or termination_preview(contract, user)['impactVersion'] != expected:
+    preview = termination_preview(contract, user)
+    if expected is not None and preview['impactVersion'] != expected:
         raise ContractConflict('回滚影响已变化，请重新预览后再确认')
+    if user.is_superuser and preview['negativeImpact'] and not (expected and confirm_negative is True):
+        raise ContractError('撤销将产生或扩大负余额，请核对预览并确认风险')
 
 
-def terminate_contract(contract: Contract, *, user, reason: str = '', expected_version=None, impact_version=None):
+def terminate_contract(contract: Contract, *, user, reason: str = '', expected_version=None, impact_version=None, confirm_negative=False):
     def start(c):
         from apps.competition.messages.services import notify_competition_super_admins
         if c.status == Contract.Status.CANCELLED:
@@ -628,7 +635,7 @@ def terminate_contract(contract: Contract, *, user, reason: str = '', expected_v
             raise ContractError('请先结束修改申请，再预览并终止合同')
         if c.status == Contract.Status.POSTED:
             _posting_year(c)
-            _verify_impact(c, user, impact_version)
+            _verify_impact(c, user, impact_version, confirm_negative)
             if not user.is_superuser:
                 lock_resources(c)
                 c.mod_requests.create(requested_by=user.pk, requested_by_username=user.username,
@@ -646,13 +653,13 @@ def terminate_contract(contract: Contract, *, user, reason: str = '', expected_v
     return run_locked(contract, start, expected_version=expected_version)
 
 
-def review_termination(contract, *, user, approve, note, expected_version, impact_version=None):
+def review_termination(contract, *, user, approve, note, expected_version, impact_version=None, confirm_negative=False):
     def review(c):
         if not user.is_superuser or c.status != Contract.Status.TERM_REVIEW:
             raise ContractError('当前无法审核终止申请')
         if approve:
             _posting_year(c)
-            _verify_impact(c, user, impact_version)
+            _verify_impact(c, user, impact_version, confirm_negative)
         mod = c.mod_requests.get(is_termination=True, status=ContractModRequest.Status.APPLYING)
         mod.reviewed_by, mod.reviewed_at, mod.review_note = user.pk, timezone.now(), note
         mod.status = ContractModRequest.Status.APPROVED if approve else ContractModRequest.Status.REJECTED
@@ -729,6 +736,7 @@ def termination_preview(contract, user):
             return values
 
         before = snapshot()
+        prior = _contract_basis(current, include_current=True) if current.is_backfill else None
         _rollback_active(current, user)
         after = snapshot()
         changes = []
@@ -744,8 +752,7 @@ def termination_preview(contract, user):
                 if (effect.definition_snapshot or {}).get('data_table') != 'ENTITY':
                     continue
                 key = (effect.company_id, effect.company.name, effect.field_key)
-                base = historical.get(key[0], {}).get(key[2], 0)
-                values[key] = effect_after(values.get(key, base), effect.op, effect.value_raw)
+                values[key] = prior.get(key[0], {}).get(key[2], 0)
             for (pk, name, field), value in values.items():
                 restored = historical.get(pk, {}).get(field, 0)
                 if value != restored:
@@ -754,8 +761,11 @@ def termination_preview(contract, user):
         import hashlib
         import json
         impact = hashlib.sha256(json.dumps(changes, sort_keys=True).encode()).hexdigest()
+        negative = any(type(r['after']) in (int, float) and r['after'] < 0 and
+                       (type(r['before']) not in (int, float) or r['after'] < r['before'])
+                       for r in changes)
         result = dict(actionVersion=current.action_version, changes=changes, partial='*' not in scope,
-                      impactVersion=impact)
+                      impactVersion=impact, negativeImpact=negative)
         transaction.set_rollback(True, using=ctx.get_competition_alias())
     return result
 
@@ -835,6 +845,9 @@ def _request_modify(contract: Contract, *, user, reason: str):
     _posting_year(contract)
     if not (reason or '').strip():
         raise ContractError('申请理由必填')
+    blocked = reversal_block(contract)
+    if blocked:
+        raise ContractError(blocked)
     lock_resources(contract)
     mod = ContractModRequest.objects.create(
         contract=contract, requested_by=user.id, requested_by_username=user.username,

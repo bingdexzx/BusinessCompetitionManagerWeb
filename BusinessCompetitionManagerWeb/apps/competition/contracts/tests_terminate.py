@@ -112,6 +112,23 @@ class TerminateContractTests(CompetitionTestCase):
                                   impact_version=preview['impactVersion'])
         self.assertEqual(contract.status, Contract.Status.CANCELLED)
 
+    def test_negative_reversal_needs_explicit_confirmation(self):
+        first = self._posted_contract()
+        second = Contract.objects.create(contract_type_key='purchase', parties=first.parties,
+                                         created_by=self.user.pk, status=Contract.Status.PENDING_EXEC,
+                                         unified_number='TERM-FY0-00002')
+        with mock.patch.object(engine, 'load_contract_module', return_value=_FakeModule), \
+                mock.patch.object(_FakeModule, 'apply', return_value=[Effect.sub('buyer', 'cash', 150)]):
+            engine.execute_and_post(second, operator=self.user)
+        preview = engine.termination_preview(first, self.user)
+        self.assertTrue(preview['negativeImpact'])
+        with self.assertRaisesMessage(engine.ContractError, '负余额'):
+            engine.terminate_contract(first, user=self.user, reason='撤销', impact_version=preview['impactVersion'])
+        self.assertEqual(CompanyFieldValue.objects.get(field_key='cash').value, 0)
+        engine.terminate_contract(first, user=self.user, reason='撤销', impact_version=preview['impactVersion'],
+                                  confirm_negative=True)
+        self.assertEqual(CompanyFieldValue.objects.get(field_key='cash').value, -50)
+
     def test_preview_restores_balances_and_version(self):
         contract = self._posted_contract()
         version = contract.action_version

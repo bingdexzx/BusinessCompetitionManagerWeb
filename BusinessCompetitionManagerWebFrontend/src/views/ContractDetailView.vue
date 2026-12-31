@@ -552,7 +552,10 @@ async function previewImpact() {
   return null
 }
 const reviewImpact = ref<TerminationPreview | null>(null)
+const negativeConfirmed = ref(false)
+const negativeWarning = '撤销将产生或扩大负余额，请核对下方变动和后续合同。'
 async function openReview(mode: ReviewMode, action: 'approve' | 'reject') {
+  negativeConfirmed.value = false
   reviewImpact.value = null
   if (mode === 'termination' && action === 'approve') {
     reviewImpact.value = await previewImpact()
@@ -565,6 +568,10 @@ async function openReview(mode: ReviewMode, action: 'approve' | 'reject') {
   showReviewDialog.value = true
 }
 function submitReview(): void {
+  if (reviewImpact.value?.negativeImpact && !negativeConfirmed.value) {
+    ElMessage.warning('请先确认负余额风险')
+    return
+  }
   const version = reviewVersion.value
   if (!version || version !== contract.value?.actionVersion) {
     showReviewDialog.value = false
@@ -588,7 +595,7 @@ function submitReview(): void {
     reviewMode.value === 'backfill'
       ? () => reviewBackfill(cid, id, version, action, note)
       : reviewMode.value === 'termination'
-        ? () => reviewTermination(cid, id, version, action, note, reviewImpact.value?.impactVersion)
+        ? () => reviewTermination(cid, id, version, action, note, reviewImpact.value?.impactVersion, negativeConfirmed.value)
         : () => reviewContractModify(cid, id, version, action, note)
   void runAction(apiCall, label, true)
 }
@@ -914,6 +921,7 @@ async function terminate(): Promise<void> {
   if (posted && !preview) return
   const result = await ElMessageBox.prompt(
     h('div', [
+      preview?.negativeImpact ? h('strong', { style: { color: 'var(--el-color-danger)' } }, negativeWarning) : null,
       preview ? h(ContractComparison, impactProps(preview)) : null,
       apply ? '请填写原因。审批通过前原合同继续生效，相关资源冻结。' : '终止后保留历史记录。请填写终止原因。',
     ]),
@@ -928,8 +936,16 @@ async function terminate(): Promise<void> {
     },
   ).catch(() => null)
   if (!result || version !== contract.value?.actionVersion) return
+  const confirmNegative = !apply && !!preview?.negativeImpact
+  if (confirmNegative) {
+    const accepted = await ElMessageBox.confirm(
+      '确认允许出现负余额并终止合同？后续合同仍然生效。', '确认负余额风险',
+      { type: 'warning', confirmButtonText: '允许负余额并终止', cancelButtonText: '取消' },
+    ).catch(() => false)
+    if (!accepted || version !== contract.value?.actionVersion) return
+  }
   await runAction(
-    () => terminateContract(props.cid, Number(props.id), version, result.value.trim(), preview?.impactVersion),
+    () => terminateContract(props.cid, Number(props.id), version, result.value.trim(), preview?.impactVersion, confirmNegative),
     apply ? '已提交终止申请' : '合同已终止', true,
   )
 }
@@ -1574,6 +1590,10 @@ async function terminate(): Promise<void> {
       width="560px"
       append-to-body
     >
+      <el-alert v-if="reviewImpact?.negativeImpact" type="warning" :closable="false" :title="negativeWarning" />
+      <el-checkbox v-if="reviewImpact?.negativeImpact" v-model="negativeConfirmed">
+        已核对后续合同，允许负余额
+      </el-checkbox>
       <ContractComparison v-if="reviewImpact" v-bind="impactProps(reviewImpact)" />
       <ContractComparison v-if="reviewMode === 'modifyContent'" :rows="modificationRows" />
       <p v-if="reviewMode === 'modifyContent'" class="review-tip">

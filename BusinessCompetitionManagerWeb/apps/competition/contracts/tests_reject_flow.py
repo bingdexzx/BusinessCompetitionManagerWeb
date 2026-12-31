@@ -48,6 +48,14 @@ class RejectFlowTests(CompetitionTestCase):
             created_by=self.buyer_manager.id,
         )
 
+    def test_resubmit_without_edit_clears_previous_rejection(self):
+        engine.reject_party(self.contract, user=self.buyer_manager, reason='待核对')
+        with mock.patch.object(engine, 'load_contract_module', return_value=_FakeModule), \
+                mock.patch.object(engine, 'run_check_ex', return_value=([], {})):
+            engine.submit_contract(self.contract, user=self.buyer_manager)
+        self.assertNotIn('rejectedAt', self.contract.parties[0])
+        self.assertNotIn('rejectReason', self.contract.parties[0])
+
     def _manager(self, username, company):
         """比赛管理员（所辖该公司）：合同写操作只允许管理员。"""
         user = User.objects.create_user(

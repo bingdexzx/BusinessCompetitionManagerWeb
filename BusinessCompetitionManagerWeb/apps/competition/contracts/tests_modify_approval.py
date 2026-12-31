@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 
 from apps.common import context as ctx
 from apps.competition.companies.models import Company
+from apps.competition.industries.models import IndustryField
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import (
     Contract, ContractFieldEffect, ContractModRequest,
@@ -37,6 +38,7 @@ class ModifyContentApprovalTests(CompetitionTestCase):
         self.reviewer = User.objects.create_superuser(
             'mod_reviewer', 'mod_reviewer@example.com', 'ReviewerPass123')
         self.company = Company.objects.create(name='修改审批公司')
+        IndustryField.objects.create(field_key='cash', name='现金', field_type='NUMBER', data_table='ENTITY')
         self.contract = Contract.objects.create(
             contract_type_key='purchase', name='待修改合同',
             status=Contract.Status.POSTED,

@@ -19,6 +19,23 @@ def signing_managers(company_id):
     return {member.user_id for member in members if company_id in (member.managed_companies or [])}
 
 
+def reversal_block(contract):
+    """可用操作和持锁写入共用跨期检查。"""
+    from .backfill import _tracked_sync_records
+    from .errors import ContractError
+    from apps.competition.fiscal.models import FiscalYear
+
+    if contract.is_backfill:
+        if contract.backfill_sync_tracked or contract.backfill_syncs.exists():
+            try:
+                _tracked_sync_records(contract, contract.round_no)
+            except ContractError as exc:
+                return str(exc)
+    elif not contract.fiscal_year_id and contract.posted_at and FiscalYear.objects.exists():
+        return '无财年合同已跨期，请先核对结转'
+    return ''
+
+
 def available_actions(contract, viewer, pending=None):
     """合同详情的可用操作。写入时仍由接口和持锁状态机校验。"""
     from apps.common.capabilities import has_capability
@@ -44,6 +61,11 @@ def available_actions(contract, viewer, pending=None):
         actions.append('withdraw')
     if closed and (contract.posted_at or state == 'POSTED'):
         return actions
+    if state == 'POSTED' and reversal_block(contract):
+        return actions
+    if state == 'EXEC_FAILED' and not contract.fiscal_year_id and contract.numbered_at:
+        from apps.competition.fiscal.models import FiscalYear
+        closed = FiscalYear.objects.exists()
     if state == 'DRAFT' and can_write and original and not closed:
         actions.extend(['editDraft', 'submit'])
     if state in ('PENDING_PARTY', 'MOD_SIGNING') and can_write:

@@ -60,9 +60,9 @@ export function terminateContract(
   id: number,
   actionVersion: string,
   reason: string,
-  impactVersion?: string,
+  impactVersion?: string, confirmNegative = false,
 ): Promise<Contract> {
-  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate`, { reason, actionVersion, impactVersion })
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate`, { reason, actionVersion, impactVersion, confirmNegative })
 }
 
 export function withdrawContractRequest(cid: string, id: number, actionVersion: string) {
@@ -70,10 +70,10 @@ export function withdrawContractRequest(cid: string, id: number, actionVersion: 
 }
 
 export function reviewTermination(
-  cid: string, id: number, actionVersion: string, action: 'approve' | 'reject', note?: string, impactVersion?: string,
+  cid: string, id: number, actionVersion: string, action: 'approve' | 'reject', note?: string, impactVersion?: string, confirmNegative = false,
 ) {
   return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate/review`, {
-    actionVersion, action, note, impactVersion,
+    actionVersion, action, note, impactVersion, confirmNegative,
   })
 }
 
@@ -150,6 +150,7 @@ export function retryContractExecution(cid: number | string, id: number, actionV
 }
 
 export interface TerminationPreview {
+  negativeImpact: boolean
   impactVersion: string
   actionVersion: string
   partial: boolean

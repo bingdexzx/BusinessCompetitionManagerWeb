@@ -448,6 +448,7 @@ class ContractTerminateView(ContractWriteView):
         try:
             engine.terminate_contract(contract, user=request.user, reason=reason,
                                       impact_version=request.data.get('impactVersion') or '',
+                                      confirm_negative=request.data.get('confirmNegative') is True,
                                       expected_version=request.data.get('actionVersion') or '')
         except ContractError as exc:
             return _contract_error(exc)
@@ -486,6 +487,7 @@ class ContractTerminationReviewView(ContractWriteView):
         try:
             engine.review_termination(contract, user=request.user, approve=action == 'approve',
                                       impact_version=request.data.get('impactVersion') or '',
+                                      confirm_negative=request.data.get('confirmNegative') is True,
                                       note=request.data.get('note') or '',
                                       expected_version=request.data.get('actionVersion') or '')
         except ContractError as exc:

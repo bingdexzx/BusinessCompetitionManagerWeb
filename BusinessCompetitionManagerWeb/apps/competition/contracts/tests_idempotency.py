@@ -5,6 +5,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 
 from apps.competition.companies.models import Company
+from apps.competition.industries.models import IndustryField
 from apps.competition.contracts import engine
 from apps.competition.contracts.models import (
     Contract, ContractConfirmation, ContractFieldEffect, ContractModRequest,
@@ -35,6 +36,7 @@ class ContractIdempotencyTests(CompetitionTestCase):
         super().setUp()
 
         self.company = Company.objects.create(name='幂等公司')
+        IndustryField.objects.create(field_key='cash', name='现金', field_type='NUMBER', data_table='ENTITY')
         self.user = User.objects.create_user(
             username='idem_user', password='x' * 12, email='idem@test.local')
         CompetitionMembership.objects.create(
