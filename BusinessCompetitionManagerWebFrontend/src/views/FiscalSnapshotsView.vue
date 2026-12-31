@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TablePager from '@/components/common/TablePager.vue'
 // 财年字段快照查询：仅系统超级管理员可见（路由、侧栏、接口三层限制）
 import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -390,23 +391,16 @@ onMounted(() => void loadYears())
         </template>
       </MobileCards>
 
-      <div v-if="totalPages > 1" class="pager">
-        <el-pagination
-          v-model:current-page="currentPage"
+      <TablePager fixed-size v-if="totalPages > 1"
+          v-model:page="currentPage"
           :page-size="PAGE_SIZE"
           :total="filteredRows.length"
-          layout="total, prev, pager, next"
-          background
         />
-      </div>
     </el-card>
   </div>
 </template>
 
 <style scoped lang="scss">
-.snapshot-page {
-  gap: 16px;
-}
 
 
 .panel-head {
@@ -478,9 +472,4 @@ onMounted(() => void loadYears())
   word-break: break-word;
 }
 
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
-}
 </style>

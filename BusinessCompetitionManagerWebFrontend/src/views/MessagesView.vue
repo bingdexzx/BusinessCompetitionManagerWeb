@@ -301,11 +301,6 @@ useResourceRefresh(['messages'], () => {
 </template>
 
 <style scoped>
-.messages-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 .inbox-badge {
   margin-left: 6px;
 }
@@ -320,7 +315,7 @@ useResourceRefresh(['messages'], () => {
 }
 .total-tip {
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--font-sm);
   margin-left: auto;
 }
 /* ===== 消息列表（看板式行）：类型 / 标题摘要 / 发件人与时间三栏 ===== */
@@ -432,7 +427,7 @@ useResourceRefresh(['messages'], () => {
 }
 .mail-body {
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: var(--font-xs);
   margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -445,11 +440,11 @@ useResourceRefresh(['messages'], () => {
 }
 .more-tip {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .read-ratio {
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 /* ===== 消息详情抽屉 ===== */
 .detail-head {

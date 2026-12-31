@@ -265,7 +265,7 @@ onMounted(() => void load())
             end-placeholder="结束时间"
             style="width: 320px"
           />
-          <el-button type="primary" :icon="Search" @click="search">查询</el-button>
+          <el-button :icon="Search" @click="search">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
         </div>
 
@@ -336,11 +336,6 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.audit-log-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 
 
 .panel-head {

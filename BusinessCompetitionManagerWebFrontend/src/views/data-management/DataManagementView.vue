@@ -76,11 +76,6 @@ const managerComponent = computed(
 
 <style scoped>
 /* 子模块入口在左侧「数据管理」子菜单，这里只负责渲染当前模块 */
-.dm-hub {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 
 .placeholder {
   padding: 24px;

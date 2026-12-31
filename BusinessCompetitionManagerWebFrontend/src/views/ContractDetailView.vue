@@ -1583,7 +1583,7 @@ async function terminate(): Promise<void> {
         </aside>
       </div>
     </template>
-    <el-dialog v-model="showModifyDialog" title="申请修改" width="560px" append-to-body>
+    <el-dialog v-model="showModifyDialog" title="申请修改" width="var(--dialog-md)" append-to-body>
       <el-form>
         <el-form-item label="修改原因" required>
           <el-input
@@ -1604,7 +1604,7 @@ async function terminate(): Promise<void> {
     <el-dialog
       v-model="showReviewDialog"
       :title="`${REVIEW_TITLES[reviewMode]}（${reviewAction === 'approve' ? '通过' : '驳回'}）`"
-      width="560px"
+      width="var(--dialog-md)"
       append-to-body
     >
       <el-alert v-if="reviewImpact?.negativeImpact" type="warning" :closable="false" :title="negativeWarning" />
@@ -1643,7 +1643,7 @@ async function terminate(): Promise<void> {
     <el-dialog
       v-model="showChangesDialog"
       :title="changesMode === 'draft' ? '编辑草稿' : '提交修改'"
-      width="720px"
+      width="var(--dialog-lg)"
       append-to-body
     >
       <el-form>
@@ -1765,7 +1765,7 @@ async function terminate(): Promise<void> {
 }
 .input-list-total {
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: var(--font-xs);
   text-align: right;
 }
 .list-editor {
@@ -1792,11 +1792,6 @@ async function terminate(): Promise<void> {
 }
 .ledger-note {
   margin: 4px 0 10px;
-}
-.contract-detail-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
 }
 // ---------------- 头部 ----------------
 .head-panel {
@@ -2184,7 +2179,7 @@ async function terminate(): Promise<void> {
 }
 .replay-tip {
   color: var(--color-warning);
-  font-size: 12px;
+  font-size: var(--font-xs);
   margin-top: 2px;
 }
 // ---------------- 账本链折叠 ----------------

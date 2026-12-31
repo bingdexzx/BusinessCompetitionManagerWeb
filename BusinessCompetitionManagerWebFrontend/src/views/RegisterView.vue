@@ -276,7 +276,7 @@ async function onSubmit(): Promise<void> {
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
 }
 .login-title {
-  font-size: 21px;
+  font-size: var(--font-2xl);
   font-weight: 700;
   color: #fff;
   margin: 0;
@@ -284,7 +284,7 @@ async function onSubmit(): Promise<void> {
 }
 .login-subtitle {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: rgba(255, 255, 255, 0.82);
 }
 .login-form {
@@ -308,7 +308,7 @@ async function onSubmit(): Promise<void> {
 }
 .firm-region {
   float: right;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
 .login-btn {
@@ -316,7 +316,7 @@ async function onSubmit(): Promise<void> {
 }
 .login-footer {
   text-align: center;
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-text-secondary);
 }
 .login-footer a {

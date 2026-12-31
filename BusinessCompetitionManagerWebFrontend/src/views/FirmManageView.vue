@@ -98,7 +98,12 @@ onMounted(() => void load())
 </script>
 <template>
   <div class="firm-view page">
-    <PageHeader title="商社管理" />
+    <PageHeader title="商社管理">
+      <template #actions>
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">新建商社</el-button>
+      </template>
+    </PageHeader>
     <el-card shadow="never" class="firm-card anim-fade-in-up">
       <template #header>
         <div class="card-head">
@@ -111,18 +116,16 @@ onMounted(() => void load())
               v-model="keyword"
               placeholder="按名称搜索"
               clearable
-              style="width: 200px"
+              class="search-input"
               @keyup.enter="load"
               @clear="load"
             />
-            <el-button type="primary" :icon="Search" @click="load">查询</el-button>
-            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-            <el-button type="primary" :icon="Plus" @click="openCreate">新建商社</el-button>
+            <el-button :icon="Search" @click="load">查询</el-button>
           </div>
         </div>
       </template>
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-<el-table v-if="!isPhone" :data="firms" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
+<el-table v-else-if="!isPhone" :data="firms" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
         <el-table-column prop="name" label="商社名称" min-width="220" show-overflow-tooltip />
         <el-table-column label="地区" min-width="160">
           <template #default="{ row }">{{ row.region || '—' }}</template>
@@ -159,7 +162,7 @@ onMounted(() => void load())
     <el-dialog
       v-model="dialogVisible"
       :title="editingId === null ? '新建商社' : '编辑商社'"
-      width="420px"
+      width="var(--dialog-sm)"
     >
       <el-form label-width="96px" @submit.prevent>
         <el-form-item label="名称" required>
@@ -177,10 +180,6 @@ onMounted(() => void load())
   </div>
 </template>
 <style scoped>
-.firm-view {
-  display: flex;
-  flex-direction: column;
-}
 .firm-card {
   margin-bottom: 16px;
 }

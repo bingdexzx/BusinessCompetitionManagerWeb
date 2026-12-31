@@ -170,9 +170,7 @@ onBeforeUnmount(() => {
     <header class="tool-head">
       <PageHeader title="计时器">
         <template #actions>
-          <div class="page-actions">
-            <el-button :icon="Plus" type="primary" @click="openCreate">添加计时器</el-button>
-          </div>
+          <el-button :icon="Plus" type="primary" @click="openCreate">添加计时器</el-button>
         </template>
       </PageHeader>
     </header>
@@ -207,7 +205,7 @@ onBeforeUnmount(() => {
       </div>
     </el-card>
 
-    <el-dialog v-model="showCreate" title="添加计时器" width="520px" append-to-body>
+    <el-dialog v-model="showCreate" title="添加计时器" width="var(--dialog-md)" append-to-body>
       <el-form
         ref="formRef"
         :model="form"

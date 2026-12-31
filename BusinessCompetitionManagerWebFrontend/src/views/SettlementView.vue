@@ -955,7 +955,7 @@ onMounted(() => {
     <el-dialog
       v-model="dialogVisible"
       :title="dialogKind === 'criterion' ? '新增评分准则' : '新建奖项'"
-      width="560px"
+      width="var(--dialog-md)"
     >
       <el-form label-width="96px">
         <template v-if="dialogKind === 'criterion'">
@@ -1027,7 +1027,7 @@ onMounted(() => {
         <el-button type="primary" :loading="submitting" @click="submitAdd">确定</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="previewVisible" title="结算试算（不会保存）" width="720px">
+    <el-dialog v-model="previewVisible" title="结算试算（不会保存）" width="var(--dialog-lg)">
       <el-alert
         type="info"
         :closable="false"
@@ -1070,7 +1070,7 @@ onMounted(() => {
 }
 .job-progress-text {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .preview-hint {
   margin-bottom: 12px;
@@ -1078,12 +1078,7 @@ onMounted(() => {
 .preview-score {
   margin-right: 12px;
   color: var(--color-text-secondary);
-  font-size: 12px;
-}
-.settlement-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  font-size: var(--font-xs);
 }
 .hint-alert {
   margin-bottom: 0;

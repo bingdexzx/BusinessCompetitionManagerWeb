@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TablePager from '@/components/common/TablePager.vue'
 // 行情看板：数据走 useStockSync 快照+增量，WS 信号只触发去抖增量，不轮询。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -613,7 +614,7 @@ watch(
       </template>
     </PageHeader>
     <el-alert v-if="canManage && warning" type="warning" :title="warning" show-icon :closable="false" />
-    <el-dialog v-model="dialog" title="自动推进股票轮次" width="min(420px, 92vw)" append-to-body>
+    <el-dialog v-model="dialog" title="自动推进股票轮次" width="var(--dialog-sm)" append-to-body>
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="推进间隔（秒）">
           <el-input-number v-model="interval" :min="10" :max="86400" :precision="0" :step="10" />
@@ -711,15 +712,11 @@ watch(
         </el-table-column>
       </el-table>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          background
-          layout="total, prev, pager, next"
+      <TablePager fixed-size
+          v-model:page="page"
           :page-size="PAGE_SIZE"
           :total="filteredStocks.length"
         />
-      </div>
     </el-card>
 
     <el-card shadow="never" class="block-card chart-card anim-fade-in-up" :body-style="{ padding: '0' }">
@@ -777,7 +774,7 @@ watch(
   margin-bottom: 16px;
 }
 .ov-time {
-  font-size: 15px;
+  font-size: var(--font-md);
   font-weight: 600;
   line-height: 1.9;
   color: var(--color-text-secondary);
@@ -795,7 +792,7 @@ watch(
 }
 .card-title {
   font-weight: 700;
-  font-size: 15px;
+  font-size: var(--font-md);
 }
 .clickable-table :deep(.el-table__row) {
   cursor: pointer;
@@ -836,11 +833,6 @@ watch(
   width: 100%;
 }
 
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
-}
 
 .chart-card {
   margin-top: 16px;
@@ -859,10 +851,10 @@ watch(
 }
 .chart-code {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .chart-price {
-  font-size: 16px;
+  font-size: var(--font-lg);
   font-weight: 700;
   padding: 0 4px;
   border-radius: var(--radius-xs);
@@ -873,7 +865,7 @@ watch(
   gap: 10px;
 }
 .ma-tag {
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: 500;
   padding: 1px 6px;
   border-radius: 3px;
@@ -897,7 +889,7 @@ watch(
 }
 .chart-hint {
   text-align: center;
-  font-size: 11px;
+  font-size: var(--font-caption);
   color: #6a6a7a;
   padding: 6px 0;
   background: #1a1a2e;
@@ -918,7 +910,7 @@ watch(
 }
 .chart-empty-text {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--font-base);
 }
 
 @media (max-width: 640px) {

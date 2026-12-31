@@ -6,7 +6,7 @@ import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { ElMessage } from 'element-plus'
-import { CopyDocument, Refresh, Search } from '@element-plus/icons-vue'
+import { CopyDocument, Refresh } from '@element-plus/icons-vue'
 import { dryRunContractPlugin, getPlugins } from '@/api'
 import type { PluginDryRunResult, PluginKind, PluginRecord } from '@/api/types'
 import { formatDateTime, toDisplay, truncate } from '@/utils/format'
@@ -101,7 +101,11 @@ onMounted(() => void load())
 </script>
 <template>
   <div class="plugins-view page">
-    <PageHeader title="插件管理" />
+    <PageHeader title="插件管理">
+      <template #actions>
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+      </template>
+    </PageHeader>
     <el-card shadow="never" class="plugin-card anim-fade-in-up">
       <template #header>
         <div class="card-head">
@@ -114,20 +118,18 @@ onMounted(() => void load())
               v-model="kindFilter"
               placeholder="插件类型"
               clearable
-              style="width: 160px"
+              class="filter-md"
               @change="onFilterChange"
             >
               <el-option label="全部类型" value="" />
               <el-option label="合同插件（CONTRACT）" value="CONTRACT" />
               <el-option label="产业插件（INDUSTRY）" value="INDUSTRY" />
             </el-select>
-            <el-button type="primary" :icon="Search" @click="load">查询</el-button>
-            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
           </div>
         </div>
       </template>
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-<el-table v-if="!isPhone" :data="plugins" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
+<el-table v-else-if="!isPhone" :data="plugins" v-loading="loading && hasLoaded" row-key="id" stripe size="small" border>
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="audit-body">
@@ -231,7 +233,7 @@ onMounted(() => void load())
         </template>
       </MobileCards>
     </el-card>
-    <el-dialog v-model="dryRunVisible" :title="`插件试跑 · ${dryRunTitle}`" width="720px">
+    <el-dialog v-model="dryRunVisible" :title="`插件试跑 · ${dryRunTitle}`" width="var(--dialog-lg)">
       <el-alert
         type="info"
         :closable="false"
@@ -315,14 +317,10 @@ onMounted(() => void load())
 .dryrun-item {
   margin-left: 12px;
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .dryrun-table {
   margin-top: 8px;
-}
-.plugins-view {
-  display: flex;
-  flex-direction: column;
 }
 .plugin-note {
   margin-bottom: 16px;

@@ -1,6 +1,11 @@
 <template>
   <div class="update-logs-view anim-stagger page">
-    <PageHeader title="更新日志" />
+    <PageHeader title="更新日志">
+      <template #actions>
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">发布更新</el-button>
+      </template>
+    </PageHeader>
     <el-card shadow="never" class="section-card">
       <template #header>
         <div class="card-head">
@@ -8,14 +13,11 @@
             <span class="section-title">已发布更新</span>
             <span class="count-tip value-num">共 {{ logs.length }} 条</span>
           </div>
-          <div class="page-actions">
-            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-            <el-button type="primary" :icon="Plus" @click="openCreate">发布更新</el-button>
-          </div>
+
         </div>
       </template>
             <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-<el-table v-if="!isPhone" v-loading="loading && hasLoaded" :data="logs" stripe size="small" border>
+<el-table v-else-if="!isPhone" v-loading="loading && hasLoaded" :data="logs" stripe size="small" border>
         <template #empty>
           <el-empty description="暂无更新日志" :image-size="72" />
         </template>
@@ -54,7 +56,7 @@
         </template>
       </MobileCards>
     </el-card>
-    <el-dialog v-model="dialogVisible" title="发布更新" width="560px" destroy-on-close>
+    <el-dialog v-model="dialogVisible" title="发布更新" width="var(--dialog-md)" destroy-on-close>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="96px">
         <el-form-item label="版本号" prop="version">
           <el-input v-model="form.version" placeholder="如 2026.11.23" maxlength="40" />
@@ -181,7 +183,7 @@ onMounted(() => void load())
   display: -webkit-box;
   overflow: hidden;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--font-sm);
   line-height: 1.5;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

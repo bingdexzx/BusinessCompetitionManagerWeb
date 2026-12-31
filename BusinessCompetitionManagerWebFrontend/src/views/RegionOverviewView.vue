@@ -172,7 +172,7 @@
       </div>
     </div>
 
-    <el-dialog append-to-body v-model="showFrame" :title="editingCard ? '编辑数据框' : '添加数据框'" width="560px">
+    <el-dialog append-to-body v-model="showFrame" :title="editingCard ? '编辑数据框' : '添加数据框'" width="var(--dialog-md)">
       <el-form label-width="96px">
         <el-form-item label="数据来源公司" required>
           <el-select
@@ -217,7 +217,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog append-to-body v-model="showDemand" :title="editingDemand ? '编辑需求' : '添加需求'" width="560px">
+    <el-dialog append-to-body v-model="showDemand" :title="editingDemand ? '编辑需求' : '添加需求'" width="var(--dialog-md)">
       <el-form label-width="96px">
         <el-form-item label="产品" required>
           <el-select
@@ -247,7 +247,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog append-to-body v-model="showRegionValue" title="修改区域字段值" width="420px">
+    <el-dialog append-to-body v-model="showRegionValue" title="修改区域字段值" width="var(--dialog-sm)">
       <div class="region-value-meta">
         <b>{{ valueFieldName }}</b>
         <span class="field-key">{{ valueFieldKey }}</span>
@@ -770,27 +770,6 @@ useResourceRefresh(
 </script>
 
 <style scoped>
-.region-overview {
-}
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
-}
-.page-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-.page-title {
-  margin: 0;
-}
 .no-comp-warning {
   text-align: center;
   padding: 12px;
@@ -799,7 +778,7 @@ useResourceRefresh(
   border: 1px solid rgba(var(--color-warning-soft-rgb), 0.3);
   border-radius: 6px;
   color: var(--color-warning-soft-fg);
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 
 .region-list {
@@ -836,7 +815,7 @@ useResourceRefresh(
   gap: 10px;
 }
 .band-name {
-  font-size: 17px;
+  font-size: var(--font-lg);
   font-weight: 700;
   color: var(--color-text-primary);
   letter-spacing: -0.01em;
@@ -960,7 +939,7 @@ useResourceRefresh(
   gap: 8px;
 }
 .frame-name {
-  font-size: 13px;
+  font-size: var(--font-sm);
   font-weight: 600;
   color: var(--color-text-primary);
   white-space: nowrap;
@@ -976,7 +955,7 @@ useResourceRefresh(
 .fa-edit,
 .fa-del {
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--font-base);
   color: var(--color-text-tertiary);
   padding: 3px;
   border-radius: 50%;
@@ -997,7 +976,7 @@ useResourceRefresh(
   background: rgba(var(--color-danger-soft-rgb), 0.14);
 }
 .frame-value {
-  font-size: 26px;
+  font-size: var(--font-display);
   font-weight: 700;
   color: var(--color-text-primary);
   line-height: 1.15;
@@ -1014,7 +993,7 @@ useResourceRefresh(
   color: var(--color-text-tertiary);
 }
 .frame-meta {
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
   white-space: nowrap;
   overflow: hidden;

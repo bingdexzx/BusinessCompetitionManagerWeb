@@ -59,13 +59,11 @@
           :components="componentsFor(layout, company)"
           :tables="tables[company.id]"
         />
-        <el-pagination
+        <TablePager fixed-size
           v-if="scopedCompanies.length > pageSize"
-          v-model:current-page="page"
+          v-model:page="page"
           :page-size="pageSize"
           :total="scopedCompanies.length"
-          layout="prev, pager, next"
-          :pager-count="5"
           class="company-pages"
         />
       </template>
@@ -74,6 +72,7 @@
 </template>
 
 <script setup lang="ts">
+import TablePager from '@/components/common/TablePager.vue'
 import { computed, ref, watch } from 'vue'
 import CompanyDashboard from '@/components/competition/CompanyDashboard.vue'
 import PageHeader from '@/components/common/PageHeader.vue'

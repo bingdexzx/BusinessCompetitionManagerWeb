@@ -303,11 +303,6 @@ onMounted(() => void load())
   </div>
 </template>
 <style scoped>
-.settings-view {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 .page-toolbar {
   display: flex;
   align-items: center;

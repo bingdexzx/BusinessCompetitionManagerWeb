@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import TablePager from '@/components/common/TablePager.vue'
 import { computed, h, onMounted, ref, watch } from 'vue'
+import ListPanel from '@/components/common/ListPanel.vue'
+import { Plus, Refresh } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -466,10 +469,20 @@ watch(
 
 <template>
   <div class="contracts-page page">
-    <div class="page-toolbar">
-      <PageHeader title="合同工作台">
-        <template #actions>
-      <div class="page-actions">
+    <PageHeader title="合同工作台">
+      <template #actions>
+        <el-button :icon="Refresh" :loading="loading" @click="loadContracts()">刷新</el-button>
+        <el-button v-if="canCreateContract" type="primary" :icon="Plus" @click="openCreate">创建合同</el-button>
+      </template>
+    </PageHeader>
+
+    <div v-if="loadError" class="notice notice--danger contracts-error">
+      <span>{{ loadError }}</span>
+      <el-button link type="primary" @click="loadPage(page)">重试</el-button>
+    </div>
+
+    <ListPanel :initial-loading="initialLoading">
+      <template #filters>
         <el-input
           v-model="keyword"
           clearable
@@ -482,7 +495,7 @@ watch(
           clearable
           placeholder="按状态筛选"
           aria-label="按状态筛选"
-          class="filter-status"
+          class="filter-md"
         >
           <el-option
             v-for="s in STATUS_OPTIONS"
@@ -491,27 +504,7 @@ watch(
             :value="s"
           />
         </el-select>
-        <span class="filters-divider" aria-hidden="true" />
-        <el-button :loading="loading" @click="loadContracts()">同步</el-button>
-        <el-button v-if="canCreateContract" type="primary" @click="openCreate">
-        创建合同
-      </el-button>
-      </div>
-        </template>
-      </PageHeader>
-    </div>
-
-    <div v-if="loadError" class="notice notice--danger contracts-error">
-      <span>{{ loadError }}</span>
-      <el-button link type="primary" @click="loadPage(page)">重试</el-button>
-    </div>
-
-    <div v-if="initialLoading" class="skeleton-table panel" aria-busy="true">
-      <div v-for="n in 8" :key="n" class="skeleton skeleton-line skeleton-row" />
-    </div>
-
-    <template v-else>
-      <div class="table-block anim-stagger">
+      </template>
         <el-table
           v-loading="loading"
           :data="contracts"
@@ -591,21 +584,17 @@ watch(
           </el-table-column>
         </el-table>
 
-        <el-pagination
-          class="contracts-pager"
-          background
-          layout="total, sizes, prev, pager, next"
+        <TablePager
           :total="total"
-          :current-page="page"
+          :page="page"
           :page-size="pageSize"
           :page-sizes="[20, 50, 100]"
           @current-change="onPageChange"
           @size-change="onSizeChange"
         />
-      </div>
-    </template>
+    </ListPanel>
 
-    <el-dialog v-model="showCreate" title="创建合同" width="720px" append-to-body>
+    <el-dialog v-model="showCreate" title="创建合同" width="var(--dialog-lg)" append-to-body>
       <!-- el-form 渲染为原生 form；拦截隐式提交，避免数字输入按回车刷新页面 -->
       <el-form @submit.prevent>
         <el-form-item label="合同类型" required :error="createErrors.type">
@@ -773,69 +762,9 @@ watch(
   margin-left: 6px;
 }
 
-.contracts-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.page-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.page-toolbar .page-title {
-  margin-bottom: 0;
-}
-
-.page-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-.filter-status {
-  width: 150px;
-}
-
-.filters-divider {
-  width: 1px;
-  height: 22px;
-  background: var(--color-border);
-}
-
 .contracts-error {
   align-items: center;
   justify-content: space-between;
-}
-
-.skeleton-table {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 20px;
-}
-
-.skeleton-row {
-  height: 18px;
-  margin-bottom: 0;
-}
-
-.skeleton-row:nth-child(even) {
-  width: 82%;
-}
-
-/* 整表入场，行内不位移，避免增量同步时整表重放 */
-.table-block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
 }
 
 .clickable-table :deep(.el-table__row) {
@@ -934,29 +863,4 @@ watch(
   font-size: var(--font-sm);
 }
 
-.contracts-pager {
-  justify-content: flex-end;
-}
-
-
-@media (max-width: 1024px) {
-  .filter-status {
-    width: 130px;
-  }
-}
-
-@media (max-width: 640px) {
-  .page-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
-  .filter-status {
-    width: 100%;
-  }
-
-  .filters-divider {
-    display: none;
-  }
-}
 </style>

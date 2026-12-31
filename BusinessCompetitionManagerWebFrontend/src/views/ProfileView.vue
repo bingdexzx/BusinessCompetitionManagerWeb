@@ -298,7 +298,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
       </div>
     </el-card>
     <!-- 编辑资料弹窗 -->
-    <el-dialog v-model="editVisible" title="编辑资料" width="560px" destroy-on-close>
+    <el-dialog v-model="editVisible" title="编辑资料" width="var(--dialog-md)" destroy-on-close>
       <el-form :model="form" label-width="96px">
         <el-form-item label="头像">
           <div class="avatar-edit">
@@ -354,7 +354,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
       </template>
     </el-dialog>
     <!-- 电子奖牌弹窗：displayAsset 为服务端下发 SVG，仅在线展示（不提供下载） -->
-    <el-dialog v-model="medalVisible" title="电子奖牌" width="420px" destroy-on-close>
+    <el-dialog v-model="medalVisible" title="电子奖牌" width="var(--dialog-sm)" destroy-on-close>
       <div v-loading="medalLoading" class="medal-card">
         <div class="medal-asset" v-html="sanitizeMarkup(medal?.displayAsset)"></div>
         <div class="medal-name">{{ medal?.displayName || medalRecord?.medalName || '电子奖牌' }}</div>
@@ -370,10 +370,6 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
   </div>
 </template>
 <style scoped>
-.profile-view {
-  display: flex;
-  flex-direction: column;
-}
 /* 弹窗自带进出场动画，不参与分区入场错峰（否则打开时会多等一个错峰延迟） */
 .profile-view > :deep(.el-overlay) {
   animation: none !important;
@@ -404,7 +400,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
   border: 1px solid var(--color-border);
   background: var(--gradient-brand-soft);
   color: var(--color-primary);
-  font-size: 28px;
+  font-size: var(--font-display);
   font-weight: 600;
 }
 .profile-hero-text {
@@ -413,14 +409,14 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
 .profile-name {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: 20px;
+  font-size: var(--font-2xl);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 .profile-sub {
   margin: 4px 0 0;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 .avatar-edit {
   display: flex;
@@ -433,7 +429,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
 .form-tip {
   margin-top: 6px;
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
   line-height: 1.4;
 }
 .count-tip {
@@ -498,7 +494,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
   border-radius: 50%;
   background: var(--gradient-brand-soft);
   color: var(--color-primary);
-  font-size: 20px;
+  font-size: var(--font-2xl);
 }
 .award-body {
   flex: 1;

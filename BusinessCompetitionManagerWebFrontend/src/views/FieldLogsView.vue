@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TablePager from '@/components/common/TablePager.vue'
 // 字段日志检索：多条件过滤 + 分页 + 选中导出（JSON 下载）
 import { computed, onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
@@ -280,7 +281,7 @@ onMounted(() => {
           <el-input v-model="filters.traceId" clearable />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :icon="Search" @click="search">查询</el-button>
+          <el-button :icon="Search" @click="search">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
         </el-form-item>
       </el-form>
@@ -363,25 +364,16 @@ onMounted(() => {
         </template>
       </MobileCards>
       <!-- 分页 -->
-      <div class="pager">
-        <el-pagination
-          :current-page="page"
+      <TablePager fixed-size
+          :page="page"
           :page-size="PAGE_SIZE"
           :total="total"
-          layout="total, prev, pager, next"
-          background
           @current-change="onPageChange"
         />
-      </div>
     </el-card>
   </div>
 </template>
 <style scoped>
-.field-logs-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 .hint-alert {
   margin-bottom: 0;
 }
@@ -421,10 +413,5 @@ onMounted(() => {
 }
 .mono {
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-}
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
 }
 </style>

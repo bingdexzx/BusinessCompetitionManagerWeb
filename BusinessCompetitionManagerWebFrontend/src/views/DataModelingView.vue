@@ -64,7 +64,7 @@
         </div>
       </template>
       <div v-if="!types.length" class="graph-empty">
-        <el-empty :image-size="60" description="还没有数据类型，先新建类型" />
+        <el-empty :image-size="72" description="还没有数据类型，先新建类型" />
       </div>
       <div
         v-show="types.length"
@@ -95,10 +95,10 @@
         </div>
         <div v-if="loadingTypes" v-loading="true" class="type-loading" />
         <div v-else-if="!types.length" class="type-empty">
-          <el-empty :image-size="64" description="还没有数据类型" />
+          <el-empty :image-size="72" description="还没有数据类型" />
         </div>
         <div v-else-if="!filteredTypes.length" class="type-empty">
-          <el-empty :image-size="56" description="没有匹配的数据类型" />
+          <el-empty :image-size="72" description="没有匹配的数据类型" />
         </div>
         <div v-else class="type-list">
           <button
@@ -160,7 +160,7 @@
                 </el-button>
               </div>
               <div v-if="!detail.fields?.length" class="field-empty">
-                <el-empty :image-size="60" description="还没有字段" />
+                <el-empty :image-size="72" description="还没有字段" />
               </div>
               <div v-else class="field-grid">
                 <div
@@ -212,7 +212,7 @@
                 </el-button>
               </div>
               <div v-if="!detail.relations?.length" class="field-empty">
-                <el-empty :image-size="60" description="还没有关系" />
+                <el-empty :image-size="72" description="还没有关系" />
               </div>
               <div v-else class="relation-grid">
                 <div v-for="row in detail.relations" :key="row.id" class="relation-card">
@@ -257,7 +257,7 @@
     <el-dialog
       v-model="typeDialogVisible"
       :title="typeForm.id ? '编辑类型' : '新建类型'"
-      width="480px"
+      width="var(--dialog-md)"
       append-to-body
     >
       <el-form label-width="96px" @submit.prevent>
@@ -288,7 +288,7 @@
     <el-dialog
       v-model="fieldDialogVisible"
       :title="fieldForm.id ? '编辑字段' : '添加字段'"
-      width="600px"
+      width="var(--dialog-lg)"
       append-to-body
       destroy-on-close
     >
@@ -360,7 +360,7 @@
     <el-dialog
       v-model="relationDialogVisible"
       :title="relationForm.id ? '编辑关系' : '添加关系'"
-      width="760px"
+      width="var(--dialog-lg)"
       append-to-body
       destroy-on-close
     >
@@ -448,7 +448,7 @@
     <el-dialog
       v-model="configImportDialogVisible"
       title="导入数据建模配置"
-      width="560px"
+      width="var(--dialog-md)"
       append-to-body
       destroy-on-close
     >
@@ -505,7 +505,7 @@
     <el-dialog
       v-model="dataImportDialogVisible"
       title="导入数据文件（记录 + 关系）"
-      width="560px"
+      width="var(--dialog-md)"
       append-to-body
       destroy-on-close
     >
@@ -1670,7 +1670,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   padding: 6px 14px;
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--font-sm);
   cursor: pointer;
   transition: all var(--dur-fast) var(--ease-standard);
 }
@@ -1685,7 +1685,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 }
 .graph-hint {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
   font-weight: 400;
 }
 .schema-graph {
@@ -1740,7 +1740,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   flex-shrink: 0;
   background: linear-gradient(135deg, var(--el-color-primary-light-7), var(--el-color-primary-light-9));
   color: var(--el-color-primary);
-  font-size: 14px;
+  font-size: var(--font-base);
   font-weight: 700;
 }
 .type-item:hover {
@@ -1759,7 +1759,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 }
 .type-item-name {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--font-base);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1770,12 +1770,12 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   align-items: flex-end;
   gap: 2px;
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--font-caption);
   color: var(--color-text-tertiary);
 }
 .type-item-key {
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .type-empty {
@@ -1809,24 +1809,24 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 }
 .type-title-row h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: var(--font-2xl);
 }
 .type-title-row code,
 .key-code {
   color: var(--color-text-tertiary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .type-desc {
   margin: 8px 0 6px;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 .type-meta {
   display: flex;
   gap: 14px;
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .type-actions {
   display: flex;
@@ -1843,7 +1843,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 }
 .toolbar-hint {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .arrow {
   margin: 0 6px;
@@ -1900,7 +1900,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -1941,7 +1941,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 .field-card-name,
 .relation-name {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--font-base);
   color: var(--color-text-primary);
   line-height: 1.35;
 }
@@ -1950,7 +1950,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   display: block;
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1973,7 +1973,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 }
 .meta-unit {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .field-card-options {
   display: flex;
@@ -1988,13 +1988,13 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   border-radius: 5px;
   background: var(--el-fill-color-lighter);
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--font-caption);
   line-height: 1.5;
 }
 .field-card-desc,
 .relation-desc {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
   line-height: 1.55;
   margin: 0;
 }
@@ -2006,7 +2006,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--font-sm);
   font-weight: 500;
 }
 .add-card:hover {
@@ -2027,7 +2027,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   border-radius: 999px;
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
-  font-size: 12px;
+  font-size: var(--font-xs);
   font-weight: 500;
 }
 .type-pill.target {
@@ -2036,7 +2036,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 }
 .relation-arrow {
   color: var(--color-text-tertiary);
-  font-size: 16px;
+  font-size: var(--font-lg);
 }
 .empty-detail {
   min-height: 360px;
@@ -2060,7 +2060,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   align-items: center;
 }
 .attrs-editor-head {
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
   margin-bottom: 6px;
 }
@@ -2069,7 +2069,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 }
 .import-tip {
   margin-bottom: 12px;
-  font-size: 13px;
+  font-size: var(--font-sm);
   line-height: 1.6;
   color: var(--color-text-secondary);
 }
@@ -2082,14 +2082,14 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 .config-file-name {
   max-width: 260px;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .import-error {
   margin-top: 10px;
-  font-size: 12px;
+  font-size: var(--font-xs);
   line-height: 1.6;
   color: var(--color-danger);
 }
@@ -2100,7 +2100,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface-2);
-  font-size: 12px;
+  font-size: var(--font-xs);
   line-height: 1.7;
 }
 .import-report-title {

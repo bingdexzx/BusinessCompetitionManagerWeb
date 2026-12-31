@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TablePager from '@/components/common/TablePager.vue'
 // 交易管理：数据走 useStockSync 快照+增量；下单/撤单先本地乐观更新，再由增量校正。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -569,15 +570,11 @@ watch(
             </template>
           </el-table-column>
         </el-table>
-        <div class="pager">
-          <el-pagination
-            v-model:current-page="holdingPage"
-            background
-            layout="total, prev, pager, next"
+        <TablePager fixed-size
+            v-model:page="holdingPage"
             :page-size="PAGE_SIZE"
             :total="holdingViews.length"
           />
-        </div>
       </el-card>
     </div>
 
@@ -654,15 +651,11 @@ watch(
         </el-table-column>
       </el-table>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="orderPage"
-          background
-          layout="total, prev, pager, next"
+      <TablePager fixed-size
+          v-model:page="orderPage"
           :page-size="PAGE_SIZE"
           :total="filteredOrders.length"
         />
-      </div>
     </el-card>
   </div>
 </template>
@@ -678,7 +671,7 @@ watch(
 }
 .card-title {
   font-weight: 700;
-  font-size: 15px;
+  font-size: var(--font-md);
 }
 .card-sub {
   font-size: var(--font-sm);
@@ -734,11 +727,11 @@ watch(
   gap: 2px;
 }
 .account-stat span {
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
 .account-stat b {
-  font-size: 15px;
+  font-size: var(--font-md);
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -763,7 +756,7 @@ watch(
   margin-top: 4px;
 }
 .est-line {
-  font-size: 14px;
+  font-size: var(--font-base);
   margin-bottom: 14px;
   color: var(--color-text-secondary);
 }
@@ -773,11 +766,11 @@ watch(
 }
 .muted {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .form-hint {
   margin-top: 10px;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
   line-height: 1.6;
 }
@@ -795,11 +788,6 @@ watch(
   color: var(--color-text-tertiary);
 }
 
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
-}
 
 .table-skeleton {
   display: flex;

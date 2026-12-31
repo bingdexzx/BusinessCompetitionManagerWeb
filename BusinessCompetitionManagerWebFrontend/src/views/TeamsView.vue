@@ -458,7 +458,7 @@ onMounted(() => void load())
       </el-card>
     </template>
 
-    <el-dialog v-model="showCreate" title="创建队伍" width="560px" destroy-on-close>
+    <el-dialog v-model="showCreate" title="创建队伍" width="var(--dialog-md)" destroy-on-close>
       <el-form
         ref="createRef"
         :model="createForm"
@@ -512,7 +512,7 @@ onMounted(() => void load())
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showJoin" title="加入队伍" width="420px" destroy-on-close>
+    <el-dialog v-model="showJoin" title="加入队伍" width="var(--dialog-sm)" destroy-on-close>
       <el-form label-width="96px" @submit.prevent>
         <el-form-item label="组队码">
           <el-input
@@ -529,7 +529,7 @@ onMounted(() => void load())
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showAdjust" title="调整产业" width="560px" destroy-on-close>
+    <el-dialog v-model="showAdjust" title="调整产业" width="var(--dialog-md)" destroy-on-close>
       <el-alert
         type="info"
         :closable="false"
@@ -602,7 +602,7 @@ onMounted(() => void load())
     <el-dialog
       v-model="showAssign"
       :title="assignTarget?.companyName ? '修改公司' : '分配公司'"
-      width="560px"
+      width="var(--dialog-md)"
       destroy-on-close
     >
       <el-alert
@@ -647,11 +647,6 @@ onMounted(() => void load())
 </template>
 
 <style scoped lang="scss">
-.teams-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 
 .page-toolbar {
   display: flex;
@@ -870,7 +865,7 @@ onMounted(() => void load())
   flex-shrink: 0;
   background: rgba(var(--color-primary-rgb), 0.12);
   color: var(--color-primary);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: 600;
 
   .member-chip.is-captain & {

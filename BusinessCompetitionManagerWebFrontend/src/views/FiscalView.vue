@@ -192,11 +192,6 @@ watch(() => props.cid, () => void loadYears())
 </template>
 
 <style scoped lang="scss">
-.fiscal-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 
 .page-toolbar {
   display: flex;

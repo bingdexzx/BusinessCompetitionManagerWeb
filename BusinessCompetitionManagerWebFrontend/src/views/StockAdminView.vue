@@ -840,7 +840,7 @@ watch(
     <el-dialog
       v-model="showStockForm"
       :title="editingCode == null ? '新增股票' : '编辑股票'"
-      width="620px"
+      width="var(--dialog-lg)"
       destroy-on-close
     >
       <el-form
@@ -972,7 +972,7 @@ watch(
     <el-dialog
       v-model="showAccountForm"
       :title="editingAccountId == null ? '新增资金账户' : '编辑资金账户'"
-      width="560px"
+      width="var(--dialog-md)"
       destroy-on-close
     >
       <el-form

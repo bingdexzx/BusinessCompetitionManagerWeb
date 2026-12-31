@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TablePager from '@/components/common/TablePager.vue'
 // 网络日志中心（仅系统超级管理员）：网络日志查询/导出 + 登录设备管理
 import { onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
@@ -221,7 +222,7 @@ onMounted(() => void loadLogs())
               value-format="YYYY-MM-DD HH:mm:ss"
               style="width: 340px"
             />
-            <el-button type="primary" :icon="Search" @click="search">查询</el-button>
+            <el-button :icon="Search" @click="search">查询</el-button>
             <el-button @click="resetFilters">重置</el-button>
             <el-button
               type="primary"
@@ -358,16 +359,12 @@ onMounted(() => void loadLogs())
               </div>
             </template>
           </MobileCards>
-          <div class="pager">
-            <el-pagination
-              v-model:current-page="page"
+          <TablePager fixed-size
+              v-model:page="page"
               :page-size="PAGE_SIZE"
               :total="total"
-              layout="total, prev, pager, next"
-              background
               @current-change="loadLogs"
             />
-          </div>
         </el-tab-pane>
         <!-- ===== 设备管理 ===== -->
         <el-tab-pane label="设备管理" name="devices">
@@ -379,7 +376,7 @@ onMounted(() => void loadLogs())
               class="filter-md"
               @keyup.enter="loadDevices"
             />
-            <el-button type="primary" :icon="Search" @click="loadDevices">查询</el-button>
+            <el-button :icon="Search" @click="loadDevices">查询</el-button>
             <el-button @click="resetDeviceFilters">重置</el-button>
             <el-button :icon="Refresh" :loading="devicesLoading" @click="loadDevices">刷新</el-button>
           </div>
@@ -415,10 +412,6 @@ onMounted(() => void loadLogs())
   </div>
 </template>
 <style scoped>
-.logs-view {
-  display: flex;
-  flex-direction: column;
-}
 .log-note {
   margin-bottom: 16px;
 }
@@ -478,10 +471,5 @@ onMounted(() => void loadLogs())
 .digest--open {
   max-height: 240px;
   overflow: auto;
-}
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
 }
 </style>

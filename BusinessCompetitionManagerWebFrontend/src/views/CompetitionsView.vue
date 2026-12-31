@@ -306,7 +306,7 @@ onMounted(() => void load())
     </div>
 
     <!-- 创建比赛弹窗 -->
-    <el-dialog v-model="showCreate" title="创建比赛" width="560px" destroy-on-close>
+    <el-dialog v-model="showCreate" title="创建比赛" width="var(--dialog-md)" destroy-on-close>
       <el-form
         ref="createRef"
         :model="createForm"
@@ -411,7 +411,7 @@ onMounted(() => void load())
     </el-dialog>
 
     <!-- 激活码加入比赛弹窗 -->
-    <el-dialog v-model="showJoin" title="激活码加入比赛" width="420px" destroy-on-close>
+    <el-dialog v-model="showJoin" title="激活码加入比赛" width="var(--dialog-sm)" destroy-on-close>
       <el-form
         ref="joinFormRef"
         :model="joinForm"
@@ -629,7 +629,7 @@ onMounted(() => void load())
 .ticket-image-tip {
   margin: 6px 0 0;
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
   line-height: 1.4;
 }
 

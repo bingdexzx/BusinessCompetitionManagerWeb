@@ -142,7 +142,7 @@
     <el-dialog
       v-model="recordDialogVisible"
       :title="recordForm.id ? '编辑记录' : '新建记录'"
-      width="720px"
+      width="var(--dialog-lg)"
       append-to-body
       destroy-on-close
     >
@@ -328,7 +328,7 @@
     <el-dialog
       v-model="importDialogVisible"
       title="导入数据"
-      width="540px"
+      width="var(--dialog-md)"
       append-to-body
       destroy-on-close
     >
@@ -1075,12 +1075,12 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   padding: 2px 0;
 }
 .np-name {
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-text-primary);
   text-align: left;
 }
 .np-val {
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-text-primary);
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -1100,7 +1100,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 .field-unit {
   width: 100%;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
 .link-panel {
@@ -1133,11 +1133,11 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 }
 .link-name {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 .link-target {
   margin-top: 4px;
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 .link-direction {
   color: var(--el-color-primary);
@@ -1148,18 +1148,18 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-secondary);
 }
 .muted {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 .hint {
   margin-top: 8px;
 }
 .import-tip {
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-text-secondary);
   line-height: 1.6;
   margin-bottom: 12px;
@@ -1176,7 +1176,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface-2);
-  font-size: 12px;
+  font-size: var(--font-xs);
   line-height: 1.7;
 }
 .import-errors {

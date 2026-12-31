@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     v-model="visible"
-    width="560px"
+    width="var(--dialog-md)"
     top="8vh"
     class="update-log-dialog"
     :close-on-click-modal="false"

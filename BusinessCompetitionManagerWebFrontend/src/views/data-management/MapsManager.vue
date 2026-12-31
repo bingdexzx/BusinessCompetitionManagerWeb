@@ -33,7 +33,7 @@
     </PageHeader>
 
     <!-- 背景统一走服务端接口：本地上传或图片 URL -->
-    <el-dialog append-to-body v-model="bgUrlDialogVisible" title="导入背景" width="560px" @closed="resetBgDialog">
+    <el-dialog append-to-body v-model="bgUrlDialogVisible" title="导入背景" width="var(--dialog-md)" @closed="resetBgDialog">
       <el-form label-width="96px">
         <el-form-item label="本地图片">
           <el-button :loading="uploadingBg" @click="pickBgFile">选择图片文件</el-button>
@@ -66,7 +66,7 @@
       append-to-body
       v-model="mapImportVisible"
       title="导入 QGIS 地图（.zip / .qgz）"
-      width="560px"
+      width="var(--dialog-md)"
     >
       <el-form label-width="96px" class="map-import-form">
         <el-form-item label="地图文件">
@@ -796,7 +796,7 @@
     <el-dialog append-to-body
       v-model="createDialogVisible"
       title="新建节点"
-      width="560px"
+      width="var(--dialog-md)"
       @closed="resetCreateForm"
     >
       <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="96px">
@@ -835,7 +835,7 @@
     <el-dialog append-to-body
       v-model="nodeTypeDialogVisible"
       :title="nodeTypeIsEdit ? '编辑节点类型' : '新建节点类型'"
-      width="560px"
+      width="var(--dialog-md)"
       @closed="resetNodeTypeForm"
     >
       <el-form ref="nodeTypeFormRef" :model="nodeTypeForm" :rules="typeRules" label-width="96px">
@@ -874,7 +874,7 @@
     <el-dialog append-to-body
       v-model="pathTypeDialogVisible"
       :title="pathTypeIsEdit ? '编辑路径类型' : '新建路径类型'"
-      width="560px"
+      width="var(--dialog-md)"
       @closed="resetPathTypeForm"
     >
       <el-form ref="pathTypeFormRef" :model="pathTypeForm" :rules="typeRules" label-width="96px">
@@ -952,7 +952,7 @@
       append-to-body
       v-model="regionDialogVisible"
       title="新建区域"
-      width="420px"
+      width="var(--dialog-sm)"
       @closed="newRegionName = ''"
     >
       <el-form
@@ -971,7 +971,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog append-to-body v-model="edgeCreateDialogVisible" title="创建路径" width="420px">
+    <el-dialog append-to-body v-model="edgeCreateDialogVisible" title="创建路径" width="var(--dialog-sm)">
       <el-form
         ref="edgeCreateFormRef"
         :model="edgeCreateForm"
@@ -3975,7 +3975,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .mm-left-panel .panel-title {
-  font-size: 14px;
+  font-size: var(--font-base);
   font-weight: 600;
   color: var(--surface-inverse-fg-muted);
 }
@@ -4010,7 +4010,7 @@ onBeforeUnmount(() => {
     background var(--dur-fast) var(--ease-standard),
     color var(--dur-fast) var(--ease-standard),
     box-shadow var(--dur-fast) var(--ease-standard);
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--surface-inverse-fg-muted);
   box-shadow: inset 2px 0 0 transparent;
 }
@@ -4040,7 +4040,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .node-region {
-  font-size: 11px;
+  font-size: var(--font-caption);
   color: rgba(255, 255, 255, 0.4);
   flex-shrink: 0;
 }
@@ -4064,7 +4064,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.92);
   color: var(--el-text-color-regular);
-  font-size: 12px;
+  font-size: var(--font-xs);
   box-shadow: 0 2px 8px rgba(31, 41, 55, 0.08);
 }
 
@@ -4095,14 +4095,14 @@ onBeforeUnmount(() => {
 
 .nav-title {
   color: #1f2937;
-  font-size: 14px;
+  font-size: var(--font-base);
   font-weight: 600;
 }
 
 .nav-hint {
   margin: 4px 0 10px;
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 
 .nav-endpoint {
@@ -4111,7 +4111,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   min-width: 0;
   margin-bottom: 6px;
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 
 .nav-dot {
@@ -4163,12 +4163,12 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   color: var(--color-warning);
-  font-size: 16px;
+  font-size: var(--font-lg);
 }
 
 .nav-result-line span {
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 
 .nav-steps {
@@ -4176,14 +4176,14 @@ onBeforeUnmount(() => {
   margin-top: 8px;
   overflow-y: auto;
   color: var(--el-text-color-regular);
-  font-size: 12px;
+  font-size: var(--font-xs);
   line-height: 1.7;
 }
 
 .nav-segments {
   margin-top: 6px;
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--font-caption);
   line-height: 1.6;
 }
 
@@ -4196,7 +4196,7 @@ onBeforeUnmount(() => {
 .nav-summary-title {
   margin-bottom: 4px;
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .nav-summary-row {
@@ -4204,7 +4204,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 4px 12px;
   color: #4b5563;
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 
 .nav-summary-row b {
@@ -4226,7 +4226,7 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(2px);
 }
 .bg-edit-title {
-  font-size: 14px;
+  font-size: var(--font-base);
   font-weight: 600;
   color: var(--color-text-primary);
   margin-bottom: 10px;
@@ -4241,7 +4241,7 @@ onBeforeUnmount(() => {
   margin-bottom: 0;
 }
 .bg-edit-label {
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-text-secondary);
   flex-shrink: 0;
 }
@@ -4249,20 +4249,20 @@ onBeforeUnmount(() => {
   flex: 1;
 }
 .bg-edit-val {
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-primary);
   width: 44px;
   text-align: right;
   flex-shrink: 0;
 }
 .bg-edit-hint {
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
 
 .bg-file-name {
   margin-left: 10px;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4284,7 +4284,7 @@ onBeforeUnmount(() => {
 
 .map-import-report__title {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-text-primary);
   margin-bottom: 8px;
 }
@@ -4293,7 +4293,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px 12px;
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-text-secondary);
 }
 
@@ -4303,7 +4303,7 @@ onBeforeUnmount(() => {
 
 .map-import-report__bounds {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
 
@@ -4337,12 +4337,12 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--color-border-strong);
 }
 .legend-title {
-  font-size: 14px;
+  font-size: var(--font-base);
   font-weight: 600;
   color: var(--color-text-primary);
 }
 .legend-caret {
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
 .legend-body {
@@ -4359,7 +4359,7 @@ onBeforeUnmount(() => {
   margin-bottom: 0;
 }
 .legend-section-title {
-  font-size: 12px;
+  font-size: var(--font-xs);
   font-weight: 600;
   color: var(--color-text-secondary);
   margin-bottom: 8px;
@@ -4397,11 +4397,11 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .legend-name {
-  font-size: 13px;
+  font-size: var(--font-sm);
   color: var(--color-text-primary);
 }
 .legend-empty {
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
 
@@ -4423,7 +4423,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--color-border-strong);
 }
 .mm-right-panel .panel-title {
-  font-size: 14px;
+  font-size: var(--font-base);
   font-weight: 600;
   color: var(--color-text-primary);
 }
@@ -4446,16 +4446,16 @@ onBeforeUnmount(() => {
 }
 .panel-empty p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 .panel-empty .hint {
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: #d0d4dc;
 }
 
 .form-text {
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 
 .mm-bottom {
@@ -4528,7 +4528,7 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   padding: 8px 16px;
-  font-size: 13px;
+  font-size: var(--font-sm);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -4552,7 +4552,7 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(var(--color-warning-soft-rgb), 0.3);
   border-radius: 6px;
   color: var(--color-warning-soft-fg);
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 
 /* 手机端抽屉，避免遮挡地图 */

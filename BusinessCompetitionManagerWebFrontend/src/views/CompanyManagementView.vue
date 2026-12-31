@@ -219,7 +219,7 @@
           </el-tabs>
         </template>
       </el-drawer>
-      <el-dialog v-model="editVisible" title="修改字段值" width="420px" destroy-on-close>
+      <el-dialog v-model="editVisible" title="修改字段值" width="var(--dialog-sm)" destroy-on-close>
         <div class="edit-meta">
           <div>
             <b>{{ editField?.name }}</b>
@@ -263,7 +263,7 @@
           <el-button type="primary" :loading="saving" @click="submitEdit">保存</el-button>
         </template>
       </el-dialog>
-      <el-dialog v-model="groupEditVisible" title="设置字段分组" width="420px" destroy-on-close>
+      <el-dialog v-model="groupEditVisible" title="设置字段分组" width="var(--dialog-sm)" destroy-on-close>
         <div class="edit-meta">
           <div>
             <b>{{ groupEditField?.name }}</b>
@@ -589,11 +589,6 @@ useResourceRefresh(
 )
 </script>
 <style scoped lang="scss">
-.company-page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .page-head {
   display: flex;
   align-items: flex-start;

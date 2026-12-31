@@ -9,7 +9,7 @@
   <el-dialog
     v-model="visible"
     title="修改密码"
-    width="420px"
+    width="var(--dialog-sm)"
     :close-on-click-modal="false"
     append-to-body
   >

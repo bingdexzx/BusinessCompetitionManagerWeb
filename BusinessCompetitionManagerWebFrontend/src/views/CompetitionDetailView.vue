@@ -660,7 +660,7 @@ onMounted(() => {
     <div class="skeleton skeleton-line" />
     <div class="skeleton skeleton-line" />
   </div>
-  <div v-if="competition" class="detail-page">
+  <div v-if="competition" class="detail-page page">
     <PageHeader :title="competition.name">
       <template #meta>
         <FiscalYearBadge :cid="props.cid" />
@@ -1105,7 +1105,7 @@ onMounted(() => {
         </el-card>
       </el-tab-pane>
     </el-tabs>
-    <el-dialog v-model="showEdit" title="编辑比赛信息" width="560px" destroy-on-close>
+    <el-dialog v-model="showEdit" title="编辑比赛信息" width="var(--dialog-md)" destroy-on-close>
       <el-form ref="editRef" :model="editForm" :rules="editRules" label-width="96px" @submit.prevent>
         <el-form-item label="比赛名称" prop="name">
           <el-input v-model="editForm.name" maxlength="100" />
@@ -1194,7 +1194,7 @@ onMounted(() => {
         <el-button type="primary" :loading="editing" @click="submitEdit">保存</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="showAssign" title="指派成员" width="560px" destroy-on-close>
+    <el-dialog v-model="showAssign" title="指派成员" width="var(--dialog-md)" destroy-on-close>
       <el-form :model="assignForm" label-width="96px" @submit.prevent>
         <el-form-item label="用户名">
           <el-input v-model="assignForm.username" placeholder="要指派的账号用户名" />
@@ -1221,7 +1221,7 @@ onMounted(() => {
         <el-button type="primary" :loading="assigning" @click="submitAssign">指派</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="showEditMember" title="编辑成员" width="560px" destroy-on-close>
+    <el-dialog v-model="showEditMember" title="编辑成员" width="var(--dialog-md)" destroy-on-close>
       <el-form :model="editMemberForm" label-width="96px" @submit.prevent>
         <el-form-item label="身份">
           <el-select v-model="editMemberForm.identity" style="width: 100%">
@@ -1248,7 +1248,7 @@ onMounted(() => {
         <el-button type="primary" :loading="editingMember" @click="submitEditMember">保存</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="showCreateInvite" title="生成激活码" width="560px" destroy-on-close>
+    <el-dialog v-model="showCreateInvite" title="生成激活码" width="var(--dialog-md)" destroy-on-close>
       <el-form :model="inviteForm" label-width="96px" @submit.prevent>
         <el-form-item label="身份">
           <el-select v-model="inviteForm.identity" style="width: 100%">
@@ -1348,7 +1348,7 @@ onMounted(() => {
 .ticket-image-tip {
   margin: 6px 0 0;
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
   line-height: 1.4;
 }
 .cover-preview {
@@ -1386,12 +1386,7 @@ onMounted(() => {
   flex-shrink: 0;
   margin-left: auto;
 }
-.info-card,
-.lifecycle-card,
-.report-card,
-.history-card {
-  margin-bottom: 16px;
-}
+
 /* 动画结束后交还 transform，保留 card hover */
 .detail-page .anim-fade-in-up {
   animation-fill-mode: backwards;
@@ -1502,7 +1497,7 @@ onMounted(() => {
 }
 .import-file {
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--font-sm);
 }
 .report-head {
   display: flex;
@@ -1559,11 +1554,6 @@ onMounted(() => {
 .copy-btn {
   margin-left: 8px;
 }
-.detail-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 .detail-skeleton-panel {
   padding: 20px 24px;
   min-height: 132px;
@@ -1586,4 +1576,4 @@ onMounted(() => {
     min-width: 540px;
   }
 }
-</style>
+</style>

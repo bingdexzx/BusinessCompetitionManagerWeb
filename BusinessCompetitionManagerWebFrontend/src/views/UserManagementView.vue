@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import TablePager from '@/components/common/TablePager.vue'
 // 账号管理（仅系统超级管理员）：分页表格 + 搜索 + 新建/编辑 + 重置密码 + 删除 + 启用/停用
 // 接口契约见 src/api/userAdminApi.ts；错误提示统一展示后端中文 message
 import { onMounted, reactive, ref } from 'vue'
-import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import ListPanel from '@/components/common/ListPanel.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
@@ -285,23 +286,25 @@ onMounted(() => void loadUsers())
 </script>
 <template>
   <div class="user-admin-view page">
-    <PageHeader title="账号管理" />
-    <el-card shadow="never" class="table-card anim-fade-in-up">
-      <div class="filter-bar">
+    <PageHeader title="账号管理">
+      <template #actions>
+        <el-button :icon="Refresh" :loading="loading" @click="loadUsers">刷新</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">新建账号</el-button>
+      </template>
+    </PageHeader>
+    <ListPanel :initial-loading="loading && !hasLoaded">
+      <template #filters>
         <el-input
           v-model="keyword"
           placeholder="用户名 / 显示名 / 邮箱"
           clearable
-          style="width: 240px"
+          class="search-input"
           @keyup.enter="search"
           @clear="search"
         />
-        <el-button type="primary" :icon="Search" @click="search">查询</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建账号</el-button>
-        <el-button :icon="Refresh" :loading="loading" @click="loadUsers">刷新</el-button>
-      </div>
-            <TableSkeleton v-if="loading && !hasLoaded" :rows="6" />
-            <el-table v-if="!isPhone" :data="items" v-loading="loading && hasLoaded" stripe size="small" border class="table--sticky-head" max-height="calc(100vh - 320px)">
+        <el-button :icon="Search" @click="search">查询</el-button>
+      </template>
+      <el-table v-if="!isPhone" :data="items" v-loading="loading && hasLoaded" stripe size="small" border class="table--sticky-head" max-height="calc(100vh - 320px)">
         <el-table-column label="用户名" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ row.username }}</template>
         </el-table-column>
@@ -385,22 +388,18 @@ onMounted(() => void loadUsers())
           </el-button>
         </template>
       </MobileCards>
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="page"
+      <TablePager fixed-size
+          v-model:page="page"
           :page-size="PAGE_SIZE"
           :total="total"
-          layout="total, prev, pager, next"
-          background
           @current-change="loadUsers"
         />
-      </div>
-    </el-card>
+    </ListPanel>
     <!-- ===== 新建 / 编辑账号 ===== -->
     <el-dialog
       v-model="dialogVisible"
       :title="editingId === null ? '新建账号' : '编辑账号'"
-      width="560px"
+      width="var(--dialog-md)"
       destroy-on-close
     >
       <el-form
@@ -480,7 +479,7 @@ onMounted(() => void loadUsers())
       </template>
     </el-dialog>
     <!-- ===== 重置密码 ===== -->
-    <el-dialog v-model="pwdVisible" title="重置密码" width="420px" destroy-on-close>
+    <el-dialog v-model="pwdVisible" title="重置密码" width="var(--dialog-sm)" destroy-on-close>
       <el-alert
         type="warning"
         :closable="false"
@@ -510,20 +509,6 @@ onMounted(() => void loadUsers())
   </div>
 </template>
 <style scoped>
-.user-admin-view {
-  display: flex;
-  flex-direction: column;
-}
-.table-card {
-  margin-bottom: 16px;
-}
-.filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
 .muted {
   color: var(--color-text-tertiary);
 }
@@ -567,10 +552,5 @@ onMounted(() => void loadUsers())
 }
 .pwd-tip {
   margin-bottom: 12px;
-}
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
 }
 </style>
