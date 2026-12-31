@@ -248,7 +248,7 @@ function typeLabel(key: string | null | undefined): string {
 const closedFiscalYears = computed(() => fiscalYears.value.filter((f) => f.status === 'CLOSED'))
 
 function isNumberField(type: string | undefined): boolean {
-  return (type ?? '').toUpperCase() === 'NUMBER'
+  return ['NUMBER', 'INTEGER'].includes((type ?? '').toUpperCase())
 }
 
 /** BOOLEAN / BOOL：用开关录入 */
@@ -320,12 +320,10 @@ async function submitCreate(): Promise<void> {
       return
     }
   }
-  // 普通输入项必填；`optional: true` 的 REF/LIST 可留空，但至少要有一行清单
-  let listRowsTotal = 0
+  // 选填清单可留空，跨清单约束由合同插件检查。
   for (const f of type.inputSchema) {
     if (isListField(f.type)) {
       const rows = createLists.value[f.key] ?? []
-      listRowsTotal += rows.filter((row) => isValidSelectionId(row.id)).length
       if (!rows.length) {
         if (f.optional) continue
         setCreateError(`input:${f.key}`, `请添加「${f.label || f.key}」`)
@@ -362,11 +360,6 @@ async function submitCreate(): Promise<void> {
       setCreateError(`input:${f.key}`, `请输入「${f.label || f.key}」`)
       return
     }
-  }
-  if (type.inputSchema.some((f) => f.optional && isListField(f.type)) && listRowsTotal === 0) {
-    const target = type.inputSchema.find((f) => f.optional && isListField(f.type))
-    if (target) setCreateError(`input:${target.key}`, '至少填写一项采购清单')
-    return
   }
   if (createIsBackfill.value && !createFiscalYearId.value) {
     setCreateError('fiscal', '补录合同必须选择财年')

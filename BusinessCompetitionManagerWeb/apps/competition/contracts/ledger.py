@@ -94,6 +94,10 @@ def field_chains(pairs, *, fiscal_year_id=None) -> dict:
     grouped = {}
     origins = {}
     for effect in rows:
+        spec = effect.definition_snapshot or {}
+        if (effect.contract.is_backfill and spec.get('data_table') == 'ENTITY'
+                and spec.get('timer_enabled')):
+            continue  # 仅影响历史额度，不能参与当前实体余额重演。
         # 旧比赛没有 FieldChange。基准必须早于被替换的轮次，不能从首笔仍生效的中间余额起算。
         for period in {None, effect.contract.fiscal_year_id}:
             origins.setdefault((effect.company_id, effect.field_key, period), effect)

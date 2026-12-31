@@ -110,6 +110,13 @@ class BackfillCapacityScenarioTests(CompetitionTestCase):
         stock.refresh_from_db()
         self.assertEqual(stock.value, 60)
 
+    def test_timer_history_is_not_a_live_balance(self):
+        from .ledger import field_chain
+        self._post(self._create_backfill(100))
+        chain = field_chain(self.company.pk, 'capacity')
+        self.assertEqual(chain['drift'], 0)
+        self.assertEqual(chain['nodes'], [])
+
     def test_later_set_masks_historical_termination_impact(self):
         from unittest.mock import patch
         first = self._create_backfill(1)

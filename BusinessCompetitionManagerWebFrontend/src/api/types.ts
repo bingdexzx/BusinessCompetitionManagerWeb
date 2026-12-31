@@ -453,6 +453,7 @@ export type ContractAction =
   | 'delete' | 'requestTermination' | 'terminate' | 'previewTermination'
 
 export interface Contract {
+  lockedSchema?: Pick<ContractType, 'partyRoles' | 'inputSchema'> | null
   availableActions?: ContractAction[]
   executionFailure?: TimelineNode | null
   /** 详情或操作响应携带，列表不提供。 */

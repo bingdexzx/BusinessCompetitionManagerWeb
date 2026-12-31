@@ -167,6 +167,8 @@ class NoFiscalYearPostingTests(CompetitionTestCase):
         old = fiscal_services.close_fiscal_year(user=self.user)
         self.assertEqual(FiscalYearBackup.objects.get(
             fiscal_year=old, company=self.company).snapshot['cash'], 1100)
+        # 模拟旧比赛留下建档余额，校正读取不能改写备份。
+        FiscalYearBackup.objects.filter(fiscal_year=old, company=self.company).update(snapshot={'cash': 1000})
         current = fiscal_services.open_fiscal_year(user=self.user)
         self._post_cash()
         retro = engine.create_contract(

@@ -53,10 +53,31 @@ def _aligned_effect_rows(contract, effects, effect_rows):
 
 
 def _backup_basis(contract: Contract):
-    from apps.competition.fiscal.models import FiscalYearBackup
-    basis = {}
-    for backup in FiscalYearBackup.objects.filter(fiscal_year_id=contract.fiscal_year_id):
-        basis[backup.company_id] = backup.snapshot or {}
+    from apps.competition.fiscal.models import FiscalFieldSnapshot, FiscalYearBackup
+
+    year = contract.fiscal_year_id
+    basis = {b.company_id: b.snapshot or {} for b in FiscalYearBackup.objects.filter(fiscal_year_id=year)}
+    # 旧版备份可能把建档值当作结转值。仅对本年未写入过的财务行读取期末快照。
+    # 首次补录写入后快照会改变，此后必须从首笔补录的原始基准重放。
+    parties = {p['companyId'] for p in contract.parties} & basis.keys()
+    existing = set(CompanyFieldValue.objects.filter(
+        fiscal_year_id=year, company_id__in=parties).values_list('company_id', 'field_key'))
+    closes = FiscalFieldSnapshot.objects.filter(
+        fiscal_year_id=year, stage='CLOSE', scope='COMPANY', company_id__in=parties)
+    companies = {c.pk: c for c in party_company_map(contract).values()}
+    definition_for = _definitions_lookup()
+    for cid, key, value in closes.values_list('company_id', 'field_key', 'value'):
+        if (cid, key) in existing or cid not in companies or key not in basis[cid] or value == basis[cid][key]:
+            continue
+        definition = definition_for(companies[cid], key)
+        if definition and definition.data_table == IndustryField.DataTable.FINANCE:
+            basis[cid][key] = value
+    first = ContractFieldEffect.objects.filter(
+        contract__is_backfill=True, contract__fiscal_year_id=year, company_id__in=parties,
+        region_id=None).order_by('company_id', 'field_key', 'pk').distinct('company_id', 'field_key')
+    for effect in first:
+        if (effect.definition_snapshot or {}).get('data_table') == 'FINANCE':
+            basis[effect.company_id][effect.field_key] = effect.before_raw
     return basis
 
 def _contract_basis(contract: Contract, *, include_current=False):

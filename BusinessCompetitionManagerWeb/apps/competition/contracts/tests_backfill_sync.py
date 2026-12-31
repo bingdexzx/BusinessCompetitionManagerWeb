@@ -147,6 +147,25 @@ class BackfillSyncTests(CompetitionTestCase):
     def test_later_set_shadows_earlier_add(self):
         self._check_later_set(Effect.add('buyer', 'cash', 30))
 
+    def test_audit_checks_sync_and_rollback_links(self):
+        from apps.competition.fieldlogs.models import FieldChange
+        from apps.competition.management.commands.audit_contract_balances import inspect_balances
+
+        current = FiscalYear.objects.create(year=1, status='OPEN')
+        contract = self._create('cash_only')
+        self._post(contract)
+        self.assertEqual(list(inspect_balances()), [])
+        engine.terminate_contract(contract, user=self.user, reason='核对')
+        self.assertEqual(list(inspect_balances()), [])
+        FieldChange.objects.filter(contract=contract, fiscal_year=current,
+                                   role=FieldChange.Role.ROLLBACK).delete()
+        self.assertTrue(any('撤销流水' in r.get('error', '') for r in inspect_balances()))
+        contract.backfill_syncs.all().delete()
+        FieldChange.objects.filter(contract=contract, role=FieldChange.Role.BACKFILL_SYNC).delete()
+        errors = [r.get('error') for r in inspect_balances()]
+        self.assertIn('缺少补录同步记录', errors)
+        self.assertIn('补录同步流水缺失或重复', errors)
+
     def test_closed_sync_blocks_modification_before_freeze(self):
         from .permissions import available_actions
         year = FiscalYear.objects.create(year=1, status='OPEN')

@@ -36,7 +36,7 @@ import { contractCheckFailure, errorMessage, type ContractCheckFailure } from '@
 import { contractStatusMeta as statusMeta, type TagType } from '@/utils/status'
 const props = defineProps<{ cid: string; id: string }>()
 // 字段键 / 合同类型 / 输入项 / 参与方角色 → 中文名（均来自比赛包插件定义）
-const { fieldLabel, contractTypeLabel, inputLabel, partyRoleLabel, contractTypes } = useCatalog(() => props.cid)
+const { fieldLabel, contractTypeLabel, contractTypes } = useCatalog(() => props.cid)
 const router = useRouter()
 const auth = useAuthStore()
 const TIMELINE_META: Record<string, { label: string; type: TagType }> = {
@@ -69,6 +69,19 @@ function timelineMeta(type: string): { label: string; type: TagType } {
   return TIMELINE_META[type] ?? { label: type, type: 'info' }
 }
 const contract = ref<Contract | null>(null)
+const schemaForContract = computed(() => {
+  const current = contract.value
+  if (!current) return
+  if (current.lockedSchema !== undefined) return current.lockedSchema
+  return contractTypes.value.find(t => t.key === current.contractTypeKey &&
+    (!current.pluginVersion || t.version === current.pluginVersion))
+})
+function inputLabel(_type: string | undefined, key: string) {
+  return inputSchemaOf(key)?.label || key
+}
+function partyRoleLabel(_type: string | undefined, role?: string) {
+  return schemaForContract.value?.partyRoles.find(p => p.role === role)?.label || role || ''
+}
 const effects = ref<ContractEffect[]>([])
 /** 效果只展示当前生效链：已回滚轮次不进表格 */
 const currentEffects = computed(() => effects.value.filter((e) => e.isCurrent))
@@ -204,7 +217,7 @@ const companyNameById = computed(() => {
 })
 function inputSchemaOf(key: string) {
   return (
-    contractTypes.value.find((t) => t.key === contract.value?.contractTypeKey)?.inputSchema ?? []
+    schemaForContract.value?.inputSchema ?? []
   ).find((s) => s.key === key)
 }
 /** LIST 类型输入（多选 + 数量）在详情页用表格展示 */
@@ -650,7 +663,7 @@ function setNumber(key: string, v: unknown): void {
 /** 输入项类型 → 编辑控件种类 */
 function kindOfInputType(type: string): EditField['kind'] {
   const t = String(type || '').toUpperCase()
-  if (t.includes('NUMBER') || t === 'INT' || t === 'FLOAT') return 'number'
+  if (t.includes('NUMBER') || t === 'INT' || t === 'INTEGER' || t === 'FLOAT') return 'number'
   if (t.includes('BOOL')) return 'boolean'
   if (t.startsWith('LIST')) return 'list'
   if (t.startsWith('REF')) return 'ref'
@@ -660,10 +673,13 @@ function kindOfInputType(type: string): EditField['kind'] {
 const editName = ref('')
 const editVersion = ref('')
 const optionalRoles = computed(() => new Set(
-  contractTypes.value.find(t => t.key === contract.value?.contractTypeKey)
-    ?.partyRoles.filter(p => p.optional).map(p => p.role) ?? [],
+  schemaForContract.value?.partyRoles.filter(p => p.optional).map(p => p.role) ?? [],
 ))
 function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
+  if (!schemaForContract.value) {
+    ElMessage.error('无法加载合同原版本的字段定义，请核对比赛包')
+    return
+  }
   changesMode.value = mode
   const pending = contract.value?.pendingModification
   editVersion.value = contract.value?.actionVersion ?? ''
@@ -678,7 +694,7 @@ function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
       ? pending.proposedInputs
       : (contract.value?.inputs ?? {})
   const schema =
-    contractTypes.value.find((t) => t.key === contract.value?.contractTypeKey)?.inputSchema ?? []
+    schemaForContract.value?.inputSchema ?? []
   const fields: EditField[] = []
   const nums: Record<string, number | undefined> = {}
   const bools: Record<string, boolean> = {}
@@ -695,7 +711,8 @@ function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
     const value = inputs[s.key]
     if (kind === 'number') {
       fields.push({ key: s.key, label: s.label, kind, type: s.type })
-      nums[s.key] = typeof value === 'number' ? value : undefined
+      nums[s.key] = (typeof value === 'number' || (typeof value === 'string' && value.trim())) &&
+        Number.isFinite(Number(value)) ? Number(value) : undefined
     } else if (kind === 'boolean') {
       fields.push({ key: s.key, label: s.label, kind })
       bools[s.key] = value === true

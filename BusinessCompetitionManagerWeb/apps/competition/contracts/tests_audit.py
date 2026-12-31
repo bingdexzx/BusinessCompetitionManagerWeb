@@ -131,6 +131,28 @@ class ContractAuditVisibilityTests(CompetitionTestCase):
     def _effects_url(self) -> str:
         return f'{self._detail_url()}/effects'
 
+    def test_delta_includes_visible_ids_after_deletion(self):
+        from django.utils import timezone
+        self.client.force_authenticate(self._user('delta_admin', superuser=True))
+        url = f'/api/competitions/{self.cid}/contracts'
+        query = {'updatedAfter': '2000-01-01T00:00:00Z'}
+        self.assertIn(self.contract.pk, self.client.get(url, query).json()['visibleIds'])
+        self.contract.deleted_at = timezone.now()
+        self.contract.save(using=self.alias)
+        self.assertNotIn(self.contract.pk, self.client.get(url, query).json()['visibleIds'])
+
+    def test_detail_uses_pinned_schema(self):
+        from unittest.mock import patch
+        self.contract.plugin_version = '1.0.0'
+        self.contract.save()
+        self.client.force_authenticate(self.player)
+        with patch('apps.competition.contracts.services.contract_module_for') as load:
+            load.return_value.PARTY_ROLES = [{'role': 'buyer'}]
+            load.return_value.INPUT_SCHEMA = [{'key': 'old'}]
+            body = self.client.get(self._detail_url()).json()
+            load.assert_called_with(self.contract.contract_type_key, '1.0.0')
+            self.assertEqual(body['lockedSchema']['inputSchema'], [{'key': 'old'}])
+
     def test_player_detail_omits_timeline_and_checks(self):
         self.client.force_authenticate(self.player)
         resp = self.client.get(self._detail_url())

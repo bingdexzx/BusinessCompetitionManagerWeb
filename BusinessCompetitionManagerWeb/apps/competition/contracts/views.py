@@ -184,6 +184,9 @@ class ContractListCreateView(APIView):
                 'afterId': rows[-1].pk if more else None,
                 'hasMore': more,
                 'mode': 'delta',
+                # 最后一页提供当前可见集合，客户端可据此移除软删除和退出辖区的旧缓存。
+                'visibleIds': None if more else list(
+                    _visible_contracts(request).order_by('pk').values_list('pk', flat=True)),
             })
         # 全量列表：服务端分页 + 字段裁剪 + 批量公司映射（2000+ 合同）
         for name in ('page', 'pageSize'):

@@ -104,6 +104,14 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
                 participants.extend(pending.get('proposedParties') or [])
             if '*' in scope or any(p.get('companyId') in scope for p in participants):
                 data['pendingModification'] = pending
+    if with_timeline and contract.plugin_version:
+        from .services import contract_module_for
+        try:
+            module = contract_module_for(contract.contract_type_key, contract.plugin_version)
+            data['lockedSchema'] = dict(partyRoles=module.PARTY_ROLES, inputSchema=module.INPUT_SCHEMA)
+        except (ValueError, OSError, AttributeError):
+            # 插件失效时保留历史详情，不用其他版本代替。
+            data['lockedSchema'] = None
     if with_timeline and viewer and viewer.is_superuser:
         data['versions'] = [
             {'roundNo': v.round_no, 'name': v.name, 'pluginVersion': v.plugin_version,
