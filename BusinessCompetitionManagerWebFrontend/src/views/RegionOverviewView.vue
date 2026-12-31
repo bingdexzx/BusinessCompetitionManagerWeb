@@ -775,7 +775,7 @@ useResourceRefresh(
   margin-bottom: 12px;
   background: var(--color-warning-soft);
   border: 1px solid rgba(var(--color-warning-soft-rgb), 0.3);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   color: var(--color-warning-soft-fg);
   font-size: var(--font-sm);
 }

@@ -84,7 +84,7 @@ function onBlur() {
   width: 160px;
 }
 .st-btn {
-  font-size: 18px;
+  font-size: var(--font-xl);
   margin-left: 0;
 }
 .st-input :deep(.el-input__prefix) {

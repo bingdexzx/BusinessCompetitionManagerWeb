@@ -172,7 +172,7 @@ async function handleLogin(): Promise<void> {
   width: 56px;
   height: 56px;
   margin: 0 auto 12px;
-  border-radius: 15px;
+  border-radius: var(--radius-md);
   object-fit: cover;
   display: block;
   background: #fff;

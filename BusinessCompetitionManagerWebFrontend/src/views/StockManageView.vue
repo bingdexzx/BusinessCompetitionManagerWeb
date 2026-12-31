@@ -519,7 +519,7 @@ const { isPhone } = useBreakpoint()
           <el-button
             class="trade-submit"
             :class="form.side === 'BUY' ? 'is-buy' : 'is-sell'"
-            style="width: 100%; height: 38px; font-size: 14px"
+            style="width: 100%; height: 38px; font-size: var(--font-base)"
             :disabled="!canSubmit"
             :loading="placing"
             @click="submitOrder"

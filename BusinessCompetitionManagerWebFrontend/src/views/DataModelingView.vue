@@ -1723,7 +1723,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -1733,7 +1733,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 .type-avatar {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1895,7 +1895,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
 .field-type-badge {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1985,7 +1985,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border-radius: 5px;
+  border-radius: var(--radius-2xs);
   background: var(--el-fill-color-lighter);
   color: var(--color-text-secondary);
   font-size: var(--font-caption);
@@ -2024,7 +2024,7 @@ useResourceRefresh(['data-model', 'basedata'], () => {
   display: inline-flex;
   align-items: center;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
   font-size: var(--font-xs);

@@ -152,12 +152,11 @@ async function genJoinCode(team: Team): Promise<void> {
   }
   try {
     await dialogs.alert(
-      `组队码：<strong>${joinCodeInfo.code}</strong><br/>` +
-        `有效期至：${joinCodeInfo.expiresAt ? formatDateTime(joinCodeInfo.expiresAt) : '永久'}<br/>` +
+      `组队码：${joinCodeInfo.code}\n` +
+        `有效期至：${joinCodeInfo.expiresAt ? formatDateTime(joinCodeInfo.expiresAt) : '永久'}\n` +
         `可用次数：${joinCodeInfo.maxUses}，已用：${joinCodeInfo.usedCount}`,
       '组队码生成成功',
       {
-        dangerouslyUseHTMLString: true,
         confirmButtonText: '关闭',
       },
     )

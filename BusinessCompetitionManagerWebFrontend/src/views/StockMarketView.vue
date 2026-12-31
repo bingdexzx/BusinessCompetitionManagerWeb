@@ -383,7 +383,7 @@ function renderChart(): void {
           const maText = (name: string, arr: (number | null)[], maColor: string) => {
             const val = idx >= 0 ? arr[idx] : null
             return val != null
-              ? `<div style="color:${maColor};font-size:11px;">${name}: ¥${fmtPrice(val)}</div>`
+              ? `<div style="color:${maColor};font-size: var(--font-caption);">${name}: ¥${fmtPrice(val)}</div>`
               : ''
           }
           html += `<div style="margin-top:6px;padding-top:6px;border-top:1px solid ${CHART_THEME.tooltipBg};">`
@@ -876,7 +876,7 @@ const { isPhone } = useBreakpoint()
   font-size: var(--font-caption);
   font-weight: 500;
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-2xs);
 }
 .ma-tag.ma5 {
   color: #f5a623;

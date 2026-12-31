@@ -74,7 +74,7 @@ onMounted(async () => {
 
 .update-title {
   color: var(--color-text-primary);
-  font-size: 18px;
+  font-size: var(--font-xl);
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -82,14 +82,14 @@ onMounted(async () => {
 .update-sub {
   margin: 8px 0 0;
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: var(--font-base);
   font-weight: 500;
 }
 
 .update-meta {
   margin: 4px 0 0;
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--font-xs);
 }
 
 .update-body {
@@ -97,7 +97,7 @@ onMounted(async () => {
   overflow-y: auto;
   padding: 4px 2px;
   color: var(--color-text-secondary);
-  font-size: 14px;
+  font-size: var(--font-base);
   line-height: 1.75;
   white-space: pre-wrap;
   word-break: break-word;

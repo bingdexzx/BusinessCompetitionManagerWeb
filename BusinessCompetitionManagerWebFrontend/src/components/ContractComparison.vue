@@ -27,7 +27,7 @@ defineProps<{
 </template>
 
 <style scoped>
-.comparison { margin: 12px 0; font-size: 14px; text-align: left; }
+.comparison { margin: 12px 0; font-size: var(--font-base); text-align: left; }
 .scroll { max-height: 35vh; overflow: auto; }
 table { table-layout: fixed; width: 100%; border-collapse: collapse; }
 th, td { padding: 8px; text-align: left; overflow-wrap: anywhere; border-bottom: 1px solid var(--el-border-color-light); }

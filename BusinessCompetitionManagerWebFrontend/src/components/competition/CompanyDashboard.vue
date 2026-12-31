@@ -4,7 +4,7 @@
       <h2>{{ company.name }}</h2>
       <span v-if="industry" class="industry">{{ industry }}</span>
     </header>
-    <el-empty v-if="!sections.length" description="该公司暂无可用的仪表盘布局" :image-size="60" />
+    <el-empty v-if="!sections.length" description="该公司暂无可用的仪表盘布局" :image-size="72" />
     <section v-for="section in sections" :key="section.key" class="dash-section">
       <div v-if="section.metrics.length" class="metric-grid anim-stagger">
         <div
@@ -198,7 +198,7 @@ dd {
   overflow-wrap: anywhere;
 }
 h2 {
-  font-size: 18px;
+  font-size: var(--font-xl);
   line-height: 1.4;
 }
 .industry {

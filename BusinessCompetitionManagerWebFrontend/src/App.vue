@@ -102,7 +102,7 @@ onBeforeUnmount(() => {
 
 .boot-skeleton__panel {
   height: 220px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
 }
 
 .version-block {
@@ -121,18 +121,18 @@ onBeforeUnmount(() => {
   padding: 32px 36px;
   text-align: center;
   background: var(--color-surface);
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   box-shadow: var(--shadow-xl);
 }
 
 .version-block__box h2 {
   margin: 0 0 12px;
-  font-size: 18px;
+  font-size: var(--font-xl);
 }
 
 .version-block__box p {
   margin: 0 0 20px;
-  color: #64748b;
+  color: var(--color-text-secondary);
   line-height: 1.7;
 }
 </style>

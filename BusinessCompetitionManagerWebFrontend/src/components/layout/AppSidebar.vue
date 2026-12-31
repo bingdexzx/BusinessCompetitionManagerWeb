@@ -473,12 +473,12 @@ watch(
 .brand-logo {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
   box-shadow: 0 4px 12px rgba(var(--color-primary-rgb), 0.28);
 }
 .brand-name {
-  font-size: 16px;
+  font-size: var(--font-lg);
   font-weight: 800;
   background: var(--gradient-brand);
   -webkit-background-clip: text;
@@ -518,7 +518,7 @@ watch(
   margin-bottom: 0;
 }
 .brand-meta .meta-hint {
-  font-size: 12px;
+  font-size: var(--font-xs);
   color: var(--color-text-tertiary);
 }
 .brand-meta .meta-hint a {
@@ -537,7 +537,7 @@ watch(
 }
 .sidebar-menu :deep(.el-menu-item-group__title) {
   padding: 10px 20px 6px;
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: 600;
   letter-spacing: 0.08em;
   /* 11px 小字要过 4.5:1 对比度：#9ca3af 对白底只有 2.8:1，升到 --el-text-color-regular */
@@ -585,7 +585,7 @@ watch(
 }
 .sidebar-menu :deep(.el-menu-item .el-icon),
 .sidebar-menu :deep(.el-sub-menu__title .el-icon) {
-  font-size: 17px;
+  font-size: var(--font-lg);
 }
 
 .sidebar.is-drawer {

@@ -305,7 +305,7 @@ function showCheckFailure(failure: ContractCheckFailure): void {
         { style: 'margin:0 0 10px;padding-left:20px;max-height:40vh;overflow:auto;' },
         failure.problems.map((p) => h('li', { style: 'margin:4px 0;line-height:1.5;' }, p)),
       ),
-      h('p', { style: 'margin:0;color:var(--el-text-color-secondary);font-size:12px;' },
+      h('p', { style: 'margin:0;color:var(--el-text-color-secondary);font-size: var(--font-xs);' },
         '修复上述问题后可重新创建。'),
     ]),
     '合同创建检查未通过',

@@ -125,7 +125,7 @@ onBeforeUnmount(() => {
   max-width: 100%;
   padding: 2px 9px;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-sunken);
   color: var(--color-text-secondary);
   font-size: var(--font-xs);

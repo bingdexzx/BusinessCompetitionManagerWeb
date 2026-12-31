@@ -268,7 +268,7 @@ async function onSubmit(): Promise<void> {
   width: 52px;
   height: 52px;
   margin: 0 auto 12px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   object-fit: cover;
   display: block;
   background: #fff;

@@ -243,7 +243,7 @@ const currentPageTitle = computed(() =>
   align-items: center !important;
   justify-content: center !important;
   border: 1px solid var(--color-border, var(--color-border-strong)) !important;
-  border-radius: 6px !important;
+  border-radius: var(--radius-xs) !important;
   background: var(--el-fill-color-blank) !important;
 }
 .menu-toggle:hover {
@@ -268,7 +268,7 @@ const currentPageTitle = computed(() =>
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--font-base);
   color: var(--color-text-primary);
   min-width: 0;
   cursor: pointer;
@@ -283,7 +283,7 @@ const currentPageTitle = computed(() =>
   font-weight: 500;
 }
 .role-tag {
-  font-size: 11px;
+  font-size: var(--font-caption);
   height: 20px;
   line-height: 18px;
   flex-shrink: 0;

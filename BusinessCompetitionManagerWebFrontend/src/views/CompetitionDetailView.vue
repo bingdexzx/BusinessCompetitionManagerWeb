@@ -396,7 +396,7 @@ async function doImport(): Promise<void> {
       if (finalJob.status === 'FAILED') {
         notify.error(finalJob.error || '后台导入失败')
       } else {
-        notify.success('比赛包导入成功')
+        notify.success('比赛包已导入')
       }
       await Promise.all([loadCompetition(), loadPackages()])
     } catch (e) {
@@ -419,7 +419,7 @@ async function doImport(): Promise<void> {
     const record = result
     activeReport.value = record.report
     if (record.status === 'SUCCESS') {
-      notify.success('比赛包导入成功')
+      notify.success('比赛包已导入')
       await Promise.all([loadCompetition(), loadPackages()])
     } else {
       notify.error('比赛包导入失败：请查看导入报告')

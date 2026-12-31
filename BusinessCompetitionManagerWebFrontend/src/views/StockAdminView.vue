@@ -452,7 +452,7 @@ async function submitStock(): Promise<void> {
     const payload = buildStockPayload()
     if (editingCode.value == null) {
       await api.createStock(props.cid, payload)
-      notify.success('股票已新增')
+      notify.success('股票已创建')
     } else {
       await api.updateStock(props.cid, editingCode.value, payload)
       notify.success('股票已保存')
@@ -622,7 +622,7 @@ async function submitAccount(): Promise<void> {
     const payload = buildAccountPayload()
     if (editingAccountId.value == null) {
       await api.createStockAccount(props.cid, payload)
-      notify.success('资金账户已新增')
+      notify.success('资金账户已创建')
     } else {
       await api.updateStockAccount(props.cid, editingAccountId.value, payload)
       notify.success('资金账户已保存')
