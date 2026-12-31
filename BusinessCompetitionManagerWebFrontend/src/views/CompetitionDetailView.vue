@@ -46,6 +46,7 @@ function pluginLabel(row: { name?: string; key?: string; kind?: string }): strin
   return key
 }
 const competition = ref<Competition | null>(null)
+const fieldErrors = ref<Record<string, string>>({})
 const loading = ref(false)
 const activeTab = ref('package')
 // 可编辑信息/推进生命周期/激活码/成员管理：仅系统超级管理员
@@ -480,7 +481,7 @@ async function loadMembers(): Promise<void> {
 async function submitAssign(): Promise<void> {
   const username = assignForm.value.username.trim()
   if (!username) {
-    notify.warning('请输入用户名')
+    fieldErrors.value.username = '请输入用户名'
     return
   }
   assigning.value = true
@@ -1105,7 +1106,7 @@ onMounted(() => {
       </el-tab-pane>
     </el-tabs>
     <el-dialog v-model="showEdit" title="编辑比赛信息" width="var(--dialog-md)" destroy-on-close>
-      <el-form ref="editRef" :model="editForm" :rules="editRules" label-width="96px" @submit.prevent>
+      <el-form scroll-to-error ref="editRef" :model="editForm" :rules="editRules" label-width="96px" @submit.prevent>
         <el-form-item label="比赛名称" prop="name">
           <el-input v-model="editForm.name" maxlength="100" />
         </el-form-item>
@@ -1193,10 +1194,10 @@ onMounted(() => {
         <el-button type="primary" :loading="editing" @click="submitEdit">保存</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="showAssign" title="指派成员" width="var(--dialog-md)" destroy-on-close>
+    <el-dialog v-model="showAssign" @open="fieldErrors = {}" title="指派成员" width="var(--dialog-md)" destroy-on-close>
       <el-form :model="assignForm" label-width="96px" @submit.prevent>
-        <el-form-item label="用户名">
-          <el-input v-model="assignForm.username" placeholder="要指派的账号用户名" />
+        <el-form-item label="用户名" :error="fieldErrors.username">
+          <el-input v-model="assignForm.username" @update:model-value="fieldErrors.username = ''" placeholder="要指派的账号用户名" />
         </el-form-item>
         <el-form-item label="身份">
           <el-select v-model="assignForm.identity" style="width: 100%">

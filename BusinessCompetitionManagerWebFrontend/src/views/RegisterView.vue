@@ -112,7 +112,7 @@ async function onSubmit(): Promise<void> {
         <p class="login-subtitle">注册后自动登录商赛辅助办赛系统</p>
       </div>
 
-      <el-form
+      <el-form scroll-to-error
         ref="formRef"
         class="login-form"
         :model="form"

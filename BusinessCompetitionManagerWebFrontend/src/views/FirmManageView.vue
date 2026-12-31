@@ -17,6 +17,7 @@ const mobileColumns = [
 ]
 import { useResourceRefresh } from '@/composables/useNotifications'
 const firms = ref<Firm[]>([])
+const fieldErrors = ref<Record<string, string>>({})
 const loading = ref(false)
 /** 首屏骨架 → 之后刷新用 v-loading */
 const hasLoaded = ref(false);
@@ -54,7 +55,7 @@ function openEdit(row: Firm): void {
 async function onSubmit(): Promise<void> {
   const name = form.name.trim()
   if (!name) {
-    notify.warning('请输入商社名称')
+    fieldErrors.value.name = '请输入商社名称'
     return
   }
   submitting.value = true
@@ -159,13 +160,13 @@ onMounted(() => void load())
       </MobileCards>
     </el-card>
     <el-dialog
-      v-model="dialogVisible"
+      v-model="dialogVisible" @open="fieldErrors = {}"
       :title="editingId === null ? '新建商社' : '编辑商社'"
       width="var(--dialog-sm)"
     >
       <el-form label-width="96px" @submit.prevent>
-        <el-form-item label="名称" required>
-          <el-input v-model="form.name" maxlength="120" placeholder="商社名称（唯一）" />
+        <el-form-item label="名称" :error="fieldErrors.name" required>
+          <el-input v-model="form.name" @update:model-value="fieldErrors.name = ''" maxlength="120" placeholder="商社名称（唯一）" />
         </el-form-item>
         <el-form-item label="地区">
           <el-input v-model="form.region" maxlength="120" placeholder="可选，如：华东" />

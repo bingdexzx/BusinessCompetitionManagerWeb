@@ -206,7 +206,7 @@ onBeforeUnmount(() => {
     </el-card>
 
     <el-dialog v-model="showCreate" title="添加计时器" width="var(--dialog-md)" append-to-body>
-      <el-form
+      <el-form scroll-to-error
         ref="formRef"
         :model="form"
         :rules="rules"

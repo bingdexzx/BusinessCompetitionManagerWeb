@@ -57,7 +57,7 @@
       </MobileCards>
     </el-card>
     <el-dialog v-model="dialogVisible" title="发布更新" width="var(--dialog-md)" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="96px">
+      <el-form scroll-to-error ref="formRef" :model="form" :rules="rules" label-width="96px">
         <el-form-item label="版本号" prop="version">
           <el-input v-model="form.version" placeholder="如 2026.11.23" maxlength="40" />
         </el-form-item>

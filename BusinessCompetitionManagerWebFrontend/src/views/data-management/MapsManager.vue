@@ -799,7 +799,7 @@
       width="var(--dialog-md)"
       @closed="resetCreateForm"
     >
-      <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="96px">
+      <el-form scroll-to-error ref="createFormRef" :model="createForm" :rules="createRules" label-width="96px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="createForm.name" placeholder="输入节点名称" />
         </el-form-item>
@@ -838,7 +838,7 @@
       width="var(--dialog-md)"
       @closed="resetNodeTypeForm"
     >
-      <el-form ref="nodeTypeFormRef" :model="nodeTypeForm" :rules="typeRules" label-width="96px">
+      <el-form scroll-to-error ref="nodeTypeFormRef" :model="nodeTypeForm" :rules="typeRules" label-width="96px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="nodeTypeForm.name" placeholder="请输入类型名称" />
         </el-form-item>
@@ -877,7 +877,7 @@
       width="var(--dialog-md)"
       @closed="resetPathTypeForm"
     >
-      <el-form ref="pathTypeFormRef" :model="pathTypeForm" :rules="typeRules" label-width="96px">
+      <el-form scroll-to-error ref="pathTypeFormRef" :model="pathTypeForm" :rules="typeRules" label-width="96px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="pathTypeForm.name" placeholder="请输入类型名称" />
         </el-form-item>
@@ -955,7 +955,7 @@
       width="var(--dialog-sm)"
       @closed="newRegionName = ''"
     >
-      <el-form
+      <el-form scroll-to-error
         ref="regionFormRef"
         :model="{ name: newRegionName }"
         :rules="regionRules"
@@ -972,7 +972,7 @@
     </el-dialog>
 
     <el-dialog append-to-body v-model="edgeCreateDialogVisible" title="创建路径" width="var(--dialog-sm)">
-      <el-form
+      <el-form scroll-to-error
         ref="edgeCreateFormRef"
         :model="edgeCreateForm"
         :rules="edgeCreateRules"

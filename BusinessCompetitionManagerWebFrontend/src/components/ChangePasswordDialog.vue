@@ -13,7 +13,7 @@
     :close-on-click-modal="false"
     append-to-body
   >
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" @submit.prevent>
+    <el-form scroll-to-error ref="formRef" :model="form" :rules="rules" label-width="96px" @submit.prevent>
       <el-form-item label="原密码" prop="oldPassword">
         <el-input
           v-model="form.oldPassword"

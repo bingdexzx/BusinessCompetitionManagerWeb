@@ -842,7 +842,7 @@ watch(
       width="var(--dialog-lg)"
       destroy-on-close
     >
-      <el-form
+      <el-form scroll-to-error
         ref="stockFormRef"
         :model="stockForm"
         :rules="stockRules"
@@ -974,7 +974,7 @@ watch(
       width="var(--dialog-md)"
       destroy-on-close
     >
-      <el-form
+      <el-form scroll-to-error
         ref="accountFormRef"
         :model="accountForm"
         :rules="accountRules"

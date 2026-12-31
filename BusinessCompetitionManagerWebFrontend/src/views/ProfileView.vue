@@ -32,6 +32,7 @@ function awardKindTagType(kind: string): TagType {
   return kind === 'COLLECTIVE' ? 'success' : 'primary'
 }
 // ---------- 基本信息（编辑弹窗） ----------
+const fieldErrors = ref<Record<string, string>>({})
 const editVisible = ref(false)
 const saving = ref(false)
 const avatarUploading = ref(false)
@@ -100,7 +101,7 @@ async function onAvatarSelected(event: Event): Promise<void> {
 async function saveProfile(): Promise<void> {
   const email = form.email.trim()
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    notify.warning('请输入有效的邮箱地址')
+    fieldErrors.value.email = '请输入有效的邮箱地址'
     return
   }
   saving.value = true
@@ -297,7 +298,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
       </div>
     </el-card>
     <!-- 编辑资料弹窗 -->
-    <el-dialog v-model="editVisible" title="编辑资料" width="var(--dialog-md)" destroy-on-close>
+    <el-dialog v-model="editVisible" @open="fieldErrors = {}" title="编辑资料" width="var(--dialog-md)" destroy-on-close>
       <el-form :model="form" label-width="96px">
         <el-form-item label="头像">
           <div class="avatar-edit">
@@ -329,8 +330,8 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
         <el-form-item label="显示名">
           <el-input v-model="form.displayName" placeholder="显示名" maxlength="50" />
         </el-form-item>
-        <el-form-item label="邮箱">
-          <el-input v-model="form.email" placeholder="name@example.com" />
+        <el-form-item label="邮箱" :error="fieldErrors.email">
+          <el-input v-model="form.email" @update:model-value="fieldErrors.email = ''" placeholder="name@example.com" />
         </el-form-item>
         <el-form-item label="所在商社">
           <el-select

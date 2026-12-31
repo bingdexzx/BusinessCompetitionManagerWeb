@@ -83,6 +83,7 @@ const resultColumns: Array<{ label: string; prop?: string; slot?: string; format
   { label: '指标明细', slot: 'detail' },
 ]
 const config = ref<ScoringConfig | null>(null)
+const fieldErrors = ref<Record<string, string>>({})
 const configLoading = ref(false)
 const AGG_LABELS: Record<string, string> = {
   SUM: '求和',
@@ -125,15 +126,15 @@ function openAdd(kind: 'criterion' | 'award'): void {
 async function submitAdd(): Promise<void> {
   const name = form.name.trim()
   if (!name) {
-    notify.warning(dialogKind.value === 'criterion' ? '请输入准则名称' : '请输入奖项名称')
+    fieldErrors.value.name = dialogKind.value === 'criterion' ? '请输入准则名称' : '请输入奖项名称'
     return
   }
   if (name.length > 100) {
-    notify.warning('名称最长 100 个字符')
+    fieldErrors.value.name = '名称最长 100 个字符'
     return
   }
   if (dialogKind.value === 'criterion' && !form.fieldKey.trim()) {
-    notify.warning('请输入字段键')
+    fieldErrors.value.fieldKey = '请选择评分字段'
     return
   }
   const payload: SettlementConfigPayload =
@@ -952,18 +953,18 @@ onMounted(() => {
       </MobileCards>
     </el-card>
     <el-dialog
-      v-model="dialogVisible"
+      v-model="dialogVisible" @open="fieldErrors = {}"
       :title="dialogKind === 'criterion' ? '新增评分准则' : '新建奖项'"
       width="var(--dialog-md)"
     >
       <el-form label-width="96px">
         <template v-if="dialogKind === 'criterion'">
-          <el-form-item label="准则名称" required>
-            <el-input v-model="form.name" placeholder="如：净利润" maxlength="64" />
+          <el-form-item label="准则名称" required :error="fieldErrors.name">
+            <el-input v-model="form.name" @update:model-value="fieldErrors.name = ''" placeholder="如：净利润" maxlength="64" />
           </el-form-item>
-          <el-form-item label="评分字段" required>
+          <el-form-item label="评分字段" :error="fieldErrors.fieldKey" required>
             <el-select
-              v-model="form.fieldKey"
+              v-model="form.fieldKey" @update:model-value="fieldErrors.fieldKey = ''"
               filterable
               allow-create
               default-first-option
@@ -997,8 +998,8 @@ onMounted(() => {
           </el-form-item>
         </template>
         <template v-else>
-          <el-form-item label="名称" required>
-            <el-input v-model="form.name" placeholder="如：最佳 CEO" maxlength="100" />
+          <el-form-item label="名称" required :error="fieldErrors.name">
+            <el-input v-model="form.name" @update:model-value="fieldErrors.name = ''" placeholder="如：最佳 CEO" maxlength="100" />
           </el-form-item>
           <el-form-item label="类型" required>
             <el-select v-model="form.awardKind" style="width: 100%">

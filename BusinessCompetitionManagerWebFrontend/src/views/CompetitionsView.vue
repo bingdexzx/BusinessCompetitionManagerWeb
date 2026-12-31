@@ -306,7 +306,7 @@ onMounted(() => void load())
 
     <!-- 创建比赛弹窗 -->
     <el-dialog v-model="showCreate" title="创建比赛" width="var(--dialog-md)" destroy-on-close>
-      <el-form
+      <el-form scroll-to-error
         ref="createRef"
         :model="createForm"
         :rules="createRules"
@@ -411,7 +411,7 @@ onMounted(() => void load())
 
     <!-- 激活码加入比赛弹窗 -->
     <el-dialog v-model="showJoin" title="激活码加入比赛" width="var(--dialog-sm)" destroy-on-close>
-      <el-form
+      <el-form scroll-to-error
         ref="joinFormRef"
         :model="joinForm"
         :rules="joinRules"

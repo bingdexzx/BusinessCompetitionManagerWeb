@@ -22,6 +22,7 @@ const industryLabel = catalog.industryLabel
 const industryOptions = catalog.industryOptions
 
 const teams = ref<Team[]>([])
+const fieldErrors = ref<Record<string, string>>({})
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
@@ -124,7 +125,7 @@ async function submitCreate(): Promise<void> {
 async function submitJoin(): Promise<void> {
   const code = joinCode.value.trim()
   if (!code) {
-    notify.warning('请输入组队码')
+    fieldErrors.value.joinCode = '请输入组队码'
     return
   }
   joining.value = true
@@ -179,15 +180,15 @@ async function submitAdjust(): Promise<void> {
   if (!target) return
   const final = adjustForm.value.industryFinal.trim()
   if (!final) {
-    notify.warning('请选择最终产业')
+    fieldErrors.value.industryFinal = '请选择最终产业'
     return
   }
   if (!adjustForm.value.industryChoice) {
-    notify.warning('请选择产业志愿')
+    fieldErrors.value.industryChoice = '请选择产业志愿'
     return
   }
   if (!adjustForm.value.industryAdjustAccepted) {
-    notify.warning('请选择接受调剂范围')
+    fieldErrors.value.industryAdjustAccepted = '请选择接受调剂范围'
     return
   }
   adjusting.value = true
@@ -237,11 +238,11 @@ async function submitAssign(): Promise<void> {
   const industryKey = assignForm.value.industryKey.trim()
   const companyName = assignForm.value.companyName.trim()
   if (!industryKey) {
-    notify.warning('请选择产业')
+    fieldErrors.value.industryKey = '请选择产业'
     return
   }
   if (!companyName) {
-    notify.warning('请输入公司名称')
+    fieldErrors.value.companyName = '请输入公司名称'
     return
   }
   assigning.value = true
@@ -459,7 +460,7 @@ onMounted(() => void load())
     </template>
 
     <el-dialog v-model="showCreate" title="创建队伍" width="var(--dialog-md)" destroy-on-close>
-      <el-form
+      <el-form scroll-to-error
         ref="createRef"
         :model="createForm"
         :rules="createRules"
@@ -512,11 +513,11 @@ onMounted(() => void load())
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showJoin" title="加入队伍" width="var(--dialog-sm)" destroy-on-close>
+    <el-dialog v-model="showJoin" @open="fieldErrors = {}" title="加入队伍" width="var(--dialog-sm)" destroy-on-close>
       <el-form label-width="96px" @submit.prevent>
-        <el-form-item label="组队码">
+        <el-form-item label="组队码" :error="fieldErrors.joinCode">
           <el-input
-            v-model="joinCode"
+            v-model="joinCode" @update:model-value="fieldErrors.joinCode = ''"
             placeholder="请输入队长提供的组队码"
             clearable
             @keyup.enter="submitJoin"
@@ -529,7 +530,7 @@ onMounted(() => void load())
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showAdjust" title="调整产业" width="var(--dialog-md)" destroy-on-close>
+    <el-dialog v-model="showAdjust" @open="fieldErrors = {}" title="调整产业" width="var(--dialog-md)" destroy-on-close>
       <el-alert
         type="info"
         :closable="false"
@@ -538,9 +539,9 @@ onMounted(() => void load())
         class="dialog-tip"
       />
       <el-form :model="adjustForm" label-width="96px" @submit.prevent>
-        <el-form-item label="最终产业" required>
+        <el-form-item label="最终产业" :error="fieldErrors.industryFinal" required>
           <el-select
-            v-model="adjustForm.industryFinal"
+            v-model="adjustForm.industryFinal" @update:model-value="fieldErrors.industryFinal = ''"
             filterable
             allow-create
             default-first-option
@@ -556,9 +557,9 @@ onMounted(() => void load())
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="产业志愿" required>
+        <el-form-item label="产业志愿" :error="fieldErrors.industryChoice" required>
           <el-select
-            v-model="adjustForm.industryChoice"
+            v-model="adjustForm.industryChoice" @update:model-value="fieldErrors.industryChoice = ''"
             filterable
             allow-create
             default-first-option
@@ -574,9 +575,9 @@ onMounted(() => void load())
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="接受调剂" required>
+        <el-form-item label="接受调剂" :error="fieldErrors.industryAdjustAccepted" required>
           <el-select
-            v-model="adjustForm.industryAdjustAccepted"
+            v-model="adjustForm.industryAdjustAccepted" @update:model-value="fieldErrors.industryAdjustAccepted = ''"
             filterable
             allow-create
             default-first-option
@@ -600,7 +601,7 @@ onMounted(() => void load())
     </el-dialog>
 
     <el-dialog
-      v-model="showAssign"
+      v-model="showAssign" @open="fieldErrors = {}"
       :title="assignTarget?.companyName ? '修改公司' : '分配公司'"
       width="var(--dialog-md)"
       destroy-on-close
@@ -613,9 +614,9 @@ onMounted(() => void load())
         class="dialog-tip"
       />
       <el-form :model="assignForm" label-width="96px" @submit.prevent>
-        <el-form-item label="产业" required>
+        <el-form-item label="产业" :error="fieldErrors.industryKey" required>
           <el-select
-            v-model="assignForm.industryKey"
+            v-model="assignForm.industryKey" @update:model-value="fieldErrors.industryKey = ''"
             filterable
             :loading="industriesLoading"
             placeholder="请选择本比赛已导入的产业"
@@ -629,9 +630,9 @@ onMounted(() => void load())
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="公司名称" required>
+        <el-form-item label="公司名称" :error="fieldErrors.companyName" required>
           <el-input
-            v-model="assignForm.companyName"
+            v-model="assignForm.companyName" @update:model-value="fieldErrors.companyName = ''"
             placeholder="例如：星辰科技"
             maxlength="120"
             show-word-limit

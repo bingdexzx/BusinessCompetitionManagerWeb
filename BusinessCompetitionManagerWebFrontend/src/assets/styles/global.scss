@@ -149,6 +149,28 @@ body {
   border-color: var(--color-primary);
 }
 
+// 多行校验提示参与布局，避免叠在下一项上。
+.el-form-item__label {
+  color: var(--el-text-color-regular);
+  font-weight: 500;
+}
+.el-form-item.is-error .el-form-item__error:not(.el-form-item__error--inline) {
+  position: static;
+  flex-basis: 100%;
+  padding-top: var(--space-1);
+  color: var(--color-danger-soft-fg);
+  font-size: var(--font-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.el-form-item.is-error :is(.el-input__wrapper, .el-select__wrapper, .el-textarea__inner) {
+  box-shadow: 0 0 0 1px var(--color-danger-soft-fg) inset;
+}
+.el-form-item__content { min-width: 0; }
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--color-primary) inset, 0 0 0 4px rgba(var(--color-primary-rgb), 0.1);
+}
+
 // ===================== Breadcrumb =====================
 .el-breadcrumb__inner {
   color: var(--color-text-tertiary);

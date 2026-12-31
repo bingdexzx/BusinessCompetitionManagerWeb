@@ -402,7 +402,7 @@ onMounted(() => void loadUsers())
       width="var(--dialog-md)"
       destroy-on-close
     >
-      <el-form
+      <el-form scroll-to-error
         ref="formRef"
         :model="form"
         :rules="editingId === null ? createRules : editRules"
@@ -487,7 +487,7 @@ onMounted(() => void loadUsers())
         title="重置后该账号已登录的会话将全部失效（顶号），需用新密码重新登录。"
         class="pwd-tip"
       />
-      <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-width="96px">
+      <el-form scroll-to-error ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-width="96px">
         <el-form-item label="账号">
           <span>{{ pwdTarget ? `${pwdTarget.displayName || pwdTarget.username}（${pwdTarget.username}）` : '—' }}</span>
         </el-form-item>

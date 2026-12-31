@@ -57,7 +57,7 @@ async function handleLogin(): Promise<void> {
         <p class="login-subtitle">Business Competition Manager</p>
       </div>
 
-      <el-form
+      <el-form scroll-to-error
         ref="formRef"
         class="login-form"
         :model="form"
