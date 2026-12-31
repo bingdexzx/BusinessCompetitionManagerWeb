@@ -70,7 +70,7 @@ def _visible_contracts(request):
     from django.db.models import Q
 
     ids = user_company_ids(request.user)
-    qs = Contract.objects.filter(deleted_at__isnull=True)
+    qs = Contract.objects.filter(deleted_at__isnull=True).select_related('fiscal_year')
     if '*' in ids:
         return qs
     q = Q()
@@ -149,24 +149,47 @@ class ContractListCreateView(APIView):
         if updated_after:
             from django.utils.dateparse import parse_datetime
 
-            cursor = parse_datetime(updated_after)
+            raw_limit = request.query_params.get('limit')
+            if raw_limit and (not raw_limit.isdecimal() or len(raw_limit) > 9 or int(raw_limit) < 1):
+                return _error('同步数量必须为正整数')
+            try:
+                cursor = parse_datetime(updated_after)
+            except ValueError:
+                cursor = None
+            if cursor is None:
+                return _error('同步时间格式错误')
             if cursor is not None:
-                contracts = contracts.filter(updated_at__gt=cursor)
+                from django.db.models import Q
+                last_id = request.query_params.get('afterId')
+                if last_id:
+                    if not last_id.isdecimal() or len(last_id) > 18:
+                        return _error('同步游标格式错误')
+                    contracts = contracts.filter(Q(updated_at__gt=cursor) |
+                                                 Q(updated_at=cursor, pk__gt=int(last_id)))
+                else:
+                    contracts = contracts.filter(updated_at__gt=cursor)
             limit = min(
                 int(request.query_params.get('limit', settings.CONTRACT_SYNC_LIMIT)
                     or settings.CONTRACT_SYNC_LIMIT),
                 settings.CONTRACT_SYNC_LIMIT_MAX)
             now = timezone.now()
-            rows = list(contracts.order_by('updated_at')[:limit])
+            rows = list(contracts.order_by('updated_at', 'pk')[:limit + 1])
+            more = len(rows) > limit
+            rows = rows[:limit]
             company_map = _company_map_for(rows)   # 批量解析公司（消 N+1）
             items = [_contract_data(c, thin=True, company_map=company_map) for c in rows]
             return Response({
                 'items': items,
-                'serverTime': now.isoformat(),   # 下次增量游标（避免客户端时钟偏差）
-                'hasMore': len(rows) == limit,
+                'serverTime': rows[-1].updated_at.isoformat() if more else now.isoformat(),
+                'afterId': rows[-1].pk if more else None,
+                'hasMore': more,
                 'mode': 'delta',
             })
         # 全量列表：服务端分页 + 字段裁剪 + 批量公司映射（2000+ 合同）
+        for name in ('page', 'pageSize'):
+            value = request.query_params.get(name)
+            if value and (not value.isdecimal() or len(value) > 9 or int(value) < 1):
+                return _error('分页参数必须为正整数')
         page = max(int(request.query_params.get('page', 1) or 1), 1)
         page_size = min(
             int(request.query_params.get('pageSize', settings.CONTRACT_PAGE_SIZE)
@@ -182,7 +205,7 @@ class ContractListCreateView(APIView):
             contracts = contracts.filter(
                 Q(name__icontains=keyword) | Q(unified_number__icontains=keyword))
         total = contracts.count()
-        rows = list(contracts.order_by('-updated_at')[(page - 1) * page_size: page * page_size])
+        rows = list(contracts.order_by('-updated_at', '-pk')[(page - 1) * page_size: page * page_size])
         company_map = _company_map_for(rows)
         return Response({
             'items': [_contract_data(c, thin=True, company_map=company_map) for c in rows],
@@ -238,7 +261,7 @@ class ContractListCreateView(APIView):
             return _error(str(exc))
         audit_services.log_action('CONTRACT_CREATE', actor=request.user,
                                   target=str(contract.id), payload={'type': contract_type_key})
-        return Response(_contract_data(contract), status=status.HTTP_201_CREATED)
+        return Response(_contract_data(contract, viewer=request.user), status=status.HTTP_201_CREATED)
 
 
 class ContractDetailView(APIView):
@@ -277,13 +300,13 @@ class ContractDetailView(APIView):
             return _error('合同不存在', 404)
         try:
             engine.update_draft(
-                contract, user=request.user,
+                contract, user=request.user, expected_version=request.data.get('actionVersion') or '',
                 name=request.data.get('name'),
                 parties=request.data.get('parties'),
                 inputs=request.data.get('inputs'),
             )
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_DRAFT_UPDATE', actor=request.user,
                                   target=str(contract.id))
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
@@ -303,9 +326,9 @@ class ContractDetailView(APIView):
             return api_error('合同不存在', 404)
 
         try:
-            contract = engine.delete_contract(contract, user=request.user)
+            contract = engine.delete_contract(contract, user=request.user, expected_version=request.query_params.get('actionVersion') or '')
         except ContractError as exc:
-            return api_error(str(exc))
+            return _contract_error(exc)
 
         contract_id = contract.id
         type_key = contract.contract_type_key
@@ -337,8 +360,10 @@ class ContractPluginDryRunView(APIView):
                 inputs=inputs,
                 company_ids=[int(c) for c in company_ids] if company_ids else None,
             )
+        except (ValueError, TypeError):
+            return _error('试跑参数无效')
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         return Response(result)
 
 
@@ -352,7 +377,7 @@ class ContractSubmitView(ContractWriteView):
         if not _is_party_actor(request.user, contract):
             return _error('只有参与方（所辖管理员）可以提交该合同', 403)
         try:
-            engine.submit_contract(contract, user=request.user)
+            engine.submit_contract(contract, user=request.user, expected_version=request.data.get('actionVersion') or '')
         except ContractError as exc:
             return _contract_error(exc)
         audit_services.log_action('CONTRACT_SUBMIT', actor=request.user, target=str(contract.id))
@@ -422,6 +447,7 @@ class ContractTerminateView(ContractWriteView):
         reason = request.data.get('reason') or ''
         try:
             engine.terminate_contract(contract, user=request.user, reason=reason,
+                                      impact_version=request.data.get('impactVersion') or '',
                                       expected_version=request.data.get('actionVersion') or '')
         except ContractError as exc:
             return _contract_error(exc)
@@ -459,6 +485,7 @@ class ContractTerminationReviewView(ContractWriteView):
             return _error('审核操作必须为 approve 或 reject')
         try:
             engine.review_termination(contract, user=request.user, approve=action == 'approve',
+                                      impact_version=request.data.get('impactVersion') or '',
                                       note=request.data.get('note') or '',
                                       expected_version=request.data.get('actionVersion') or '')
         except ContractError as exc:
@@ -502,9 +529,9 @@ class ContractRetryExecuteView(ContractWriteView):
                    for p in contract.parties):
             return _error('只有参与方可以重试执行', 403)
         try:
-            engine.retry_execute(contract, user=request.user)
+            engine.retry_execute(contract, user=request.user, expected_version=request.data.get('actionVersion') or '')
         except ContractError as exc:
-            if contract.status == Contract.Status.EXEC_FAILED:
+            if contract.status == Contract.Status.EXEC_FAILED and not isinstance(exc, ContractConflict):
                 audit_services.log_action('CONTRACT_RETRY_FAILED', actor=request.user,
                                           target=str(contract.pk), payload={'reason': str(exc)[:1000]})
             return _contract_error(exc)
@@ -560,7 +587,7 @@ class ContractLedgerView(APIView):
         contract = _visible_contract_or_none(request, pk)
         if contract is None:
             return api_error('合同不存在或无权查看', 404)
-        data = ledger.contract_ledger(contract)
+        data = ledger.contract_ledger(contract, None if '*' in scope else scope)
         if '*' not in scope:
             data['chains'] = [c for c in data.get('chains', []) if c['companyId'] in scope]
         return Response(data)
@@ -577,10 +604,10 @@ class ContractRequestModifyView(ContractWriteView):
                    for p in contract.parties):
             return _error('只有参与方可以申请修改', 403)
         try:
-            mod = engine.request_modify(contract, user=request.user,
+            mod = engine.request_modify(contract, user=request.user, expected_version=request.data.get('actionVersion') or '',
                                         reason=request.data.get('reason') or '')
         except ContractError as exc:
-            return _error(str(exc))
+            return _contract_error(exc)
         audit_services.log_action('CONTRACT_MOD_APPLY', actor=request.user,
                                   target=str(contract.id), payload={'reason': mod.reason})
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
@@ -626,7 +653,7 @@ class ContractModifySubmitView(ContractWriteView):
         if not _is_party_actor(request.user, contract):
             return _error('只有参与方（所辖管理员）可以提交修改', 403)
         try:
-            engine.submit_changes(contract, user=request.user,
+            engine.submit_changes(contract, user=request.user, expected_version=request.data.get('actionVersion') or '',
                                   inputs=request.data.get('inputs'),
                                   parties=request.data.get('parties'))
         except ContractError as exc:
@@ -655,6 +682,6 @@ class ContractBackfillReviewView(ContractWriteView):
         except ContractError as exc:
             return _contract_error(exc)
         audit_services.log_action('CONTRACT_BACKFILL_REVIEW', actor=request.user,
-                                  target=str(contract.id), payload={'approve': approve})
+                                  target=str(contract.id), payload={'approve': approve, 'note': request.data.get('note') or ''})
         return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
                                        company_map=_company_map_for([contract])))

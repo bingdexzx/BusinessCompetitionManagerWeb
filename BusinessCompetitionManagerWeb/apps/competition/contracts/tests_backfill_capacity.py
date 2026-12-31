@@ -90,6 +90,26 @@ class BackfillCapacityScenarioTests(CompetitionTestCase):
         contract.refresh_from_db()
         self.assertEqual(contract.status, Contract.Status.POSTED)
 
+    def test_changed_backfill_requires_fresh_approval(self):
+        contract = self._create_backfill(10)
+        engine.review_backfill(contract, user=self.user, approve=True)
+        engine.update_draft(contract, user=self.user, inputs={'quantity': 100})
+        self.assertEqual(contract.status, Contract.Status.BACKFILL_REVIEW)
+        with self.assertRaises(engine.ContractError):
+            engine.submit_contract(contract, user=self.user)
+
+    def test_backfill_preserves_later_inventory(self):
+        FiscalYearBackup.objects.filter(company=self.company).update(snapshot={'capacity': 300, 'product': 10})
+        stock = CompanyFieldValue.objects.create(company=self.company, field_key='product', value=60, version=1)
+        contract = self._create_backfill(20)
+        self._post(contract)
+        stock.refresh_from_db()
+        self.assertEqual(stock.value, 80)
+        self.assertEqual(contract.effects.get(field_key='product').after_raw, 30)
+        engine.terminate_contract(contract, user=self.user, reason='撤销')
+        stock.refresh_from_db()
+        self.assertEqual(stock.value, 60)
+
     def test_backfill_uses_fiscal_backup_and_keeps_timer_value(self):
         contract = self._create_backfill(100)
         engine.review_backfill(contract, user=self.user, approve=True)

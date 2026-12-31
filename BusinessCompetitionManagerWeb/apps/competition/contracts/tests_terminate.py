@@ -57,6 +57,61 @@ class TerminateContractTests(CompetitionTestCase):
             engine.execute_and_post(contract, operator=self.user)
         return contract
 
+    def test_reduced_spending_is_checked_after_reversing_original(self):
+        class Spend(_FakeModule):
+            INPUT_SCHEMA = [{'key': 'amount', 'type': 'NUMBER'}]
+
+            @staticmethod
+            def check(context):
+                if context.company_field('buyer', 'cash', 0) < context.input('amount'):
+                    return ['余额不足']
+                return []
+
+            @staticmethod
+            def apply(context):
+                return [Effect('buyer', 'cash', 'SUB', context.input('amount'))]
+
+        c = Contract.objects.create(
+            contract_type_key='purchase', parties=[dict(role='buyer', companyId=self.company.pk)],
+            status='PENDING_EXEC', created_by=self.user.id, inputs={'amount': 80},
+            unified_number='TERM-FY0-00003')
+        with mock.patch.object(engine, 'load_contract_module', return_value=Spend):
+            engine.execute_and_post(c, operator=self.user)
+            self.assertEqual(CompanyFieldValue.objects.get(company=self.company).value, 20)
+            engine.request_modify(c, user=self.user, reason='降低支出')
+            engine.review_modify(c, user=self.user, approve=True)
+            engine.submit_changes(c, user=self.user, inputs={'amount': 70})
+            self.assertEqual(CompanyFieldValue.objects.get(company=self.company).value, 20)
+            engine.review_modify(c, user=self.user, approve=True)
+            engine.confirm_party(c, user=self.user)
+            self.assertEqual(CompanyFieldValue.objects.get(company=self.company).value, 30)
+
+    def test_two_reversals_in_either_order(self):
+        from apps.competition.management.commands.audit_contract_balances import inspect_balances
+
+        for reverse in (True, False):
+            first = self._posted_contract()
+            first.unified_number = f'TERM-{reverse}-A'
+            first.save()
+            second = self._posted_contract()
+            second.unified_number = f'TERM-{reverse}-B'
+            second.save()
+            for contract in ([first, second] if reverse else [second, first]):
+                engine.terminate_contract(contract, user=self.user, reason='撤销')
+            self.assertEqual(CompanyFieldValue.objects.get(company=self.company).value, 100)
+            self.assertEqual(list(inspect_balances()), [])
+        CompanyFieldValue.objects.filter(company=self.company).update(value=99)
+        self.assertEqual(next(inspect_balances())['expected'], 100)
+
+    def test_termination_requires_matching_preview(self):
+        contract = self._posted_contract()
+        with self.assertRaises(engine.ContractConflict):
+            engine.terminate_contract(contract, user=self.user, reason='测试', impact_version='old')
+        preview = engine.termination_preview(contract, self.user)
+        engine.terminate_contract(contract, user=self.user, reason='测试',
+                                  impact_version=preview['impactVersion'])
+        self.assertEqual(contract.status, Contract.Status.CANCELLED)
+
     def test_preview_restores_balances_and_version(self):
         contract = self._posted_contract()
         version = contract.action_version

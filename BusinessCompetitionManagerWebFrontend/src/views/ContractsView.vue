@@ -80,7 +80,9 @@ function partyRoleLabel(typeKey: string | null | undefined, role: string | null 
   return row?.label || raw
 }
 
+let pageSequence = 0
 async function loadPage(nextPage = page.value): Promise<void> {
+  const sequence = ++pageSequence
   loading.value = true
   loadError.value = ''
   try {
@@ -90,15 +92,19 @@ async function loadPage(nextPage = page.value): Promise<void> {
       status: statusFilter.value || undefined,
       q: keyword.value.trim() || undefined,
     })
+    if (sequence !== pageSequence) return
     contracts.value = result.items
     total.value = result.total
     page.value = result.page
   } catch (e) {
+    if (sequence !== pageSequence) return
     loadError.value = errorMessage(e, '加载失败')
     ElMessage.error(errorMessage(e, '加载失败'))
   } finally {
-    loading.value = false
-    loaded.value = true
+    if (sequence === pageSequence) {
+      loading.value = false
+      loaded.value = true
+    }
   }
 }
 

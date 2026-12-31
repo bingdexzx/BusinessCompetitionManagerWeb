@@ -795,7 +795,13 @@ class RegionFieldValueByNameView(APIView):
         from apps.competition.fieldlogs.services import record_field_change
 
         with transaction.atomic(using=ctx.get_competition_alias() or 'default'):
+            from apps.competition.contracts.freeze import assert_region_writable, ContractError
             region, _created = Region.objects.get_or_create(name=name)
+            region_services.lock_region_row(region.pk)
+            try:
+                assert_region_writable(region.pk, key)
+            except ContractError as exc:
+                return api_error(str(exc), 409)
             target_year, _locked_row = region_services.lock_region_value(
                 region.id, key, field.default_value, fiscal_year=target_year)
             before = region_services.read_region_value(

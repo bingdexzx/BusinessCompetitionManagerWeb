@@ -34,6 +34,7 @@ def contract_module_for(contract_type_key: str, plugin_version: str = ''):
     module, problems = loader.load_plugin(_plugin_abs_path(link.plugin.file_path))
     if problems:
         raise ValueError('插件加载失败：' + '；'.join(problems))
+    module._registered_contract_version = link.version
     return module
 
 

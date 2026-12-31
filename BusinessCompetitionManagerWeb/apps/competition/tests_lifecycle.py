@@ -192,7 +192,7 @@ class CompetitionLifecycleTests(TransactionTestCase):
         self.api('contracts', contract, who='buyer', status=403)
         draft = self.api('contracts', contract, who='manager')
         path = f"contracts/{draft['id']}"
-        pending = self.api(path + '/submit', {}, who='manager')
+        pending = self.api(path + '/submit', {'actionVersion': draft['actionVersion']}, who='manager')
         self.assertEqual(pending['status'], 'PENDING_PARTY')
         confirm = {'actionVersion': pending['actionVersion']}
         first = self.api(path + '/confirm', confirm, who='manager')

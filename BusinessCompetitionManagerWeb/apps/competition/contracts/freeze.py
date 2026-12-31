@@ -43,7 +43,7 @@ def notify_overdue(contract: Contract, *, now=None) -> int:
         send_message(
             uid, kind='CONTRACT_OVERDUE',
             title=f'合同 {label} 的{kind_label}已超过 {hours} 小时未处理',
-            body='请尽快审批；超时不影响系统运行，但会阻塞参与方后续操作。',
+            body='请尽快审批；未处理的冻结可能阻塞参与方操作和财年切换。',
             payload={'contractId': contract.id, 'status': contract.status},
         )
         sent += 1
@@ -87,11 +87,26 @@ def assert_available(contract, resources):
             raise ContractError('其他合同正在修改或等待终止，相关资源已冻结')
 
 
+def assert_region_writable(region_id, field_key, contract=None):
+    from django.db.models import F
+    from .models import ContractFieldEffect
+
+    blocked = ContractFieldEffect.objects.filter(
+        region_id=region_id, field_key=field_key, round_no=F('contract__round_no'),
+        contract__freezes__isnull=False, contract__freezes__unfrozen_at=None)
+    if contract:
+        blocked = blocked.exclude(contract=contract)
+    if blocked.exists():
+        raise ContractError('区域字段已有合同正在修改或等待终止，请先完成审批')
+
+
 def freeze_contract(contract, *, proposed=None):
     from collections import defaultdict
     resources = defaultdict(set)
     for company_id, field, region in contract.effects.filter(round_no=contract.round_no).values_list(
             'company_id', 'field_key', 'region_id'):
+        if region:
+            assert_region_writable(region, field, contract)
         resources[company_id].add(ALL_FIELDS if region else field)
     # 没有效果明细时保守地冻结全部参与方，新参与方没有历史效果也按整公司保护。
     if not resources:

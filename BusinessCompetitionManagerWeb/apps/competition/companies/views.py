@@ -281,6 +281,11 @@ def _apply_manual_field_change(company, field_key, value, definition, target_yea
     changed_keys = set()
     try:
         with transaction.atomic(using=alias):
+            Company.objects.select_for_update().get(pk=company.pk)
+            try:
+                assert_field_writable(company.pk, field_key)
+            except ContractError as exc:
+                return api_error(str(exc)), None
             row = CompanyFieldValue.objects.filter(
                 company=company, field_key=field_key,
                 fiscal_year_id=(target_year.pk if target_year else None),

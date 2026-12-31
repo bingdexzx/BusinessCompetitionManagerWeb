@@ -29,7 +29,9 @@ def resolve_region(name_or_id):
 def apply_region_effect(contract: Contract, effect, companies, *, source, operator):
     """区域字段落账：校验所属区域 → 读写区域值 → 审计 + 字段日志。"""
     acting_company = resolve_effect_company(effect, companies)
+    from .freeze import assert_region_writable
     region = resolve_region(effect.region)
+    assert_region_writable(region.pk, effect.field, contract)
     field = RegionField.objects.filter(field_key=effect.field).first()
     if field is None:
         raise ContractError(f'区域字段 {effect.field} 未定义（应由比赛包提供）')

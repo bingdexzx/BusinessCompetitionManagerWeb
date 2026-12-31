@@ -1,7 +1,7 @@
-"""账本重演：按合同编号顺序重放当前生效轮次的效果，得到各节点的重演值。
+"""账本重演：按实际值行重放当前生效轮次的效果，得到各节点的重演值。
 
 不可变审计（ContractFieldEffect.before/after）保留落账当时的事实；上游修改重落后，
-下游节点重演值自动重算。链顺序按 ``contract.numbered_at``，参与链的效果 = 当前轮次，
+下游节点重演值自动重算。链顺序按字段变更记录主键，参与链的效果 = 当前轮次，
 不含软删/已取消合同及区域字段效果。检查依据（ContractCheck.basis）展示时按链上重算值
 替换（replayBasis）。
 """
@@ -10,7 +10,7 @@ from apps.competition.contracts.models import Contract, ContractFieldEffect
 from plugins_runtime import ops
 
 
-def _assemble_chain(company_id, field_key, rows, real_value, changes) -> dict:
+def _assemble_chain(company_id, field_key, rows, real_value, changes, *, origin=None) -> dict:
     """由已取好的效果行/真实值/非合同变更装配一条链（纯内存，无 SQL）。"""
     if not rows:
         return {
@@ -19,7 +19,7 @@ def _assemble_chain(company_id, field_key, rows, real_value, changes) -> dict:
             'replayValue': real_value, 'drift': 0, 'nodes': [],
             'nonContractChanges': changes,
         }
-    initial = rows[0].before_raw
+    initial = (origin or rows[0]).before_raw
     cur = initial
     nodes = []
     for effect in rows:
@@ -68,7 +68,7 @@ def _serialize_change(row) -> dict:
     }
 
 
-def field_chains(pairs) -> dict:
+def field_chains(pairs, *, fiscal_year_id=None) -> dict:
     """批量建链：一次取效果、一次取真实值、一次取非合同变更（消 N+1）。
 
     ``pairs`` = {(company_id, field_key)}；返回同 key 的链字典。
@@ -89,12 +89,15 @@ def field_chains(pairs) -> dict:
             .filter(contract__deleted_at__isnull=True,
                     region__isnull=True,
                     company_id__in=company_ids, field_key__in=field_keys)
-            .exclude(contract__status=Contract.Status.CANCELLED)
             .select_related('contract')
-            .order_by('contract__numbered_at', 'contract_id', 'created_at', 'id'))
+            .order_by('created_at', 'id'))
     grouped = {}
+    origins = {}
     for effect in rows:
-        if effect.round_no != effect.contract.round_no:
+        # 旧比赛没有 FieldChange。基准必须早于被替换的轮次，不能从首笔仍生效的中间余额起算。
+        for period in {None, effect.contract.fiscal_year_id}:
+            origins.setdefault((effect.company_id, effect.field_key, period), effect)
+        if effect.contract.status == Contract.Status.CANCELLED or effect.round_no != effect.contract.round_no:
             continue   # 已回滚轮次不进链
         grouped.setdefault((effect.company_id, effect.field_key), []).append(effect)
 
@@ -102,14 +105,14 @@ def field_chains(pairs) -> dict:
     real = {}
     for row in (CompanyFieldValue.objects
                 .filter(company_id__in=company_ids, field_key__in=field_keys)
-                .order_by('field_key', 'company_id')):
+                .select_related('fiscal_year').order_by('field_key', 'company_id')):
         key = (row.company_id, row.field_key)
         current = real.get(key)
-        if current is None:
-            real[key] = row
-        elif current.fiscal_year_id is not None and (
-                row.fiscal_year_id is None
-                or (row.fiscal_year.year or 0) > (current.fiscal_year.year or 0)):
+        if current and fiscal_year_id and current.fiscal_year_id == fiscal_year_id:
+            continue
+        if (current is None or (fiscal_year_id and row.fiscal_year_id == fiscal_year_id)
+                or (row.fiscal_year_id and (not current.fiscal_year_id
+                    or row.fiscal_year.year > current.fiscal_year.year))):
             real[key] = row
 
     def real_value(key):
@@ -130,11 +133,42 @@ def field_chains(pairs) -> dict:
         if len(bucket) < 20:
             bucket.append(_serialize_change(log))
 
-    return {
-        key: _assemble_chain(key[0], key[1], grouped.get(key, []),
-                             real_value(key), changes.get(key, []))
-        for key in pairs
-    }
+    from apps.competition.fieldlogs.models import FieldChange
+    from apps.competition.fieldlogs.services import active_changes
+    histories = {}
+    for change in FieldChange.objects.filter(
+            target=FieldChange.Target.COMPANY, company_id__in=company_ids,
+            field_key__in=field_keys).order_by('pk'):
+        key = (change.company_id, change.field_key)
+        if key in real and change.fiscal_year_id == real[key].fiscal_year_id:
+            histories.setdefault(key, []).append(change)
+
+    result = {}
+    for key in pairs:
+        history = histories.get(key, [])
+        fy = real[key].fiscal_year_id if key in real else None
+        effects = [e for e in grouped.get(key, [])
+                   if not fy or e.contract.fiscal_year_id == fy]
+        chain = _assemble_chain(*key, effects, real_value(key), changes.get(key, []),
+                                origin=origins.get((*key, fy)))
+        chain['fiscalYearId'] = fy
+        # 无变更链的旧合同保留旧展示；完整链包含人工、定时器及其他独立写入。
+        tracked = {r.effect_id for r in history if r.role == FieldChange.Role.EFFECT}
+        if history and tracked and all(e.pk in tracked for e in effects):
+            nodes = {n['effectId']: n for n in chain['nodes']}
+            cur = chain['initialValue'] = history[0].before_raw
+            for r in active_changes(history):
+                before = cur
+                cur = ops.apply(cur, r.op, r.value_raw)
+                if r.effect_id in nodes:
+                    nodes[r.effect_id].update(replayBefore=before, replayAfter=cur)
+            chain['replayValue'] = cur
+            try:
+                chain['drift'] = float(real_value(key)) - float(cur)
+            except (ValueError, TypeError):
+                chain['drift'] = None
+        result[key] = chain
+    return result
 
 
 def field_chain(company_id, field_key) -> dict:
@@ -156,7 +190,7 @@ def annotate_effects(contract: Contract) -> list:
     只回显审计前后值；``target`` 区分 COMPANY / REGION。
     """
     pairs = {(e.company_id, e.field_key) for e in _active_effects(contract) if not e.region_id}
-    chains = field_chains(pairs)
+    chains = field_chains(pairs, fiscal_year_id=contract.fiscal_year_id)
     out = []
     for e in contract.effects.select_related('region').order_by('-round_no', 'created_at', 'id'):
         active = (
@@ -186,7 +220,7 @@ def annotate_effects(contract: Contract) -> list:
     return out
 
 
-def annotate_checks(contract: Contract, chains: dict = None) -> list:
+def annotate_checks(contract: Contract, chains: dict = None, company_ids=None) -> list:
     """检查记录 + 依据重演替换（replayBasis：链上对应节点的重算值）。
 
     性能：``chains`` 为空时先一次性算出检查依据涉及的 (公司, 字段) 链，避免逐项查库。
@@ -202,10 +236,13 @@ def annotate_checks(contract: Contract, chains: dict = None) -> list:
                     continue
                 for field in (fields or {}):
                     pairs.add((int(company_id), field))
-        chains = field_chains(pairs)
+        chains = field_chains(pairs, fiscal_year_id=contract.fiscal_year_id)
 
     out = []
     for check in checks:
+        mapping = check.role_companies
+        basis = {role: values for role, values in (check.basis or {}).items()
+                 if company_ids is None or mapping.get(role) in company_ids}
         # 本地序列化（不依赖 views，避免循环依赖）
         active = (
             check.round_no == contract.round_no
@@ -222,11 +259,11 @@ def annotate_checks(contract: Contract, chains: dict = None) -> list:
             'checkedBy': check.checked_by_username or (str(check.checked_by) if check.checked_by else '系统'),
             'checkedAt': check.checked_at.isoformat(),
             'roundStatus': 'ACTIVE' if active else 'HISTORY',
-            'basis': check.basis or {},
+            'basis': basis,
         }
         replay_basis = {}
-        for role, fields in (check.basis or {}).items():
-            company_id = party_companies.get(role)
+        for role, fields in basis.items():
+            company_id = mapping.get(role) if active else None
             for field, value in (fields or {}).items():
                 replay_value = value
                 if company_id:
@@ -243,14 +280,14 @@ def annotate_checks(contract: Contract, chains: dict = None) -> list:
     return out
 
 
-def contract_ledger(contract: Contract) -> dict:
+def contract_ledger(contract: Contract, company_ids=None) -> dict:
     """合同资金账本链：该合同触及的每个 (公司, 字段) 的全链（含检查依据重演）。
 
     区域字段效果不属于公司资金链，不在此展开（在效果审计里展示）。
     """
     pairs = {(e.company_id, e.field_key) for e in _active_effects(contract) if not e.region_id}
-    chains = field_chains(pairs)
+    chains = field_chains(pairs, fiscal_year_id=contract.fiscal_year_id)
     return {
         'chains': [chains[pair] for pair in sorted(pairs)],
-        'checks': annotate_checks(contract, chains),
+        'checks': annotate_checks(contract, chains, company_ids),
     }

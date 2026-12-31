@@ -313,7 +313,7 @@ def _snapshot_all_fields(fy: FiscalYear, *, stage: str) -> int:
 def refresh_field_snapshot_values(
         fy: FiscalYear, *, company_fields=(), region_fields=(),
         stage: str = FiscalFieldSnapshot.Stage.CLOSE,
-        data_table_overrides=None) -> int:
+        data_table_overrides=None, company_overrides=None) -> int:
     """刷新指定财年快照中受影响字段的值（补录执行/修改/回滚时调用）。
 
     只更新已有的快照行，不重建整份快照：补录只对历史账做局部修正，未受影响的字段
@@ -398,7 +398,9 @@ def refresh_field_snapshot_values(
             definition = definitions_by_company.get(key[0], {}).get(key[1])
             data_table = overrides.get(key) or (
                 definition.data_table if definition is not None else None)
-            if data_table == IndustryField.DataTable.FINANCE:
+            if company_overrides and key in company_overrides:
+                value = company_overrides[key]
+            elif data_table == IndustryField.DataTable.FINANCE:
                 if key in current_values:
                     value = current_values[key]
                 elif key in latest_values:

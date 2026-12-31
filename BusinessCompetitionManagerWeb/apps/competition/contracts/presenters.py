@@ -97,7 +97,7 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
         data['actionVersion'] = contract.action_version
         pending = _pending_modification(contract)
         data['availableActions'] = available_actions(contract, viewer, pending)
-        if pending is not None:
+        if pending is not None and audit_company_ids(viewer, ctx.get_competition_id()):
             data['pendingModification'] = pending
     if with_timeline and viewer and viewer.is_superuser:
         data['versions'] = [
@@ -114,8 +114,10 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
             if scoped is None or (scoped & party_ids):
                 timeline, timeline_truncated = _cap_latest(
                     _timeline(contract, company_ids=scoped), TIMELINE_MAX)
-                checks, checks_truncated = _cap_latest(
-                    _checks_data(contract, company_ids=scoped), CHECKS_MAX)
+                checks = _checks_data(contract, company_ids=scoped)
+                checks_truncated = 0 < CHECKS_MAX < len(checks)
+                if checks_truncated:
+                    checks = checks[:CHECKS_MAX]
                 data['timeline'] = timeline
                 if contract.status == Contract.Status.EXEC_FAILED:
                     failures = [n for n in timeline if n['type'] in ('CONTRACT_EXEC_FAILED', 'CONTRACT_RETRY_FAILED')]
@@ -169,17 +171,7 @@ def _checks_data(contract: Contract, company_ids=None) -> list:
     """
     from apps.competition.contracts import ledger
 
-    rows = ledger.annotate_checks(contract)
-    if company_ids is None:
-        return rows
-    party_companies = {p['role']: p.get('companyId') for p in (contract.parties or [])}
-    for row in rows:
-        for key in ('basis', 'replayBasis'):
-            row[key] = {
-                role: fields for role, fields in (row.get(key) or {}).items()
-                if party_companies.get(role) in company_ids
-            }
-    return rows
+    return ledger.annotate_checks(contract, company_ids=company_ids)
 
 
 def _timeline(contract: Contract, company_ids=None) -> list:
@@ -263,11 +255,13 @@ def _timeline(contract: Contract, company_ids=None) -> list:
     for event in events:
         detail = event.payload.get('reason', '')
         if event.action == 'CONTRACT_BACKFILL_REVIEW':
-            detail = '通过' if event.payload.get('approve') else '驳回'
+            detail = ('通过' if event.payload.get('approve') else '驳回')
+            if event.payload.get('note'):
+                detail += ' · ' + str(event.payload['note'])
         nodes.append({'type': event.action, 'at': event.occurred_at.isoformat(),
                       'title': titles[event.action], 'actor': event.actor_username,
                       'detail': detail, 'traceId': event.trace_id})
-    if contract.cancelled_at:
+    if contract.cancelled_at and not (contract.is_backfill and not contract.posted_at and contract.cancel_reason.startswith('补录驳回')):
         nodes.append({'type': 'TERMINATED', 'at': contract.cancelled_at.isoformat(),
                       'title': '合同终止', 'actor': contract.cancelled_by_username,
                       'detail': contract.cancel_reason})
@@ -301,6 +295,13 @@ def _timeline(contract: Contract, company_ids=None) -> list:
             'title': f'落账（第 {contract.round_no + 1} 版）', 'actor': '系统',
             'detail': '再次运行检查通过，合同落账生效',
         })
+    decisions = AuditLog.objects.filter(target=str(contract.pk), action='CONTRACT_CONTENT_DECISION')
+    reviewed = set()
+    for event in decisions:
+        reviewed.add(event.payload.get('requestId'))
+        nodes.append({'type': 'MOD_CONTENT_REVIEW', 'at': event.occurred_at.isoformat(),
+                      'title': '超级管理员审核修改内容：' + ('通过' if event.payload.get('approve') else '驳回'),
+                      'actor': event.actor_username, 'detail': event.payload.get('note', '')})
     for mod in mod_requests:
         purpose = '终止' if mod.is_termination else '修改'
         if mod.status == ContractModRequest.Status.CANCELLED:
@@ -328,7 +329,7 @@ def _timeline(contract: Contract, company_ids=None) -> list:
                 'actor': mod.submitted_by_username or user_label(mod.submitted_by),
                 'detail': '等待超级管理员审核',
             })
-        if mod.content_reviewed_at:
+        if mod.content_reviewed_at and mod.pk not in reviewed:
             nodes.append({
                 'type': 'MOD_CONTENT_REVIEW', 'at': mod.content_reviewed_at.isoformat(),
                 'title': '超级管理员审核修改内容：'

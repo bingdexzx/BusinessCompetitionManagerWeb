@@ -148,6 +148,7 @@ class RejectFlowTests(CompetitionTestCase):
         ctx.set_competition_context(self.cid, ALIAS)
         response = client.delete(
             f'/api/competitions/{self.cid}/contracts/{self.contract.id}',
+            QUERY_STRING='actionVersion=' + self.contract.action_version.replace('+', '%2B'),
             HTTP_HOST='127.0.0.1')
         self.assertEqual(response.status_code, 200, response.content)
         ctx.set_competition_context(self.cid, ALIAS)

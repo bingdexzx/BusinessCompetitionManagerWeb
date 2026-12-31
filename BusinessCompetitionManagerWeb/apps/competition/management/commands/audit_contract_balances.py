@@ -1,0 +1,58 @@
+"""只读检查指定比赛中有合同效果的字段，不根据差异自动改账。"""
+import json
+
+from django.core.management.base import BaseCommand, CommandError
+from apps.common import context as ctx
+from apps.competition import provisioning
+from apps.competition.fieldlogs.models import FieldChange
+from apps.competition.fieldlogs.services import replay_value, value_history
+from apps.competition.industries.models import CompanyFieldValue
+from apps.competition.regions.models import RegionFieldValue
+from apps.global_.competitions.models import Competition
+from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
+
+
+def inspect_balances():
+    seen = set()
+    for item in FieldChange.objects.filter(effect_id__isnull=False).iterator():
+        company = item.target == FieldChange.Target.COMPANY
+        target = item.company_id if company else item.region_id
+        key = (item.target, target, item.field_key, item.fiscal_year_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows = list(value_history(item))
+        values = (CompanyFieldValue.objects.filter(company_id=target) if company
+                  else RegionFieldValue.objects.filter(region_id=target))
+        row = values.filter(field_key=item.field_key, fiscal_year_id=item.fiscal_year_id).first()
+        report = dict(key=key, actual=row.value if row else None)
+        try:
+            expected = replay_value(rows)
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            yield dict(report, error=str(exc))
+            continue
+        gaps = [b.pk for a, b in zip(rows, rows[1:]) if a.after_raw != b.before_raw]
+        if gaps or not row or row.value != expected or rows[-1].after_raw != row.value:
+            yield dict(report, expected=expected, gaps=gaps)
+
+
+class Command(BaseCommand):
+    help = '只读检查合同字段余额及流水断点，输出 JSON 行'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--competition-id', required=True, type=int)
+
+    def handle(self, *args, **options):
+        competition = Competition.objects.get(pk=options['competition_id'])
+        if not competition.db_name or not provisioning.database_exists(competition.db_name):
+            raise CommandError('比赛库不存在')
+        register_competition_db(competition.db_name)
+        ctx.set_competition_context(competition.pk, competition.db_name)
+        try:
+            count = 0
+            for finding in inspect_balances():
+                self.stdout.write(json.dumps(finding, ensure_ascii=False))
+                count += 1
+            self.stderr.write(f'需核查 {count} 个字段，未修改数据')
+        finally:
+            ctx.clear_request_context()

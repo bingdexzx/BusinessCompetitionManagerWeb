@@ -383,7 +383,7 @@ def run_check_ex(module, contract: Contract, *, basis=None) -> tuple:
     return problems, snapshot
 
 def record_check(contract: Contract, checkpoint: str, problems: list, *, user=None,
-                 round_no=None, basis=None):
+                 round_no=None, basis=None, role_companies=None):
     """检查结果落库留痕（append-only，界面按轮次回放当时的检查内容）。
 
     round_no 可显式指定（回滚后补记失败留痕时与合同轮次不同）。
@@ -397,6 +397,7 @@ def record_check(contract: Contract, checkpoint: str, problems: list, *, user=No
         problems=list(problems or []),
         passed=not problems,
         basis=basis or {},
+        role_companies=role_companies or {p['role']: p.get('companyId') for p in contract.parties},
         checked_by=getattr(user, 'id', None),
         checked_by_username=getattr(user, 'username', ''),
     )

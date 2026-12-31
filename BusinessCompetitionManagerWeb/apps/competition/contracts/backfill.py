@@ -375,12 +375,27 @@ def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
     before_open_company, before_open_region = _snapshot_rows(
         current_fy, FiscalFieldSnapshot.Stage.OPEN) if current_fy else ({}, {})
 
+    historical = {}
+    if contract.is_backfill:
+        entity_keys = {key for key, table in data_table_overrides.items() if table == 'ENTITY'}
+        if entity_keys and FiscalFieldSnapshot.objects.filter(
+                fiscal_year=contract.fiscal_year, stage=FiscalFieldSnapshot.Stage.CLOSE,
+                company_id__in={key[0] for key in entity_keys}).exists():
+            basis = _contract_basis(contract)
+            for cid, key in entity_keys:
+                historical[cid, key] = basis.get(cid, {}).get(key, 0)
+            if round_no is None:  # 新落账。回滚时只保留其他有效合同。
+                for effect in effects.order_by('pk'):
+                    key = (effect.company_id, effect.field_key)
+                    if not effect.region_id and key in historical:
+                        historical[key] = effect_after(historical[key], effect.op, effect.value_raw)
+
     refreshed = refresh_field_snapshot_values(
         contract.fiscal_year,
         company_fields=company_fields,
         region_fields=region_fields,
         stage=FiscalFieldSnapshot.Stage.CLOSE,
-        data_table_overrides=data_table_overrides,
+        data_table_overrides=data_table_overrides, company_overrides=historical,
     )
     if update_backup and company_fields:
         refresh_fiscal_year_backup_values(

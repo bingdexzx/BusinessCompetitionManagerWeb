@@ -309,6 +309,7 @@ class ContractCheck(models.Model):
     checkpoint = models.CharField('检查点', max_length=16, choices=Checkpoint.choices)
     problems = models.JSONField('检查问题列表（空=通过）', default=list, blank=True)
     passed = models.BooleanField('通过', default=True)
+    role_companies = models.JSONField(default=dict, blank=True)
     basis = models.JSONField(
         '检查依据快照（当时的字段值）', default=dict, blank=True,
         # {"buyer": {"cash": 1000}, ...} —— 重演时按账本链替换为重算值展示

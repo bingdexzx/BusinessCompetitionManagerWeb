@@ -5,6 +5,7 @@
 """
 
 from unittest import mock
+from urllib.parse import urlencode
 
 from rest_framework.test import APIClient
 
@@ -91,7 +92,7 @@ class ContractDeleteTests(CompetitionTestCase):
     def test_delete_draft_soft_deletes(self):
         """草稿删除：软删除（置 deleted_at），行仍存在，详情 404，列表不出现。"""
         contract = self._make_contract()
-        resp = self.client.delete(self._url(contract.id))
+        resp = self.client.delete(self._url(contract.id), QUERY_STRING=urlencode({'actionVersion': contract.action_version}))
         self.assertEqual(resp.status_code, 200, resp.content)
         ctx.set_competition_context(self.cid, ALIAS)
         contract.refresh_from_db()
@@ -108,7 +109,7 @@ class ContractDeleteTests(CompetitionTestCase):
     def test_delete_blocked_status_400(self):
         """流程中状态（MOD_APPLYING）不可删除：400 且不软删。"""
         contract = self._make_contract(status=Contract.Status.MOD_APPLYING)
-        resp = self.client.delete(self._url(contract.id))
+        resp = self.client.delete(self._url(contract.id), QUERY_STRING=urlencode({'actionVersion': contract.action_version}))
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertIn('不允许删除', resp.json()['message'])
         ctx.set_competition_context(self.cid, ALIAS)
@@ -119,7 +120,8 @@ class ContractDeleteTests(CompetitionTestCase):
     def test_posted_contract_cannot_be_deleted_even_with_rollback(self):
         contract = self._make_contract(status=Contract.Status.POSTED, with_effect=True)
         for query in ('', '?rollback=0', '?rollback=1'):
-            response = self.client.delete(self._url(contract.id) + query)
+            response = self.client.delete(self._url(contract.id) + query + ('&' if query else '?') +
+                                          urlencode({'actionVersion': contract.action_version}))
             self.assertEqual(response.status_code, 400, response.content)
             self.assertIn('终止合同', response.json()['message'])
         ctx.set_competition_context(self.cid, ALIAS)
@@ -132,7 +134,7 @@ class ContractDeleteTests(CompetitionTestCase):
     def test_terminate_then_delete_preserves_history(self):
         contract = self._make_contract(status=Contract.Status.POSTED, with_effect=True)
         engine.terminate_contract(contract, user=self.manager, reason='撤销')
-        response = self.client.delete(self._url(contract.id) + '?rollback=1')
+        response = self.client.delete(self._url(contract.id) + '?' + urlencode({'rollback': 1, 'actionVersion': contract.action_version}))
         self.assertEqual(response.status_code, 400)
         ctx.set_competition_context(self.cid, ALIAS)
         contract.refresh_from_db()
@@ -154,7 +156,7 @@ class ContractDeleteTests(CompetitionTestCase):
     def test_requires_super_admin(self):
         contract = self._make_contract()
         self.client.force_authenticate(self.player)
-        resp = self.client.delete(self._url(contract.id))
+        resp = self.client.delete(self._url(contract.id), QUERY_STRING=urlencode({'actionVersion': contract.action_version}))
         self.assertEqual(resp.status_code, 403, resp.content)
         ctx.set_competition_context(self.cid, ALIAS)
         contract.refresh_from_db()

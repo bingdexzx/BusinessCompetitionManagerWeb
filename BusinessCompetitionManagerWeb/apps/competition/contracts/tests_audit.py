@@ -68,6 +68,18 @@ class ContractLedgerPermissionTests(CompetitionTestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertIn('chains', resp.json())
 
+    def test_ledger_scopes_each_check_by_original_company(self):
+        admin = self._user('scoped', CompetitionMembership.Identity.ADMIN)
+        CompetitionMembership.objects.filter(user=admin).update(managed_companies=[self.company.pk])
+        self.client.force_authenticate(admin)
+        self.contract.checks.create(checkpoint='SUBMIT', role_companies={'BUYER': self.company.pk, 'OLD': 999},
+                                    basis={'BUYER': {'cash': 100}, 'OLD': {'cash': 999}})
+        self.contract.checks.create(checkpoint='CREATE', basis={'BUYER': {'cash': 777}})
+        checks = self.client.get(self._url()).json()['checks']
+        for field in ('basis', 'replayBasis'):
+            self.assertEqual(sum(len(row[field]) for row in checks), 1)
+            self.assertTrue(all('OLD' not in row[field] for row in checks))
+
     def test_system_superuser_can_read_ledger(self):
         root = self._user('lg_root', superuser=True)
         self.client.force_authenticate(root)

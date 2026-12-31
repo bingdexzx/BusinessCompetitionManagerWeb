@@ -29,8 +29,8 @@ export function getContract(cid: number | string, id: number): Promise<Contract>
   return http.get<Contract>(`/competitions/${cid}/contracts/${id}`)
 }
 
-export function submitContract(cid: number | string, id: number): Promise<Contract> {
-  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/submit`, {})
+export function submitContract(cid: number | string, id: number, actionVersion: string): Promise<Contract> {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/submit`, { actionVersion })
 }
 
 export function confirmContract(cid: number | string, id: number, actionVersion: string): Promise<Contract> {
@@ -50,8 +50,9 @@ export function requestContractModify(
   cid: number | string,
   id: number,
   reason: string,
+  actionVersion: string,
 ): Promise<Contract> {
-  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/request-modify`, { reason })
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/request-modify`, { reason, actionVersion })
 }
 
 export function terminateContract(
@@ -59,8 +60,9 @@ export function terminateContract(
   id: number,
   actionVersion: string,
   reason: string,
+  impactVersion?: string,
 ): Promise<Contract> {
-  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate`, { reason, actionVersion })
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate`, { reason, actionVersion, impactVersion })
 }
 
 export function withdrawContractRequest(cid: string, id: number, actionVersion: string) {
@@ -68,10 +70,10 @@ export function withdrawContractRequest(cid: string, id: number, actionVersion: 
 }
 
 export function reviewTermination(
-  cid: string, id: number, actionVersion: string, action: 'approve' | 'reject', note?: string,
+  cid: string, id: number, actionVersion: string, action: 'approve' | 'reject', note?: string, impactVersion?: string,
 ) {
   return http.post<Contract>(`/competitions/${cid}/contracts/${id}/terminate/review`, {
-    actionVersion, action, note,
+    actionVersion, action, note, impactVersion,
   })
 }
 
@@ -87,7 +89,7 @@ export function rejectContract(
 export function updateContractDraft(
   cid: number | string,
   id: number,
-  payload: { inputs?: Record<string, unknown>; parties?: unknown[]; name?: string },
+  payload: { actionVersion: string; inputs?: Record<string, unknown>; parties?: unknown[]; name?: string },
 ): Promise<Contract> {
   return http.patch<Contract>(`/competitions/${cid}/contracts/${id}`, payload)
 }
@@ -109,7 +111,7 @@ export function reviewContractModify(
 export function submitContractChanges(
   cid: number | string,
   id: number,
-  payload: { inputs?: Record<string, unknown>; parties?: Array<{ role: string; companyId: number }> },
+  payload: { actionVersion: string; inputs?: Record<string, unknown>; parties?: Array<{ role: string; companyId: number }> },
 ): Promise<Contract> {
   return http.post<Contract>(`/competitions/${cid}/contracts/${id}/modify/submit`, payload)
 }
@@ -139,15 +141,16 @@ export function dryRunContractPlugin(
   )
 }
 
-export function deleteContract(cid: number | string, id: number) {
-  return http.delete<{ ok: boolean; id: number }>(`/competitions/${cid}/contracts/${id}`)
+export function deleteContract(cid: number | string, id: number, actionVersion: string) {
+  return http.delete<{ ok: boolean; id: number }>(`/competitions/${cid}/contracts/${id}`, { query: { actionVersion } })
 }
 
-export function retryContractExecution(cid: number | string, id: number) {
-  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/retry-execute`, {})
+export function retryContractExecution(cid: number | string, id: number, actionVersion: string) {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/retry-execute`, { actionVersion })
 }
 
 export interface TerminationPreview {
+  impactVersion: string
   actionVersion: string
   partial: boolean
   changes: {

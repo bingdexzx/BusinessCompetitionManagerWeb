@@ -260,11 +260,17 @@ def _enrich_list_value(schema, value, cache: dict):
     return rows
 
 def _validate_inputs(module, parties, inputs, *, require_party_roles: bool = True) -> list:
+    import math
+    if not isinstance(inputs, dict):
+        return ['合同输入必须为对象']
     problems = []
     known_roles = {p['role']: p for p in module.PARTY_ROLES}
     seen_roles = set()
     for p in parties:
         role = p.get('role')
+        if not isinstance(role, str):
+            problems.append('参与方角色格式错误')
+            continue
         if role not in known_roles:
             problems.append(f'未知参与方角色 {role}')
         elif role in seen_roles:
@@ -289,7 +295,19 @@ def _validate_inputs(module, parties, inputs, *, require_party_roles: bool = Tru
         if isinstance(value, str):
             value = value.strip()
         # 普通输入项沿用原校验；REF/LIST 的选填例外在各自校验函数里处理
+        if raw_type in ('NUMBER', 'INTEGER') and value not in (None, ''):
+            try:
+                valid = not isinstance(value, bool) and math.isfinite(float(value))
+                if raw_type == 'INTEGER':
+                    valid = valid and float(value).is_integer()
+            except (ValueError, TypeError, OverflowError):
+                valid = False
+            if not valid:
+                problems.append(f'输入项 {s.get("label") or s["key"]} 必须是有效数字')
+                continue
         if s.get('type') == 'BOOLEAN':
+            if value is not None and not isinstance(value, bool):
+                problems.append(f'输入项 {s.get("label") or s["key"]} 必须是布尔值')
             if value is None:
                 problems.append(f'缺少输入项 {s.get("label") or s["key"]}')
         elif value in (None, '') or value == [] or value == {}:

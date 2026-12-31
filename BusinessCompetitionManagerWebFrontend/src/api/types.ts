@@ -483,6 +483,8 @@ export interface Contract {
   cancelledAt?: string | null
   cancelledBy?: string
   cancelReason?: string
+  checksTruncated?: boolean
+  timelineTruncated?: boolean
   timeline?: TimelineNode[]
   /** 检查点落库；修改后按轮次回放当时的检查内容 */
   checks?: ContractCheck[]

@@ -101,7 +101,7 @@ class ContractCheckResponseTests(CompetitionTestCase):
                 self.assertIn('CONTRACT_EXEC_FAILED', events)
                 self.assertIn('CONTRACT_RETRY_FAILED', events)
                 self.assertIn('CONTRACT_RETRY_EXECUTE', events)
-                self.assertEqual(self._post('retry-execute', contract).status_code, 400)
+                self.assertEqual(self._post('retry-execute', contract).status_code, 409)
         contract.refresh_from_db(using=self.alias)
         self.assertEqual(contract.status, Contract.Status.POSTED)
         self.assertEqual(contract.unified_number, number)

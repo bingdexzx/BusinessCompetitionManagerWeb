@@ -80,7 +80,9 @@ const initialLoading = computed(() => !loaded.value)
 // 标签页：审计类标签仅对超级管理员可见（参赛代表只看合同内容）
 type TabKey = 'basic' | 'timeline' | 'checks' | 'effects' | 'versions'
 const activeTab = ref<TabKey>('basic')
+let loadSequence = 0
 async function load(): Promise<void> {
+  const sequence = ++loadSequence
   loading.value = true
   loadError.value = ''
   try {
@@ -88,17 +90,21 @@ async function load(): Promise<void> {
       getContract(props.cid, Number(props.id)),
       getCompanies(props.cid).catch(() => [] as Company[]),
     ])
+    if (sequence !== loadSequence) return
     contract.value = contractData
     companies.value = companyRows
   } catch (e) {
+    if (sequence !== loadSequence) return
     loadError.value = errorMessage(e, '加载失败')
     ElMessage.error(errorMessage(e, '加载失败'))
   } finally {
-    loading.value = false
-    loaded.value = true
+    if (sequence === loadSequence) loading.value = false
+    if (sequence === loadSequence) loaded.value = true
   }
 }
+let loadEffectsSequence = 0
 async function loadEffects(): Promise<void> {
+  const sequence = ++loadEffectsSequence
   // 效果审计只给超级管理员：非超级管理员不发起请求（后端同样会 403）
   if (!canViewAudit.value) {
     effects.value = []
@@ -106,24 +112,30 @@ async function loadEffects(): Promise<void> {
   }
   effectsLoading.value = true
   try {
-    effects.value = await getContractEffects(props.cid, Number(props.id))
+    const result = await getContractEffects(props.cid, Number(props.id))
+    if (sequence === loadEffectsSequence) effects.value = result
   } catch (e) {
+    if (sequence !== loadEffectsSequence) return
     ElMessage.error(errorMessage(e, '加载失败'))
   } finally {
-    effectsLoading.value = false
+    if (sequence === loadEffectsSequence) effectsLoading.value = false
   }
 }
 // 账本链：当时值=审计，重演值=按当前内容重算
 const ledger = ref<ContractLedger | null>(null)
+let loadLedgerSequence = 0
 async function loadLedger(): Promise<void> {
+  const sequence = ++loadLedgerSequence
   // 账本链只给超级管理员：非超级管理员不发起请求（后端同样会 403）
   if (!canViewAudit.value) {
     ledger.value = null
     return
   }
   try {
-    ledger.value = await getContractLedger(props.cid, Number(props.id))
+    const result = await getContractLedger(props.cid, Number(props.id))
+    if (sequence === loadLedgerSequence) ledger.value = result
   } catch {
+    if (sequence !== loadLedgerSequence) return
     ledger.value = null // 账本链为增强展示，失败不阻塞页面
   }
 }
@@ -155,6 +167,10 @@ const modificationRows = computed(() => {
     if (before.get(role) !== after.get(role)) {
       rows.push({ label: partyRoleLabel(current.contractTypeKey, role), before: name(before.get(role)), after: name(after.get(role)) })
     }
+  }
+  const order = (items: ContractParty[]) => items.map(p => partyRoleLabel(current.contractTypeKey, p.role)).join(' → ')
+  if (pending.proposedParties && order(current.parties) !== order(pending.proposedParties)) {
+    rows.push({ label: '签署顺序', before: order(current.parties), after: order(pending.proposedParties) })
   }
   return rows
 })
@@ -266,11 +282,13 @@ useResourceRefresh(
 const sortedParties = computed<ContractParty[]>(() =>
   [...(contract.value?.parties ?? [])].sort((a, b) => a.confirmOrder - b.confirmOrder),
 )
+const signingParties = computed(() => contract.value?.status === 'MOD_SIGNING' && pendingParties.value.length
+  ? pendingParties.value : sortedParties.value)
 const confirmedPartyCount = computed(
-  () => sortedParties.value.filter((party) => party.confirmAt).length,
+  () => signingParties.value.filter((party) => party.confirmAt).length,
 )
 const confirmedPercent = computed(() => {
-  const total = sortedParties.value.length
+  const total = signingParties.value.length
   return total ? Math.round((confirmedPartyCount.value / total) * 100) : 0
 })
 const pendingParty = computed<ContractParty | null>(() => {
@@ -421,7 +439,7 @@ async function doReject(): Promise<void> {
   const version = contract.value?.actionVersion
   if (!version) return
   const result = await ElMessageBox.prompt('请填写拒绝原因（可留空）', '拒绝确认', {
-    confirmButtonText: '拒绝并退回草稿',
+    confirmButtonText: signing ? '拒签新版，保留原合同' : '拒绝并退回草稿',
     cancelButtonText: '取消',
     inputType: 'textarea',
     inputPlaceholder: '例如：价格与约定不一致',
@@ -438,7 +456,7 @@ function openDraftEdit(): void {
   openChangesDialog('draft')
 }
 function doSubmit(): void {
-  void runAction(() => submitContract(props.cid, Number(props.id)), '合同已提交')
+  void runAction(() => submitContract(props.cid, Number(props.id), contract.value?.actionVersion ?? ''), '合同已提交', true)
 }
 async function doConfirm(): Promise<void> {
   const version = contract.value?.actionVersion
@@ -453,9 +471,11 @@ async function doConfirm(): Promise<void> {
   await runAction(() => confirmContract(props.cid, Number(props.id), version), '已确认签署', true)
 }
 function retryExecution(): void {
-  void runAction(() => retryContractExecution(props.cid, Number(props.id)), '重试成功，合同已落账', true)
+  void runAction(() => retryContractExecution(props.cid, Number(props.id), contract.value?.actionVersion ?? ''), '重试成功，合同已落账', true)
 }
 async function removeContract(): Promise<void> {
+  const version = contract.value?.actionVersion
+  if (!version) return
   const tip = '删除后将从列表中移除这份未落账合同，确定继续？'
   try {
     await ElMessageBox.confirm(tip, '删除合同', {
@@ -468,7 +488,7 @@ async function removeContract(): Promise<void> {
   }
   actionLoading.value = true
   try {
-    await deleteContract(props.cid, Number(props.id))
+    await deleteContract(props.cid, Number(props.id), version)
     ElMessage.success('合同已删除')
     void router.push(`/competitions/${props.cid}/contracts`)
   } catch (e) {
@@ -479,7 +499,9 @@ async function removeContract(): Promise<void> {
 }
 const showModifyDialog = ref(false)
 const modifyReason = ref('')
+const modifyVersion = ref('')
 function openModifyDialog(): void {
+  modifyVersion.value = contract.value?.actionVersion ?? ''
   modifyReason.value = ''
   showModifyDialog.value = true
 }
@@ -490,7 +512,7 @@ function submitModifyRequest(): void {
   }
   showModifyDialog.value = false
   void runAction(
-    () => requestContractModify(props.cid, Number(props.id), modifyReason.value.trim()),
+    () => requestContractModify(props.cid, Number(props.id), modifyReason.value.trim(), modifyVersion.value),
     '修改申请已提交，等待超级管理员审核',
   )
 }
@@ -566,7 +588,7 @@ function submitReview(): void {
     reviewMode.value === 'backfill'
       ? () => reviewBackfill(cid, id, version, action, note)
       : reviewMode.value === 'termination'
-        ? () => reviewTermination(cid, id, version, action, note)
+        ? () => reviewTermination(cid, id, version, action, note, reviewImpact.value?.impactVersion)
         : () => reviewContractModify(cid, id, version, action, note)
   void runAction(apiCall, label, true)
 }
@@ -628,11 +650,22 @@ function kindOfInputType(type: string): EditField['kind'] {
   if (t.includes('JSON') || t.includes('OBJECT') || t.includes('ARRAY')) return 'json'
   return 'text'
 }
+const editName = ref('')
+const editVersion = ref('')
+const optionalRoles = computed(() => new Set(
+  contractTypes.value.find(t => t.key === contract.value?.contractTypeKey)
+    ?.partyRoles.filter(p => p.optional).map(p => p.role) ?? [],
+))
 function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
   changesMode.value = mode
   const pending = contract.value?.pendingModification
+  editVersion.value = contract.value?.actionVersion ?? ''
   editParties.value = (pending?.proposedParties ?? contract.value?.parties ?? [])
     .map((p) => ({ role: p.role, companyId: Number(p.companyId) }))
+  editName.value = contract.value?.name ?? ''
+  for (const role of optionalRoles.value) {
+    if (!editParties.value.some(p => p.role === role)) editParties.value.push({ role, companyId: 0 })
+  }
   const inputs =
     mode === 'changes' && pending?.status === 'EDITING' && pending.proposedInputs
       ? pending.proposedInputs
@@ -808,16 +841,31 @@ function submitChanges(): void {
       inputs[f.key] = value
     }
   }
-  showChangesDialog.value = false
+  if (editVersion.value !== contract.value?.actionVersion) {
+    ElMessage.warning('合同已更新，请重新打开并核对后提交')
+    return
+  }
+  const actionVersion = editVersion.value
+  const parties = editParties.value.filter(p => p.companyId)
+  if (!parties.length || editParties.value.some(p => !p.companyId && !optionalRoles.value.has(p.role))) {
+    ElMessage.warning('请选择必填参与方')
+    return
+  }
   if (changesMode.value === 'draft') {
     void runAction(
-      () => updateContractDraft(props.cid, Number(props.id), { inputs }),
-      '草稿已保存，可重新提交',
+      async () => {
+        await updateContractDraft(props.cid, Number(props.id), { inputs, actionVersion, name: editName.value, parties })
+        showChangesDialog.value = false
+      },
+      contract.value.isBackfill ? '已保存，请查看补录审批状态' : '草稿已保存，可重新提交', true,
     )
     return
   }
   void runAction(
-    () => submitContractChanges(props.cid, Number(props.id), { inputs, parties: editParties.value }),
+    async () => {
+      await submitContractChanges(props.cid, Number(props.id), { inputs, parties, actionVersion })
+      showChangesDialog.value = false
+    },
     '修改内容已提交，等待超级管理员审核',
   )
 }
@@ -827,8 +875,12 @@ onMounted(() => {
   void loadLedger()
 })
 watch(
-  () => props.id,
+  () => [props.cid, props.id] as const,
   () => {
+    contract.value = null
+    effects.value = []
+    ledger.value = null
+    showChangesDialog.value = showModifyDialog.value = showReviewDialog.value = false
     activeTab.value = 'basic'
     void load()
     void loadEffects()
@@ -877,7 +929,7 @@ async function terminate(): Promise<void> {
   ).catch(() => null)
   if (!result || version !== contract.value?.actionVersion) return
   await runAction(
-    () => terminateContract(props.cid, Number(props.id), version, result.value.trim()),
+    () => terminateContract(props.cid, Number(props.id), version, result.value.trim(), preview?.impactVersion),
     apply ? '已提交终止申请' : '合同已终止', true,
   )
 }
@@ -1067,7 +1119,7 @@ async function terminate(): Promise<void> {
             <span
               v-if="step.key === '参与方确认' && sortedParties.length"
               class="track-count value-num"
-            >{{ confirmedPartyCount }}/{{ sortedParties.length }}</span>
+            >{{ confirmedPartyCount }}/{{ signingParties.length }}</span>
           </li>
         </ol>
         <p v-if="trackNote" class="track-note">{{ trackNote }}</p>
@@ -1084,7 +1136,7 @@ async function terminate(): Promise<void> {
               <div class="block-head">
                 <h3 class="block-title">参与方确认</h3>
                 <span class="block-note">
-                  已确认 {{ confirmedPartyCount }}/{{ sortedParties.length }}
+                  {{ contract?.status === 'MOD_SIGNING' ? '新版已签' : '已确认' }} {{ confirmedPartyCount }}/{{ signingParties.length }}
                 </span>
               </div>
               <div v-if="sortedParties.length" class="party-list">
@@ -1214,6 +1266,7 @@ async function terminate(): Promise<void> {
               </el-collapse>
             </el-tab-pane>
             <el-tab-pane v-if="canViewAudit" name="timeline" label="确认时间线">
+              <p v-if="contract?.timelineTruncated">仅展示最近的时间线记录。</p>
               <el-timeline v-if="timelineNodes.length > 0" class="confirm-timeline">
                 <el-timeline-item
                   v-for="(node, idx) in timelineNodes"
@@ -1254,6 +1307,7 @@ async function terminate(): Promise<void> {
               <el-empty v-else description="暂无时间线记录"  :image-size="72" />
             </el-tab-pane>
             <el-tab-pane v-if="canViewAudit" name="checks" label="检查记录">
+              <p v-if="contract?.checksTruncated">仅展示最近的检查记录。</p>
               <el-table :data="checks" border stripe size="small" class="detail-table">
                 <template #empty>
                   <el-empty description="暂无检查记录"  :image-size="72" />
@@ -1475,7 +1529,7 @@ async function terminate(): Promise<void> {
             <div class="fact">
               <dt>参与方确认</dt>
               <dd>
-                <span class="value-num">{{ confirmedPartyCount }}/{{ sortedParties.length }}</span>
+                <span class="value-num">{{ confirmedPartyCount }}/{{ signingParties.length }}</span>
                 <el-progress
                   :percentage="confirmedPercent"
                   :show-text="false"
@@ -1556,13 +1610,15 @@ async function terminate(): Promise<void> {
       append-to-body
     >
       <el-form>
-        <template v-if="changesMode === 'changes'">
+        <el-form-item v-if="changesMode === 'draft'" label="合同名称">
+          <el-input v-model="editName" maxlength="200" />
+        </el-form-item>
           <el-form-item v-for="p in editParties" :key="p.role" :label="partyRoleLabel(contract?.contractTypeKey, p.role)">
-            <el-select v-model="p.companyId" filterable>
+            <el-select v-model="p.companyId" filterable :clearable="optionalRoles.has(p.role)">
+              <el-option v-if="optionalRoles.has(p.role)" label="不参与" :value="0" />
               <el-option v-for="company in companies" :key="company.id" :label="company.name" :value="company.id" />
             </el-select>
           </el-form-item>
-        </template>
         <el-form-item
           v-for="f in editFields"
           :key="f.key"

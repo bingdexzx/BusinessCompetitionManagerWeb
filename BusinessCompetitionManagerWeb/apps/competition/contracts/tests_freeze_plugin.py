@@ -87,6 +87,10 @@ class FreezeAndPluginTests(CompetitionTestCase):
         self.assertEqual(other.status, Contract.Status.PENDING_EXEC)
 
     def test_plugin_exception_becomes_business_error(self):
+        from apps.global_.memberships.models import CompetitionMembership
+        CompetitionMembership.objects.create(
+            competition=self.competition, user=self.user, identity='ADMIN',
+            managed_companies=[self.company.pk])
         draft = Contract.objects.create(
             contract_type_key='purchase', name='插件异常草稿',
             status=Contract.Status.DRAFT,

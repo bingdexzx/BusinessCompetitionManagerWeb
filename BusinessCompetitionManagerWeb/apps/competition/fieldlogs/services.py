@@ -63,27 +63,39 @@ def later_field_changes(change):
     return list(query.order_by('id'))
 
 
-def revert_change_value(change, current, *, exclude_ids=None):
-    """回滚一条字段变更并保留后续操作。
+def value_history(change):
+    target = ({'company_id': change.company_id} if change.target == FieldChange.Target.COMPANY
+              else {'region_id': change.region_id})
+    return FieldChange.objects.filter(
+        target=change.target, field_key=change.field_key,
+        fiscal_year_id=change.fiscal_year_id, **target).order_by('id')
 
-    有完整后续变更链且重放结果与当前值一致时，从本条操作前值重新重放后续
-    操作（尤其适用于标量/列表 SET 回滚，不覆盖后续修改）；否则退回单条逆运算，
-    兼容旧数据和存在未记录外部写入的场景。返回 ``(after, inverse_op, used_chain)``。
-    """
+
+def active_changes(rows, exclude_ids=()):
+    """按实际写入顺序重放。撤销记录是审计结果，不能作为独立 SET 重放。"""
+    undone = {r.effect_id for r in rows if r.role == FieldChange.Role.ROLLBACK and r.effect_id}
+    return [r for r in rows if r.pk not in exclude_ids and r.role != FieldChange.Role.ROLLBACK
+            and r.effect_id not in undone]
+
+
+def replay_value(rows, exclude_ids=()):
     from copy import deepcopy
+    return apply_field_changes(deepcopy(rows[0].before_raw), active_changes(rows, exclude_ids))
 
+
+def revert_change_value(change, current, *, exclude_ids=None):
+    from apps.competition.contracts.errors import ContractError
     from plugins_runtime import ops
 
-    excluded = set(exclude_ids or ())
-    later = [
-        item for item in later_field_changes(change)
-        if item.id not in excluded
-    ]
-    if later:
-        replayed = apply_field_changes(deepcopy(change.before_raw), later)
-        return replayed, ops.SET, True
-    after, inverse_op = ops.inverse_apply(
-        current, change.op, change.value_raw,
-        change.before_raw, change.after_raw,
-    )
-    return after, inverse_op, False
+    rows = list(value_history(change))
+    excluded = set(exclude_ids or ()) | {change.pk}
+    # 同轮同字段有多笔效果时，第一次就撤销整组，后续只补齐各自的审计记录。
+    if rows[-1].pk in excluded and rows[-1].role == FieldChange.Role.ROLLBACK:
+        return current, ops.SET, True
+    if isinstance(current, (list, dict)) and rows[-1].pk == change.pk and len(rows) == 1:
+        after, inverse = ops.inverse_apply(current, change.op, change.value_raw,
+                                           change.before_raw, change.after_raw)
+        return after, inverse, False
+    if rows[-1].after_raw != current or replay_value(rows) != current:
+        raise ContractError(f'字段 {change.field_key} 流水与当前值不一致，请先对账')
+    return replay_value(rows, excluded), ops.SET, True

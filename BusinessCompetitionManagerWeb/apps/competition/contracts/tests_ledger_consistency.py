@@ -67,6 +67,20 @@ class LedgerConsistencyTests(CompetitionTestCase):
         self.assertEqual(len(chain['nonContractChanges']), 1)
         self.assertEqual(chain['nonContractChanges'][0]['source'], 'MANUAL')
 
+    def test_legacy_repost_uses_original_opening_value(self):
+        first = self._posted_contract('LEDG-FY0-00100', 50)
+        second = self._posted_contract('LEDG-FY0-00101', 20)
+        second.effects.update(before_raw=150, after_raw=170)
+        first.round_no += 1
+        first.save()
+        ContractFieldEffect.objects.create(
+            contract=first, company=self.company, field_key='cash', op='ADD',
+            value_raw=30, before_raw=120, after_raw=150, round_no=first.round_no)
+        self._set_base('cash', 150)
+        chain = ledger.field_chain(self.company.pk, 'cash')
+        self.assertEqual(chain['initialValue'], 100)
+        self.assertEqual(chain['drift'], 0)
+
     def test_deleted_contract_excluded_from_chain(self):
         contract = self._posted_contract('LEDG-FY0-00002', 50)
         contract.deleted_at = timezone.now()

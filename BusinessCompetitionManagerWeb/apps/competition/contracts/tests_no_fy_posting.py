@@ -62,6 +62,19 @@ class NoFiscalYearPostingTests(CompetitionTestCase):
             user=self.user,
         )
 
+    def test_chain_uses_exact_year_and_latest_finance_row(self):
+        from .ledger import field_chain
+        for _ in range(2):
+            fiscal_services.open_fiscal_year(user=self.user)
+            contract = self._create_contract()
+            engine.submit_contract(contract, user=self.user)
+            engine.confirm_party(contract, user=self.user)
+            fiscal_services.close_fiscal_year(user=self.user)
+        chain = field_chain(self.company.pk, 'cash')
+        self.assertEqual(len(chain['nodes']), 1)
+        self.assertEqual(chain['currentValue'], 1200)
+        self.assertEqual(chain['drift'], 0)
+
     def test_posting_after_fiscal_year_opened_targets_open_fy(self):
         contract = self._create_contract()
         self.assertIsNone(contract.fiscal_year_id)  # 创建时无进行中财年

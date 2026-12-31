@@ -125,7 +125,7 @@ def lock_contract(contract: Contract) -> Contract:
         raise ContractError('合同不存在或已删除')
     return locked
 
-def run_locked(contract: Contract, fn, *, expected_version=None):
+def run_locked(contract: Contract, fn, *, expected_version=None, actor=None):
     """在比赛库事务内锁住合同行后执行 fn(locked)，并把最新状态回写到传入对象。
 
     检查失败留痕（record_check）与业务变更同事务会一起回滚：CheckFailedError 携带
@@ -136,6 +136,9 @@ def run_locked(contract: Contract, fn, *, expected_version=None):
             locked = lock_contract(contract)
             if expected_version is not None and expected_version != locked.action_version:
                 raise ContractConflict('合同或审批内容已变更，请刷新并核对后重新操作')
+            if actor is not None and not actor.is_superuser and not any(
+                    can_represent(actor, p.get('companyId')) for p in locked.parties):
+                raise ContractPermissionError('当前参与方已变化，请刷新合同')
             result = fn(locked)
             if locked.overdue_notified_at and locked.status in OVERDUE_STATUSES:
                 locked.overdue_notified_at = None
@@ -172,11 +175,24 @@ def _competition():
     from apps.global_.competitions.models import Competition
     return Competition.objects.get(pk=ctx.get_competition_id())
 
+def _clean_parties(parties):
+    if not isinstance(parties, list) or not parties or not all(
+            isinstance(p, dict) and isinstance(p.get('role'), str)
+            and type(p.get('companyId')) is int for p in parties):
+        raise ContractError('请指定有效的参与方')
+    return [dict(role=p['role'], companyId=p['companyId'], confirmOrder=i)
+            for i, p in enumerate(parties)]
+
+
 def create_contract(*, contract_type_key, plugin_version, name, parties, inputs,
                     user, is_backfill=False, fiscal_year=None):
     """T1：创建合同草稿；先校验输入并运行一次插件检查，通过后才保存。"""
     module = load_contract_module_simple(contract_type_key, plugin_version)
-    parties = [dict(p, confirmOrder=i) for i, p in enumerate(parties)]
+    if is_backfill and (not fiscal_year or fiscal_year.status != 'CLOSED'):
+        raise ContractError('补录必须指定已关闭财年')
+    if not is_backfill and fiscal_year and fiscal_year.status != 'OPEN':
+        raise ContractError('普通合同只能选择开放财年')
+    parties = _clean_parties(parties)
     problems = _validate_inputs(module, parties, inputs)
     if problems:
         raise ContractError('；'.join(problems))
@@ -187,7 +203,7 @@ def create_contract(*, contract_type_key, plugin_version, name, parties, inputs,
 
     contract = Contract(
         contract_type_key=contract_type_key,
-        plugin_version=plugin_version,
+        plugin_version=plugin_version or getattr(module, '_registered_contract_version', ''),
         name=name or '',
         status=Contract.Status.BACKFILL_REVIEW if is_backfill else Contract.Status.DRAFT,
         parties=parties,
@@ -213,14 +229,26 @@ def load_contract_module_simple(contract_type_key, plugin_version):
     from apps.competition.contracts.services import contract_module_for
     return contract_module_for(contract_type_key, plugin_version)
 
-def submit_contract(contract: Contract, *, user):
+def submit_contract(contract: Contract, *, user, expected_version=None):
     """T2：提交草稿（事务内锁合同行，防重复提交）。"""
-    return run_locked(contract, lambda c: _submit_contract(c, user=user))
+    return run_locked(contract, lambda c: _submit_contract(c, user=user),
+        expected_version=expected_version, actor=user)
+
+def _archive_content(contract, user, action, **details):
+    from apps.competition.audit.services import log_action
+    log_action(action, actor=user, target=contract.pk, payload={
+        'version': contract.action_version, 'name': contract.name,
+        'inputs': contract.inputs, 'parties': contract.parties,
+        'pluginVersion': contract.plugin_version, **details,
+    })
+
 
 def _submit_contract(contract: Contract, *, user):
     """T2：提交草稿，运行 check()（保证创建即能执行）。"""
     if contract.status != Contract.Status.DRAFT:
         raise ContractError(f'当前状态 {contract.status} 不允许提交')
+    if contract.fiscal_year_id and not contract.is_backfill:
+        _posting_year(contract)
     module = load_contract_module(contract)
     basis = None
     if contract.is_backfill:
@@ -237,6 +265,7 @@ def _submit_contract(contract: Contract, *, user):
     contract.status = Contract.Status.PENDING_PARTY
     contract.pending_party_index = 0
     contract.save(update_fields=['status', 'pending_party_index', 'updated_at'])
+    _archive_content(contract, user, 'CONTRACT_SIGNING_CONTENT')
     _notify_pending_party(contract)
     return contract
 
@@ -383,19 +412,25 @@ def _reject_party(contract: Contract, *, user, reason: str = ''):
     )
     return contract
 
-def update_draft(contract: Contract, *, user, name=None, parties=None, inputs=None):
+def update_draft(contract: Contract, *, user, name=None, parties=None, inputs=None, expected_version=None):
     """草稿编辑（事务内锁合同行）。"""
     return run_locked(
         contract,
-        lambda c: _update_draft(c, user=user, name=name, parties=parties, inputs=inputs))
+        lambda c: _update_draft(c, user=user, name=name, parties=parties, inputs=inputs),
+        expected_version=expected_version, actor=user)
 
 def _update_draft(contract: Contract, *, user, name=None, parties=None, inputs=None):
     """草稿编辑（拒绝后重提的配套入口）：只有草稿态可改，且校验输入项与参与方。"""
     if contract.status != Contract.Status.DRAFT:
         raise ContractError(f'当前状态 {contract.status} 不允许编辑，只有草稿可以修改')
+    if contract.fiscal_year_id and not contract.is_backfill:
+        _posting_year(contract)
     module = load_contract_module(contract)
-    new_parties = [dict(p, confirmOrder=i) for i, p in enumerate(
-        parties if parties is not None else contract.parties or [])]
+    from apps.competition.companies.models import Company
+    new_parties = _clean_parties(parties if parties is not None else contract.parties)
+    ids = {p['companyId'] for p in new_parties}
+    if Company.objects.filter(pk__in=ids).count() != len(ids):
+        raise ContractError('参与公司不存在')
     for entry in new_parties:
         entry.pop('rejectedAt', None)
         entry.pop('rejectedBy', None)
@@ -406,6 +441,12 @@ def _update_draft(contract: Contract, *, user, name=None, parties=None, inputs=N
         raise ContractError('；'.join(problems))
 
     update_fields = ['inputs', 'parties', 'updated_at']
+    if contract.is_backfill and (new_inputs != contract.inputs or
+            new_parties != _clean_parties(contract.parties) or
+            (name is not None and name != contract.name)):
+        contract.status = Contract.Status.BACKFILL_REVIEW
+        contract.overdue_notified_at = None
+        update_fields.extend(['status', 'overdue_notified_at'])
     contract.inputs = new_inputs
     contract.parties = new_parties
     if name is not None:
@@ -440,7 +481,7 @@ def _auto_number_and_execute(contract: Contract):
         return exc
     return contract
 
-def retry_execute(contract: Contract, *, user):
+def retry_execute(contract: Contract, *, user, expected_version=None):
     """EXEC_FAILED → 重试执行：不重新生成统一编号（编号已存在），重跑 execute_and_post。"""
 
     def _impl(locked: Contract):
@@ -450,7 +491,8 @@ def retry_execute(contract: Contract, *, user):
         locked.save(update_fields=['status', 'updated_at'])
         return execute_and_post(locked, operator=user)
 
-    return run_locked(contract, _impl)
+    return run_locked(contract, _impl,
+        expected_version=expected_version, actor=user)
 
 def _record_version(contract):
     contract.versions.get_or_create(
@@ -556,7 +598,15 @@ def _actor(contract: Contract):
     from django.contrib.auth import get_user_model
     return get_user_model().objects.filter(pk=contract.created_by).first()
 
-def terminate_contract(contract: Contract, *, user, reason: str = '', expected_version=None):
+def _verify_impact(contract, user, expected):
+    if expected is None:  # 内部调用可直接执行；HTTP 入口必须核对已展示的影响。
+        return
+    lock_resources(contract, rollback=True)
+    if not expected or termination_preview(contract, user)['impactVersion'] != expected:
+        raise ContractConflict('回滚影响已变化，请重新预览后再确认')
+
+
+def terminate_contract(contract: Contract, *, user, reason: str = '', expected_version=None, impact_version=None):
     def start(c):
         from apps.competition.messages.services import notify_competition_super_admins
         if c.status == Contract.Status.CANCELLED:
@@ -569,6 +619,7 @@ def terminate_contract(contract: Contract, *, user, reason: str = '', expected_v
             raise ContractError('已有终止申请，请先审核')
         if c.status == Contract.Status.POSTED:
             _posting_year(c)
+            _verify_impact(c, user, impact_version)
             if not user.is_superuser:
                 lock_resources(c)
                 c.mod_requests.create(requested_by=user.pk, requested_by_username=user.username,
@@ -586,10 +637,13 @@ def terminate_contract(contract: Contract, *, user, reason: str = '', expected_v
     return run_locked(contract, start, expected_version=expected_version)
 
 
-def review_termination(contract, *, user, approve, note, expected_version):
+def review_termination(contract, *, user, approve, note, expected_version, impact_version=None):
     def review(c):
         if not user.is_superuser or c.status != Contract.Status.TERM_REVIEW:
             raise ContractError('当前无法审核终止申请')
+        if approve:
+            _posting_year(c)
+            _verify_impact(c, user, impact_version)
         mod = c.mod_requests.get(is_termination=True, status=ContractModRequest.Status.APPLYING)
         mod.reviewed_by, mod.reviewed_at, mod.review_note = user.pk, timezone.now(), note
         mod.status = ContractModRequest.Status.APPROVED if approve else ContractModRequest.Status.REJECTED
@@ -611,7 +665,7 @@ DELETABLE_STATUSES = {
 }
 
 
-def delete_contract(contract: Contract, *, user):
+def delete_contract(contract: Contract, *, user, expected_version=None):
     """只允许软删除从未落账的合同，旧客户端的回滚参数不能改变此规则。"""
     def _impl(locked: Contract):
         if locked.status == Contract.Status.POSTED or locked.posted_at or locked.effects.exists():
@@ -623,7 +677,8 @@ def delete_contract(contract: Contract, *, user):
         locked.save(update_fields=['deleted_at', 'updated_at'])
         return locked
 
-    return run_locked(contract, _impl)
+    return run_locked(contract, _impl,
+        expected_version=expected_version, actor=user)
 
 def _rollback_active(contract, user):
     if contract.effects.filter(round_no=contract.round_no).exists():
@@ -673,7 +728,25 @@ def termination_preview(contract, user):
                 kind, pk, name, fy, field = key
                 changes.append(dict(kind=kind, targetId=pk, name=name, fiscalYear=fy, field=field,
                                     before=before.get(key), after=after.get(key)))
-        result = dict(actionVersion=current.action_version, changes=changes, partial='*' not in scope)
+        if current.is_backfill:
+            historical = _contract_basis(current)
+            values = {}
+            for effect in effects.filter(company_id__in=companies, region_id=None).select_related('company').order_by('pk'):
+                if (effect.definition_snapshot or {}).get('data_table') != 'ENTITY':
+                    continue
+                key = (effect.company_id, effect.company.name, effect.field_key)
+                base = historical.get(key[0], {}).get(key[2], 0)
+                values[key] = effect_after(values.get(key, base), effect.op, effect.value_raw)
+            for (pk, name, field), value in values.items():
+                restored = historical.get(pk, {}).get(field, 0)
+                if value != restored:
+                    changes.append(dict(kind='历史额度', targetId=pk, name=name, fiscalYear=current.fiscal_year.year,
+                                        field=field, before=value, after=restored))
+        import hashlib
+        import json
+        impact = hashlib.sha256(json.dumps(changes, sort_keys=True).encode()).hexdigest()
+        result = dict(actionVersion=current.action_version, changes=changes, partial='*' not in scope,
+                      impactVersion=impact)
         transaction.set_rollback(True, using=ctx.get_competition_alias())
     return result
 
@@ -740,9 +813,10 @@ def recompute_after_post(contract: Contract, *, operator=None,
     return recompute_contract_companies(
         contract, operator=operator, changed_fields=changed_fields)
 
-def request_modify(contract: Contract, *, user, reason: str):
+def request_modify(contract: Contract, *, user, reason: str, expected_version=None):
     """T6：任意一方申请修改（事务内锁合同行）。"""
-    return run_locked(contract, lambda c: _request_modify(c, user=user, reason=reason))
+    return run_locked(contract, lambda c: _request_modify(c, user=user, reason=reason),
+        expected_version=expected_version, actor=user)
 
 def _request_modify(contract: Contract, *, user, reason: str):
     """T6：任意一方申请修改（须填写申请理由）。"""
@@ -838,6 +912,10 @@ def _review_modify_content(contract: Contract, *, user, approve: bool, note: str
     if mod is None:
         raise ContractError('没有待审核的修改内容')
     now = timezone.now()
+    _archive_content(contract, user, 'CONTRACT_CONTENT_DECISION', requestId=mod.pk,
+                     inputs=mod.proposed_inputs, parties=mod.proposed_parties,
+                     submittedAt=mod.submitted_at.isoformat() if mod.submitted_at else None,
+                     submittedBy=mod.submitted_by_username, approve=approve, note=note)
     if not approve:
         mod.status = ContractModRequest.Status.EDITING
         mod.content_reviewed_by = user.id
@@ -890,6 +968,7 @@ def _activate_modification(contract, mod, operator):
     lock_resources(contract, proposed=new_parties, rollback=True)
     try:
         with comp_atomic():
+            previous = {p['companyId'] for p in contract.parties}
             old_round = contract.round_no
             _record_version(contract)
             contract.inputs = new_inputs
@@ -903,6 +982,13 @@ def _activate_modification(contract, mod, operator):
             mod.status = ContractModRequest.Status.APPROVED
             mod.save(update_fields=['status', 'updated_at'])
             _execute_after_modify(contract)
+            removed = previous - {p['companyId'] for p in new_parties}
+            if removed:
+                from apps.competition.messages.services import send_message
+                for uid in set().union(*(signing_managers(cid) for cid in removed)):
+                    send_message(uid, kind='CONTRACT_MOD', title='合同参与方变更',
+                                 body=f'合同 {contract.unified_number} 新版生效，原参与方已变更。',
+                                 payload={'contractId': contract.pk})
     except CheckFailedError as exc:
         # 重落账检查失败，末方签署和旧账回滚一并撤销。
         record_check(contract, 'RECHECK', [str(exc)], user=operator,
@@ -910,11 +996,12 @@ def _activate_modification(contract, mod, operator):
         raise
     return mod
 
-def submit_changes(contract: Contract, *, user, inputs=None, parties=None):
+def submit_changes(contract: Contract, *, user, inputs=None, parties=None, expected_version=None):
     """T8：申请方提交最终修改内容（暂存并进入待审核，不落账）。"""
     return run_locked(
         contract,
-        lambda c: _stage_changes(c, user=user, inputs=inputs, parties=parties))
+        lambda c: _stage_changes(c, user=user, inputs=inputs, parties=parties),
+        expected_version=expected_version, actor=user)
 
 def _stage_changes(contract: Contract, *, user, inputs=None, parties=None):
     """T8：校验并暂存最终修改内容，等待超级管理员审核。"""
@@ -943,21 +1030,30 @@ def _stage_changes(contract: Contract, *, user, inputs=None, parties=None):
     if problems:
         raise ContractError('修改内容校验失败：' + '；'.join(problems))
 
-    old_inputs, old_parties = contract.inputs, contract.parties
-    contract.inputs, contract.parties = new_inputs, new_parties
-    try:
+    # 与末方签署时采用相同的余额基准，试算结束撤销所有字段、日志和通知。
+    from copy import copy
+    _posting_year(contract)
+    lock_resources(contract, proposed=new_parties, rollback=True)
+    candidate = copy(contract)
+    candidate.inputs, candidate.parties = new_inputs, new_parties
+    candidate.round_no += 1
+    candidate.status = Contract.Status.PENDING_EXEC
+    with comp_atomic():
+        _rollback_active(contract, user)
         check_problems, check_basis = run_check_ex(
-            module, contract, basis=_contract_basis(contract))
-    finally:
-        contract.inputs, contract.parties = old_inputs, old_parties
-    record_check(contract, 'MODIFY', check_problems, user=user, basis=check_basis)  # 通过留痕
+            module, candidate, basis=_contract_basis(candidate))
+        transaction.set_rollback(True, using=ctx.get_competition_alias())
+    mapping = {p['role']: p['companyId'] for p in new_parties}
+    record_check(contract, 'MODIFY', check_problems, user=user, basis=check_basis, role_companies=mapping)  # 通过留痕
     if check_problems:
         # 失败留痕由 run_locked 在回滚后补记（同事务记录会随回滚丢失）
         exc = CheckFailedError('新的检查未通过：' + '；'.join(check_problems))
-        exc.check_record = dict(contract=contract, checkpoint='MODIFY',
+        exc.check_record = dict(contract=contract, checkpoint='MODIFY', role_companies=mapping,
                                 problems=check_problems, user=user, basis=check_basis)
         raise exc
 
+    _archive_content(contract, user, 'CONTRACT_PROPOSAL', requestId=mod.pk,
+                     inputs=new_inputs, parties=new_parties)
     mod.proposed_inputs = new_inputs
     mod.proposed_parties = new_parties
     mod.submitted_at = timezone.now()
@@ -1010,7 +1106,12 @@ def _review_backfill(contract: Contract, *, user, approve: bool, note: str = '')
         contract.status = Contract.Status.DRAFT
     else:
         contract.status = Contract.Status.CANCELLED
-    contract.save(update_fields=['status', 'updated_at'])
+    _archive_content(contract, user, 'CONTRACT_BACKFILL_DECISION', approve=approve, note=note)
+    if not approve:
+        contract.cancelled_at = timezone.now()
+        contract.cancelled_by_username = user.username
+        contract.cancel_reason = ('补录驳回：' + note)[:200]
+    contract.save(update_fields=['status', 'updated_at', 'cancelled_at', 'cancelled_by_username', 'cancel_reason'])
     from apps.competition.messages.services import send_message
     send_message(
         contract.created_by, kind='CONTRACT_BACKFILL_REVIEW',

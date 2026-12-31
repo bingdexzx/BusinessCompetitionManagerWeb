@@ -175,7 +175,15 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
                 and snapshot.get('timer_enabled')
             )
             if not skip_timer_entity:
-                _write_value(company, effect.field, after, fiscal_year,
+                if data_table == IndustryField.DataTable.ENTITY:
+                    # 历史快照和当前库存分别计算，不能把历史余额覆盖到当前行。
+                    row = CompanyFieldValue.objects.filter(
+                        company=company, field_key=effect.field, fiscal_year=None).first()
+                    live_before = row.value if row else before
+                    live_after = effect_after(live_before, effect.op, effect.value)
+                else:
+                    live_before, live_after = before, after
+                _write_value(company, effect.field, live_after, fiscal_year,
                              data_table=data_table)
                 wrote = True
         else:
@@ -192,6 +200,8 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
         )
         effect_rows.append(contract_effect)
         if wrote:
+            if basis is not None:
+                before, after = live_before, live_after
             target_fy = _resolve_target_fy(
                 company, effect.field, fiscal_year, data_table)
             record_field_change(
@@ -293,6 +303,8 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
     for effect in effects:
         company = Company.objects.filter(pk=effect.company_id).first()
         if effect.region_id:
+            from .freeze import assert_region_writable
+            assert_region_writable(effect.region_id, effect.field_key, contract)
             region = effect.region
             if region is None:
                 continue
