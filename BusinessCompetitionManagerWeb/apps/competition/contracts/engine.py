@@ -617,6 +617,8 @@ def terminate_contract(contract: Contract, *, user, reason: str = '', expected_v
             raise ContractPermissionError('只有参与方或超级管理员可以终止合同')
         if c.status == Contract.Status.TERM_REVIEW:
             raise ContractError('已有终止申请，请先审核')
+        if impact_version is not None and c.status.startswith('MOD_'):
+            raise ContractError('请先结束修改申请，再预览并终止合同')
         if c.status == Contract.Status.POSTED:
             _posting_year(c)
             _verify_impact(c, user, impact_version)

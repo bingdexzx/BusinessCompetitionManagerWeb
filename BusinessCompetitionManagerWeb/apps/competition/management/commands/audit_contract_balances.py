@@ -13,6 +13,19 @@ from BusinessCompetitionManagerWeb.settings.databases import register_competitio
 
 
 def inspect_balances():
+    from django.db.models import Exists, OuterRef
+    from apps.competition.contracts.models import ContractFieldEffect
+
+    primary = FieldChange.objects.filter(effect_id=OuterRef('pk'), role=FieldChange.Role.EFFECT)
+    missing = ContractFieldEffect.objects.filter(~Exists(primary)).select_related('contract')
+    for effect in missing.iterator():
+        spec = effect.definition_snapshot or {}
+        if (effect.contract.is_backfill and not effect.region_id and
+                spec.get('data_table') == 'ENTITY' and spec.get('timer_enabled')):
+            continue  # 历史定时器额度只记效果，不写值行。
+        yield dict(error='缺少原始流水，需按历史效果复核', effectId=effect.pk,
+                   contractId=effect.contract_id, field=effect.field_key, round=effect.round_no)
+
     seen = set()
     for item in FieldChange.objects.filter(effect_id__isnull=False).iterator():
         company = item.target == FieldChange.Target.COMPANY
@@ -53,6 +66,6 @@ class Command(BaseCommand):
             for finding in inspect_balances():
                 self.stdout.write(json.dumps(finding, ensure_ascii=False))
                 count += 1
-            self.stderr.write(f'需核查 {count} 个字段，未修改数据')
+            self.stderr.write(f'需核查 {count} 项，未修改数据')
         finally:
             ctx.clear_request_context()

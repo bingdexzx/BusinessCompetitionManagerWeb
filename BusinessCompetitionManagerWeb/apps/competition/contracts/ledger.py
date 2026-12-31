@@ -134,7 +134,7 @@ def field_chains(pairs, *, fiscal_year_id=None) -> dict:
             bucket.append(_serialize_change(log))
 
     from apps.competition.fieldlogs.models import FieldChange
-    from apps.competition.fieldlogs.services import active_changes
+    from apps.competition.fieldlogs.services import active_changes, complete_history, opening_value
     histories = {}
     for change in FieldChange.objects.filter(
             target=FieldChange.Target.COMPANY, company_id__in=company_ids,
@@ -156,7 +156,8 @@ def field_chains(pairs, *, fiscal_year_id=None) -> dict:
         tracked = {r.effect_id for r in history if r.role == FieldChange.Role.EFFECT}
         if history and tracked and all(e.pk in tracked for e in effects):
             nodes = {n['effectId']: n for n in chain['nodes']}
-            cur = chain['initialValue'] = history[0].before_raw
+            history = complete_history(history)
+            cur = chain['initialValue'] = opening_value(history)
             for r in active_changes(history):
                 before = cur
                 cur = ops.apply(cur, r.op, r.value_raw)

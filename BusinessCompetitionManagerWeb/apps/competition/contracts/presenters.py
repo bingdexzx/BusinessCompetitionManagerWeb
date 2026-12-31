@@ -97,8 +97,13 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
         data['actionVersion'] = contract.action_version
         pending = _pending_modification(contract)
         data['availableActions'] = available_actions(contract, viewer, pending)
-        if pending is not None and audit_company_ids(viewer, ctx.get_competition_id()):
-            data['pendingModification'] = pending
+        if pending is not None:
+            scope = audit_company_ids(viewer, ctx.get_competition_id())
+            participants = list(contract.parties or [])
+            if contract.status == Contract.Status.MOD_SIGNING:
+                participants.extend(pending.get('proposedParties') or [])
+            if '*' in scope or any(p.get('companyId') in scope for p in participants):
+                data['pendingModification'] = pending
     if with_timeline and viewer and viewer.is_superuser:
         data['versions'] = [
             {'roundNo': v.round_no, 'name': v.name, 'pluginVersion': v.plugin_version,

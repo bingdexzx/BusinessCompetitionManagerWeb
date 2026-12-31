@@ -97,7 +97,9 @@ def _contract_basis(contract: Contract):
     return basis
 
 def _backfill_sync_bases(contract: Contract, effects) -> dict:
-    """补录落账前读取「当前数据」基准：优先无财年行，否则取落账前最新财年值。"""
+    """补录落账前读取「当前数据」基准：优先开放财年，无开放财年时保留无财年口径。"""
+    from apps.competition.fiscal.services import current_open_fiscal_year
+    target = current_open_fiscal_year()
     companies = party_company_map(contract)
     definition_for = _definitions_lookup()
 
@@ -107,17 +109,17 @@ def _backfill_sync_bases(contract: Contract, effects) -> dict:
             continue
         company = resolve_effect_company(effect, companies)
         definition = definition_for(company, effect.field)
-        if (definition is None or definition.timer_enabled
+        if (definition is None or definition.timer_enabled or definition.formula
                 or definition.data_table != IndustryField.DataTable.FINANCE):
             continue
         key = (company.id, effect.field)
         if key in bases:
             continue
         row = CompanyFieldValue.objects.filter(
-            company=company, field_key=effect.field, fiscal_year__isnull=True,
+            company=company, field_key=effect.field, fiscal_year=target,
         ).first()
         bases[key] = row.value if row is not None else _read_value(
-            company, effect.field, None)
+            company, effect.field, target)
     return bases
 
 def _backfill_sync(contract: Contract, effects, operator, *, bases=None,
@@ -126,6 +128,9 @@ def _backfill_sync(contract: Contract, effects, operator, *, bases=None,
     companies = party_company_map(contract)
     rows = _aligned_effect_rows(contract, effects, effect_rows)
 
+    from apps.competition.fiscal.services import current_open_fiscal_year
+    target = current_open_fiscal_year()
+    touched = {}
     state = dict(bases or {})
     for index, effect in enumerate(effects):
         if getattr(effect, 'region', ''):
@@ -137,28 +142,42 @@ def _backfill_sync(contract: Contract, effects, operator, *, bases=None,
         key = (company.id, effect.field)
         current = (
             state[key] if key in state
-            else _read_value(company, effect.field, None)
+            else _read_value(company, effect.field, target)
         )
-        after = effect_after(current, effect.op, effect.value)
-        _write_base_value(company, effect.field, after)
+        op, value = effect.op, effect.value
+        if target:
+            if target.pk == contract.fiscal_year_id:
+                raise ContractError('补录财年不能与当前财年相同')
+            # 定值等操作只把历史差额带到当前财年，保留本年独立变化。
+            if all(type(v) in (int, float) for v in (current, effect_row.before_raw, effect_row.after_raw)):
+                op, value = ops.ADD, effect_row.after_raw - effect_row.before_raw
+            elif op == ops.SET and current != effect_row.before_raw:
+                raise ContractError('当前财年非数值字段已变化，无法安全同步补录定值')
+            touched[company.pk] = company
+        after = effect_after(current, op, value)
+        _upsert_field_value_row(company, effect.field, target, after)
         state[key] = after
         ContractBackfillSync.objects.create(
-            contract=contract, effect=effect_row,
+            contract=contract, effect=effect_row, fiscal_year=target,
             before_raw=current, after_raw=after,
         )
         record_field_change(
             target=FieldChange.Target.COMPANY,
-            company=company, field_key=effect.field, fiscal_year=None,
-            op=effect.op, value=effect.value, before=current, after=after,
+            company=company, field_key=effect.field, fiscal_year=target,
+            op=op, value=value, before=current, after=after,
             source=FieldLog.Source.BACKFILL_SYNC, contract=contract,
             effect=effect_row, round_no=contract.round_no,
             role=FieldChange.Role.BACKFILL_SYNC, operator=operator,
         )
         write_field_log(
-            company=company, field_key=effect.field, op=effect.op,
+            company=company, field_key=effect.field, op=op, fiscal_year=target,
             before=current, after=after, source=FieldLog.Source.BACKFILL_SYNC,
             contract=contract, round_no=contract.round_no, operator=operator,
         )
+    for company in touched.values():
+        from apps.competition.industries.services import recompute_company_fields
+        recompute_company_fields(company, fiscal_year=target, operator=operator,
+                                 log_source=FieldLog.Source.BACKFILL_SYNC)
     if contract.is_backfill and not contract.backfill_sync_tracked:
         contract.backfill_sync_tracked = True
         contract.save(update_fields=['backfill_sync_tracked'])
@@ -453,7 +472,8 @@ def _tracked_sync_records(contract, target_round):
         if record.effect.region_id is not None and record.fiscal_year_id is None:
             raise ContractError('区域补录同步记录缺少目标财年，无法安全回滚')
         if record.effect.region_id is None and record.fiscal_year_id is not None:
-            raise ContractError('公司补录同步记录不应带目标财年，无法安全回滚')
+            if record.fiscal_year.status != 'OPEN' or record.fiscal_year_id == contract.fiscal_year_id:
+                raise ContractError('原同步财年已关闭或记录异常，请先核对跨年结转')
     return records
 
 
@@ -473,6 +493,12 @@ def _rollback_tracked_sync(contract, records, operator, target_round):
         ).order_by('id').first()
         if primary is None:
             raise ContractError('补录同步记录缺少字段变更链，无法安全回滚')
+        if (primary.fiscal_year_id != record.fiscal_year_id or
+                primary.field_key != record.effect.field_key or
+                primary.company_id != record.effect.company_id or
+                primary.region_id != record.effect.region_id or
+                primary.before_raw != record.before_raw or primary.after_raw != record.after_raw):
+            raise ContractError('补录同步流水与目标记录不一致，无法安全回滚')
         primaries[record.id] = primary
         excluded_ids.add(primary.id)
 
@@ -489,7 +515,7 @@ def _rollback_tracked_sync(contract, records, operator, target_round):
                     '区域补录同步记录对应的值行不存在，无法安全回滚')
         elif not CompanyFieldValue.objects.filter(
                 company_id=effect.company_id, field_key=effect.field_key,
-                fiscal_year__isnull=True).exists():
+                fiscal_year_id=record.fiscal_year_id).exists():
             raise ContractError(
                 '补录同步记录对应的当前值行不存在，无法安全回滚')
 
@@ -543,6 +569,7 @@ def _rollback_tracked_sync(contract, records, operator, target_round):
         recompute_region_formulas(region_id, fiscal_year=fiscal_year)
 
     company_reverted = 0
+    touched_companies = {}
     for record in reversed([
             item for item in records if item.effect.region_id is None]):
         effect = record.effect
@@ -550,17 +577,19 @@ def _rollback_tracked_sync(contract, records, operator, target_round):
         primary = primaries[record.id]
         row = CompanyFieldValue.objects.filter(
             company_id=effect.company_id, field_key=effect.field_key,
-            fiscal_year__isnull=True,
+            fiscal_year_id=record.fiscal_year_id,
         ).first()
         if row is None:
             raise ContractError('补录同步记录对应的当前值行不存在，无法安全回滚')
         current = row.value
         after, inverse_op, _used_chain = revert_change_value(
             primary, current, exclude_ids=excluded_ids)
-        _write_base_value(company, effect.field_key, after)
+        _upsert_field_value_row(company, effect.field_key, record.fiscal_year, after)
+        if record.fiscal_year_id:
+            touched_companies[company.pk] = (company, record.fiscal_year)
         rollback_change = record_field_change(
             target=FieldChange.Target.COMPANY,
-            company=company, field_key=effect.field_key, fiscal_year=None,
+            company=company, field_key=effect.field_key, fiscal_year=record.fiscal_year,
             op=ops.SET, value=after, before=current, after=after,
             source=FieldLog.Source.CONTRACT_ROLLBACK,
             contract=contract, effect=effect, round_no=target_round,
@@ -568,12 +597,16 @@ def _rollback_tracked_sync(contract, records, operator, target_round):
         )
         excluded_ids.add(rollback_change.id)
         write_field_log(
-            company=company, field_key=effect.field_key, op=inverse_op,
+            company=company, field_key=effect.field_key, op=inverse_op, fiscal_year=record.fiscal_year,
             before=current, after=after,
             source=FieldLog.Source.CONTRACT_ROLLBACK,
             contract=contract, round_no=target_round, operator=operator,
         )
         company_reverted += 1
+    for company, year in touched_companies.values():
+        from apps.competition.industries.services import recompute_company_fields
+        recompute_company_fields(company, fiscal_year=year, operator=operator,
+                                 log_source=FieldLog.Source.CONTRACT_ROLLBACK)
     if company_reverted:
         _notify_companies_changed(
             ctx.get_competition_id(), reason='backfill_sync')

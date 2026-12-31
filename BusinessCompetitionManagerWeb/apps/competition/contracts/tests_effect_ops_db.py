@@ -53,6 +53,15 @@ class ContainerEffectTests(CompetitionTestCase):
             numbered_at=timezone.now(), posted_at=timezone.now(),
             created_by=self.user.id)
 
+    def test_repeated_reversal_preserves_empty_mapping(self):
+        other = self._other_contract('CBOX-FY0-00002')
+        for contract, key in [(self.contract, 'A'), (other, 'B')]:
+            engine.apply_effects(contract, [Effect.add('buyer', 'empty_dict', {key: 1})],
+                                 source='EXECUTE', operator=self.user)
+        engine.rollback_round(self.contract, operator=self.user)
+        engine.rollback_round(other, operator=self.user)
+        self.assertEqual(self._value('empty_dict'), {})
+
     def test_dict_add_merges_and_rollback_restores(self):
         engine.apply_effects(
             self.contract,

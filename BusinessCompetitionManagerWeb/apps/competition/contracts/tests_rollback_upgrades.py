@@ -186,6 +186,44 @@ class RollbackUpgradeTests(CompetitionTestCase):
         self.assertEqual(contract.status, Contract.Status.CANCELLED)
         self.assertEqual(mod.status, ContractModRequest.Status.CANCELLED)
 
+    def test_legacy_set_preview_and_following_reversals(self):
+        from apps.competition.fieldlogs.models import FieldChange
+        from apps.competition.management.commands.audit_contract_balances import inspect_balances
+
+        self._field()
+        CompanyFieldValue.objects.create(company=self.company, field_key='cash', value=100, version=1)
+        first, second = self._contract(), self._contract()
+        engine.apply_effects(first, [Effect.set('buyer', 'cash', 80)],
+                             source=FieldLog.Source.CONTRACT_POST, operator=self.user)
+        FieldChange.objects.filter(contract=first).delete()  # 模拟升级前只有效果的合同
+        self.assertEqual(next(inspect_balances())['contractId'], first.pk)
+        engine.apply_effects(second, [Effect.add('buyer', 'cash', 20)],
+                             source=FieldLog.Source.CONTRACT_POST, operator=self.user)
+        preview = engine.termination_preview(first, self.user)
+        self.assertEqual(preview['changes'][0]['after'], 120)
+        self.assertEqual(self._value().value, 100)
+        engine.terminate_contract(first, user=self.user, reason='撤销旧版')
+        self.assertEqual(self._value().value, 120)
+        engine.terminate_contract(second, user=self.user, reason='撤销新版')
+        self.assertEqual(self._value().value, 100)
+
+    def test_unknown_legacy_gap_blocks_reversal(self):
+        from apps.competition.fieldlogs.models import FieldChange
+
+        self._field()
+        row = CompanyFieldValue.objects.create(company=self.company, field_key='cash', value=100, version=1)
+        contract = self._contract()
+        engine.apply_effects(contract, [Effect.set('buyer', 'cash', 80)],
+                             source=FieldLog.Source.CONTRACT_POST, operator=self.user)
+        FieldChange.objects.filter(contract=contract).delete()
+        CompanyFieldValue.objects.filter(pk=row.pk).update(value=90)
+        with self.assertRaisesMessage(ContractError, '对账'):
+            engine.termination_preview(contract, self.user)
+        with self.assertRaisesMessage(ContractError, '对账'):
+            engine.terminate_contract(contract, user=self.user, reason='回滚')
+        row.refresh_from_db()
+        self.assertEqual(row.value, 90)
+
     def test_scalar_set_rollback_replays_later_contract_add(self):
         self._field()
         CompanyFieldValue.objects.create(

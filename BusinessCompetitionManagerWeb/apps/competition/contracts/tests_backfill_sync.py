@@ -105,6 +105,22 @@ class BackfillSyncTests(CompetitionTestCase):
         self.assertEqual(self._value('cash', target=True), 100.0)
         self.assertEqual(self._value('bonus', target=True), 100.0)
 
+    def test_current_year_receives_only_delta_and_termination_restores_it(self):
+        from unittest.mock import patch
+        current = FiscalYear.objects.create(year=1, status=FiscalYear.Status.OPEN)
+        row = CompanyFieldValue.objects.create(company=self.company, fiscal_year=current,
+                                               field_key='cash', value=150, version=1)
+        contract = self._create()
+        with patch.object(_BackfillSyncModule, 'apply', return_value=[Effect.set('buyer', 'cash', 80)]):
+            self._post(contract)
+        row.refresh_from_db()
+        self.assertEqual(row.value, 130)
+        self.assertEqual(contract.backfill_syncs.get().fiscal_year_id, current.pk)
+        engine.terminate_contract(contract, user=self.user, reason='撤销')
+        row.refresh_from_db()
+        self.assertEqual(row.value, 150)
+        self.assertEqual(self._value('cash', target=True), 100)
+
     def test_terminate_restores_target_and_current_values(self):
         contract = self._create()
         self._post(contract)

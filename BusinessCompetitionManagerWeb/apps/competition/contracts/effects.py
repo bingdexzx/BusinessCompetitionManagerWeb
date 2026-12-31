@@ -22,7 +22,7 @@ from apps.competition.contracts.values import (
 from apps.competition.fieldlogs.models import FieldLog
 from apps.competition.fieldlogs.models import FieldChange
 from apps.competition.fieldlogs.services import (
-    record_field_change, revert_change_value,
+    legacy_change, record_field_change, revert_change_value,
 )
 from apps.competition.industries.models import CompanyFieldValue, IndustryField
 from plugins_runtime import ops
@@ -151,7 +151,7 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
             contract.is_backfill
             and definition is not None
             and data_table == IndustryField.DataTable.FINANCE
-            and not snapshot.get('timer_enabled')
+            and not snapshot.get('timer_enabled') and not definition.formula
         )
         ensure_numeric_effect(
             definition.field_type if definition else '',
@@ -300,6 +300,32 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
         change.id for change in primary_by_effect.values() if change is not None
     }
 
+    def reverse(effect, primary, year, current):
+        if primary is not None:
+            return revert_change_value(primary, current, exclude_ids=excluded_change_ids)
+        if contract.is_backfill:
+            raise ContractError('缺少补录主流水，请先核对历史值和同步记录')
+        target = legacy_change(effect, year)
+        # 仅接受能逐笔验证的老效果。未记录的历史变更不能靠当前余额猜测。
+        from django.db.models import Exists, F, OuterRef
+        tracked = FieldChange.objects.filter(effect_id=OuterRef('pk'), role=FieldChange.Role.EFFECT)
+        related = ContractFieldEffect.objects.filter(~Exists(tracked),
+            field_key=effect.field_key, region_id=effect.region_id,
+            round_no=F('contract__round_no'), contract__deleted_at=None,
+        ).exclude(contract__status='CANCELLED')
+        if not effect.region_id:
+            related = related.filter(company_id=effect.company_id)
+        if year:
+            related = related.filter(contract__fiscal_year=year)
+        legacy = {effect.pk: target}
+        for old in related.select_related('contract'):
+            if old.contract.is_backfill:
+                raise ContractError('历史补录缺少主流水，请先对账')
+            legacy[old.pk] = legacy_change(old, year)
+        excluded_change_ids.update(-e.pk for e in effects)
+        return revert_change_value(target, current, exclude_ids=excluded_change_ids,
+                                   legacy=legacy.values())
+
     for effect in effects:
         company = Company.objects.filter(pk=effect.company_id).first()
         if effect.region_id:
@@ -316,13 +342,7 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
             locked_fy, row = lock_region_value(
                 region.id, effect.field_key, None, fiscal_year=target_fy)
             current = row.value
-            if primary is not None:
-                after, inverse_op, _used_chain = revert_change_value(
-                    primary, current, exclude_ids=excluded_change_ids)
-            else:
-                after, inverse_op = ops.inverse_apply(
-                    current, effect.op, effect.value_raw,
-                    effect.before_raw, effect.after_raw)
+            after, inverse_op, _used_chain = reverse(effect, primary, locked_fy, current)
             write_region_value(
                 region.id, effect.field_key, after, fiscal_year=locked_fy)
             rollback_change = record_field_change(
@@ -362,13 +382,7 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
         ).first()
         current = row.value if row is not None else _read_value(
             company, effect.field_key, target_fy)
-        if primary is not None:
-            after, inverse_op, _used_chain = revert_change_value(
-                primary, current, exclude_ids=excluded_change_ids)
-        else:
-            after, inverse_op = ops.inverse_apply(
-                current, effect.op, effect.value_raw,
-                effect.before_raw, effect.after_raw)
+        after, inverse_op, _used_chain = reverse(effect, primary, target_fy, current)
         _upsert_field_value_row(company, effect.field_key, target_fy, after)
         rollback_change = record_field_change(
             target=FieldChange.Target.COMPANY,
