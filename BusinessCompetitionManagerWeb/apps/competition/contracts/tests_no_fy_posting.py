@@ -132,3 +132,54 @@ class NoFiscalYearPostingTests(CompetitionTestCase):
             company=self.company, field_key='cash', fiscal_year__isnull=True).first()
         self.assertIsNotNone(row)
         self.assertEqual(row.value, 1100)
+
+    def _post_cash(self):
+        contract = self._create_contract()
+        engine.submit_contract(contract, user=self.user)
+        engine.confirm_party(contract, user=self.user)
+        return contract
+
+    def test_submit_binds_year_before_first_signature(self):
+        contract = self._create_contract()
+        year = fiscal_services.open_fiscal_year(user=self.user)
+        engine.submit_contract(contract, user=self.user)
+        self.assertEqual(contract.fiscal_year_id, year.pk)
+        fiscal_services.close_fiscal_year(user=self.user)
+        fiscal_services.open_fiscal_year(user=self.user)
+        with self.assertRaisesMessage(engine.ContractError, '财年已关闭'):
+            engine.confirm_party(contract, user=self.user)
+
+    def test_seeded_balance_cannot_be_reversed_twice(self):
+        contract = self._post_cash()
+        fiscal_services.open_fiscal_year(user=self.user)
+        for action in (engine.request_modify, engine.terminate_contract):
+            with self.assertRaisesMessage(engine.ContractError, '跨期'):
+                action(contract, user=self.user, reason='核对结转')
+        self.assertFalse(contract.freezes.exists())
+
+    def test_backfill_carries_into_opening_and_reverses(self):
+        from apps.competition.fiscal.models import FiscalYearBackup, FiscalFieldSnapshot
+
+        fiscal_services.open_fiscal_year(user=self.user)
+        self._post_cash()
+        fiscal_services.close_fiscal_year(user=self.user)
+        fiscal_services.open_fiscal_year(user=self.user)
+        old = fiscal_services.close_fiscal_year(user=self.user)
+        self.assertEqual(FiscalYearBackup.objects.get(
+            fiscal_year=old, company=self.company).snapshot['cash'], 1100)
+        current = fiscal_services.open_fiscal_year(user=self.user)
+        self._post_cash()
+        retro = engine.create_contract(
+            contract_type_key='cash_transfer', plugin_version='1.0.0', name='补录',
+            parties=[{'role': 'buyer', 'companyId': self.company.pk}],
+            inputs={'amount': 10}, user=self.user, is_backfill=True, fiscal_year=old)
+        engine.review_backfill(retro, user=self.user, approve=True)
+        engine.submit_contract(retro, user=self.user)
+        engine.confirm_party(retro, user=self.user)
+        for opening, live in [(1110, 1210), (1100, 1200)]:
+            if live == 1200:
+                engine.terminate_contract(retro, user=self.user, reason='撤销')
+            self.assertEqual(FiscalFieldSnapshot.objects.get(
+                company=self.company, fiscal_year=current, stage='OPEN', field_key='cash').value, opening)
+            self.assertEqual(CompanyFieldValue.objects.get(
+                company=self.company, fiscal_year=current, field_key='cash').value, live)

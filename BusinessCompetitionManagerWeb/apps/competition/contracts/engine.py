@@ -247,8 +247,8 @@ def _submit_contract(contract: Contract, *, user):
     """T2：提交草稿，运行 check()（保证创建即能执行）。"""
     if contract.status != Contract.Status.DRAFT:
         raise ContractError(f'当前状态 {contract.status} 不允许提交')
-    if contract.fiscal_year_id and not contract.is_backfill:
-        _posting_year(contract)
+    if not contract.is_backfill:
+        contract.fiscal_year = _posting_year(contract, allow_gap=True)
     module = load_contract_module(contract)
     basis = None
     if contract.is_backfill:
@@ -264,12 +264,12 @@ def _submit_contract(contract: Contract, *, user):
     record_check(contract, 'SUBMIT', problems, user=user, basis=check_basis)  # 通过留痕
     contract.status = Contract.Status.PENDING_PARTY
     contract.pending_party_index = 0
-    contract.save(update_fields=['status', 'pending_party_index', 'updated_at'])
+    contract.save(update_fields=['status', 'fiscal_year', 'pending_party_index', 'updated_at'])
     _archive_content(contract, user, 'CONTRACT_SIGNING_CONTENT')
     _notify_pending_party(contract)
     return contract
 
-def _posting_year(contract):
+def _posting_year(contract, *, allow_gap=False):
     """与开关财年用同一把事务锁，普通合同可并行，禁止写入关账期。"""
     from apps.competition.fiscal.models import FiscalYear
     connection = transaction.get_connection(ctx.get_competition_alias() or 'default')
@@ -283,7 +283,9 @@ def _posting_year(contract):
     if contract.fiscal_year_id:
         if not opened or opened.pk != contract.fiscal_year_id:
             raise ContractError('合同所属财年已关闭，请在当前财年重新创建合同或申请补录')
-    elif not opened and FiscalYear.objects.exists():
+    elif opened and (contract.posted_at or contract.numbered_at):
+        raise ContractError('无财年合同已跨期，无法安全变更，请核对结转或重新创建合同')
+    elif not opened and not allow_gap and FiscalYear.objects.exists():
         raise ContractError('当前没有开放财年，请先开启财年或申请补录')
     return opened
 
@@ -319,6 +321,9 @@ def _confirm_party(contract: Contract, *, user, party_role=None):
         raise ContractPermissionError('你无权确认当前参与方')
 
     posting_year = _posting_year(contract)
+    if posting_year and not contract.fiscal_year_id:
+        contract.fiscal_year = posting_year
+        contract.save(update_fields=['fiscal_year'])
     snapshot = ctx.get_device_snapshot() or {}
     ContractConfirmation.objects.create(
         contract=contract,

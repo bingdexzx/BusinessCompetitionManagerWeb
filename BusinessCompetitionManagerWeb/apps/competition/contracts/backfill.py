@@ -363,7 +363,7 @@ def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
     if not company_fields and not region_fields:
         return 0
     current_fy = None
-    if update_backup:
+    if update_backup or contract.is_backfill:
         candidate = current_open_fiscal_year()
         if candidate is not None and contract.fiscal_year.year < candidate.year:
             current_fy = candidate
@@ -388,6 +388,17 @@ def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
                     region_id__in=region_ids, field_key__in=keys):
                 region_rows[(row.region_id, row.field_key)] = row
         return company_rows, region_rows
+
+    # 定时器的期初值有独立来源，历史更正不能覆盖当年重置。
+    reset_company = set()
+    reset_region = set()
+    if current_fy and contract.is_backfill:
+        for effect in effects:
+            if (effect.definition_snapshot or {}).get('timer_enabled'):
+                if effect.region_id:
+                    reset_region.add((effect.region_id, effect.field_key))
+                else:
+                    reset_company.add((effect.company_id, effect.field_key))
 
     before_close_company, before_close_region = _snapshot_rows(
         contract.fiscal_year, FiscalFieldSnapshot.Stage.CLOSE) if current_fy else ({}, {})
@@ -425,12 +436,13 @@ def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
         after_close_company, after_close_region = _snapshot_rows(
             contract.fiscal_year, FiscalFieldSnapshot.Stage.CLOSE)
         changed = []
-        for mappings in (
-            (before_open_company, before_close_company, after_close_company),
-            (before_open_region, before_close_region, after_close_region),
+        for open_map, before_close_map, after_close_map, reset in (
+            (before_open_company, before_close_company, after_close_company, reset_company),
+            (before_open_region, before_close_region, after_close_region, reset_region),
         ):
-            open_map, before_close_map, after_close_map = mappings
             for key, open_row in open_map.items():
+                if key in reset:
+                    continue
                 before_row = before_close_map.get(key)
                 after_row = after_close_map.get(key)
                 if before_row is None or after_row is None:
@@ -461,7 +473,10 @@ def _tracked_sync_records(contract, target_round):
         raise ContractError(
             f'补录同步记录不完整：应同步 {len(expected)} 条，'
             f'实际 {len(actual)} 条，无法安全回滚')
+    from apps.competition.fiscal.models import FiscalYear
     for record in records:
+        if not record.fiscal_year_id and FiscalYear.objects.filter(opened_at__gte=record.created_at).exists():
+            raise ContractError('无财年补录已跨期，请先核对跨年结转')
         if (record.contract_id != contract.id
                 or record.effect.contract_id != contract.id):
             raise ContractError('补录同步记录与合同不匹配，无法安全回滚')

@@ -173,7 +173,7 @@ def _backup_all(fy: FiscalYear):
         latest = {}
         legacy = {}
         latest_years = {}
-        for row in CompanyFieldValue.objects.filter(company=company):
+        for row in CompanyFieldValue.objects.filter(company=company).select_related('fiscal_year'):
             key = row.field_key
             if row.fiscal_year_id is None:
                 legacy.setdefault(key, row.value)
@@ -186,8 +186,7 @@ def _backup_all(fy: FiscalYear):
                     latest_years[key] = row.fiscal_year.year
                     latest[key] = row.value
         snapshot = dict(legacy)
-        for key, value in latest.items():
-            snapshot.setdefault(key, value)
+        snapshot.update(latest)
         snapshot.update(exact)
         FiscalYearBackup.objects.update_or_create(
             fiscal_year=fy, company=company, defaults={'snapshot': snapshot},
