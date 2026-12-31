@@ -154,6 +154,12 @@ const loadingCandles = ref(false)
 // 竞态保护：只认当前正在加载的股票
 let loadingCode = ''
 
+async function showMobileChart(row: Stock) {
+  selectStock(row)
+  await nextTick()
+  chartRef.value?.closest('.chart-card')?.scrollIntoView({ block: 'nearest' })
+}
+
 function selectStock(row: Stock): void {
   if (!row || !row.code || row.code === selectedCode.value) return
   selectedCode.value = row.code
@@ -251,6 +257,15 @@ interface AxisParam {
   value?: number[]
 }
 
+function zoomChart(factor: number) {
+  if (!chart) return
+  const [range] = chart.getOption().dataZoom as { start: number; end: number }[]
+  if (!range) return
+  const span = Math.min(100, Math.max(1, (range.end - range.start) * factor))
+  const start = Math.max(0, Math.min(100 - span, (range.start + range.end - span) / 2))
+  chart.dispatchAction({ type: 'dataZoom', start, end: start + span })
+}
+
 function renderChart(): void {
   if (!chartRef.value) return
   if (!chart) chart = echarts.init(chartRef.value)
@@ -265,7 +280,7 @@ function renderChart(): void {
 
   // 默认显示最近 30 根
   const total = list.length
-  const maxVisible = 30
+  const maxVisible = isPhone.value ? 15 : 30
   const defaultStart = total > maxVisible ? Math.round((1 - maxVisible / total) * 100) : 0
 
   // 暗色主题配色（行情图刻意用深色底）
@@ -281,7 +296,7 @@ function renderChart(): void {
       animation: false,
       grid: [
         { left: 60, right: 60, top: 30, bottom: 100 },
-        { left: 60, right: 60, top: '82%', bottom: 28 },
+        { left: 60, right: 60, top: isPhone.value ? '74%' : '82%', bottom: isPhone.value ? 46 : 28 },
       ],
       axisPointer: {
         link: [{ xAxisIndex: [0, 1] }],
@@ -344,7 +359,7 @@ function renderChart(): void {
           xAxisIndex: [0, 1],
           start: defaultStart,
           end: 100,
-          height: 18,
+          height: isPhone.value ? 36 : 18,
           bottom: 6,
           borderColor: 'transparent',
           backgroundColor: CHART_THEME.panelBg,
@@ -548,6 +563,9 @@ watch(
   },
 )
 const { isPhone } = useBreakpoint()
+watch(isPhone, () => {
+  if (chart && selectedStock.value) renderChart()
+}, { flush: 'post' })
 </script>
 
 <template>
@@ -690,7 +708,7 @@ const { isPhone } = useBreakpoint()
           <span :class="changeClass(row.changePct)">{{ fmtPct(row.changePct) }}</span>
         </template>
         <template #actions="{ row }">
-          <el-button plain type="primary" @click="selectStock(row)">查看行情</el-button>
+          <el-button plain type="primary" @click="showMobileChart(row)">查看行情</el-button>
         </template>
       </MobileCards>
       <el-table
@@ -773,7 +791,12 @@ const { isPhone } = useBreakpoint()
           role="img"
           :aria-label="chartAriaLabel"
         ></div>
-        <div class="chart-hint">滚轮缩放 · 拖拽平移</div>
+        <div v-if="isPhone" class="chart-hint">
+          <div>双指缩放 · 单指拖动查看历史行情</div>
+          <el-button @click="zoomChart(1.5)">缩小</el-button>
+          <el-button @click="zoomChart(0.67)">放大</el-button>
+        </div>
+        <div v-else class="chart-hint">滚轮缩放 · 拖拽平移</div>
       </template>
       <div v-else class="chart-empty">
         <el-icon :size="40" class="chart-empty-icon"><TrendCharts /></el-icon>

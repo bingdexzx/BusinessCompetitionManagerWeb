@@ -1,10 +1,10 @@
 <template>
-  <div class="table-pager">
+  <div ref="pager" class="table-pager">
     <el-pagination
       background
       :layout="isPhone ? 'total, prev, slot, next' : fixedSize ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next'"
       :pager-count="5"
-      @current-change="emit('currentChange', $event)"
+      @current-change="changePage"
       @size-change="emit('sizeChange', $event)"
       :total="total"
       :current-page="page"
@@ -19,9 +19,18 @@
 </template>
 
 <script setup lang="ts">
+import { nextTick, ref } from 'vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 
 const { isPhone } = useBreakpoint()
+const pager = ref<HTMLElement>()
+async function changePage(value: number) {
+  emit('currentChange', value)
+  if (!isPhone.value) return
+  await nextTick()
+  const list = pager.value?.parentElement?.querySelector('.mc-cards, .el-table, .list-panel')
+  if (list && list.getBoundingClientRect().top < 0) list.scrollIntoView({ block: 'start' })
+}
 withDefaults(
   defineProps<{
     total: number

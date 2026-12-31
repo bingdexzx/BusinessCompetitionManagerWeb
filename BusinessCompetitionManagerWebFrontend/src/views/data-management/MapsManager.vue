@@ -300,6 +300,7 @@
           @mousemove="handleStageMouseMove"
           @mouseup="handleStageMouseUp"
           @dblclick="handleStageDblClick"
+          @dbltap="handleStageDblClick"
           @contextmenu="handleStageContextMenu"
           @wheel="handleStageWheel"
           @click="handleStageClick"
@@ -367,6 +368,7 @@
               @click="onNodeClick(node)"
               @tap="onNodeClick(node)"
               @dblclick="focusNode(node)"
+              @dbltap="focusNode(node)"
             >
               <v-circle :config="getNodeCircleConfig(node)" />
               <v-text
@@ -598,7 +600,7 @@
             </text>
           </svg>
           <p>点击节点或边查看属性</p>
-          <p class="hint">双击空白区域新建节点</p>
+          <p class="hint">双击空白区域新建节点，触屏也可长按后松开</p>
         </div>
       </div>
     </div>
@@ -2849,7 +2851,7 @@ async function loadData() {
 function getCanvasPos(_e: any) {
   const stage = stageRef.value?.getStage();
   if (!stage) return { x: 0, y: 0 };
-  const pos = stage.getPointerPosition();
+  const pos = stage.getRelativePointerPosition();
   return { x: pos?.x || 0, y: pos?.y || 0 };
 }
 
@@ -2869,7 +2871,7 @@ function startGpuPanAt(clientX: number, clientY: number) {
   window.addEventListener("mousemove", handleWindowPanMove);
   window.addEventListener("mouseup", finishGpuPan);
   window.addEventListener("touchmove", handleWindowTouchMove, { passive: false });
-  window.addEventListener("touchend", handleWindowTouchEnd);
+  window.addEventListener("touchend", handleWindowTouchEnd, { passive: false });
   window.addEventListener("touchcancel", handleWindowTouchEnd);
 }
 
@@ -2908,9 +2910,32 @@ function handleWindowTouchMove(ev: TouchEvent) {
   panContainer.style.transform = `translate3d(${panDx}px, ${panDy}px, 0)`;
 }
 
+function stopTouchTracking() {
+  window.removeEventListener("touchmove", handleWindowTouchMove);
+  window.removeEventListener("touchend", handleWindowTouchEnd);
+  window.removeEventListener("touchcancel", handleWindowTouchEnd);
+}
+
 function handleWindowTouchEnd(ev: TouchEvent) {
+  const held = heldStage;
+  heldStage = null;
+  if (held && ev.type === "touchend" && !ev.touches.length && !panMoved &&
+      !pinchActive && canEdit.value && performance.now() - held.time >= 550) {
+    const point = ev.changedTouches[0];
+    if (point && ev.cancelable) ev.preventDefault();
+    if (point) {
+      panMoved = true;
+      contextMenu.data = { x: held.x, y: held.y };
+      contextMenu.type = "stage";
+      contextMenu.x = Math.max(8, Math.min(point.clientX, window.innerWidth - 168));
+      contextMenu.y = Math.max(8, Math.min(point.clientY, window.innerHeight - 112));
+      contextMenu.visible = true;
+    }
+  }
   if (pinchActive && ev.touches.length < 2) {
     pinchActive = false;
+    panMoved = true;
+    stopTouchTracking();
     commitGpuZoom();
   }
   if (ev.touches.length === 0) finishGpuPan();
@@ -2937,9 +2962,7 @@ function finishGpuPan() {
   }
   window.removeEventListener("mousemove", handleWindowPanMove);
   window.removeEventListener("mouseup", finishGpuPan);
-  window.removeEventListener("touchmove", handleWindowTouchMove);
-  window.removeEventListener("touchend", handleWindowTouchEnd);
-  window.removeEventListener("touchcancel", handleWindowTouchEnd);
+  stopTouchTracking();
   isPanning = false;
   panContainer = null;
   setTimeout(() => {
@@ -2975,7 +2998,11 @@ function handleStageMouseDown(e: any) {
   startGpuPanAt(e.evt.clientX, e.evt.clientY);
 }
 
+let heldStage: { time: number; x: number; y: number } | null = null;
+
 function handleStageTouchStart(e: any) {
+  heldStage = null;
+  panMoved = false;
   const touches: TouchList | undefined = e.evt?.touches;
   if (!touches || !touches.length) return;
   if (touches.length >= 2) {
@@ -2986,7 +3013,9 @@ function handleStageTouchStart(e: any) {
   if (isNodeDragTarget(e.target)) return;
   const touch = touches[0];
   if (!touch) return;
-  panMoved = false;
+  if (canEdit.value && e.target === e.target.getStage()) {
+    heldStage = { time: performance.now(), ...getCanvasPos(e) };
+  }
   startGpuPanAt(touch.clientX, touch.clientY);
 }
 
@@ -3017,7 +3046,7 @@ function beginPinch(touches: TouchList) {
   container.style.willChange = "transform";
   pinchActive = true;
   window.addEventListener("touchmove", handleWindowTouchMove, { passive: false });
-  window.addEventListener("touchend", handleWindowTouchEnd);
+  window.addEventListener("touchend", handleWindowTouchEnd, { passive: false });
   window.addEventListener("touchcancel", handleWindowTouchEnd);
 }
 
@@ -3047,7 +3076,7 @@ function handleStageClick(e: any) {
 }
 
 function handleStageDblClick(e: any) {
-  if (!canEdit.value) return;
+  if (panMoved || !canEdit.value) return;
   if (e.target !== e.target.getStage()) return;
   const pos = getCanvasPos(e);
   pendingCreatePos.value = { x: pos.x, y: pos.y };
@@ -3303,8 +3332,8 @@ function openCreateAtContext() {
   }
   contextMenu.visible = false;
   pendingCreatePos.value = {
-    x: contextMenu.data?.x || 200,
-    y: contextMenu.data?.y || 200,
+    x: contextMenu.data?.x ?? 200,
+    y: contextMenu.data?.y ?? 200,
   };
   createDialogVisible.value = true;
 }
@@ -3921,6 +3950,9 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  heldStage = null;
+  finishGpuPan();
+  stopTouchTracking();
   bgLoader.releaseObjectUrl();
   resizeObserver?.disconnect();
   document.removeEventListener("click", closeContextMenu);
@@ -4524,6 +4556,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border-strong);
 }
 .menu-item {
+  min-height: var(--touch-size, 32px);
   display: block;
   width: 100%;
   padding: 8px 16px;

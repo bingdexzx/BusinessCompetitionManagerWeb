@@ -1210,3 +1210,12 @@ button:focus-visible,
     .el-dialog__header, .el-dialog__footer { padding-block: 8px; }
   }
 }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .el-table .el-scrollbar__wrap, .el-tabs__nav-scroll {
+    overscroll-behavior-x: contain;
+  }
+  .el-table .el-scrollbar__bar.is-horizontal { height: 6px; }
+  .el-table .cell .el-button + .el-button { margin-left: var(--control-gap); }
+  .mc-cards, .el-table { scroll-margin-block-start: var(--space-3); }
+}
