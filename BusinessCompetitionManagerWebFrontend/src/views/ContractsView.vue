@@ -17,7 +17,7 @@ import {
   getContractTypes,
   getContracts,
 } from '@/api'
-import { subscribeCompetition, useNotifications, useResourceRefresh } from '@/composables/useNotifications'
+import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import type { Company, Contract, ContractType, FiscalYear } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import { contractCheckFailure, errorMessage } from '@/utils/errors'
@@ -452,8 +452,6 @@ async function loadBaseData(force = false): Promise<void> {
 }
 
 onMounted(() => {
-  // 订阅资源广播；重连自动恢复，断线按 seq 重放
-  subscribeCompetition(props.cid)
   void loadContracts()
   void loadBaseData()
 })
@@ -462,7 +460,6 @@ watch(
   () => props.cid,
   () => {
     contracts.value = []
-    subscribeCompetition(props.cid)
     void loadContracts()
     void loadBaseData()
   },

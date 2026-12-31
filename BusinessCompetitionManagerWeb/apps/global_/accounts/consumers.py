@@ -51,11 +51,39 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 pass
             self._renew_task = None
         if getattr(self, 'user', None) is not None:
+            for cid in list(self._competition_ids):
+                await self._leave(cid)
             await self.channel_layer.group_discard(self.group_name, self.channel_name)
             await self.channel_layer.group_discard(GLOBAL_GROUP, self.channel_name)
             await database_sync_to_async(self._log_ws)('WS_DISCONNECT', code or 1000)
 
+    async def _leave(self, cid):
+        self._competition_ids.discard(cid)
+        await self.channel_layer.group_discard(f'comp_{cid}', self.channel_name)
+
+    async def _session_valid(self):
+        from django.contrib.auth import get_user_model
+
+        user = await get_user_model().objects.filter(
+            pk=self.user.pk, is_active=True, token_version=self.user.token_version,
+        ).afirst()
+        if user is None:
+            await self.close(code=4401)
+            return False
+        self.user = user
+        return True
+
+    async def _check_access(self, cid):
+        if await self._can_access_competition(cid):
+            return True
+        if cid in self._competition_ids:
+            await self._leave(cid)
+        await self.send_json({'type': 'resource:denied', 'competitionId': cid})
+        return False
+
     async def receive_json(self, content, **kwargs):
+        if not isinstance(content, dict) or not await self._session_valid():
+            return
         if isinstance(content, dict) and content.get('type') == 'ping':
             await self.send_json({'type': 'pong'})
             return
@@ -89,8 +117,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                      'hasMore': has_more})
                 return
             # 重放与订阅必须同一套鉴权：不能凭任意 competitionId 读取别的比赛事件
-            if not await self._can_access_competition(cid):
-                await self.send_json({'type': 'resource:denied', 'competitionId': cid})
+            if not await self._check_access(cid):
                 return
             events = await database_sync_to_async(events_since)(
                 cid, last_seq, REPLAY_LIMIT + 1)
@@ -107,8 +134,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         if not competition_id:
             return
 
-        if not await self._can_access_competition(competition_id):
-            await self.send_json({'type': 'resource:denied', 'competitionId': competition_id})
+        if not await self._check_access(competition_id):
             return
         await self.channel_layer.group_add(f'comp_{competition_id}', self.channel_name)
         self._competition_ids.add(competition_id)
@@ -122,9 +148,13 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
             while True:
                 await asyncio.sleep(interval)
                 try:
+                    if not await self._session_valid():
+                        return
                     await self.channel_layer.group_add(self.group_name, self.channel_name)
                     await self.channel_layer.group_add(GLOBAL_GROUP, self.channel_name)
                     for cid in list(self._competition_ids):
+                        if not await self._check_access(cid):
+                            continue
                         await self.channel_layer.group_add(
                             f'comp_{cid}', self.channel_name)
                 except Exception:  # noqa: BLE001 —— 单次续期失败下轮再试
@@ -152,6 +182,11 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
 
     async def resource_changed(self, event):
         """group_send 资源变更信号入口（apps.common.broadcast.emit_resource_changed）。"""
+        cid = event.get('competitionId')
+        if cid and cid not in self._competition_ids:
+            return
+        if not await self._session_valid() or (cid and not await self._check_access(cid)):
+            return
         await self.send_json({
             'type': 'resource:changed',
             'seq': event.get('seq'),
@@ -164,7 +199,8 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
 
     async def user_notification(self, event):
         """group_send 消息入口（messages.services._push 使用同一 type）。"""
-        await self.send_json(event.get('payload') or {})
+        if await self._session_valid():
+            await self.send_json(event.get('payload') or {})
 
     async def _authenticate(self):
         from urllib.parse import parse_qs

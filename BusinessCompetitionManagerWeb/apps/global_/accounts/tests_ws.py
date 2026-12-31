@@ -71,6 +71,27 @@ class NotificationConsumerTests(TransactionTestCase):
 
         async_to_sync(run)()
 
+    def test_revoked_membership_stops_live_delivery(self):
+        user = User.objects.create_user(username='ws_revoked', password='x' * 12, is_superuser=True)
+        token = self._token_for(user)
+
+        async def run():
+            ws = WebsocketCommunicator(application, f'/ws/notifications?token={token}')
+            self.assertTrue((await ws.connect())[0])
+            await ws.send_json_to({'type': 'subscribe', 'competitionId': 42})
+            self.assertEqual((await ws.receive_json_from(timeout=5))['type'], 'resource:subscribed')
+            await User.objects.filter(pk=user.pk).aupdate(is_superuser=False)
+            await get_channel_layer().group_send('comp_42', {
+                'type': 'resource.changed', 'competitionId': 42, 'resource': 'contracts', 'seq': 1,
+            })
+            self.assertEqual((await ws.receive_json_from(timeout=5))['type'], 'resource:denied')
+            await User.objects.filter(pk=user.pk).aupdate(is_active=False)
+            await ws.send_json_to({'type': 'ping'})
+            self.assertEqual((await ws.receive_output(timeout=5))['code'], 4401)
+            await ws.disconnect()
+
+        async_to_sync(run)()
+
     def test_resource_changed_subscribe_and_replay(self):
         """资源变更广播：订阅 comp_<cid> 分组 → 收 resource:changed；lastSeq 断线重放。"""
         from asgiref.sync import sync_to_async

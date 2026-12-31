@@ -95,7 +95,11 @@ let subscribedCid = ''
 watch(
   () => route.params.cid,
   (cid) => {
-    if (typeof cid !== 'string' || !/^\d+$/.test(cid)) return
+    if (typeof cid !== 'string' || !/^\d+$/.test(cid)) {
+      if (subscribedCid) unsubscribeCompetition(subscribedCid)
+      subscribedCid = ''
+      return
+    }
     auth.selectCompetition(cid)
     if (subscribedCid && subscribedCid !== cid) unsubscribeCompetition(subscribedCid)
     subscribedCid = cid

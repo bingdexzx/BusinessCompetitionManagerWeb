@@ -82,7 +82,7 @@ import type { DashboardComponent, DashboardLayout } from '@/api/dashboardApi'
 import type { Company, CompanyTable } from '@/api/types'
 import { errorMessage } from '@/utils/errors'
 import { Refresh } from '@element-plus/icons-vue'
-import { subscribeCompetition, useResourceRefresh } from '@/composables/useNotifications'
+import { useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
 const props = defineProps<{ cid: string }>()
 // 产业键 → 中文名（仪表盘布局未给 title 时用它兜底）
@@ -178,7 +178,6 @@ async function load(): Promise<void> {
 watch(
   () => props.cid,
   () => {
-    if (props.cid) subscribeCompetition(props.cid)
     activeTab.value = '__all__'
     page.value = 1
     layout.value = null

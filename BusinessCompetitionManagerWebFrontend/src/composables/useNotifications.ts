@@ -40,7 +40,8 @@ let replayTimer: ReturnType<typeof setInterval> | null = null
 let retryDelay = 1000
 let started = false
 let globalSubscribed = false
-const subscriptions = new Map<number, number>()
+const subscriptions = new Set<number>()
+const denied = new Set<number>()
 type Scope = string | number
 const pending = new Map<string, ResourceChangeEvent>()
 const confirmed = new Map<Scope, number>()
@@ -147,6 +148,7 @@ function loadSeq(scope: Scope): number {
 function queueResourceEvents(events: ResourceChangeEvent[], replay?: Scope): void {
   for (const ev of events) {
     const scope = scopeOf(ev)
+    if (typeof scope === "number" && (!subscriptions.has(scope) || denied.has(scope))) continue
     if (replay !== undefined && scope !== replay) continue
     if (ev.seq && ev.seq <= loadSeq(scope)) continue
     const key = ev.seq ? scope + ':' + ev.seq : 'anon:' + ++anonymousEvent
@@ -172,7 +174,10 @@ async function flushBatch() {
   const checkpoints = new Map(confirmed)
   pending.clear()
   confirmed.clear()
-  const events = [...batch.values()].sort((a,b) => (a.seq ?? 0) - (b.seq ?? 0))
+  const events = [...batch.values()].filter(event => {
+    const cid = event.competitionId
+    return !cid || (subscriptions.has(cid) && !denied.has(cid))
+  }).sort((a,b) => (a.seq ?? 0) - (b.seq ?? 0))
   try {
     if (events.length) {
       const results = await Promise.allSettled([...resourceHandlers].map(async handler => handler(events)))
@@ -232,7 +237,8 @@ function replayAllScopes(): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return
   if (globalSubscribed) requestReplay(GLOBAL_SCOPE, loadSeq(GLOBAL_SCOPE))
   for (const cid of subscriptions.keys()) {
-    requestReplay(cid, loadSeq(cid))
+    if (denied.has(cid)) sendSubscribe(cid)
+    else requestReplay(cid, loadSeq(cid))
   }
 }
 
@@ -247,23 +253,23 @@ let forceRefreshNext = false
 
 async function connect(): Promise<void> {
   if (!started) return
-  // WS 握手只带 URL 里的 token，没有 401 重放机会：过期就地先刷新，否则必然握手失败
-  const token = await ensureFreshAccessToken({ force: forceRefreshNext })
-  forceRefreshNext = false
-  if (!started) return
+  const epoch = session
+  const token = await ensureFreshAccessToken({ force: forceRefreshNext }).catch(() => '')
+  if (!started || session !== epoch || socket) return
   if (!token) {
-    // 无可用会话（无 token 或已过期且刷新失败）：停止空转重连，交由 HTTP 层引导重新登录
-    started = false
+    scheduleReconnect()
     return
   }
+  forceRefreshNext = false
   try {
     socket = new WebSocket(wsUrl(token))
   } catch {
     scheduleReconnect()
     return
   }
-
+  const current = socket
   socket.onopen = () => {
+    if (current !== socket || epoch !== session) return
     openedAt = Date.now()
     lastActivityAt = openedAt
     connected.value = true
@@ -274,11 +280,17 @@ async function connect(): Promise<void> {
     startPing()
   }
   socket.onmessage = (event: MessageEvent) => {
+    if (current !== socket || epoch !== session) return
     lastActivityAt = Date.now()
     try {
       const data = JSON.parse(String(event.data)) as NotificationPayload & {
         events?: ResourceChangeEvent[]
         hasMore?: boolean
+      }
+      const cid = Number(data.competitionId)
+      if (cid && subscriptions.has(cid)) {
+        if (data.type === 'resource:denied') denied.add(cid)
+        if (data.type === 'resource:subscribed') denied.delete(cid)
       }
       if (!data.type || CONTROL_TYPES.has(data.type)) return
       if (data.type === 'resource:changed') {
@@ -288,6 +300,7 @@ async function connect(): Promise<void> {
       if (data.type === 'resource:replay') {
         const events = Array.isArray(data.events) ? data.events : []
         const scope = Number(data.competitionId) || GLOBAL_SCOPE
+        if (cid && (!subscriptions.has(cid) || denied.has(cid))) return
         queueResourceEvents(events, scope)
         const lastSeq = Number(events[events.length - 1]?.seq ?? 0)
         const pages = replayPages.get(scope) ?? 0
@@ -307,6 +320,8 @@ async function connect(): Promise<void> {
     }
   }
   socket.onclose = () => {
+    if (current !== socket || epoch !== session) return
+    socket = null
     connected.value = false
     stopPing()
     const lived = openedAt ? Date.now() - openedAt : 0
@@ -315,6 +330,7 @@ async function connect(): Promise<void> {
     scheduleReconnect()
   }
   socket.onerror = () => {
+    if (current !== socket || epoch !== session) return
     socket?.close()
   }
 }
@@ -372,6 +388,8 @@ export function stopNotifications(): void {
   openedAt = 0
   forceRefreshNext = false
   subscriptions.clear()
+  denied.clear()
+  lastMessage.value = null
   session++
   flushing = false
   refreshFailed.value = false
@@ -392,8 +410,9 @@ export function stopNotifications(): void {
     replayTimer = null
   }
   stopPing()
-  socket?.close()
+  const previous = socket
   socket = null
+  previous?.close()
   connected.value = false
   unreadCount.value = 0
 }
@@ -401,13 +420,20 @@ export function stopNotifications(): void {
 export function subscribeCompetition(cid: number | string): void {
   const id = Number(cid)
   if (!id) return
-  if (!subscriptions.has(id)) subscriptions.set(id, loadSeq(id))
+  if (subscriptions.has(id)) return
+  subscriptions.add(id)
   sendSubscribe(id)
 }
 
 export function unsubscribeCompetition(cid: number | string): void {
   const id = Number(cid)
   if (!subscriptions.delete(id)) return
+  denied.delete(id)
+  confirmed.delete(id)
+  replayPages.delete(id)
+  for (const [key, event] of pending) {
+    if (scopeOf(event) === id) pending.delete(key)
+  }
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: 'unsubscribe', competitionId: id }))
   }
@@ -415,6 +441,7 @@ export function unsubscribeCompetition(cid: number | string): void {
 
 /** 订阅系统级资源变更（登录后常驻；重连自动恢复 + 本地 seq 游标重放） */
 export function subscribeGlobal(): void {
+  if (globalSubscribed) return
   globalSubscribed = true
   sendSubscribeGlobal()
 }
