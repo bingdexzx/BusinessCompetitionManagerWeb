@@ -6,11 +6,11 @@ import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { createFirm, deleteFirm, getFirms, updateFirm } from '@/api'
 import type { Firm } from '@/api/types'
-import { errorMessage } from '@/utils/errors'
 
 const { isPhone } = useBreakpoint()
 const mobileColumns = [
@@ -27,7 +27,7 @@ async function load(): Promise<void> {
   try {
     firms.value = await getFirms(keyword.value.trim() || undefined)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '商社加载失败'))
+    notify.error(err, '商社加载失败')
   } finally {
     loading.value = false;
   hasLoaded.value = true;
@@ -55,7 +55,7 @@ function openEdit(row: Firm): void {
 async function onSubmit(): Promise<void> {
   const name = form.name.trim()
   if (!name) {
-    ElMessage.warning('请输入商社名称')
+    notify.warning('请输入商社名称')
     return
   }
   submitting.value = true
@@ -63,15 +63,15 @@ async function onSubmit(): Promise<void> {
     const payload = { name, region: form.region.trim() }
     if (editingId.value === null) {
       await createFirm(payload)
-      ElMessage.success('商社已创建')
+      notify.success('商社已创建')
     } else {
       await updateFirm(editingId.value, payload)
-      ElMessage.success('商社已更新')
+      notify.success('商社已更新')
     }
     dialogVisible.value = false
     await load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     submitting.value = false
   }
@@ -88,10 +88,10 @@ async function onDelete(row: Firm): Promise<void> {
   }
   try {
     await deleteFirm(row.id)
-    ElMessage.success('商社已删除')
+    notify.success('商社已删除')
     await load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '删除失败'))
+    notify.error(err, '删除失败')
   }
 }
 onMounted(() => void load())

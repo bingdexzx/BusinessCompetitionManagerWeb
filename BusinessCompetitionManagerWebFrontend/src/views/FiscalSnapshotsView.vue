@@ -5,7 +5,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { getFiscalFieldSnapshots } from '@/api'
 import { loadFiscalYears } from '@/composables/useFiscalYears'
@@ -17,7 +17,6 @@ import type {
   FiscalYear,
 } from '@/api/types'
 import { formatDateTime, toDisplay } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
 import { useResourceRefresh } from '@/composables/useNotifications'
 
 const props = defineProps<{ cid: string }>()
@@ -155,7 +154,7 @@ async function loadYears(force = false): Promise<void> {
     await loadSnapshot()
   } catch (error) {
     if (requestId === yearsRequest) {
-      ElMessage.error(errorMessage(error, '加载财年失败'))
+      notify.error(error, '加载财年失败')
     }
   } finally {
     if (requestId === yearsRequest) yearsLoading.value = false
@@ -182,7 +181,7 @@ async function loadSnapshot(): Promise<void> {
       snapshot.value = data
     } catch (error) {
       if (requestId === snapshotRequest) {
-        ElMessage.error(errorMessage(error, '加载快照失败'))
+        notify.error(error, '加载快照失败')
       }
     } finally {
       if (requestId === snapshotRequest) snapshotLoading.value = false

@@ -3,13 +3,13 @@
  * 工具箱 - 计时器：按「名称 + 倒计时时长」创建，列表按秒倒数。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Delete, Plus } from '@element-plus/icons-vue'
 
 import PageHeader from '@/components/common/PageHeader.vue'
 import { createTimer, deleteTimer, getTimers } from '@/api'
 import type { CompetitionTimer } from '@/api/types'
-import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
 
 const props = defineProps<{ cid: string }>()
@@ -100,7 +100,7 @@ async function load(): Promise<void> {
   try {
     timers.value = await getTimers(props.cid)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '加载计时器失败'))
+    notify.error(e, '加载计时器失败')
   } finally {
     loading.value = false
     loaded.value = true
@@ -126,9 +126,9 @@ async function submitCreate(): Promise<void> {
     })
     timers.value = [...timers.value, created]
     showCreate.value = false
-    ElMessage.success('计时器已添加')
+    notify.success('计时器已添加')
   } catch (e) {
-    ElMessage.error(errorMessage(e, '添加计时器失败'))
+    notify.error(e, '添加计时器失败')
   } finally {
     saving.value = false
   }
@@ -147,9 +147,9 @@ async function remove(timer: CompetitionTimer): Promise<void> {
   try {
     await deleteTimer(props.cid, timer.id)
     timers.value = timers.value.filter((item) => item.id !== timer.id)
-    ElMessage.success('已删除')
+    notify.success('已删除')
   } catch (e) {
-    ElMessage.error(errorMessage(e, '删除失败'))
+    notify.error(e, '删除失败')
   }
 }
 

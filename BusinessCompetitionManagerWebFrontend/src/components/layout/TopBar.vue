@@ -71,12 +71,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import * as api from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useNotifications } from '@/composables/useNotifications'
 import { useCompetitions } from '@/composables/useCompetitions'
-import { errorMessage } from '@/utils/errors'
 import { pageTitleOf } from '@/utils/pageTitles'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
 import { ArrowDown, Bell, Lock, Menu, SwitchButton, UserFilled } from '@element-plus/icons-vue'
@@ -128,7 +127,7 @@ watch(
         name: c.name,
       }))
     } catch (err) {
-      ElMessage.error(errorMessage(err, '获取比赛列表失败'))
+      notify.error(err, '获取比赛列表失败')
     } finally {
       competitionsLoading.value = false
     }

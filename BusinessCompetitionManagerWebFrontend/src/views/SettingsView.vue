@@ -2,7 +2,8 @@
 // 系统设置（仅系统超级管理员）：登录限流 + API 每分钟限流 + 限流记录清理 + 网络日志开关
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Refresh } from '@element-plus/icons-vue'
 import { useCountUp } from '@/composables/useMotion'
 import {
@@ -16,7 +17,6 @@ import {
   type RateLimitConfig,
   type RateLimitStats,
 } from '@/api/settingsApi'
-import { errorMessage } from '@/utils/errors'
 import { useResourceRefresh } from '@/composables/useNotifications'
 /** 五角色固定键集合 + 中文名（与后端 api.perMinute 严格一致） */
 interface RoleRow {
@@ -86,7 +86,7 @@ async function load(): Promise<void> {
     stats.value = res.stats
     if (networkLog) networkLogEnabled.value = networkLog.networkLogEnabled
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     loading.value = false
   }
@@ -100,10 +100,10 @@ async function toggleNetworkLog(value: boolean): Promise<void> {
   try {
     const saved = await saveNetworkLogSetting(value)
     networkLogEnabled.value = saved.networkLogEnabled
-    ElMessage.success(saved.networkLogEnabled ? '已开启网络日志记录' : '已关闭网络日志记录')
+    notify.success(saved.networkLogEnabled ? '已开启网络日志记录' : '已关闭网络日志记录')
   } catch (err) {
     networkLogEnabled.value = previous
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     savingNetworkLog.value = false
   }
@@ -129,16 +129,16 @@ function buildPayload(): RateLimitConfig | null {
 async function save(): Promise<void> {
   const payload = buildPayload()
   if (!payload) {
-    ElMessage.warning('限流数值必须是正整数，请检查后重试')
+    notify.warning('限流数值必须是正整数，请检查后重试')
     return
   }
   saving.value = true
   try {
     applyConfig(await saveRateLimit(payload))
-    ElMessage.success('限流设置已保存')
+    notify.success('限流设置已保存')
     await refreshStats()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     saving.value = false
   }
@@ -147,10 +147,10 @@ async function reset(): Promise<void> {
   resetting.value = true
   try {
     applyConfig(await resetRateLimit())
-    ElMessage.success('限流配置已恢复默认')
+    notify.success('限流配置已恢复默认')
     await refreshStats()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '恢复默认失败'))
+    notify.error(err, '恢复默认失败')
   } finally {
     resetting.value = false
   }
@@ -175,10 +175,10 @@ async function clearRecords(): Promise<void> {
   clearing.value = true
   try {
     const res = await clearRateLimitRecords()
-    ElMessage.success(`限流记录已清空 ${res.cleared} 条`)
+    notify.success(`限流记录已清空 ${res.cleared} 条`)
     await refreshStats()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '清空失败'))
+    notify.error(err, '清空失败')
   } finally {
     clearing.value = false
   }

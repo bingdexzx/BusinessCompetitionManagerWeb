@@ -5,7 +5,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Download, Refresh, Search } from '@element-plus/icons-vue'
 import {
   exportFieldLogs,
@@ -19,7 +19,6 @@ import { useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { formatDateTime, toDisplay, truncate } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
 import { opLabel } from '@/utils/fieldOps'
 const props = defineProps<{ cid: string }>()
 // 字段键 → 中文名（筛选与列表都不显示 cash 这类键）
@@ -108,7 +107,7 @@ async function load(): Promise<void> {
     total.value = page.total
     selectedRows.value = []
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     loading.value = false;
   hasLoaded.value = true;
@@ -143,9 +142,9 @@ async function exportExcel(): Promise<void> {
   try {
     const blob = await exportFieldLogsXlsx(props.cid, selectedIds.value)
     saveBlob(blob, '字段日志.xlsx')
-    ElMessage.success('字段日志已导出')
+    notify.success('字段日志已导出')
   } catch (e) {
-    ElMessage.error(errorMessage(e, '导出失败'))
+    notify.error(e, '导出失败')
   } finally {
     exportingXlsx.value = false
   }
@@ -164,9 +163,9 @@ async function exportLogs(): Promise<void> {
     link.download = `field-logs-${Date.now()}.json`
     link.click()
     URL.revokeObjectURL(url)
-    ElMessage.success('日志已导出')
+    notify.success('日志已导出')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   }
 }
 /** 事件标签配色 */

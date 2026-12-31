@@ -6,7 +6,8 @@ import TablePager from '@/components/common/TablePager.vue'
 // 行情看板：数据走 useStockSync 快照+增量，WS 信号只触发去抖增量，不轮询。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Refresh, Timer, TrendCharts, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 // echarts 按需注册，避免全量打包
 import * as echarts from 'echarts/core'
@@ -26,7 +27,6 @@ import { useCountUp, useFlash } from '@/composables/useMotion'
 import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
 import { initialCandleFromRound } from '@/utils/candles'
 import { CHART_THEME } from '@/utils/chartTheme'
 
@@ -76,7 +76,7 @@ async function loadMarket(): Promise<void> {
   try {
     market.value = await getStockMarket(props.cid)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   }
 }
 
@@ -205,7 +205,7 @@ async function loadCandles(code: string): Promise<void> {
       renderChart()
     }
   } catch (e) {
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   } finally {
     if (loadingCode === code) loadingCandles.value = false
   }
@@ -487,7 +487,7 @@ async function manualSync(): Promise<void> {
   try {
     await syncNow(true)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   }
 }
 
@@ -509,11 +509,11 @@ async function onAdvanceRound(): Promise<void> {
   advancing.value = true
   try {
     await advanceStockRound(cid, expectedRound)
-    ElMessage.success('轮次已推进')
+    notify.success('轮次已推进')
     await loadMarket()
     await syncNow(false)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   } finally {
     advancing.value = false
   }
@@ -525,7 +525,7 @@ onMounted(() => {
   void loadMarket()
   // 重新进入页面时校准离开期间的删除
   void syncNow(false).catch((e) => {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   })
 })
 
@@ -544,7 +544,7 @@ watch(
     candleCache.clear()
     void loadMarket()
     void syncNow(false).catch((e) => {
-      ElMessage.error(errorMessage(e, '操作失败'))
+      notify.error(e, '操作失败')
     })
   },
 )

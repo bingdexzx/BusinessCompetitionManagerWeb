@@ -87,14 +87,13 @@ import { onMounted, reactive, ref } from 'vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { createUpdateLog, getUpdateLogs } from '@/api'
 import type { UpdateLog } from '@/api/types'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
 const { isPhone } = useBreakpoint()
 
@@ -122,7 +121,7 @@ async function load(): Promise<void> {
   try {
     logs.value = await getUpdateLogs()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '更新日志加载失败'))
+    notify.error(err, '更新日志加载失败')
   } finally {
     loading.value = false;
   hasLoaded.value = true;
@@ -147,11 +146,11 @@ async function publish(): Promise<void> {
       title: form.title.trim(),
       content: form.content.trim(),
     })
-    ElMessage.success('更新日志已发布')
+    notify.success('更新日志已发布')
     dialogVisible.value = false
     await load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '发布失败'))
+    notify.error(err, '发布失败')
   } finally {
     publishing.value = false
   }

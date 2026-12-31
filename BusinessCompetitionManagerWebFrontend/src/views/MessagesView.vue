@@ -4,12 +4,11 @@
 import { onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Check, Refresh } from '@element-plus/icons-vue'
 import { getInbox, getSentInmails, readAllInmails, readInmail } from '@/api'
 import type { InmailKind, InmailMessage } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
 import {
   setUnread,
   useNotifications,
@@ -46,7 +45,7 @@ async function loadInbox(): Promise<void> {
     unreadCount.value = page.unread
     setUnread(page.unread)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   } finally {
     inboxLoading.value = false
   }
@@ -60,18 +59,18 @@ async function markRead(item: InmailMessage & { recipientId?: number }): Promise
     unreadCount.value = Math.max(0, unreadCount.value - 1)
     setUnread(unreadCount.value)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   }
 }
 
 async function markAllRead(): Promise<void> {
   try {
     const result = await readAllInmails()
-    ElMessage.success(`消息已标记 ${result.updated} 条为已读`)
+    notify.success(`消息已标记 ${result.updated} 条为已读`)
     setUnread(0)
     await loadInbox()
   } catch (e) {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   }
 }
 
@@ -127,7 +126,7 @@ async function loadSent(): Promise<void> {
   try {
     sent.value = await getSentInmails()
   } catch (e) {
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   } finally {
     sentLoading.value = false
   }

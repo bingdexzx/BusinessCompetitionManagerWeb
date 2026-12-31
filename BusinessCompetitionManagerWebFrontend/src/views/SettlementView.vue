@@ -4,7 +4,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
   createAwardGrant,
@@ -40,7 +41,6 @@ import { useCatalog } from '@/composables/useCatalog'
 import { useCountUp } from '@/composables/useMotion'
 import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
-import { errorMessage } from '@/utils/errors'
 const props = defineProps<{ cid: string }>()
 // 字段键 → 中文名（评分准则里选字段、列表展示都用中文）
 const { fieldLabel, fieldOptions } = useCatalog(() => props.cid)
@@ -99,7 +99,7 @@ async function loadConfig(): Promise<void> {
   try {
     config.value = await getSettlementConfig(props.cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     configLoading.value = false
   }
@@ -126,15 +126,15 @@ function openAdd(kind: 'criterion' | 'award'): void {
 async function submitAdd(): Promise<void> {
   const name = form.name.trim()
   if (!name) {
-    ElMessage.warning(dialogKind.value === 'criterion' ? '请输入准则名称' : '请输入奖项名称')
+    notify.warning(dialogKind.value === 'criterion' ? '请输入准则名称' : '请输入奖项名称')
     return
   }
   if (name.length > 100) {
-    ElMessage.warning('名称最长 100 个字符')
+    notify.warning('名称最长 100 个字符')
     return
   }
   if (dialogKind.value === 'criterion' && !form.fieldKey.trim()) {
-    ElMessage.warning('请输入字段键')
+    notify.warning('请输入字段键')
     return
   }
   const payload: SettlementConfigPayload =
@@ -157,11 +157,11 @@ async function submitAdd(): Promise<void> {
   submitting.value = true
   try {
     await createSettlementConfigItem(props.cid, payload)
-    ElMessage.success(dialogKind.value === 'criterion' ? '评分准则已添加' : '奖项已添加')
+    notify.success(dialogKind.value === 'criterion' ? '评分准则已添加' : '奖项已添加')
     dialogVisible.value = false
     await loadConfig()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     submitting.value = false
   }
@@ -178,10 +178,10 @@ async function removeCriterion(row: ScoringCriterion): Promise<void> {
   }
   try {
     await deleteScoringItem(props.cid, 'criterion', row.id)
-    ElMessage.success('评分准则已删除')
+    notify.success('评分准则已删除')
     await loadConfig()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '删除失败'))
+    notify.error(err, '删除失败')
   }
 }
 async function removeAward(row: AwardDefinition): Promise<void> {
@@ -200,11 +200,11 @@ async function removeAward(row: AwardDefinition): Promise<void> {
   }
   try {
     await deleteScoringItem(props.cid, 'award', row.id)
-    ElMessage.success('奖项已删除')
+    notify.success('奖项已删除')
     // 删除奖项会连带撤销发放记录，配置与记录都重拉
     await Promise.all([loadConfig(), loadGrants()])
   } catch (err) {
-    ElMessage.error(errorMessage(err, '删除失败'))
+    notify.error(err, '删除失败')
   }
 }
 function kindTagType(kind: AwardKind): 'primary' | 'success' {
@@ -221,7 +221,7 @@ async function openPreview(): Promise<void> {
     previewData.value = await previewSettlement(props.cid)
     previewVisible.value = true
   } catch (err) {
-    ElMessage.error(errorMessage(err, '试算失败'))
+    notify.error(err, '试算失败')
   } finally {
     previewing.value = false
   }
@@ -231,9 +231,9 @@ async function exportReport(): Promise<void> {
   try {
     const blob = await exportSettlement(props.cid)
     saveBlob(blob, '结算报告.xlsx')
-    ElMessage.success('结算报告已导出')
+    notify.success('结算报告已导出')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '导出失败'))
+    notify.error(err, '导出失败')
   } finally {
     exporting.value = false
   }
@@ -265,13 +265,13 @@ async function startSettlement(): Promise<void> {
       jobMessage.value = current.message || current.statusLabel
     })
     if (finalJob.status === 'FAILED') {
-      ElMessage.error(finalJob.error || '结算失败')
+      notify.error(finalJob.error || '结算失败')
       return
     }
-    ElMessage.success('结算已完成')
+    notify.success('结算已完成')
     await loadResult()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   } finally {
     running.value = false
     jobMessage.value = ''
@@ -285,7 +285,7 @@ async function loadResult(): Promise<void> {
   try {
     result.value = await getSettlementResult(props.cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     resultLoading.value = false
   }
@@ -342,7 +342,7 @@ async function searchCandidates(q: string): Promise<void> {
     if (picked && !list.some((c) => c.userId === picked.userId)) list.unshift(picked)
     candidates.value = list
   } catch (err) {
-    ElMessage.error(errorMessage(err, '候选人加载失败'))
+    notify.error(err, '候选人加载失败')
   } finally {
     candidatesLoading.value = false
   }
@@ -354,7 +354,7 @@ async function loadCompanies(): Promise<void> {
   try {
     companies.value = await getCompanies(props.cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '公司列表加载失败'))
+    notify.error(err, '公司列表加载失败')
   } finally {
     companiesLoading.value = false
   }
@@ -375,14 +375,14 @@ function resetGrantForm(): void {
 async function submitGrant(): Promise<void> {
   const award = selectedAward.value
   if (!award) {
-    ElMessage.warning('请先选择奖项')
+    notify.warning('请先选择奖项')
     return
   }
   const note = grantForm.note.trim()
   if (award.kind === 'INDIVIDUAL') {
     const userId = grantForm.userId
     if (!userId) {
-      ElMessage.warning('请选择获奖人')
+      notify.warning('请选择获奖人')
       return
     }
     const person = candidates.value.find((c) => c.userId === userId)
@@ -399,11 +399,11 @@ async function submitGrant(): Promise<void> {
     granting.value = true
     try {
       const res = await createAwardGrant(props.cid, { awardId: award.id, userId })
-      ElMessage.success(`奖项已发放，共写入 ${res.recipientCount} 人的档案记录`)
+      notify.success(`奖项已发放，共写入 ${res.recipientCount} 人的档案记录`)
       resetGrantForm()
       await loadGrants()
     } catch (err) {
-      ElMessage.error(errorMessage(err, '发放失败'))
+      notify.error(err, '发放失败')
     } finally {
       granting.value = false
     }
@@ -411,7 +411,7 @@ async function submitGrant(): Promise<void> {
   }
   const companyId = grantForm.companyId
   if (!companyId) {
-    ElMessage.warning('请选择获奖公司')
+    notify.warning('请选择获奖公司')
     return
   }
   const companyName = companies.value.find((c) => c.id === companyId)?.name ?? `公司 #${companyId}`
@@ -435,11 +435,11 @@ async function submitGrant(): Promise<void> {
       companyId,
       note: note || undefined,
     })
-    ElMessage.success(`奖项已发放，共写入 ${res.recipientCount} 人的档案记录`)
+    notify.success(`奖项已发放，共写入 ${res.recipientCount} 人的档案记录`)
     resetGrantForm()
     await loadGrants()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '发放失败'))
+    notify.error(err, '发放失败')
   } finally {
     granting.value = false
   }
@@ -451,7 +451,7 @@ async function loadGrants(): Promise<void> {
   try {
     grants.value = await getAwardGrants(props.cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '发放记录加载失败'))
+    notify.error(err, '发放记录加载失败')
   } finally {
     grantsLoading.value = false
   }
@@ -476,10 +476,10 @@ async function revokeGrant(row: AwardGrant): Promise<void> {
   }
   try {
     const res = await deleteAwardGrant(props.cid, row.id)
-    ElMessage.success(`奖项发放已撤销，回收 ${res.removed} 条档案记录`)
+    notify.success(`奖项发放已撤销，回收 ${res.removed} 条档案记录`)
     await loadGrants()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '撤销失败'))
+    notify.error(err, '撤销失败')
   }
 }
 async function reloadAll(): Promise<void> {

@@ -75,9 +75,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue';
-import { ElMessage } from "element-plus";
+import { notify } from '@/utils/feedback'
 import { productsApi, type BasedataRow } from "@/api/basedataApi";
-import { errorMessage } from "@/utils/errors";
 import { formatNumber } from "./toolUtils";
 const props = defineProps<{ cid: string }>();
 interface ProductPartRelation {
@@ -146,7 +145,7 @@ async function ensureRelations(ids: number[]): Promise<void> {
     });
     relationsByProduct.value = next;
   } catch (error) {
-    ElMessage.error(errorMessage(error, "加载商品配比失败"));
+    notify.error(error, "加载商品配比失败");
   }
 }
 async function load() {
@@ -156,7 +155,7 @@ async function load() {
     const res = await productsApi.list(props.cid, { page: 1, pageSize: 500 });
     products.value = res.items ?? [];
   } catch (error) {
-    ElMessage.error(errorMessage(error, "加载商品失败"));
+    notify.error(error, "加载商品失败");
   } finally {
     loading.value = false;
   }
@@ -192,4 +191,4 @@ onMounted(load);
   color: var(--color-text-secondary);
   background: var(--surface-sunken);
   border-radius: var(--radius-xs);
-}</style>
+}</style>

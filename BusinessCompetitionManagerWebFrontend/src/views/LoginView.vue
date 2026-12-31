@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Lock, User, WarningFilled } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
@@ -13,7 +13,7 @@ const auth = useAuthStore()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
-// 服务端失败原因：就地显示在提交按钮上方（ElMessage 同时保留，便于跨页面可见）
+// 服务端失败原因：就地显示在提交按钮上方
 const errorText = ref('')
 
 const form = reactive({
@@ -34,14 +34,13 @@ async function handleLogin(): Promise<void> {
   loading.value = true
   try {
     await auth.login(form.username.trim(), form.password)
-    ElMessage.success('登录成功')
+    notify.success('登录成功')
     // 优先回跳登录前页面，否则进入比赛列表
     const redirect = route.query.redirect
     void router.push(typeof redirect === 'string' && redirect ? redirect : '/competitions')
   } catch (err) {
     const message = errorMessage(err, '登录失败，请稍后重试')
     errorText.value = message
-    ElMessage.error(message)
   } finally {
     loading.value = false
   }

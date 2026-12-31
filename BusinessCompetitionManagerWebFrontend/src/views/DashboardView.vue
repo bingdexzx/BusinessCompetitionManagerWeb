@@ -81,7 +81,6 @@ import { getDashboardLayout } from '@/api/dashboardApi'
 import type { DashboardComponent, DashboardLayout } from '@/api/dashboardApi'
 import type { Company, CompanyTable } from '@/api/types'
 import { errorMessage } from '@/utils/errors'
-import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { subscribeCompetition, useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
@@ -172,7 +171,6 @@ async function load(): Promise<void> {
     companies.value = []
     tables.value = {}
     loadError.value = errorMessage(e, '仪表盘加载失败')
-    ElMessage.error(loadError.value)
   } finally {
     if (epoch === loadEpoch) loaded.value = true
   }

@@ -7,7 +7,8 @@ import ListPanel from '@/components/common/ListPanel.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { createFirm, getFirms } from '@/api'
 import {
@@ -19,7 +20,6 @@ import {
 } from '@/api/userAdminApi'
 import type { UserAdminItem, UserMembershipSummary } from '@/api/userAdminApi'
 import type { Firm } from '@/api/types'
-import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
 import { useResourceRefresh } from '@/composables/useNotifications'
 const PAGE_SIZE = 20
@@ -53,7 +53,7 @@ async function loadUsers(): Promise<void> {
     items.value = res.items ?? []
     total.value = res.total ?? 0
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载账号列表失败'))
+    notify.error(err, '加载账号列表失败')
   } finally {
     loading.value = false;
   hasLoaded.value = true;
@@ -97,9 +97,9 @@ async function createFirmInline(): Promise<void> {
     const created = await createFirm({ name })
     firmOptions.value = [created, ...firmOptions.value.filter((s) => s.id !== created.id)]
     form.firmId = created.id
-    ElMessage.success('商社已新增并选中')
+    notify.success('商社已新增并选中')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '新增商社失败'))
+    notify.error(err, '新增商社失败')
   }
 }
 // ---------- 新建 / 编辑 ----------
@@ -193,7 +193,7 @@ async function submit(): Promise<void> {
         firmId: form.firmId ?? undefined,
         isSuperuser: form.isSuperuser,
       })
-      ElMessage.success('账号已创建')
+      notify.success('账号已创建')
     } else {
       await updateUser(editingId.value, {
         displayName: form.displayName.trim(),
@@ -202,12 +202,12 @@ async function submit(): Promise<void> {
         isActive: form.isActive,
         isSuperuser: form.isSuperuser,
       })
-      ElMessage.success('账号已更新')
+      notify.success('账号已更新')
     }
     dialogVisible.value = false
     await loadUsers()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     dialogSaving.value = false
   }
@@ -242,10 +242,10 @@ async function submitPassword(): Promise<void> {
   pwdSaving.value = true
   try {
     await resetUserPassword(target.id, pwdForm.password)
-    ElMessage.success('密码已重置，该账号已登录的会话已全部失效')
+    notify.success('密码已重置，该账号已登录的会话已全部失效')
     pwdVisible.value = false
   } catch (err) {
-    ElMessage.error(errorMessage(err, '重置密码失败'))
+    notify.error(err, '重置密码失败')
   } finally {
     pwdSaving.value = false
   }
@@ -263,11 +263,11 @@ async function removeUser(row: UserAdminItem): Promise<void> {
   }
   try {
     await deleteUser(row.id)
-    ElMessage.success('账号已删除')
+    notify.success('账号已删除')
     await loadUsers()
   } catch (err) {
     // 后端拒绝时展示中文提示（不能删除自己 / 不能删除最后一个系统超级管理员）
-    ElMessage.error(errorMessage(err, '删除失败'))
+    notify.error(err, '删除失败')
   }
 }
 // ---------- 启用 / 停用 ----------
@@ -276,10 +276,10 @@ async function toggleActive(row: UserAdminItem, val: unknown): Promise<void> {
   try {
     await updateUser(row.id, { isActive: next })
     row.isActive = next
-    ElMessage.success(next ? '已启用' : '已停用')
+    notify.success(next ? '已启用' : '已停用')
   } catch (err) {
     row.isActive = !next // 失败回滚开关
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   }
 }
 onMounted(() => void loadUsers())

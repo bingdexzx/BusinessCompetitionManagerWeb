@@ -77,9 +77,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue';
-import { ElMessage } from "element-plus";
+import { notify } from '@/utils/feedback'
 import { partsApi, type BasedataRow } from "@/api/basedataApi";
-import { errorMessage } from "@/utils/errors";
 import { formatNumber } from "./toolUtils";
 const props = defineProps<{ cid: string }>();
 interface PartMaterialRelation {
@@ -148,7 +147,7 @@ async function ensureRelations(ids: number[]): Promise<void> {
     });
     relationsByPart.value = next;
   } catch (error) {
-    ElMessage.error(errorMessage(error, "加载零件配比失败"));
+    notify.error(error, "加载零件配比失败");
   }
 }
 async function load() {
@@ -158,7 +157,7 @@ async function load() {
     const res = await partsApi.list(props.cid, { page: 1, pageSize: 500 });
     parts.value = res.items ?? [];
   } catch (error) {
-    ElMessage.error(errorMessage(error, "加载零件失败"));
+    notify.error(error, "加载零件失败");
   } finally {
     loading.value = false;
   }
@@ -194,4 +193,4 @@ onMounted(load);
   color: var(--color-text-secondary);
   background: var(--surface-sunken);
   border-radius: var(--radius-xs);
-}</style>
+}</style>

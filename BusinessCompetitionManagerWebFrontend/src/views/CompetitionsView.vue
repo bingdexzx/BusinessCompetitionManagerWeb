@@ -3,7 +3,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import type { FormInstance, FormRules, UploadFile } from 'element-plus'
 import { Briefcase, Key, Location, Plus, Ticket, WarningFilled } from '@element-plus/icons-vue'
 import * as api from '@/api'
@@ -23,7 +23,7 @@ const auth = useAuthStore()
 
 const { competitions, load: loadSharedCompetitions } = useCompetitions()
 const loading = ref(false)
-// 错误就地提示（保留 ElMessage 兜底，页面顶部同时给出可重试提示）
+// 错误就地提示
 const errorText = ref('')
 
 // ---------- 创建比赛（系统超级管理员） ----------
@@ -49,16 +49,16 @@ async function onTicketImageSelected(file: UploadFile): Promise<void> {
   const raw = file.raw
   if (!raw) return
   if (!raw.type.startsWith('image/')) {
-    ElMessage.warning('请选择图片文件')
+    notify.warning('请选择图片文件')
     return
   }
   ticketImageUploading.value = true
   try {
     const uploaded = await uploadFileApi(raw)
     createForm.value.ticketImage = uploaded.url
-    ElMessage.success('纪念票图已上传')
+    notify.success('纪念票图已上传')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '上传失败'))
+    notify.error(err, '上传失败')
   } finally {
     ticketImageUploading.value = false
   }
@@ -69,16 +69,16 @@ async function onCoverSelected(file: UploadFile): Promise<void> {
   const raw = file.raw
   if (!raw) return
   if (!raw.type.startsWith('image/')) {
-    ElMessage.warning('请选择图片文件')
+    notify.warning('请选择图片文件')
     return
   }
   coverUploading.value = true
   try {
     const uploaded = await uploadFileApi(raw)
     createForm.value.coverImage = uploaded.url
-    ElMessage.success('封面图已上传')
+    notify.success('封面图已上传')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '上传失败'))
+    notify.error(err, '上传失败')
   } finally {
     coverUploading.value = false
   }
@@ -133,7 +133,6 @@ async function load(force = false): Promise<void> {
   } catch (err) {
     const message = errorMessage(err, '加载失败')
     errorText.value = message
-    ElMessage.error(message)
   } finally {
     loading.value = false
   }
@@ -151,7 +150,7 @@ async function openCreate(): Promise<void> {
   try {
     firms.value = await api.getFirms()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     firmsLoading.value = false
   }
@@ -173,11 +172,11 @@ async function submitCreate(): Promise<void> {
       hostFirmIds: createForm.value.hostFirmIds,
       location: createForm.value.location.trim() || undefined,
     })
-    ElMessage.success('比赛已创建')
+    notify.success('比赛已创建')
     showCreate.value = false
     await load(true)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     creating.value = false
   }
@@ -215,7 +214,7 @@ async function submitJoin(): Promise<void> {
       ticketNo: result.ticketNo ?? null,
     }
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     joining.value = false
   }

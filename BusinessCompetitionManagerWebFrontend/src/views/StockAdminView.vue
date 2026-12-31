@@ -4,7 +4,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import * as api from '@/api'
@@ -20,7 +21,6 @@ import type {
 import { useAuthStore } from '@/stores/auth'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
-import { errorMessage } from '@/utils/errors'
 import { toDisplay } from '@/utils/format'
 
 const props = defineProps<{ cid: string }>()
@@ -124,7 +124,7 @@ async function loadStocks(): Promise<void> {
     void backfillStockDetails()
   } catch (err) {
     stockRows.value = []
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     stockLoading.value = false
   }
@@ -158,7 +158,7 @@ async function loadAccounts(): Promise<void> {
     accountRows.value = res.items
   } catch (err) {
     accountRows.value = []
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     accountLoading.value = false
   }
@@ -419,7 +419,7 @@ async function openStockEdit(row: StockRow): Promise<void> {
     void loadMetricOptions()
     showStockForm.value = true
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   }
 }
 
@@ -453,15 +453,15 @@ async function submitStock(): Promise<void> {
     const payload = buildStockPayload()
     if (editingCode.value == null) {
       await api.createStock(props.cid, payload)
-      ElMessage.success('股票已新增')
+      notify.success('股票已新增')
     } else {
       await api.updateStock(props.cid, editingCode.value, payload)
-      ElMessage.success('股票已保存')
+      notify.success('股票已保存')
     }
     showStockForm.value = false
     load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     stockSaving.value = false
   }
@@ -480,10 +480,10 @@ async function removeStock(row: StockRow): Promise<void> {
   }
   try {
     await api.deleteStock(props.cid, row.code)
-    ElMessage.success('股票已删除')
+    notify.success('股票已删除')
     load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '删除失败'))
+    notify.error(err, '删除失败')
   }
 }
 
@@ -623,15 +623,15 @@ async function submitAccount(): Promise<void> {
     const payload = buildAccountPayload()
     if (editingAccountId.value == null) {
       await api.createStockAccount(props.cid, payload)
-      ElMessage.success('资金账户已新增')
+      notify.success('资金账户已新增')
     } else {
       await api.updateStockAccount(props.cid, editingAccountId.value, payload)
-      ElMessage.success('资金账户已保存')
+      notify.success('资金账户已保存')
     }
     showAccountForm.value = false
     loadAccounts()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     accountSaving.value = false
   }
@@ -650,10 +650,10 @@ async function removeAccount(row: StockAccount): Promise<void> {
   }
   try {
     await api.deleteStockAccount(props.cid, row.id ?? 0)
-    ElMessage.success('资金账户已删除')
+    notify.success('资金账户已删除')
     loadAccounts()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '删除失败'))
+    notify.error(err, '删除失败')
   }
 }
 

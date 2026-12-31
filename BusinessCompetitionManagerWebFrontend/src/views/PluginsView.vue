@@ -5,12 +5,11 @@ import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { CopyDocument, Refresh } from '@element-plus/icons-vue'
 import { dryRunContractPlugin, getPlugins } from '@/api'
 import type { PluginDryRunResult, PluginKind, PluginRecord } from '@/api/types'
 import { formatDateTime, toDisplay, truncate } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
 import { useResourceRefresh } from '@/composables/useNotifications'
 // 插件类型标签
 const KIND_LABELS: Record<PluginKind, string> = {
@@ -47,7 +46,7 @@ async function load(): Promise<void> {
   try {
     plugins.value = await getPlugins(kindFilter.value || undefined, props.cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     loading.value = false;
   hasLoaded.value = true;
@@ -62,9 +61,9 @@ useResourceRefresh(['plugins', 'packages'], load)
 async function copySha(row: PluginRecord): Promise<void> {
   try {
     await navigator.clipboard.writeText(row.sha256)
-    ElMessage.success('SHA-256 已复制')
+    notify.success('SHA-256 已复制')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   }
 }
 // 合同插件试跑：跑 check/apply 但不写库，用于启用前自查
@@ -83,7 +82,7 @@ async function runDryRun(row: PluginRecord): Promise<void> {
     })
     dryRunVisible.value = true
   } catch (err) {
-    ElMessage.error(errorMessage(err, '试跑失败'))
+    notify.error(err, '试跑失败')
   } finally {
     dryRunning.value = false
   }

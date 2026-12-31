@@ -3,14 +3,13 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { RouterLink } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { getAuditLogs } from '@/api'
 import type { AuditLogItem } from '@/api/types'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useCatalog } from '@/composables/useCatalog'
 import { formatDateTime, toDisplay } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
 import type { TagType } from '@/utils/status'
 
 const props = defineProps<{ cid: string }>()
@@ -90,7 +89,7 @@ async function load(): Promise<void> {
   try {
     items.value = await getAuditLogs(props.cid, buildQuery())
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     loading.value = false
   }

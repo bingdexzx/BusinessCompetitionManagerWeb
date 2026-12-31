@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Link, Plus } from '@element-plus/icons-vue'
 import * as api from '@/api'
@@ -89,7 +90,7 @@ async function load(): Promise<void> {
     if (hadData) flashSummary()
   } catch (err) {
     loadError.value = errorMessage(err, '加载失败')
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     loading.value = false
     loaded.value = true
@@ -111,11 +112,11 @@ async function submitCreate(): Promise<void> {
         ? [createForm.value.industryAdjustAccepted]
         : [],
     })
-    ElMessage.success('队伍已创建')
+    notify.success('队伍已创建')
     showCreate.value = false
     await load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     creating.value = false
   }
@@ -124,18 +125,18 @@ async function submitCreate(): Promise<void> {
 async function submitJoin(): Promise<void> {
   const code = joinCode.value.trim()
   if (!code) {
-    ElMessage.warning('请输入组队码')
+    notify.warning('请输入组队码')
     return
   }
   joining.value = true
   try {
     const team = await api.joinTeam(props.cid, code)
-    ElMessage.success(`已加入队伍「${team.name}」`)
+    notify.success(`已加入队伍「${team.name}」`)
     showJoin.value = false
     joinCode.value = ''
     await load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     joining.value = false
   }
@@ -146,7 +147,7 @@ async function genJoinCode(team: Team): Promise<void> {
   try {
     joinCodeInfo = await api.createTeamJoinCode(props.cid, team.id)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
     return
   }
   try {
@@ -179,15 +180,15 @@ async function submitAdjust(): Promise<void> {
   if (!target) return
   const final = adjustForm.value.industryFinal.trim()
   if (!final) {
-    ElMessage.warning('请选择最终产业')
+    notify.warning('请选择最终产业')
     return
   }
   if (!adjustForm.value.industryChoice) {
-    ElMessage.warning('请选择产业志愿')
+    notify.warning('请选择产业志愿')
     return
   }
   if (!adjustForm.value.industryAdjustAccepted) {
-    ElMessage.warning('请选择接受调剂范围')
+    notify.warning('请选择接受调剂范围')
     return
   }
   adjusting.value = true
@@ -199,11 +200,11 @@ async function submitAdjust(): Promise<void> {
         ? [adjustForm.value.industryAdjustAccepted]
         : [],
     })
-    ElMessage.success('产业已调整，公司已同步创建/更新')
+    notify.success('产业已调整，公司已同步创建/更新')
     showAdjust.value = false
     await load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     adjusting.value = false
   }
@@ -237,21 +238,21 @@ async function submitAssign(): Promise<void> {
   const industryKey = assignForm.value.industryKey.trim()
   const companyName = assignForm.value.companyName.trim()
   if (!industryKey) {
-    ElMessage.warning('请选择产业')
+    notify.warning('请选择产业')
     return
   }
   if (!companyName) {
-    ElMessage.warning('请输入公司名称')
+    notify.warning('请输入公司名称')
     return
   }
   assigning.value = true
   try {
     const team = await api.assignTeamCompany(props.cid, target.id, { industryKey, companyName })
-    ElMessage.success(`公司已分配：${team.companyName || companyName}；队长已获得权限`)
+    notify.success(`公司已分配：${team.companyName || companyName}；队长已获得权限`)
     showAssign.value = false
     await load()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '分配失败'))
+    notify.error(err, '分配失败')
   } finally {
     assigning.value = false
   }

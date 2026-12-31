@@ -294,7 +294,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Refresh } from '@element-plus/icons-vue'
 import * as api from '@/api'
 import type { Company, CompanyField, CompanyTable, FiscalYear, IndustryOption } from '@/api/types'
@@ -382,7 +382,7 @@ async function loadTables(companyId: number): Promise<void> {
     entityTable.value = entity
     financeTable.value = finance
   } catch (err) {
-    ElMessage.error(errorMessage(err, '字段值加载失败'))
+    notify.error(err, '字段值加载失败')
   } finally {
     tablesLoading.value = false
   }
@@ -513,11 +513,11 @@ async function submitGroupEdit(): Promise<void> {
     await api.updateIndustryFieldGroup(
       props.cid, field.key, group, field.industryKey,
     )
-    ElMessage.success('字段分组已更新')
+    notify.success('字段分组已更新')
     groupEditVisible.value = false
     await loadTables(company.id)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     groupSaving.value = false
   }
@@ -571,11 +571,11 @@ async function submitEdit(): Promise<void> {
       fiscalYearId: editYearId.value,
       expectedVersion: fieldVersion(field, editYearId.value),
     })
-    ElMessage.success('字段值已更新')
+    notify.success('字段值已更新')
     editVisible.value = false
     await loadTables(company.id)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '修改失败'))
+    notify.error(err, '修改失败')
   } finally {
     saving.value = false
   }

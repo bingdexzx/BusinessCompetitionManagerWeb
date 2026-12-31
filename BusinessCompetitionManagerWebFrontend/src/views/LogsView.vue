@@ -6,13 +6,12 @@ import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Download, Refresh, Search } from '@element-plus/icons-vue'
 import { exportNetworkLogs, getAdminDevices, getNetworkLogs } from '@/api'
 import type { AdminDevice, NetworkLogItem, NetworkLogQuery } from '@/api/types'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { formatDateTime, truncate } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
 const activeTab = ref<'network' | 'devices'>('network')
 // ---------- 网络日志 ----------
 const PAGE_SIZE = 20
@@ -72,7 +71,7 @@ async function loadLogs(): Promise<void> {
     logs.value = res.items ?? []
     total.value = res.total ?? 0
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     loading.value = false
     hasLoaded.value = true
@@ -135,9 +134,9 @@ async function exportLogs(): Promise<void> {
     link.download = `network-logs-${Date.now()}.json`
     link.click()
     URL.revokeObjectURL(url)
-    ElMessage.success('日志已导出')
+    notify.success('日志已导出')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   } finally {
     exporting.value = false
   }
@@ -155,7 +154,7 @@ async function loadDevices(): Promise<void> {
     )
     devicesLoaded.value = true
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     devicesLoading.value = false
   }

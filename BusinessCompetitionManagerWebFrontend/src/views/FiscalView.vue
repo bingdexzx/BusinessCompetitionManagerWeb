@@ -3,7 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { createJob, waitJob } from '@/api'
 import { loadFiscalYears } from '@/composables/useFiscalYears'
 import type { FiscalYear } from '@/api/types'
@@ -11,7 +12,6 @@ import { useCountUp } from '@/composables/useMotion'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
-import { errorMessage } from '@/utils/errors'
 import type { TagType } from '@/utils/status'
 
 const props = defineProps<{ cid: string }>()
@@ -48,7 +48,7 @@ async function loadYears(force = false): Promise<void> {
   try {
     years.value = await loadFiscalYears(props.cid, { force })
   } catch (e) {
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   } finally {
     loading.value = false
   }
@@ -70,13 +70,13 @@ async function runFiscalJob(kind: 'FISCAL_OPEN' | 'FISCAL_CLOSE', success: strin
     const job = await createJob(props.cid, kind)
     const finalJob = await waitJob(props.cid, job.id)
     if (finalJob.status === 'FAILED') {
-      ElMessage.error(finalJob.error || '执行失败')
+      notify.error(finalJob.error || '执行失败')
       return
     }
-    ElMessage.success(success)
+    notify.success(success)
     await loadYears(true)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   } finally {
     acting.value = false
   }

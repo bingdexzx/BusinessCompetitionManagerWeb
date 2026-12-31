@@ -6,7 +6,7 @@ import TablePager from '@/components/common/TablePager.vue'
 // 交易管理：数据走 useStockSync 快照+增量；下单/撤单先本地乐观更新，再由增量校正。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Refresh } from '@element-plus/icons-vue'
 import { cancelStockOrder, placeStockOrder } from '@/api'
 import type { StockOrder, StockOrderSide, StockOrderStatus } from '@/api/types'
@@ -14,7 +14,6 @@ import { useStockSync } from '@/composables/useStockSync'
 import { useCountUp } from '@/composables/useMotion'
 import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import { formatDateTime } from '@/utils/format'
-import { errorMessage } from '@/utils/errors'
 
 const props = defineProps<{ cid: string }>()
 
@@ -246,15 +245,15 @@ const placing = ref(false)
 
 async function submitOrder(): Promise<void> {
   if (!form.code) {
-    ElMessage.error('请选择股票')
+    notify.error('请选择股票')
     return
   }
   if (num(form.price) <= 0) {
-    ElMessage.error('请输入委托价格')
+    notify.error('请输入委托价格')
     return
   }
   if (num(form.quantity) <= 0) {
-    ElMessage.error('请输入委托数量')
+    notify.error('请输入委托数量')
     return
   }
 
@@ -291,11 +290,11 @@ async function submitOrder(): Promise<void> {
     // 用服务端返回替换占位行，后续增量校正
     removeLocalOrder(tempId)
     if (created && typeof created.id === 'number') applyLocalOrder(created)
-    ElMessage.success('委托已提交，将在下一轮撮合')
+    notify.success('委托已提交，将在下一轮撮合')
     scheduleSync()
   } catch (e) {
     removeLocalOrder(tempId)
-    ElMessage.error(errorMessage(e, '保存失败'))
+    notify.error(e, '保存失败')
   } finally {
     placing.value = false
   }
@@ -318,11 +317,11 @@ async function onCancelOrder(row: StockOrder): Promise<void> {
         updatedAt: new Date().toISOString(),
       })
     }
-    ElMessage.success('委托已撤销')
+    notify.success('委托已撤销')
     scheduleSync()
   } catch (e) {
     applyLocalOrder(previous)
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   } finally {
     cancellingId.value = 0
   }
@@ -332,7 +331,7 @@ async function manualSync(): Promise<void> {
   try {
     await syncNow(true)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   }
 }
 
@@ -343,7 +342,7 @@ onMounted(() => {
   start()
   // 重新进入页面时校准离开期间的删除
   void syncNow(false).catch((e) => {
-    ElMessage.error(errorMessage(e, '操作失败'))
+    notify.error(e, '操作失败')
   })
 })
 
@@ -359,7 +358,7 @@ watch(
     statusFilter.value = ''
     form.code = ''
     void syncNow(false).catch((e) => {
-      ElMessage.error(errorMessage(e, '操作失败'))
+      notify.error(e, '操作失败')
     })
   },
 )

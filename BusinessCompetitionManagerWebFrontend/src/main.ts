@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import { ElLoading, ElMessage, provideGlobalConfig } from 'element-plus'
+import { ElLoading, provideGlobalConfig } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 
 // Element Plus 按需样式：必须先于 global.scss 进入首屏 CSS，保证全局覆盖规则在后生效
@@ -9,7 +10,6 @@ import App from './App.vue'
 import router from './router'
 import { setUnauthorizedHandler } from './api/client'
 import { useAuthStore } from './stores/auth'
-import { errorMessage } from './utils/errors'
 import './assets/styles/global.scss'
 
 const app = createApp(App)
@@ -30,7 +30,7 @@ setUnauthorizedHandler(() => {
   auth.clearSession()
   const current = router.currentRoute.value
   // 冷启动带着上次的过期 token 或从未登录过：都不弹“登录已过期”，只静默跳登录
-  if (hadSession && !wasBooting) ElMessage.warning('登录已过期，请重新登录')
+  if (hadSession && !wasBooting) notify.warning('登录已过期，请重新登录')
   if (current.name !== 'login') {
     void router.push({ name: 'login', query: { redirect: current.fullPath } })
   }
@@ -47,7 +47,7 @@ function showGlobalError(err: unknown, fallback: string): void {
   const now = Date.now()
   if (now - lastGlobalErrorAt < 5000) return
   lastGlobalErrorAt = now
-  ElMessage.error(errorMessage(err, fallback))
+  notify.error(err, fallback)
 }
 
 app.config.errorHandler = (err) => {

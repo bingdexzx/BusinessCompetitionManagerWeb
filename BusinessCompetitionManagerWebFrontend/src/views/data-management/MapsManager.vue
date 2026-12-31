@@ -1010,7 +1010,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- 基础数据行/画布事件字段动态变化，逐字段建模收益低 */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Refresh, Upload } from "@element-plus/icons-vue";
 import { UI_COLORS } from "@/utils/themeColors";
 import { createRegion, deleteRegion, getRegionMapOverview } from "@/api";
@@ -1043,7 +1044,6 @@ import { confirmDeleteWithImpact } from "@/utils/deleteConfirm";
 import { useAuthStore } from "@/stores/auth";
 import { useMapBackgroundLoader } from "@/composables/useMapBackgroundLoader";
 import MobileCards from "@/components/common/MobileCards.vue";
-import { errorMessage } from "@/utils/errors";
 import { formatDateTime } from "@/utils/format";
 import { useResourceRefresh } from "@/composables/useNotifications";
 import {
@@ -1168,13 +1168,13 @@ async function loadRegionsFromServer() {
     regions.value = names;
     regionIdMap.value = map;
   } catch (err) {
-    ElMessage.error(errorMessage(err, "区域列表加载失败"));
+    notify.error(err, "区域列表加载失败");
   }
 }
 
 function openRegionCreate() {
   if (!props.cid) {
-    ElMessage.warning("请先在「比赛列表」中选择一个比赛");
+    notify.warning("请先在「比赛列表」中选择一个比赛");
     return;
   }
   newRegionName.value = "";
@@ -1187,25 +1187,25 @@ async function addRegion() {
   if (!valid) return;
   const name = newRegionName.value.trim();
   if (regions.value.includes(name)) {
-    ElMessage.warning("区域名称已存在");
+    notify.warning("区域名称已存在");
     return;
   }
   try {
     await createRegion(props.cid, { name, description: "" });
     computeIsolation();
     await loadRegionsFromServer();
-    ElMessage.success("区域已新建");
+    notify.success("区域已新建");
     newRegionName.value = "";
     regionDialogVisible.value = false;
   } catch (err) {
-    ElMessage.error(errorMessage(err, "新建区域失败"));
+    notify.error(err, "新建区域失败");
   }
 }
 
 async function removeRegion(name: string) {
   const id = regionIdMap.value.get(name);
   if (!id) {
-    ElMessage.warning("该区域由地图节点定义，请在地图节点上移除其所属区域");
+    notify.warning("该区域由地图节点定义，请在地图节点上移除其所属区域");
     return;
   }
   try {
@@ -1221,9 +1221,9 @@ async function removeRegion(name: string) {
     await deleteRegion(props.cid, id);
     computeIsolation();
     await loadRegionsFromServer();
-    ElMessage.success("区域已删除");
+    notify.success("区域已删除");
   } catch (err) {
-    ElMessage.error(errorMessage(err, "删除区域失败"));
+    notify.error(err, "删除区域失败");
   }
 }
 
@@ -1305,7 +1305,7 @@ const materialsSummary = computed(() => {
 
 function openMapImport() {
   if (!props.cid) {
-    ElMessage.warning("请先在「比赛列表」中选择一个比赛");
+    notify.warning("请先在「比赛列表」中选择一个比赛");
     return;
   }
   importFile.value = null;
@@ -1324,7 +1324,7 @@ function onMapFileSelected(e: Event) {
   if (file) {
     const lower = file.name.toLowerCase();
     if (!lower.endsWith(".zip") && !lower.endsWith(".qgz")) {
-      ElMessage.warning("请选择 QGIS 地图压缩包（.zip）或 .qgz 工程文件");
+      notify.warning("请选择 QGIS 地图压缩包（.zip）或 .qgz 工程文件");
       input.value = "";
       return;
     }
@@ -1342,7 +1342,7 @@ async function confirmMapImport() {
       replace: importReplace.value,
     });
     importReport.value = report;
-    ElMessage.success(
+    notify.success(
       `导入完成：新增节点 ${report.nodesCreated}、边 ${report.edgesCreated}、区域 ${report.regions}`,
     );
     await loadData();
@@ -1350,7 +1350,7 @@ async function confirmMapImport() {
     await loadBackground();
     recomputeBBoxIfAuto();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "导入失败"));
+    notify.error(err, "导入失败");
   } finally {
     importingMap.value = false;
   }
@@ -1400,7 +1400,7 @@ const edgeCreateRules = {
 
 function toggleConnect() {
   if (!props.cid) {
-    ElMessage.warning("请先在「比赛列表」中选择一个比赛");
+    notify.warning("请先在「比赛列表」中选择一个比赛");
     return;
   }
   connectMode.value = !connectMode.value;
@@ -1419,11 +1419,11 @@ async function confirmCreateEdge() {
       distance: edgeCreateForm.distance,
       pathTypeId: edgeCreateForm.pathTypeId,
     });
-    ElMessage.success("路径已创建");
+    notify.success("路径已创建");
     edgeCreateDialogVisible.value = false;
     await loadData();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   }
 }
 
@@ -1742,7 +1742,7 @@ async function confirmWithImpact(
     const detail = refs.length
       ? `（被 ${refs.map((r) => `${r.label} ${r.count} 条`).join("、")} 引用）`
       : "";
-    ElMessage.error(`「${name}」正在被引用，无法删除${detail}`);
+    notify.error(`「${name}」正在被引用，无法删除${detail}`);
     return false;
   }
   try {
@@ -2049,7 +2049,7 @@ function onNodeClick(node: MapNode): void {
     return;
   }
   if (!isNavSelectable(node)) {
-    ElMessage.info("该节点不参与导航，请选择公路/铁路/航空/水运上的节点");
+    notify.info("该节点不参与导航，请选择公路/铁路/航空/水运上的节点");
     return;
   }
   selectNode(node);
@@ -2654,7 +2654,7 @@ async function ensureLayerFeatures(name: string): Promise<void> {
       [name]: geometry.features || [],
     };
   } catch (err) {
-    ElMessage.error(errorMessage(err, `面图层「${name}」加载失败`));
+    notify.error(err, `面图层「${name}」加载失败`);
   } finally {
     layerFeaturesLoading.delete(name);
   }
@@ -2839,7 +2839,7 @@ async function loadData() {
     // 节点就绪即锚定背景框，与图片加载解耦，避免重进界面错位
     recomputeBBoxIfAuto();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   } finally {
     loading.value = false;
   }
@@ -3137,11 +3137,11 @@ function selectNode(node: MapNode) {
   if (connectMode.value) {
     if (!connectFrom.value) {
       connectFrom.value = node;
-      ElMessage.info(`已选择起点：${node.name}，请点击终点`);
+      notify.info(`已选择起点：${node.name}，请点击终点`);
       return;
     }
     if (connectFrom.value.id === node.id) {
-      ElMessage.warning("不能连接自身");
+      notify.warning("不能连接自身");
       return;
     }
     pendingFrom = connectFrom.value;
@@ -3200,7 +3200,7 @@ async function handleNodeDragEnd(node: MapNode) {
     const pos = nodePos(node);
     grp.x(pos.x);
     grp.y(pos.y);
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   } finally {
     const next = { ...dragPos.value };
     delete next[node.id];
@@ -3218,11 +3218,11 @@ async function deleteNode() {
   if (!ok) return;
   try {
     await mapNodeApi.remove(props.cid, node.id);
-    ElMessage.success("节点已删除");
+    notify.success("节点已删除");
     selectedNode.value = null;
     loadData();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   }
 }
 
@@ -3238,10 +3238,10 @@ async function saveNode() {
       x: nodeForm.x,
       y: nodeForm.y,
     });
-    ElMessage.success("节点已更新");
+    notify.success("节点已更新");
     loadData();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   } finally {
     savingNode.value = false;
   }
@@ -3263,11 +3263,11 @@ async function deleteEdge() {
   if (!ok) return;
   try {
     await mapEdgeApi.remove(props.cid, edge.id);
-    ElMessage.success("路径已删除");
+    notify.success("路径已删除");
     selectedEdge.value = null;
     loadData();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   }
 }
 
@@ -3280,10 +3280,10 @@ async function saveEdge() {
       distance: edgeForm.distance,
       pathTypeId: edgeForm.pathTypeId,
     });
-    ElMessage.success("路径已更新");
+    notify.success("路径已更新");
     loadData();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   } finally {
     savingEdge.value = false;
   }
@@ -3291,7 +3291,7 @@ async function saveEdge() {
 
 function openCreateDialog() {
   if (!props.cid) {
-    ElMessage.warning("请先在「比赛列表」中选择一个比赛");
+    notify.warning("请先在「比赛列表」中选择一个比赛");
     return;
   }
   createDialogVisible.value = true;
@@ -3299,7 +3299,7 @@ function openCreateDialog() {
 
 function openCreateAtContext() {
   if (!props.cid) {
-    ElMessage.warning("请先在「比赛列表」中选择一个比赛");
+    notify.warning("请先在「比赛列表」中选择一个比赛");
     return;
   }
   contextMenu.visible = false;
@@ -3330,11 +3330,11 @@ async function handleCreateNode() {
         x: isGeo.value ? stored.x : Math.round(stored.x),
         y: isGeo.value ? stored.y : Math.round(stored.y),
       });
-      ElMessage.success("节点已创建");
+      notify.success("节点已创建");
       createDialogVisible.value = false;
       loadData();
     } catch (err) {
-      ElMessage.error(errorMessage(err, "操作失败"));
+      notify.error(err, "操作失败");
     } finally {
       creatingNode.value = false;
     }
@@ -3382,7 +3382,7 @@ function fitCanvas() {
 
 function openNodeTypeCreate() {
   if (!props.cid) {
-    ElMessage.warning("请先在「比赛列表」中选择一个比赛");
+    notify.warning("请先在「比赛列表」中选择一个比赛");
     return;
   }
   nodeTypeIsEdit.value = false;
@@ -3422,11 +3422,11 @@ async function handleSaveNodeType() {
       } else {
         await mapNodeTypeApi.create(props.cid, body);
       }
-      ElMessage.success(nodeTypeIsEdit.value ? "节点类型已更新" : "节点类型已创建");
+      notify.success(nodeTypeIsEdit.value ? "节点类型已更新" : "节点类型已创建");
       nodeTypeDialogVisible.value = false;
       loadData();
     } catch (err) {
-      ElMessage.error(errorMessage(err, "操作失败"));
+      notify.error(err, "操作失败");
     } finally {
       saveNodeTypeLoading.value = false;
     }
@@ -3442,16 +3442,16 @@ async function deleteNodeType(row: NodeType) {
   if (!ok) return;
   try {
     await mapNodeTypeApi.remove(props.cid, row.id);
-    ElMessage.success("节点类型已删除");
+    notify.success("节点类型已删除");
     loadData();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   }
 }
 
 function openPathTypeCreate() {
   if (!props.cid) {
-    ElMessage.warning("请先在「比赛列表」中选择一个比赛");
+    notify.warning("请先在「比赛列表」中选择一个比赛");
     return;
   }
   pathTypeIsEdit.value = false;
@@ -3491,11 +3491,11 @@ async function handleSavePathType() {
       } else {
         await pathTypeApi.create(props.cid, body);
       }
-      ElMessage.success(pathTypeIsEdit.value ? "路径类型已更新" : "路径类型已创建");
+      notify.success(pathTypeIsEdit.value ? "路径类型已更新" : "路径类型已创建");
       pathTypeDialogVisible.value = false;
       loadData();
     } catch (err) {
-      ElMessage.error(errorMessage(err, "操作失败"));
+      notify.error(err, "操作失败");
     } finally {
       savePathTypeLoading.value = false;
     }
@@ -3511,10 +3511,10 @@ async function deletePathType(row: PathType) {
   if (!ok) return;
   try {
     await pathTypeApi.remove(props.cid, row.id);
-    ElMessage.success("路径类型已删除");
+    notify.success("路径类型已删除");
     loadData();
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   }
 }
 
@@ -3556,7 +3556,7 @@ const bgLoader = useMapBackgroundLoader({
   onFailed: () => {
     backgroundImage.value = null;
     bgBBox.value = null;
-    ElMessage.error("背景图加载失败");
+    notify.error("背景图加载失败");
   },
 });
 
@@ -3668,17 +3668,17 @@ async function loadBackground() {
     applyBackgroundMeta(meta && meta.url ? meta : null);
   } catch (err) {
     applyBackgroundMeta(null);
-    ElMessage.error(errorMessage(err, "背景图加载失败"));
+    notify.error(err, "背景图加载失败");
   }
 }
 
 function openBgUrlDialog() {
   if (!props.cid) {
-    ElMessage.warning("请先在「比赛列表」中选择一个比赛");
+    notify.warning("请先在「比赛列表」中选择一个比赛");
     return;
   }
   if (!canEdit.value) {
-    ElMessage.warning("无权操作地图背景");
+    notify.warning("无权操作地图背景");
     return;
   }
   bgFile.value = null;
@@ -3710,21 +3710,21 @@ async function confirmBackground() {
   const file = bgFile.value;
   const url = bgUrlInput.value.trim();
   if (!file && !url) {
-    ElMessage.warning("请选择图片文件或粘贴图片 URL");
+    notify.warning("请选择图片文件或粘贴图片 URL");
     return;
   }
   if (!file && !/^https?:\/\//i.test(url) && !url.startsWith("data:image/")) {
-    ElMessage.warning("图片 URL 需以 http(s):// 或 data:image/ 开头");
+    notify.warning("图片 URL 需以 http(s):// 或 data:image/ 开头");
     return;
   }
   uploadingBg.value = true;
   try {
     const meta = await saveMapBackground(props.cid, file ? { file } : { url, transform: null });
     applyBackgroundMeta(meta && meta.url ? meta : null);
-    ElMessage.success("地图背景已更新");
+    notify.success("地图背景已更新");
     bgUrlDialogVisible.value = false;
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   } finally {
     uploadingBg.value = false;
   }
@@ -3744,9 +3744,9 @@ async function clearBackground() {
   try {
     await deleteMapBackground(props.cid);
     applyBackgroundMeta(null);
-    ElMessage.success("地图背景已清除");
+    notify.success("地图背景已清除");
   } catch (err) {
-    ElMessage.error(errorMessage(err, "操作失败"));
+    notify.error(err, "操作失败");
   }
 }
 
@@ -3857,7 +3857,7 @@ async function persistTransform() {
     const saved = await updateMapBackgroundTransform(props.cid, t);
     backgroundMeta.value = saved && saved.url ? saved : meta;
   } catch (err) {
-    ElMessage.error(errorMessage(err, "背景变换保存失败"));
+    notify.error(err, "背景变换保存失败");
   }
 }
 

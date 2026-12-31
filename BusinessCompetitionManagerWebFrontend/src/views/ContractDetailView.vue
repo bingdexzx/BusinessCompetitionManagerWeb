@@ -3,7 +3,8 @@ import { computed, h, onMounted, ref, watch } from 'vue'
 import ContractComparison from '@/components/ContractComparison.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import {
   confirmContract,
   deleteContract,
@@ -109,7 +110,7 @@ async function load(): Promise<void> {
   } catch (e) {
     if (sequence !== loadSequence) return
     loadError.value = errorMessage(e, '加载失败')
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   } finally {
     if (sequence === loadSequence) loading.value = false
     if (sequence === loadSequence) loaded.value = true
@@ -129,7 +130,7 @@ async function loadEffects(): Promise<void> {
     if (sequence === loadEffectsSequence) effects.value = result
   } catch (e) {
     if (sequence !== loadEffectsSequence) return
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   } finally {
     if (sequence === loadEffectsSequence) effectsLoading.value = false
   }
@@ -413,7 +414,7 @@ async function runAction(action: () => Promise<unknown>, success: string, refres
   actionLoading.value = true
   try {
     await action()
-    ElMessage.success(success)
+    notify.success(success)
     await load()
     await loadEffects()
     await loadLedger()
@@ -422,7 +423,7 @@ async function runAction(action: () => Promise<unknown>, success: string, refres
     if (check) {
       showCheckFailure(check)
     } else {
-      ElMessage.error(errorMessage(e, '操作失败'))
+      notify.error(e, '操作失败')
     }
     if (refreshOnError) await load()
   } finally {
@@ -502,10 +503,10 @@ async function removeContract(): Promise<void> {
   actionLoading.value = true
   try {
     await deleteContract(props.cid, Number(props.id), version)
-    ElMessage.success('合同已删除')
+    notify.success('合同已删除')
     void router.push(`/competitions/${props.cid}/contracts`)
   } catch (e) {
-    ElMessage.error(errorMessage(e, '删除失败'))
+    notify.error(e, '删除失败')
   } finally {
     actionLoading.value = false
   }
@@ -520,7 +521,7 @@ function openModifyDialog(): void {
 }
 function submitModifyRequest(): void {
   if (!modifyReason.value.trim()) {
-    ElMessage.warning('请填写修改原因')
+    notify.warning('请填写修改原因')
     return
   }
   showModifyDialog.value = false
@@ -557,9 +558,9 @@ async function previewImpact() {
   try {
     const preview = await getTerminationPreview(props.cid, Number(props.id))
     if (preview.actionVersion === version && contract.value?.actionVersion === version) return preview
-    ElMessage.warning('合同已更新，请重新核对')
+    notify.warning('合同已更新，请重新核对')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '无法试算回滚影响'))
+    notify.error(error, '无法试算回滚影响')
   }
   await load()
   return null
@@ -582,13 +583,13 @@ async function openReview(mode: ReviewMode, action: 'approve' | 'reject') {
 }
 function submitReview(): void {
   if (reviewImpact.value?.negativeImpact && !negativeConfirmed.value) {
-    ElMessage.warning('请先确认负余额风险')
+    notify.warning('请先确认负余额风险')
     return
   }
   const version = reviewVersion.value
   if (!version || version !== contract.value?.actionVersion) {
     showReviewDialog.value = false
-    ElMessage.warning('审批内容已变更，请重新核对')
+    notify.warning('审批内容已变更，请重新核对')
     return
   }
   const cid = props.cid
@@ -677,7 +678,7 @@ const optionalRoles = computed(() => new Set(
 ))
 function openChangesDialog(mode: 'changes' | 'draft' = 'changes'): void {
   if (!schemaForContract.value) {
-    ElMessage.error('无法加载合同原版本的字段定义，请核对比赛包')
+    notify.error('无法加载合同原版本的字段定义，请核对比赛包')
     return
   }
   changesMode.value = mode
@@ -802,7 +803,7 @@ function submitChanges(): void {
     if (f.kind === 'number') {
       const value = editNumbers.value[f.key]
       if (value === undefined || value === null) {
-        ElMessage.warning(`请输入「${label}」`)
+        notify.warning(`请输入「${label}」`)
         return
       }
       inputs[f.key] = value
@@ -812,7 +813,7 @@ function submitChanges(): void {
       const id = editRefs.value[f.key]
       if (!isValidSelectionId(id)) {
         if (f.optional) continue
-        ElMessage.warning(`请选择「${label}」`)
+        notify.warning(`请选择「${label}」`)
         return
       }
       inputs[f.key] = {
@@ -823,16 +824,16 @@ function submitChanges(): void {
       const rows = editLists.value[f.key] ?? []
       if (!rows.length) {
         if (f.optional) continue
-        ElMessage.warning(`请添加「${label}」`)
+        notify.warning(`请添加「${label}」`)
         return
       }
       for (const row of rows) {
         if (!isValidSelectionId(row.id)) {
-          ElMessage.warning(`「${label}」有未选择${f.itemLabel || '明细'}的行`)
+          notify.warning(`「${label}」有未选择${f.itemLabel || '明细'}的行`)
           return
         }
         if (row.quantity == null || !Number.isFinite(row.quantity) || row.quantity <= 0) {
-          ElMessage.warning(`「${label}」的数量必须大于 0`)
+          notify.warning(`「${label}」的数量必须大于 0`)
           return
         }
       }
@@ -847,32 +848,32 @@ function submitChanges(): void {
     } else if (f.kind === 'json') {
       const raw = (editJsons.value[f.key] ?? '').trim()
       if (!raw) {
-        ElMessage.warning(`请输入「${label}」`)
+        notify.warning(`请输入「${label}」`)
         return
       }
       try {
         inputs[f.key] = JSON.parse(raw)
       } catch {
-        ElMessage.warning(`字段「${label}」不是合法 JSON`)
+        notify.warning(`字段「${label}」不是合法 JSON`)
         return
       }
     } else {
       const value = (editTexts.value[f.key] ?? '').trim()
       if (!value) {
-        ElMessage.warning(`请输入「${label}」`)
+        notify.warning(`请输入「${label}」`)
         return
       }
       inputs[f.key] = value
     }
   }
   if (editVersion.value !== contract.value?.actionVersion) {
-    ElMessage.warning('合同已更新，请重新打开并核对后提交')
+    notify.warning('合同已更新，请重新打开并核对后提交')
     return
   }
   const actionVersion = editVersion.value
   const parties = editParties.value.filter(p => p.companyId)
   if (!parties.length || editParties.value.some(p => !p.companyId && !optionalRoles.value.has(p.role))) {
-    ElMessage.warning('请选择必填参与方')
+    notify.warning('请选择必填参与方')
     return
   }
   if (changesMode.value === 'draft') {

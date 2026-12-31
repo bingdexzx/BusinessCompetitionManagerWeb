@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { getStockAutoAdvance, setStockAutoAdvance, type StockAutoAdvance } from '@/api'
 import { errorMessage } from '@/utils/errors'
 import { useResourceChanged } from './useNotifications'
@@ -58,10 +58,10 @@ export function useStockAutoAdvance(cid: () => string | null, sync: () => void) 
       const data = await setStockAutoAdvance(id, start, start ? interval.value : undefined)
       if (request !== version) return
       apply(data)
-      ElMessage.success(start ? '已开启自动推进' : '已停止自动推进')
+      notify.success(start ? '已开启自动推进' : '已停止自动推进')
     } catch (e) {
       if (request !== version) return
-      ElMessage.error(errorMessage(e, '操作失败'))
+      notify.error(e, '操作失败')
       saving.value = false
       void refresh()
     } finally {

@@ -2,7 +2,8 @@
 import { computed, h, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import type { FormInstance, FormRules, UploadFile } from 'element-plus'
 import {
   Calendar, CopyDocument, DataAnalysis, Document, Edit, Plus, Tickets, UploadFilled, User,
@@ -114,9 +115,9 @@ async function doTransition(action: NextAction): Promise<void> {
   }
   try {
     competition.value = await api.transitionCompetition(props.cid, action.target)
-    ElMessage.success(`比赛已推进至「${statusText(action.target)}」`)
+    notify.success(`比赛已推进至「${statusText(action.target)}」`)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   }
 }
 
@@ -132,7 +133,7 @@ async function doRollback(target: string): Promise<void> {
   try {
     summary = await api.getRollbackSummary(cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '无法读取回退前的数据概况，请重试'))
+    notify.error(err, '无法读取回退前的数据概况，请重试')
     return
   }
   if (props.cid !== cid) return
@@ -157,9 +158,9 @@ async function doRollback(target: string): Promise<void> {
     const updated = await api.rollbackCompetition(cid, target, note)
     if (props.cid !== cid) return
     competition.value = updated
-    ElMessage.success(`比赛已回退至「${statusText(target)}」`)
+    notify.success(`比赛已回退至「${statusText(target)}」`)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '回退失败'))
+    notify.error(err, '回退失败')
   }
 }
 
@@ -177,9 +178,9 @@ async function doCancel(): Promise<void> {
   }
   try {
     competition.value = await api.cancelCompetition(props.cid, note)
-    ElMessage.success('比赛已取消并关闭')
+    notify.success('比赛已取消并关闭')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '取消失败'))
+    notify.error(err, '取消失败')
   }
 }
 const showEdit = ref(false)
@@ -203,16 +204,16 @@ async function onTicketImageSelected(file: UploadFile): Promise<void> {
   const raw = file.raw
   if (!raw) return
   if (!raw.type.startsWith('image/')) {
-    ElMessage.warning('请选择图片文件')
+    notify.warning('请选择图片文件')
     return
   }
   ticketImageUploading.value = true
   try {
     const uploaded = await uploadFileApi(raw)
     editForm.value.ticketImage = uploaded.url
-    ElMessage.success('纪念票图已上传')
+    notify.success('纪念票图已上传')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '上传失败'))
+    notify.error(err, '上传失败')
   } finally {
     ticketImageUploading.value = false
   }
@@ -222,16 +223,16 @@ async function onCoverSelected(file: UploadFile): Promise<void> {
   const raw = file.raw
   if (!raw) return
   if (!raw.type.startsWith('image/')) {
-    ElMessage.warning('请选择图片文件')
+    notify.warning('请选择图片文件')
     return
   }
   coverUploading.value = true
   try {
     const uploaded = await uploadFileApi(raw)
     editForm.value.coverImage = uploaded.url
-    ElMessage.success('封面图已上传')
+    notify.success('封面图已上传')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '上传失败'))
+    notify.error(err, '上传失败')
   } finally {
     coverUploading.value = false
   }
@@ -260,7 +261,7 @@ async function openEdit(): Promise<void> {
   try {
     firms.value = await api.getFirms()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     firmsLoading.value = false
   }
@@ -281,10 +282,10 @@ async function submitEdit(): Promise<void> {
       hostFirmIds: editForm.value.hostFirmIds,
       location: editForm.value.location.trim() || undefined,
     })
-    ElMessage.success('比赛信息已更新')
+    notify.success('比赛信息已更新')
     showEdit.value = false
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     editing.value = false
   }
@@ -317,10 +318,10 @@ async function approveChange(row: PackageChangeRequest): Promise<void> {
   }
   try {
     await api.approvePackageChangeRequest(props.cid, row.id)
-    ElMessage.success('已批准，后台导入中；完成前比赛写入暂停')
+    notify.success('已批准，后台导入中；完成前比赛写入暂停')
     await loadChangeRequests()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '审批失败'))
+    notify.error(err, '审批失败')
   }
 }
 async function rejectChange(row: PackageChangeRequest): Promise<void> {
@@ -338,16 +339,16 @@ async function rejectChange(row: PackageChangeRequest): Promise<void> {
   }
   try {
     await api.rejectPackageChangeRequest(props.cid, row.id, note)
-    ElMessage.success('已拒绝该规则变更')
+    notify.success('已拒绝该规则变更')
     await loadChangeRequests()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   }
 }
 function handleFileChange(file: UploadFile): void {
   const raw = file.raw ?? null
   if (raw && !raw.name.toLowerCase().endsWith('.zip')) {
-    ElMessage.warning('仅支持 .zip 比赛包')
+    notify.warning('仅支持 .zip 比赛包')
     uploadFile.value = null
     return
   }
@@ -357,11 +358,11 @@ function handleFileChange(file: UploadFile): void {
 function handleFileExceed(files: File[]): void {
   const raw = files[0] ?? null
   if (raw && !raw.name.toLowerCase().endsWith('.zip')) {
-    ElMessage.warning('仅支持 .zip 比赛包')
+    notify.warning('仅支持 .zip 比赛包')
     return
   }
   uploadFile.value = raw
-  if (raw) ElMessage.info(`已选择：${raw.name}`)
+  if (raw) notify.info(`已选择：${raw.name}`)
 }
 function handleFileRemove(): void {
   uploadFile.value = null
@@ -372,7 +373,7 @@ const importMessage = ref('')
 async function doImport(): Promise<void> {
   const file = uploadFile.value
   if (!file) {
-    ElMessage.warning('请先选择比赛包 .zip 文件')
+    notify.warning('请先选择比赛包 .zip 文件')
     return
   }
   importing.value = true
@@ -382,7 +383,7 @@ async function doImport(): Promise<void> {
     try {
       const result = await api.importCompetitionPackageAsync(props.cid, file)
       if ('request' in result) {
-        ElMessage.success('比赛进行中，已提交规则变更审批')
+        notify.success('比赛进行中，已提交规则变更审批')
         await loadChangeRequests()
         uploadFile.value = null
         return
@@ -393,13 +394,13 @@ async function doImport(): Promise<void> {
         importMessage.value = current.message || current.statusLabel
       })
       if (finalJob.status === 'FAILED') {
-        ElMessage.error(finalJob.error || '后台导入失败')
+        notify.error(finalJob.error || '后台导入失败')
       } else {
-        ElMessage.success('比赛包导入成功')
+        notify.success('比赛包导入成功')
       }
       await Promise.all([loadCompetition(), loadPackages()])
     } catch (e) {
-      ElMessage.error(errorMessage(e, '导入失败'))
+      notify.error(e, '导入失败')
     } finally {
       importing.value = false
       importMessage.value = ''
@@ -410,7 +411,7 @@ async function doImport(): Promise<void> {
   try {
     const result = await api.importCompetitionPackage(props.cid, file)
     if ('request' in result) {
-      ElMessage.success('比赛进行中，已提交规则变更审批')
+      notify.success('比赛进行中，已提交规则变更审批')
       await loadChangeRequests()
       uploadFile.value = null
       return
@@ -418,15 +419,15 @@ async function doImport(): Promise<void> {
     const record = result
     activeReport.value = record.report
     if (record.status === 'SUCCESS') {
-      ElMessage.success('比赛包导入成功')
+      notify.success('比赛包导入成功')
       await Promise.all([loadCompetition(), loadPackages()])
     } else {
-      ElMessage.error('比赛包导入失败：请查看导入报告')
+      notify.error('比赛包导入失败：请查看导入报告')
       await loadPackages()
     }
     uploadFile.value = null
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   } finally {
     importing.value = false
   }
@@ -436,7 +437,7 @@ async function loadPackages(): Promise<void> {
   try {
     packages.value = await api.getCompetitionPackages(props.cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     packagesLoading.value = false
   }
@@ -472,7 +473,7 @@ async function loadMembers(): Promise<void> {
   try {
     members.value = await api.getCompetitionMembers(props.cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     membersLoading.value = false
   }
@@ -480,7 +481,7 @@ async function loadMembers(): Promise<void> {
 async function submitAssign(): Promise<void> {
   const username = assignForm.value.username.trim()
   if (!username) {
-    ElMessage.warning('请输入用户名')
+    notify.warning('请输入用户名')
     return
   }
   assigning.value = true
@@ -490,11 +491,11 @@ async function submitAssign(): Promise<void> {
       identity: assignForm.value.identity,
       managedCompanies: parseCompanies(assignForm.value.managedCompanies),
     })
-    ElMessage.success('成员已指派')
+    notify.success('成员已指派')
     showAssign.value = false
     await loadMembers()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     assigning.value = false
   }
@@ -518,11 +519,11 @@ async function submitEditMember(): Promise<void> {
       managedCompanies: parseCompanies(editMemberForm.value.managedCompanies),
       isActive: editMemberForm.value.isActive,
     })
-    ElMessage.success('成员信息已更新')
+    notify.success('成员信息已更新')
     showEditMember.value = false
     await loadMembers()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     editingMember.value = false
   }
@@ -542,7 +543,7 @@ async function loadInvites(): Promise<void> {
   try {
     invites.value = await api.getInviteCodes(props.cid)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     invitesLoading.value = false
   }
@@ -556,11 +557,11 @@ async function submitCreateInvite(): Promise<void> {
       validDays: inviteForm.value.validDays,
       note: inviteForm.value.note.trim() || undefined,
     })
-    ElMessage.success(`激活码已生成：${invite.code}`)
+    notify.success(`激活码已生成：${invite.code}`)
     showCreateInvite.value = false
     await loadInvites()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     creatingInvite.value = false
   }
@@ -568,16 +569,16 @@ async function submitCreateInvite(): Promise<void> {
 async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text)
-    ElMessage.success('内容已复制到剪贴板')
+    notify.success('内容已复制到剪贴板')
   } catch {
-    ElMessage.error('复制失败：请手动复制')
+    notify.error('复制失败：请手动复制')
   }
 }
 function quickLink(path: string): void {
   void router.push(`/competitions/${props.cid}${path}`)
 }
 const missing = ref(false)
-// 加载失败就地提示并支持重试（ElMessage 同时保留）
+// 加载失败就地提示并支持重试
 const loadError = ref('')
 async function loadCompetition(): Promise<void> {
   loading.value = true
@@ -595,7 +596,6 @@ async function loadCompetition(): Promise<void> {
     }
     const message = errorMessage(err, '加载失败')
     loadError.value = message
-    ElMessage.error(message)
   } finally {
     loading.value = false
   }

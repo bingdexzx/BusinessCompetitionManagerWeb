@@ -579,7 +579,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Download, Plus, Upload } from '@element-plus/icons-vue'
 import * as echarts from 'echarts/core'
 import { GraphChart } from 'echarts/charts'
@@ -765,7 +766,7 @@ async function loadTypes(preferId?: number | null) {
       detail.value = null
     }
   } catch (error) {
-    ElMessage.error(errorMessage(error, '加载数据类型失败'))
+    notify.error(error, '加载数据类型失败')
   } finally {
     loadingTypes.value = false
   }
@@ -775,7 +776,7 @@ async function loadDetail(id: number) {
   try {
     detail.value = await dataModelApi.getType(props.cid, id)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '加载类型详情失败'))
+    notify.error(error, '加载类型详情失败')
   }
 }
 
@@ -1010,7 +1011,7 @@ function openEditType() {
 }
 async function handleSaveType() {
   if (!typeForm.name.trim()) {
-    ElMessage.warning('请填写类型名称')
+    notify.warning('请填写类型名称')
     return
   }
   saving.value = true
@@ -1030,10 +1031,10 @@ async function handleSaveType() {
       })
     }
     typeDialogVisible.value = false
-    ElMessage.success('类型已保存')
+    notify.success('类型已保存')
     await loadTypes(saved.id)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '保存类型失败'))
+    notify.error(error, '保存类型失败')
   } finally {
     saving.value = false
   }
@@ -1051,12 +1052,12 @@ async function handleDeleteType() {
   }
   try {
     await dataModelApi.deleteType(props.cid, detail.value.id)
-    ElMessage.success('类型已删除')
+    notify.success('类型已删除')
     detail.value = null
     selectedTypeId.value = null
     await loadTypes(null)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '删除类型失败'))
+    notify.error(error, '删除类型失败')
   }
 }
 
@@ -1065,11 +1066,11 @@ async function handlePublish() {
   publishing.value = true
   try {
     const result = await dataModelApi.publishType(props.cid, detail.value.id)
-    ElMessage.success(`校验通过，已发布结构版本 v${result.schemaVersion}`)
+    notify.success(`校验通过，已发布结构版本 v${result.schemaVersion}`)
     await loadDetail(detail.value.id)
     await loadTypes(detail.value.id)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '发布失败'))
+    notify.error(error, '发布失败')
   } finally {
     publishing.value = false
   }
@@ -1102,9 +1103,9 @@ async function handleExportConfig(): Promise<void> {
       }),
       configDownloadName(),
     )
-    ElMessage.success('数据建模配置已导出')
+    notify.success('数据建模配置已导出')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '导出配置失败'))
+    notify.error(error, '导出配置失败')
   } finally {
     exportingConfig.value = false
   }
@@ -1209,10 +1210,10 @@ async function submitConfigImport(): Promise<void> {
     configImportReport.value = report
     typeKeyword.value = ''
     await loadTypes(selectedTypeId.value)
-    ElMessage.success('数据建模配置已导入')
+    notify.success('数据建模配置已导入')
   } catch (error) {
     configImportError.value = errorMessage(error, '导入配置失败')
-    ElMessage.error(configImportError.value)
+    notify.error(configImportError.value)
   } finally {
     importingConfig.value = false
   }
@@ -1236,9 +1237,9 @@ async function handleExportData(): Promise<void> {
       }),
       dataDownloadName(),
     )
-    ElMessage.success('数据文件（含记录与关系）已导出')
+    notify.success('数据文件（含记录与关系）已导出')
   } catch (error) {
-    ElMessage.error(errorMessage(error, '导出数据失败'))
+    notify.error(error, '导出数据失败')
   } finally {
     exportingData.value = false
   }
@@ -1344,13 +1345,13 @@ async function submitDataImport(): Promise<void> {
     typeKeyword.value = ''
     await loadTypes(selectedTypeId.value)
     if (report.errors.length || report.typesMissing.length) {
-      ElMessage.warning('数据文件已导入，但部分条目失败，请查看报告')
+      notify.warning('数据文件已导入，但部分条目失败，请查看报告')
     } else {
-      ElMessage.success('数据文件已导入')
+      notify.success('数据文件已导入')
     }
   } catch (error) {
     dataImportError.value = errorMessage(error, '导入数据失败')
-    ElMessage.error(dataImportError.value)
+    notify.error(dataImportError.value)
   } finally {
     importingData.value = false
   }
@@ -1427,14 +1428,14 @@ function parseFieldDefault(): unknown {
 async function handleSaveField() {
   if (!detail.value) return
   if (!fieldForm.name.trim()) {
-    ElMessage.warning('请填写字段名')
+    notify.warning('请填写字段名')
     return
   }
   let defaultValue: unknown
   try {
     defaultValue = parseFieldDefault()
   } catch (error) {
-    ElMessage.warning(errorMessage(error, '默认值不正确'))
+    notify.warning(errorMessage(error, '默认值不正确'))
     return
   }
   const payload: DataFieldPayload = {
@@ -1460,11 +1461,11 @@ async function handleSaveField() {
       await dataModelApi.createField(props.cid, detail.value.id, payload)
     }
     fieldDialogVisible.value = false
-    ElMessage.success('字段已保存')
+    notify.success('字段已保存')
     await loadDetail(detail.value.id)
     await loadTypes(detail.value.id)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '保存字段失败'))
+    notify.error(error, '保存字段失败')
   } finally {
     saving.value = false
   }
@@ -1481,11 +1482,11 @@ async function handleDeleteField(field: DataField) {
   }
   try {
     await dataModelApi.deleteField(props.cid, field.id)
-    ElMessage.success('字段已删除')
+    notify.success('字段已删除')
     if (detail.value) await loadDetail(detail.value.id)
     await loadTypes(selectedTypeId.value)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '删除字段失败'))
+    notify.error(error, '删除字段失败')
   }
 }
 
@@ -1558,11 +1559,11 @@ function buildAttrsSchema() {
 }
 async function handleSaveRelation() {
   if (!relationForm.name.trim()) {
-    ElMessage.warning('请填写关系名称')
+    notify.warning('请填写关系名称')
     return
   }
   if (!relationForm.fromTypeKey || !relationForm.toTypeKey) {
-    ElMessage.warning('请选择来源类型和目标类型')
+    notify.warning('请选择来源类型和目标类型')
     return
   }
   const payload: DataRelationPayload = {
@@ -1584,11 +1585,11 @@ async function handleSaveRelation() {
       await dataModelApi.createRelation(props.cid, payload)
     }
     relationDialogVisible.value = false
-    ElMessage.success('关系已保存')
+    notify.success('关系已保存')
     if (detail.value) await loadDetail(detail.value.id)
     await loadTypes(selectedTypeId.value)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '保存关系失败'))
+    notify.error(error, '保存关系失败')
   } finally {
     saving.value = false
   }
@@ -1605,11 +1606,11 @@ async function handleDeleteRelation(relation: DataRelationType) {
   }
   try {
     await dataModelApi.deleteRelation(props.cid, relation.id)
-    ElMessage.success('关系已删除')
+    notify.success('关系已删除')
     if (detail.value) await loadDetail(detail.value.id)
     await loadTypes(selectedTypeId.value)
   } catch (error) {
-    ElMessage.error(errorMessage(error, '删除关系失败'))
+    notify.error(error, '删除关系失败')
   }
 }
 

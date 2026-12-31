@@ -8,7 +8,8 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { useListOptions } from '@/composables/useListOptions'
 import { loadFiscalYears } from '@/composables/useFiscalYears'
 import {
@@ -104,7 +105,7 @@ async function loadPage(nextPage = page.value): Promise<void> {
   } catch (e) {
     if (sequence !== pageSequence) return
     loadError.value = errorMessage(e, '加载失败')
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   } finally {
     if (sequence === pageSequence) {
       loading.value = false
@@ -404,7 +405,7 @@ async function submitCreate(): Promise<void> {
     .map((p) => ({ role: p.role, companyId: createParties.value[p.role] as number }))
   const managed = auth.memberships.find((m) => String(m.id) === String(props.cid))?.managedCompanies ?? []
   if (!auth.isSuperuser && !parties.some((p) => managed.includes(p.companyId))) {
-    ElMessage.warning('至少一方必须是你所辖的公司，其他方可跨辖区选择')
+    notify.warning('至少一方必须是你所辖的公司，其他方可跨辖区选择')
     return
   }
 
@@ -420,7 +421,7 @@ async function submitCreate(): Promise<void> {
       fiscalYearId: createIsBackfill.value ? (createFiscalYearId.value as number) : undefined,
     })
     showCreate.value = false
-    ElMessage.success(createIsBackfill.value ? '补录合同已创建，待超级管理员审核' : '合同已创建（草稿）')
+    notify.success(createIsBackfill.value ? '补录合同已创建，待超级管理员审核' : '合同已创建（草稿）')
     await loadContracts()
     if (created?.id) openDetail(created)
   } catch (e) {
@@ -428,7 +429,7 @@ async function submitCreate(): Promise<void> {
     if (check) {
       showCheckFailure(check)
     } else {
-      ElMessage.error(errorMessage(e, '保存失败'))
+      notify.error(e, '保存失败')
     }
   } finally {
     creating.value = false
@@ -447,7 +448,7 @@ async function loadBaseData(force = false): Promise<void> {
     companies.value = comps
     fiscalYears.value = fys
   } catch (e) {
-    ElMessage.error(errorMessage(e, '加载失败'))
+    notify.error(e, '加载失败')
   }
 }
 

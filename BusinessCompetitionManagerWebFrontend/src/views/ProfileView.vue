@@ -3,7 +3,7 @@ import { sanitizeMarkup } from '@/utils/sanitize'
 // 个人档案：基本信息 / 参赛获奖记录（电子奖牌） / 我的纪念券
 import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Edit, Medal, Refresh } from '@element-plus/icons-vue'
 import { getMedal, getMyAwards, getMyTickets, getFirms } from '@/api'
 import JoinTicketOverlay from '@/components/competition/JoinTicketOverlay.vue'
@@ -11,7 +11,6 @@ import { uploadFile } from '@/api/filesApi'
 import type { AwardRecord, MedalAsset, MyTicket, Firm } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
-import { errorMessage } from '@/utils/errors'
 import type { TagType } from '@/utils/status'
 import { useResourceRefresh } from '@/composables/useNotifications'
 import { useAuthedImage } from '@/composables/useAuthedImage'
@@ -58,7 +57,7 @@ async function loadFirms(q: string): Promise<void> {
   try {
     firms.value = await getFirms(q || undefined)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     firmsLoading.value = false
   }
@@ -80,20 +79,20 @@ async function onAvatarSelected(event: Event): Promise<void> {
   input.value = ''
   if (!file) return
   if (!file.type.startsWith('image/')) {
-    ElMessage.warning('请选择图片文件')
+    notify.warning('请选择图片文件')
     return
   }
   if (file.size > 5 * 1024 * 1024) {
-    ElMessage.warning('头像不能超过 5MB')
+    notify.warning('头像不能超过 5MB')
     return
   }
   avatarUploading.value = true
   try {
     const uploaded = await uploadFile(file)
     form.avatar = uploaded.url
-    ElMessage.success('头像已上传')
+    notify.success('头像已上传')
   } catch (err) {
-    ElMessage.error(errorMessage(err, '头像上传失败'))
+    notify.error(err, '头像上传失败')
   } finally {
     avatarUploading.value = false
   }
@@ -101,7 +100,7 @@ async function onAvatarSelected(event: Event): Promise<void> {
 async function saveProfile(): Promise<void> {
   const email = form.email.trim()
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    ElMessage.warning('请输入有效的邮箱地址')
+    notify.warning('请输入有效的邮箱地址')
     return
   }
   saving.value = true
@@ -112,10 +111,10 @@ async function saveProfile(): Promise<void> {
       email,
       firmId: form.firmId,
     })
-    ElMessage.success('个人信息已保存')
+    notify.success('个人信息已保存')
     editVisible.value = false
   } catch (err) {
-    ElMessage.error(errorMessage(err, '保存失败'))
+    notify.error(err, '保存失败')
   } finally {
     saving.value = false
   }
@@ -129,7 +128,7 @@ async function loadTickets(): Promise<void> {
   try {
     tickets.value = await getMyTickets()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     ticketsLoading.value = false
   }
@@ -143,7 +142,7 @@ async function loadAwards(): Promise<void> {
   try {
     awards.value = await getMyAwards()
   } catch (err) {
-    ElMessage.error(errorMessage(err, '加载失败'))
+    notify.error(err, '加载失败')
   } finally {
     awardsLoading.value = false
   }
@@ -162,7 +161,7 @@ async function openMedal(row: AwardRecord): Promise<void> {
   try {
     medal.value = await getMedal(row.medalId)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '操作失败'))
+    notify.error(err, '操作失败')
   } finally {
     medalLoading.value = false
   }

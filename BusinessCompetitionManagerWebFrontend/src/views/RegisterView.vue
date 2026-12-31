@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import type { FormInstance, FormRules } from 'element-plus'
 import { WarningFilled } from '@element-plus/icons-vue'
 import * as api from '@/api'
@@ -14,7 +14,7 @@ const auth = useAuthStore()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
-// 服务端失败原因：就地显示在提交按钮上方（ElMessage 同时保留，便于跨页面可见）
+// 服务端失败原因：就地显示在提交按钮上方
 const errorText = ref('')
 
 const form = reactive({
@@ -61,7 +61,7 @@ async function searchFirms(query: string): Promise<void> {
   try {
     firmOptions.value = await api.getFirms(query.trim() || undefined)
   } catch (err) {
-    ElMessage.error(errorMessage(err, '商社搜索失败'))
+    notify.error(err, '商社搜索失败')
   } finally {
     firmsLoading.value = false
   }
@@ -89,14 +89,13 @@ async function onSubmit(): Promise<void> {
       displayName: form.displayName.trim(), // 真实姓名：必填
       firmId: form.firmId,
     })
-    ElMessage.success('注册成功，正在登录…')
+    notify.success('注册成功，正在登录…')
     // 注册成功后自动登录，进入比赛列表
     await auth.login(form.username.trim(), form.password)
     void router.push('/competitions')
   } catch (err) {
     const message = errorMessage(err, '注册失败，请稍后重试')
     errorText.value = message
-    ElMessage.error(message)
   } finally {
     loading.value = false
   }

@@ -95,9 +95,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue';
-import { ElMessage } from "element-plus";
+import { notify } from '@/utils/feedback'
 import { listMapNodes, materialsApi, type BasedataRow } from "@/api/basedataApi";
-import { errorMessage } from "@/utils/errors";
 import { formatNumber, parseJsonObject, parseOriginList } from "./toolUtils";
 
 const props = defineProps<{ cid: string }>();
@@ -193,7 +192,7 @@ async function load() {
     materials.value = res.items ?? [];
     mapNodes.value = await listMapNodes(props.cid);
   } catch (error) {
-    ElMessage.error(errorMessage(error, "加载原料失败"));
+    notify.error(error, "加载原料失败");
   } finally {
     loading.value = false;
   }

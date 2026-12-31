@@ -849,12 +849,19 @@ button:focus-visible,
 
 // ===================== Message (ElMessage) =====================
 .el-message {
+  max-width: min(480px, calc(100vw - 24px));
+  padding: 12px 16px;
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-md);
   border: 1px solid var(--color-border);
   background: var(--surface-raised);
 }
 .el-message .el-message__content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  line-height: 1.55;
+  font-size: var(--font-base);
   color: var(--color-text-primary);
   font-weight: 500;
 }

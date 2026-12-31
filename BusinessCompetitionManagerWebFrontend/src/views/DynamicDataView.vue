@@ -367,14 +367,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import BigNumberInput from '@/components/common/BigNumberInput.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useResourceRefresh } from '@/composables/useNotifications'
-import { errorMessage } from '@/utils/errors'
 import { listMapNodes } from '@/api/basedataApi'
 import { pathTypeApi } from '@/api/mapApi'
 import type { PathTypeRow } from '@/api/mapTypes'
@@ -622,7 +622,7 @@ async function loadTypes() {
   try {
     types.value = (await dataModelApi.listTypes(props.cid)).items
   } catch (error) {
-    ElMessage.error(errorMessage(error, '加载数据类型失败'))
+    notify.error(error, '加载数据类型失败')
   } finally {
     loadingTypes.value = false
   }
@@ -644,7 +644,7 @@ async function loadCurrentType() {
     detail.value = null
     records.value = []
     total.value = 0
-    if (!visibleTypes.value.length) ElMessage.warning('数据类型不存在')
+    if (!visibleTypes.value.length) notify.warning('数据类型不存在')
     return
   }
   try {
@@ -654,7 +654,7 @@ async function loadCurrentType() {
     page.value = 1
     await loadRecords()
   } catch (error) {
-    ElMessage.error(errorMessage(error, '加载数据失败'))
+    notify.error(error, '加载数据失败')
   }
 }
 
@@ -670,7 +670,7 @@ async function loadRecords() {
     records.value = result.items
     total.value = result.total
   } catch (error) {
-    ElMessage.error(errorMessage(error, '加载记录失败'))
+    notify.error(error, '加载记录失败')
   } finally {
     loadingRecords.value = false
   }
@@ -802,7 +802,7 @@ async function saveRecord() {
       }
     }
   } catch {
-    ElMessage.warning('列表/JSON 字段需要填写合法 JSON')
+    notify.warning('列表/JSON 字段需要填写合法 JSON')
     return
   }
   savingRecord.value = true
@@ -819,11 +819,11 @@ async function saveRecord() {
       })
     }
     recordDialogVisible.value = false
-    ElMessage.success('记录已保存')
+    notify.success('记录已保存')
     await loadRecords()
     await loadTypes()
   } catch (error) {
-    ElMessage.error(errorMessage(error, '保存记录失败'))
+    notify.error(error, '保存记录失败')
   } finally {
     savingRecord.value = false
   }
@@ -840,12 +840,12 @@ async function handleDeleteRecord(record: DataRecord) {
   }
   try {
     await dataModelApi.deleteRecord(props.cid, record.id)
-    ElMessage.success('记录已删除')
+    notify.success('记录已删除')
     if (records.value.length === 1 && page.value > 1) page.value -= 1
     await loadRecords()
     await loadTypes()
   } catch (error) {
-    ElMessage.error(errorMessage(error, '删除记录失败'))
+    notify.error(error, '删除记录失败')
   }
 }
 
@@ -884,7 +884,7 @@ async function loadLinks() {
   try {
     links.value = (await dataModelApi.listRecordLinks(props.cid, linkRecord.value.id)).items
   } catch (error) {
-    ElMessage.error(errorMessage(error, '加载关联失败'))
+    notify.error(error, '加载关联失败')
   } finally {
     loadingLinks.value = false
   }
@@ -912,7 +912,7 @@ async function handleLinkRelationChange() {
     const result = await dataModelApi.listRecords(props.cid, target.id, { pageSize: 200 })
     targetOptions.value = result.items
   } catch (error) {
-    ElMessage.error(errorMessage(error, '加载目标记录失败'))
+    notify.error(error, '加载目标记录失败')
   } finally {
     loadingTargets.value = false
   }
@@ -930,7 +930,7 @@ async function addLink() {
       try {
         attrs[attr.key] = JSON.parse(raw)
       } catch {
-        ElMessage.warning(`关系属性「${attr.name}」不是合法的 JSON`)
+        notify.warning(`关系属性「${attr.name}」不是合法的 JSON`)
         return
       }
     } else {
@@ -945,12 +945,12 @@ async function addLink() {
       toRecordId: outgoing ? addLinkForm.targetRecordId : linkRecord.value.id,
       attrs,
     })
-    ElMessage.success('关联已添加')
+    notify.success('关联已添加')
     addLinkForm.targetRecordId = null
     addLinkForm.attrs = {}
     await Promise.all([loadLinks(), loadRecords()])
   } catch (error) {
-    ElMessage.error(errorMessage(error, '添加关联失败'))
+    notify.error(error, '添加关联失败')
   } finally {
     addingLink.value = false
   }
@@ -963,10 +963,10 @@ async function removeLink(link: DataRecordLink) {
   }
   try {
     await dataModelApi.deleteLink(props.cid, link.id)
-    ElMessage.success('关联已移除')
+    notify.success('关联已移除')
     await Promise.all([loadLinks(), loadRecords()])
   } catch (error) {
-    ElMessage.error(errorMessage(error, '移除关联失败'))
+    notify.error(error, '移除关联失败')
   }
 }
 function otherRecord(link: DataRecordLink) {
@@ -1009,14 +1009,14 @@ async function submitImport() {
     importReport.value = await dataModelApi.importRecords(
       props.cid, detail.value.id, importFile.value, importCreateFields.value,
     )
-    ElMessage.success(
+    notify.success(
       `导入完成：成功 ${importReport.value.imported} 行，跳过 ${importReport.value.skipped} 行`,
     )
     await loadTypes()
     detail.value = await dataModelApi.getType(props.cid, detail.value.id)
     await loadRecords()
   } catch (error) {
-    ElMessage.error(errorMessage(error, '导入失败'))
+    notify.error(error, '导入失败')
   } finally {
     importing.value = false
   }

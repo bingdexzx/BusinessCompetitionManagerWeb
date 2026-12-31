@@ -52,10 +52,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { type FormInstance, type FormRules } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import * as api from '@/api'
 import { useAuthStore } from '@/stores/auth'
-import { errorMessage } from '@/utils/errors'
 
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
@@ -107,13 +107,13 @@ async function submit(): Promise<void> {
   submitting.value = true
   try {
     await api.changePassword(form.oldPassword, form.newPassword)
-    ElMessage.success('密码已修改，请重新登录')
+    notify.success('密码已修改，请重新登录')
     visible.value = false
     // 后端已顶号（tokenVersion+1）：清会话并回登录页
     auth.clearSession()
     void router.push({ name: 'login' })
   } catch (err) {
-    ElMessage.error(errorMessage(err))
+    notify.error(err)
   } finally {
     submitting.value = false
   }

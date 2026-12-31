@@ -287,7 +287,8 @@
 // 区域来自地图节点 region；本页只展示/配置消费者需求与数据框，不增删区域。
 import { ref, computed, watch } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessageBox } from 'element-plus'
+import { notify } from '@/utils/feedback'
 import { Edit, Close, Refresh } from "@element-plus/icons-vue";
 import { useAuthStore } from "@/stores/auth";
 import {
@@ -312,7 +313,6 @@ import type {
 import type { RegionField } from "@/api/types";
 import BigNumberInput from "@/components/common/BigNumberInput.vue";
 import { useResourceRefresh } from "@/composables/useNotifications";
-import { errorMessage } from "@/utils/errors";
 
 const props = defineProps<{ cid: string }>();
 const auth = useAuthStore();
@@ -396,7 +396,7 @@ async function loadRegions() {
     regions.value = list.map((r) => ({ ...r }));
     await loadRegionValuesFor(regions.value.map((r) => r.region));
   } catch (err) {
-    ElMessage.error(errorMessage(err, "区域数据加载失败"));
+    notify.error(err, "区域数据加载失败");
   } finally {
     loading.value = false;
   }
@@ -411,7 +411,7 @@ async function loadDemands() {
     const list = (await getConsumerDemands(props.cid)) || [];
     demands.value = list;
   } catch (err) {
-    ElMessage.error(errorMessage(err, "消费者需求加载失败"));
+    notify.error(err, "消费者需求加载失败");
   }
 }
 
@@ -429,7 +429,7 @@ async function loadProducts() {
       .filter((p) => p.id != null);
   } catch (err) {
     productOptions.value = [];
-    ElMessage.error(errorMessage(err, "产品列表加载失败"));
+    notify.error(err, "产品列表加载失败");
   }
 }
 
@@ -506,11 +506,11 @@ async function saveRegionFieldValue(): Promise<void> {
       valueFieldKey.value,
       value,
     );
-    ElMessage.success("区域字段值已更新");
+    notify.success("区域字段值已更新");
     showRegionValue.value = false;
     await reloadRegionValues(regionValueRegionName.value);
   } catch (err) {
-    ElMessage.error(errorMessage(err, "保存失败"));
+    notify.error(err, "保存失败");
   } finally {
     savingRegionValue.value = false;
   }
@@ -570,7 +570,7 @@ async function onCompanyChange(companyId: number) {
     companyFields.value = (await getCompanyIndustryFields(props.cid, companyId)) || [];
   } catch (err) {
     companyFields.value = [];
-    ElMessage.error(errorMessage(err, "产业字段加载失败"));
+    notify.error(err, "产业字段加载失败");
   }
 }
 
@@ -582,7 +582,7 @@ function onFieldChange(fieldId: number) {
 async function saveFrame() {
   if (!activeRegion.value) return;
   if (!frameCompanyId.value || !frameFieldId.value || !frameDisplayName.value.trim()) {
-    ElMessage.warning("请完整填写公司、产业字段与展示名称");
+    notify.warning("请完整填写公司、产业字段与展示名称");
     return;
   }
   saving.value = true;
@@ -606,10 +606,10 @@ async function saveFrame() {
     await saveRegionCardsByName(props.cid, activeRegion.value.region, next);
     // 实时值需服务端重算，保存后重拉
     await loadRegions();
-    ElMessage.success("数据框已保存");
+    notify.success("数据框已保存");
     showFrame.value = false;
   } catch (err) {
-    ElMessage.error(errorMessage(err, "保存失败"));
+    notify.error(err, "保存失败");
   } finally {
     saving.value = false;
   }
@@ -631,9 +631,9 @@ async function removeFrame(region: RegionMapOverview, card: RegionOverviewCard) 
       .map((c) => toCardPayload(c));
     await saveRegionCardsByName(props.cid, region.region, next);
     await loadRegions();
-    ElMessage.success("数据框已移除");
+    notify.success("数据框已移除");
   } catch (err) {
-    ElMessage.error(errorMessage(err, "移除失败"));
+    notify.error(err, "移除失败");
   }
 }
 
@@ -659,7 +659,7 @@ function openEditDemand(region: RegionMapOverview, d: ConsumerDemandItem) {
 async function saveDemand() {
   if (!activeRegion.value) return;
   if (demandForm.value.productId == null) {
-    ElMessage.warning("请选择产品");
+    notify.warning("请选择产品");
     return;
   }
   savingDemand.value = true;
@@ -678,10 +678,10 @@ async function saveDemand() {
       await createConsumerDemand(props.cid, payload);
     }
     await loadDemands();
-    ElMessage.success("需求已保存");
+    notify.success("需求已保存");
     showDemand.value = false;
   } catch (err) {
-    ElMessage.error(errorMessage(err, "保存失败"));
+    notify.error(err, "保存失败");
   } finally {
     savingDemand.value = false;
   }
@@ -700,9 +700,9 @@ async function removeDemand(_region: RegionMapOverview, d: ConsumerDemandItem) {
   try {
     await deleteConsumerDemand(props.cid, d.id);
     await loadDemands();
-    ElMessage.success("需求已删除");
+    notify.success("需求已删除");
   } catch (err) {
-    ElMessage.error(errorMessage(err, "删除失败"));
+    notify.error(err, "删除失败");
   }
 }
 
@@ -736,7 +736,7 @@ async function reloadAll() {
 
 async function refreshAll() {
   await reloadAll();
-  ElMessage.success("数据已刷新");
+  notify.success("数据已刷新");
 }
 
 // 切比赛先清空，避免残留上一场数据
