@@ -11,7 +11,7 @@ body {
   height: 100%;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", sans-serif;
-  font-size: 14px;
+  font-size: var(--font-base);
   line-height: 1.6;
   color: var(--color-text-primary);
   background: var(--color-bg);
@@ -64,42 +64,32 @@ body {
     border-color var(--dur-base) var(--ease-standard),
     transform var(--dur-base) var(--ease-out-expo);
 }
-.el-card:hover {
+.el-card.is-interactive:hover {
   box-shadow: var(--shadow-md);
   transform: translateY(-2px);
 }
 .el-card__header {
   border-bottom: 1px solid var(--color-border);
-  padding: 16px 20px;
+  padding: var(--space-4) var(--panel-inset);
   font-weight: 600;
   color: var(--color-text-primary);
 }
 .el-card__body {
-  padding: 20px;
+  padding: var(--panel-inset);
 }
 
 // ===================== Button =====================
 .el-button {
   border-radius: var(--radius-sm);
   font-weight: 500;
-  transition: all var(--dur-fast) var(--ease-standard);
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
-.el-button:not(.is-plain):not(:disabled):hover {
-  transform: translateY(-1px);
-}
-.el-button--primary:not(.is-plain):not(:disabled):hover {
-  box-shadow: var(--shadow-glow);
-}
-.el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
-  background: var(--gradient-brand);
-  border: none;
-  box-shadow: 0 4px 12px rgba(var(--color-primary-rgb), 0.22);
-}
-.el-button--primary:not(.is-plain):not(.is-link):not(.is-text):not(:disabled):hover {
-  background: var(--gradient-brand-hover);
-}
-.el-button--primary:not(.is-plain):not(:disabled):active {
-  transform: translateY(0);
+.el-button--primary:not(.is-plain):not(.is-link):not(.is-text):not(:disabled) {
+  background: var(--action-fill);
+  border-color: transparent;
+  color: white;
+  box-shadow: 0 2px 5px rgba(var(--color-primary-rgb), 0.16);
+  &:hover { background: var(--action-hover); }
 }
 // 按钮焦点态：统一发光环
 .el-button:focus-visible {
@@ -178,17 +168,24 @@ body {
 
 // ===================== Dialog =====================
 .el-dialog {
+  --el-dialog-padding-primary: 0px;
+  max-width: calc(100vw - 32px);
+  padding: 0;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
 }
+.el-dialog__headerbtn {
+  top: 8px;
+  right: 8px;
+}
 .el-dialog__header {
   border-bottom: 1px solid var(--color-border);
-  padding: 18px 24px;
+  padding: var(--space-4) 52px var(--space-4) var(--space-6);
   margin-right: 0;
 }
 .el-dialog__title {
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--font-lg);
   color: var(--color-text-primary);
 }
 .el-dialog__body {
@@ -229,17 +226,16 @@ body {
   font-weight: 500;
 }
 
-// ===================== Page title unification (forced, beats scoped overrides) =====================
-// 各内容页常在 scoped 里把 font-weight/color 重写为 500/#1f1f1f，会盖过全局类。
-// 这里用 .app-content 前缀提升特异性 + !important 强制统一，避免逐页改 36 个文件。
+// 页面层级由 PageHeader 控制。
 .app-content .page-title {
   position: relative;
   font-size: var(--font-2xl);
-  font-weight: 700 !important;
-  color: var(--color-text-primary) !important;
+  font-weight: 700;
+  color: var(--color-text-primary);
   letter-spacing: -0.01em;
   padding-left: 14px;
-  margin: 0 0 16px;
+  line-height: 1.4;
+  margin: 0;
 }
 .app-content .page-title::before {
   content: "";
@@ -318,7 +314,7 @@ body {
 .page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--page-gap);
   min-width: 0;
 }
 
@@ -916,6 +912,7 @@ button:focus-visible,
 
 // 手机：对话框近满宽、卡片内距收紧、描述列表塌为单列
 @media (max-width: 640px) {
+  :root { --panel-inset: var(--space-3); --page-gap: var(--space-3); }
   // 弹窗近满宽（覆盖 el-dialog / el-message-box 的内联 width）
   .el-dialog,
   .el-message-box {
@@ -924,7 +921,7 @@ button:focus-visible,
     margin: 6vh auto 6vh !important;
   }
   .el-dialog__header {
-    padding: 16px 18px;
+    padding: 16px 48px 16px 18px;
   }
   .el-dialog__body {
     padding: 16px 18px;

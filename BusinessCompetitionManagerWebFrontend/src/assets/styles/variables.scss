@@ -1,4 +1,21 @@
 :root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --page-gap: var(--space-4);
+  --panel-inset: var(--space-5);
+  --control-gap: var(--space-2);
+  --dialog-sm: 420px;
+  --dialog-md: 560px;
+  --dialog-lg: 720px;
+  --font-caption: 11px;
+  --font-display: 28px;
+  --action-fill: linear-gradient(115deg, #4f46e5, #6741cf);
+  --action-hover: linear-gradient(115deg, #4338ca, #5930be);
+
   // ===== Brand & Primary =====
   --color-primary: #4f46e5;
   --color-primary-rgb: 79, 70, 229;
@@ -21,7 +38,7 @@
   --color-surface-2: #fbfbfd;
   --color-text-primary: #1a1d29;
   --color-text-secondary: #6b7280;
-  --color-text-tertiary: #9ca3af;
+  --color-text-tertiary: #73798a;
   --color-border: #eceef2;
   --color-border-strong: #e2e5eb;
 
