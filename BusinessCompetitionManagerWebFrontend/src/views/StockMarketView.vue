@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useBreakpoint } from '@/composables/useBreakpoint'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
 import TablePager from '@/components/common/TablePager.vue'
 // 行情看板：数据走 useStockSync 快照+增量，WS 信号只触发去抖增量，不轮询。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -545,6 +548,7 @@ watch(
     })
   },
 )
+const { isPhone } = useBreakpoint()
 </script>
 
 <template>
@@ -669,9 +673,27 @@ watch(
         </div>
       </template>
 
-      <div v-if="loadingStocks" class="table-skeleton">
-        <div v-for="i in 6" :key="i" class="skeleton skeleton-line" />
-      </div>
+      <TableSkeleton v-if="loadingStocks" :rows="6" />
+      <MobileCards
+        v-else-if="isPhone"
+        :data="pagedStocks"
+        :row-key="row => row.id"
+        :title-formatter="row => row.code + ' · ' + row.name"
+        empty-text="暂无股票数据"
+        :columns="[
+          { label: '现价（元）', formatter: row => fmtPrice(row.currentPrice) },
+          { label: '涨跌幅', slot: 'change' },
+          { label: '轮次', prop: 'round' },
+          { label: '更新时间', formatter: row => formatDateTime(row.updatedAt) },
+        ]"
+      >
+        <template #change="{ row }">
+          <span :class="changeClass(row.changePct)">{{ fmtPct(row.changePct) }}</span>
+        </template>
+        <template #actions="{ row }">
+          <el-button plain type="primary" @click="selectStock(row)">查看行情</el-button>
+        </template>
+      </MobileCards>
       <el-table
         v-else
         :data="pagedStocks"
@@ -819,19 +841,6 @@ watch(
   font-weight: 600;
 }
 
-.table-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 4px 0;
-}
-.table-skeleton .skeleton-line {
-  height: 38px;
-  margin-bottom: 0;
-}
-.table-skeleton .skeleton-line:last-child {
-  width: 100%;
-}
 
 
 .chart-card {

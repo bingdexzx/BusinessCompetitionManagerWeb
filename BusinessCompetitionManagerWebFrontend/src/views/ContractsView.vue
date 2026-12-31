@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useBreakpoint } from '@/composables/useBreakpoint'
+import MobileCards from '@/components/common/MobileCards.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import { computed, h, onMounted, ref, watch } from 'vue'
 import ListPanel from '@/components/common/ListPanel.vue'
@@ -465,6 +467,7 @@ watch(
     void loadBaseData()
   },
 )
+const { isPhone } = useBreakpoint()
 </script>
 
 <template>
@@ -505,7 +508,33 @@ watch(
           />
         </el-select>
       </template>
-        <el-table
+      <MobileCards
+        v-if="isPhone"
+        :data="contracts"
+        :loading="loading"
+        :row-key="row => row.id"
+        :title-formatter="row => row.name || row.unifiedNumber || '未命名合同'"
+        empty-text="暂无合同"
+        :columns="[
+          { label: '状态', slot: 'status' },
+          { label: '类型', formatter: row => typeLabel(row.contractTypeKey) },
+          { label: '统一编号', formatter: row => row.unifiedNumber || '未编号' },
+          { label: '参与方', formatter: partiesSummary },
+          { label: '财年 / 轮次', formatter: row => [row.fiscalYear ?? '—', row.roundNo].join(' / ') },
+          { label: '创建时间', formatter: row => formatDateTime(row.createdAt) },
+        ]"
+      >
+        <template #status="{ row }">
+          <el-tag size="small" :type="statusMeta(row.status).type">{{ statusMeta(row.status).label }}</el-tag>
+          <el-tag v-if="row.overdue" size="small" type="danger">超时</el-tag>
+          <el-tag v-if="row.isBackfill" size="small" type="warning">补录</el-tag>
+        </template>
+        <template #actions="{ row }">
+          <el-button plain type="primary" @click="openDetail(row)">查看合同</el-button>
+        </template>
+      </MobileCards>
+      <el-table
+          v-else
           v-loading="loading"
           :data="contracts"
           border

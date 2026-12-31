@@ -361,10 +361,18 @@ body {
   }
 }
 @media (max-width: 640px) {
+  .filter-bar > .el-form-item,
+  .filter-bar > :is(.el-input, .el-select):not(.search-input, .filter-sm, .filter-md),
   .search-input,
   .filter-md,
   .filter-sm {
     width: 100%;
+  }
+  .filter-bar .el-form-item__content { min-width: 0; }
+  .filter-bar > .el-button,
+  .page-actions > .el-button {
+    flex: 1 1 auto;
+    min-height: 36px;
   }
 }
 

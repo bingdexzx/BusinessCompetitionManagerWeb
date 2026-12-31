@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useBreakpoint } from '@/composables/useBreakpoint'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
+import MobileCards from '@/components/common/MobileCards.vue'
 import TablePager from '@/components/common/TablePager.vue'
 // 交易管理：数据走 useStockSync 快照+增量；下单/撤单先本地乐观更新，再由增量校正。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -360,6 +363,7 @@ watch(
     })
   },
 )
+const { isPhone } = useBreakpoint()
 </script>
 
 <template>
@@ -533,9 +537,24 @@ watch(
             <span class="card-sub">共 {{ holdingViews.length }} 条</span>
           </div>
         </template>
-        <div v-if="initialLoading" class="table-skeleton">
-          <div v-for="i in 5" :key="i" class="skeleton skeleton-line" />
-        </div>
+        <TableSkeleton v-if="initialLoading" :rows="5" />
+        <MobileCards
+          v-else-if="isPhone"
+          :data="pagedHoldings"
+          :title-formatter="row => row.stockCode + ' · ' + row.stockName"
+          empty-text="暂无持仓"
+          :columns="[
+            { label: '股数', prop: 'shares' },
+            { label: '成本价（元）', formatter: row => fmtMoney(row.costPrice) },
+            { label: '现价（元）', formatter: row => fmtMoney(row.currentPrice) },
+            { label: '市值（元）', formatter: row => fmtMoney(row.marketValue) },
+            { label: '浮动盈亏（元）', slot: 'profit' },
+          ]"
+        >
+          <template #profit="{ row }">
+            <span :class="row.profit >= 0 ? 'up' : 'down'">{{ fmtMoney(row.profit) }}</span>
+          </template>
+        </MobileCards>
         <el-table v-else :data="pagedHoldings" border stripe style="width: 100%" size="small">
           <template #empty>
             <el-empty description="暂无持仓" :image-size="72" />
@@ -598,9 +617,28 @@ watch(
         </div>
       </template>
 
-      <div v-if="initialLoading" class="table-skeleton">
-        <div v-for="i in 5" :key="i" class="skeleton skeleton-line" />
-      </div>
+      <TableSkeleton v-if="initialLoading" :rows="5" />
+      <MobileCards
+        v-else-if="isPhone"
+        :data="pagedOrders"
+        :row-key="row => row.id"
+        :title-formatter="row => [row.stockCode, row.stockName].filter(Boolean).join(' · ')"
+        empty-text="暂无委托"
+        :columns="[
+          { label: '方向', formatter: row => sideLabel(row.side) },
+          { label: '委托价（元）', formatter: row => fmtMoney(row.price) },
+          { label: '数量（股）', formatter: row => num(row.quantity) },
+          { label: '轮次', prop: 'round' },
+          { label: '委托时间', formatter: row => formatDateTime(row.createdAt) },
+          { label: '状态', slot: 'status' },
+        ]"
+      >
+        <template #status="{ row }">
+          <el-tag :type="statusMeta(row.status).type" size="small">{{ statusMeta(row.status).label }}</el-tag>
+          <el-button v-if="row.status === 'PENDING'" type="danger" link
+                     :loading="cancellingId === row.id" @click="onCancelOrder(row)">撤单</el-button>
+        </template>
+      </MobileCards>
       <el-table v-else :data="pagedOrders" border stripe style="width: 100%" size="small">
         <template #empty>
           <el-empty description="暂无委托" :image-size="72" />
@@ -789,19 +827,6 @@ watch(
 }
 
 
-.table-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 4px 0;
-}
-.table-skeleton .skeleton-line {
-  height: 38px;
-  margin-bottom: 0;
-}
-.table-skeleton .skeleton-line:last-child {
-  width: 100%;
-}
 
 .el-button.trade-submit.is-buy {
   background-color: var(--color-up) !important;

@@ -2,7 +2,7 @@
   <div class="table-pager">
     <el-pagination
       background
-      :layout="fixedSize ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next'"
+      :layout="isPhone ? 'total, prev, slot, next' : fixedSize ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next'"
       :pager-count="5"
       @current-change="emit('currentChange', $event)"
       @size-change="emit('sizeChange', $event)"
@@ -12,11 +12,16 @@
       :page-sizes="pageSizes"
       @update:current-page="(value: number) => emit('update:page', value)"
       @update:page-size="(value: number) => emit('update:pageSize', value)"
-    />
+    >
+      <span v-if="isPhone">{{ page }} / {{ Math.max(1, Math.ceil(total / pageSize)) }}</span>
+    </el-pagination>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useBreakpoint } from '@/composables/useBreakpoint'
+
+const { isPhone } = useBreakpoint()
 withDefaults(
   defineProps<{
     total: number

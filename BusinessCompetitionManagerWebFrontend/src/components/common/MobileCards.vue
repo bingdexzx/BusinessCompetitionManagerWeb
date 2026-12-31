@@ -142,12 +142,15 @@ function titleFor(row: T): string {
 }
 .mc-actions {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--control-gap);
   padding: 10px 14px;
   border-top: 1px solid var(--color-border);
 }
 .mc-actions :deep(.el-button) {
-  flex: 1;
+  flex: 1 0 auto;
+  margin-left: 0;
+  min-height: 36px;
 }
 .mc-empty {
   text-align: center;
