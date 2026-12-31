@@ -5,7 +5,8 @@ from django.core.management.base import BaseCommand, CommandError
 from apps.common import context as ctx
 from apps.competition import provisioning
 from apps.competition.fieldlogs.models import FieldChange
-from apps.competition.fieldlogs.services import replay_value, value_history
+from apps.competition.contracts.errors import ContractError
+from apps.competition.fieldlogs.services import complete_history, legacy_change, replay_value, value_history
 from apps.competition.industries.models import CompanyFieldValue
 from apps.competition.regions.models import RegionFieldValue
 from apps.global_.competitions.models import Competition
@@ -18,11 +19,17 @@ def inspect_balances():
 
     primary = FieldChange.objects.filter(effect_id=OuterRef('pk'), role=FieldChange.Role.EFFECT)
     missing = ContractFieldEffect.objects.filter(~Exists(primary)).select_related('contract')
+    legacy = {}
     for effect in missing.iterator():
         spec = effect.definition_snapshot or {}
         if (effect.contract.is_backfill and not effect.region_id and
                 spec.get('data_table') == 'ENTITY' and spec.get('timer_enabled')):
             continue  # 历史定时器额度只记效果，不写值行。
+        contract = effect.contract
+        if (not contract.is_backfill and not contract.deleted_at
+                and contract.status != 'CANCELLED' and contract.round_no == effect.round_no):
+            key = (effect.region_id, None if effect.region_id else effect.company_id, effect.field_key)
+            legacy.setdefault(key, []).append(effect)
         yield dict(error='缺少原始流水，需按历史效果复核', effectId=effect.pk,
                    contractId=effect.contract_id, field=effect.field_key, round=effect.round_no)
 
@@ -34,14 +41,17 @@ def inspect_balances():
         if key in seen:
             continue
         seen.add(key)
-        rows = list(value_history(item))
+        candidates = legacy.get((item.region_id, item.company_id if company else None, item.field_key), ())
+        rows = complete_history(list(value_history(item)), [
+            legacy_change(e, item.fiscal_year) for e in candidates
+            if not item.fiscal_year_id or e.contract.fiscal_year_id == item.fiscal_year_id])
         values = (CompanyFieldValue.objects.filter(company_id=target) if company
                   else RegionFieldValue.objects.filter(region_id=target))
         row = values.filter(field_key=item.field_key, fiscal_year_id=item.fiscal_year_id).first()
         report = dict(key=key, actual=row.value if row else None)
         try:
             expected = replay_value(rows)
-        except (ValueError, TypeError, ArithmeticError) as exc:
+        except (ContractError, ValueError, TypeError, ArithmeticError) as exc:
             yield dict(report, error=str(exc))
             continue
         gaps = [b.pk for a, b in zip(rows, rows[1:]) if a.after_raw != b.before_raw]

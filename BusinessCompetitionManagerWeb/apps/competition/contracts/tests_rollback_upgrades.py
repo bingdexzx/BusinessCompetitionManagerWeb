@@ -207,6 +207,26 @@ class RollbackUpgradeTests(CompetitionTestCase):
         engine.terminate_contract(second, user=self.user, reason='撤销新版')
         self.assertEqual(self._value().value, 100)
 
+    def test_tracked_reversal_preserves_later_legacy_effect(self):
+        from apps.competition.fieldlogs.models import FieldChange
+        from apps.competition.management.commands.audit_contract_balances import inspect_balances
+        from .ledger import field_chain
+
+        self._field()
+        CompanyFieldValue.objects.create(company=self.company, field_key='cash', value=100, version=1)
+        first, second = self._contract(), self._contract()
+        for contract in (first, second):
+            engine.apply_effects(contract, [Effect.add('buyer', 'cash', 20)],
+                                 source=FieldLog.Source.CONTRACT_POST, operator=self.user)
+        FieldChange.objects.filter(contract=second).delete()
+        self.assertEqual(engine.termination_preview(first, self.user)['changes'][0]['after'], 120)
+        engine.terminate_contract(first, user=self.user, reason='撤销新版')
+        self.assertEqual(self._value().value, 120)
+        self.assertEqual(field_chain(self.company.pk, 'cash')['drift'], 0)
+        self.assertEqual([r.get('contractId') for r in inspect_balances()], [second.pk])
+        engine.terminate_contract(second, user=self.user, reason='撤销旧版')
+        self.assertEqual(self._value().value, 100)
+
     def test_unknown_legacy_gap_blocks_reversal(self):
         from apps.competition.fieldlogs.models import FieldChange
 

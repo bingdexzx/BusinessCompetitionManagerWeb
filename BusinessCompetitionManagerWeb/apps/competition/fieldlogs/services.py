@@ -105,11 +105,60 @@ def opening_value(rows):
     return deepcopy(value)
 
 
+def _rebase_sync_deltas(rows, active):
+    """撤销早期补录时，按来源财年重算剩余差额，保留本年写入顺序。"""
+    from copy import copy
+    from plugins_runtime import ops
+    from apps.competition.contracts.errors import ContractError
+
+    syncs = {r.effect_id: r for r in rows if r.role == FieldChange.Role.BACKFILL_SYNC
+             and r.target == FieldChange.Target.COMPANY and r.fiscal_year_id
+             and r.op == ops.ADD and type(r.value_raw) in (int, float)}
+    kept = {r.effect_id for r in active if r.role == FieldChange.Role.BACKFILL_SYNC}
+    if not kept.intersection(syncs) or not syncs.keys() - kept:
+        return active
+
+    sources = FieldChange.objects.filter(
+        role=FieldChange.Role.EFFECT, effect_id__in=syncs).order_by('pk')
+    groups = {}
+    for source in sources:
+        groups.setdefault(source.fiscal_year_id, []).append(source)
+    if {s.effect_id for group in groups.values() for s in group} != syncs.keys():
+        raise ContractError('缺少补录主流水，请先对账')
+
+    replacements = {}
+    for group in groups.values():
+        ids = {s.effect_id for s in group}
+        if not ids - kept or not ids & kept:
+            continue
+        # 原财年先撤销，本年后撤销。校验撤销前余额时以本年同步记录为准。
+        history = list(value_history(group[0]))
+        undone = {r.effect_id for r in history if r.role == FieldChange.Role.ROLLBACK}
+        current = group[0].before_raw
+        for r in history:
+            if r.pk < group[0].pk or r.role == FieldChange.Role.ROLLBACK:
+                continue
+            if r.pk > group[-1].pk:
+                break
+            if r.effect_id in ids:
+                if r.effect_id not in kept:
+                    continue
+                after = ops.apply(current, r.op, r.value_raw)
+                sync = copy(syncs[r.effect_id])
+                sync.value_raw = after - current
+                replacements[sync.pk] = sync
+                current = after
+            elif not r.effect_id or r.effect_id not in undone:
+                current = ops.apply(current, r.op, r.value_raw)
+    return [replacements.get(r.pk, r) for r in active]
+
+
 def active_changes(rows, exclude_ids=()):
     """按实际写入顺序重放。撤销记录是审计结果，不能作为独立 SET 重放。"""
     undone = {r.effect_id for r in rows if r.role == FieldChange.Role.ROLLBACK and r.effect_id}
-    return [r for r in rows if r.pk not in exclude_ids and r.role != FieldChange.Role.ROLLBACK
-            and r.effect_id not in undone]
+    active = [r for r in rows if r.pk not in exclude_ids and r.role != FieldChange.Role.ROLLBACK
+              and r.effect_id not in undone]
+    return _rebase_sync_deltas(rows, active)
 
 
 def replay_value(rows, exclude_ids=()):

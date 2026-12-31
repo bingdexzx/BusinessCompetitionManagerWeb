@@ -121,6 +121,32 @@ class BackfillSyncTests(CompetitionTestCase):
         self.assertEqual(row.value, 150)
         self.assertEqual(self._value('cash', target=True), 100)
 
+    def _check_later_set(self, first_effect):
+        from unittest.mock import patch
+        from .ledger import field_chain
+        from apps.competition.management.commands.audit_contract_balances import inspect_balances
+
+        current = FiscalYear.objects.create(year=1, status=FiscalYear.Status.OPEN)
+        row = CompanyFieldValue.objects.create(company=self.company, fiscal_year=current,
+                                               field_key='cash', value=150, version=1)
+        first, second = self._create(), self._create()
+        for contract, effect in [(first, first_effect), (second, Effect.set('buyer', 'cash', 50))]:
+            with patch.object(_BackfillSyncModule, 'apply', return_value=[effect]):
+                self._post(contract)
+        for contract, expected in [(first, 50), (second, 100)]:
+            engine.terminate_contract(contract, user=self.user, reason='撤销')
+            row.refresh_from_db()
+            self.assertEqual(self._value('cash', target=True), expected)
+            self.assertEqual(row.value, expected + 50)
+            self.assertEqual(field_chain(self.company.pk, 'cash')['drift'], 0)
+            self.assertEqual(list(inspect_balances()), [])
+
+    def test_later_set_shadows_earlier_set(self):
+        self._check_later_set(Effect.set('buyer', 'cash', 80))
+
+    def test_later_set_shadows_earlier_add(self):
+        self._check_later_set(Effect.add('buyer', 'cash', 30))
+
     def test_terminate_restores_target_and_current_values(self):
         contract = self._create()
         self._post(contract)

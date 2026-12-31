@@ -134,7 +134,7 @@ def field_chains(pairs, *, fiscal_year_id=None) -> dict:
             bucket.append(_serialize_change(log))
 
     from apps.competition.fieldlogs.models import FieldChange
-    from apps.competition.fieldlogs.services import active_changes, complete_history, opening_value
+    from apps.competition.fieldlogs.services import active_changes, complete_history, legacy_change, opening_value
     histories = {}
     for change in FieldChange.objects.filter(
             target=FieldChange.Target.COMPANY, company_id__in=company_ids,
@@ -154,9 +154,11 @@ def field_chains(pairs, *, fiscal_year_id=None) -> dict:
         chain['fiscalYearId'] = fy
         # 无变更链的旧合同保留旧展示；完整链包含人工、定时器及其他独立写入。
         tracked = {r.effect_id for r in history if r.role == FieldChange.Role.EFFECT}
-        if history and tracked and all(e.pk in tracked for e in effects):
+        if history and (tracked or any(r.role == FieldChange.Role.BACKFILL_SYNC for r in history)):
             nodes = {n['effectId']: n for n in chain['nodes']}
-            history = complete_history(history)
+            legacy = [legacy_change(e, real[key].fiscal_year) for e in effects
+                      if e.pk not in tracked and not e.contract.is_backfill]
+            history = complete_history(history, legacy)
             cur = chain['initialValue'] = opening_value(history)
             for r in active_changes(history):
                 before = cur

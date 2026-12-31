@@ -301,11 +301,9 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
     }
 
     def reverse(effect, primary, year, current):
-        if primary is not None:
-            return revert_change_value(primary, current, exclude_ids=excluded_change_ids)
-        if contract.is_backfill:
+        if primary is None and contract.is_backfill:
             raise ContractError('缺少补录主流水，请先核对历史值和同步记录')
-        target = legacy_change(effect, year)
+        target = primary or legacy_change(effect, year)
         # 仅接受能逐笔验证的老效果。未记录的历史变更不能靠当前余额猜测。
         from django.db.models import Exists, F, OuterRef
         tracked = FieldChange.objects.filter(effect_id=OuterRef('pk'), role=FieldChange.Role.EFFECT)
@@ -317,9 +315,11 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
             related = related.filter(company_id=effect.company_id)
         if year:
             related = related.filter(contract__fiscal_year=year)
-        legacy = {effect.pk: target}
+        legacy = {} if primary else {effect.pk: target}
         for old in related.select_related('contract'):
             if old.contract.is_backfill:
+                if not old.region_id and _effect_backfill_timer_entity(old, old.company, definition_for):
+                    continue
                 raise ContractError('历史补录缺少主流水，请先对账')
             legacy[old.pk] = legacy_change(old, year)
         excluded_change_ids.update(-e.pk for e in effects)
