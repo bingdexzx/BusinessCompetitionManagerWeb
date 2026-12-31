@@ -685,7 +685,8 @@ def region_consumer_demand_total(region_id) -> float:
 
 
 def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
-                             operator=None, log_source=None, changed_keys=None):
+                             operator=None, log_source=None, changed_keys=None,
+                             historical_values=None, historical_formulas=None):
     """公式级联重算（插件 recompute / 字段 formula）：多轮传播至稳定。
 
     - 轮数按公式字段数自适应（链深 >3 也能算对）；
@@ -704,6 +705,11 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
         return 0
 
     def _get(key):
+        if historical_values is not None:
+            try:
+                return float(historical_values.get(key) or 0)
+            except (TypeError, ValueError):
+                return 0.0
         row = None
         if fiscal_year is not None:
             row = CompanyFieldValue.objects.filter(
@@ -751,6 +757,16 @@ def recompute_company_fields(company, *, fiscal_year=None, only_keys=None,
             except FormulaError as exc:
                 logger.warning('公式求值失败，跳过字段 %s：%s', definition.field_key, exc)
                 continue
+            if historical_values is not None:
+                # 历史实体公式仅进入快照，不能写回共享的实时行。
+                previous = historical_values.get(key)
+                historical_values[key] = new_value
+                if definition.data_table == IndustryField.DataTable.ENTITY:
+                    historical_formulas[company.pk, key] = new_value
+                    if changed_keys is not None:
+                        changed_keys.add(key)
+                    pass_changed += int(previous != new_value)
+                    continue
             target_fy = fiscal_year if definition.data_table == IndustryField.DataTable.FINANCE else None
             row, _created = CompanyFieldValue.objects.get_or_create(
                 company=company, field_key=key, fiscal_year=target_fy,

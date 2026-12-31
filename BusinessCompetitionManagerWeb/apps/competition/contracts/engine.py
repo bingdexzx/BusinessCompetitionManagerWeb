@@ -561,11 +561,13 @@ def _execute(contract: Contract, *, operator, source: str, recheck_error: str):
         contract.backfill_sync_tracked = True
     # 落账即重算公式字段：派生值（如贷款额度=现金×0.5）实时重算；补录按目标财年重算
     changed_fields = {}
+    historical_formulas = {}
     recompute_after_post(
-        contract, operator=operator, changed_fields=changed_fields)
+        contract, operator=operator, changed_fields=changed_fields,
+        historical_formulas=historical_formulas)
     # 补录刷新目标财年快照。
     _refresh_backfill_snapshots(
-        contract, changed_fields=changed_fields,
+        contract, changed_fields=changed_fields, historical_formulas=historical_formulas,
         update_backup=not contract.is_backfill,
     )
 
@@ -815,10 +817,11 @@ def _terminate_contract(contract: Contract, *, user, reason: str = ''):
     return contract
 
 def recompute_after_post(contract: Contract, *, operator=None,
-                         changed_fields=None):
+                         changed_fields=None, historical_formulas=None):
     """落账后重算受影响公司的公式字段（公式实时重算，落账即自洽）。"""
     return recompute_contract_companies(
-        contract, operator=operator, changed_fields=changed_fields)
+        contract, operator=operator, changed_fields=changed_fields,
+        historical_formulas=historical_formulas)
 
 def request_modify(contract: Contract, *, user, reason: str, expected_version=None):
     """T6：任意一方申请修改（事务内锁合同行）。"""

@@ -317,7 +317,7 @@ def _shift_snapshot_value(value, before, after):
 
 
 def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
-                                changed_fields=None, update_backup=False):
+                                changed_fields=None, update_backup=False, historical_formulas=None):
     """刷新目标财年 CLOSE 快照；普通合同回滚时同步刷新备份与当前财年 OPEN 基准。"""
     if not contract.fiscal_year_id:
         return 0
@@ -405,7 +405,7 @@ def _refresh_backfill_snapshots(contract: Contract, *, round_no=None,
     before_open_company, before_open_region = _snapshot_rows(
         current_fy, FiscalFieldSnapshot.Stage.OPEN) if current_fy else ({}, {})
 
-    historical = {}
+    historical = dict(historical_formulas or {})
     if contract.is_backfill:
         entity_keys = {key for key, table in data_table_overrides.items() if table == 'ENTITY'}
         if entity_keys and FiscalFieldSnapshot.objects.filter(

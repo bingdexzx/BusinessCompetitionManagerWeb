@@ -27,7 +27,7 @@ def ensure_numeric_effect(field_type, op: str, value, field_label: str = '') -> 
     label = field_label or '该字段'
     if value is None and op == ops.SET:
         return
-    if isinstance(value, bool) or isinstance(value, (dict, list, tuple, set)):
+    if type(value) not in (int, float):
         raise ContractError(f'{label} 是数值字段，不能写入 {type(value).__name__}')
     try:
         number = Decimal(str(value))

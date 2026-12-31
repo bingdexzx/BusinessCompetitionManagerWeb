@@ -143,6 +143,11 @@ def apply_effects(contract: Contract, effects, *, source, operator, basis=None):
             continue
         company = resolve_effect_company(effect, companies)
         definition = definition_for(company, effect.field)
+        if definition is not None and (definition.formula or definition.is_calculated):
+            raise ContractError(f'公司字段 {effect.field} 由公式计算，不能通过合同修改')
+        if definition is None and not CompanyFieldValue.objects.filter(
+                company=company, field_key=effect.field, fiscal_year__isnull=True).exists():
+            raise ContractError(f'公司字段 {effect.field} 未定义，无法落账')
         snapshot = company_definition_snapshot(definition)
         data_table = snapshot.get('data_table') or (
             definition.data_table if definition else IndustryField.DataTable.ENTITY)
@@ -415,12 +420,13 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
         )
 
     changed_fields = {}
+    historical_formulas = {}
     recompute_contract_companies(
         contract, operator=operator, log_source=FieldLog.Source.CONTRACT_ROLLBACK,
-        changed_fields=changed_fields, round_no=target_round)
+        changed_fields=changed_fields, round_no=target_round, historical_formulas=historical_formulas)
     _refresh_backfill_snapshots(
         contract, round_no=target_round, changed_fields=changed_fields,
-        update_backup=not contract.is_backfill,
+        update_backup=not contract.is_backfill, historical_formulas=historical_formulas,
     )
     if any(effect.region_id is None for effect in effects):
         _notify_companies_changed(ctx.get_competition_id(), reason='contract')

@@ -68,7 +68,7 @@ def _assert_backfill_backup(contract: Contract):
 
 def recompute_contract_companies(contract: Contract, *, operator=None,
                                  log_source=None, changed_fields=None,
-                                 round_no=None):
+                                 round_no=None, historical_formulas=None):
     """重算合同涉及公司的公式字段，有变化时通知前端刷新公司页。
 
     财年字段按合同财年读取/写入，实体字段则按无财年口径；补录同样重算，
@@ -87,6 +87,18 @@ def recompute_contract_companies(contract: Contract, *, operator=None,
         e.company_id for e in ContractFieldEffect.objects.filter(
             contract=contract, round_no=target_round, region__isnull=True)
     }
+    history = None
+    if (contract.is_backfill and company_ids and contract.fiscal_year_id
+            and IndustryField.objects.filter(is_calculated=True).exclude(formula='').exists()):
+        from .backfill import _contract_basis
+        from apps.competition.fiscal.services import current_open_fiscal_year
+        history = _contract_basis(contract)
+        if round_no is None:
+            for effect in contract.effects.filter(round_no=target_round, region_id=None).order_by('pk'):
+                history[effect.company_id][effect.field_key] = effect.after_raw
+        live_year = current_open_fiscal_year()
+        if historical_formulas is None:
+            historical_formulas = {}
     changed = 0
     for company_id in company_ids:
         company = Company.objects.filter(pk=company_id).first()
@@ -97,7 +109,16 @@ def recompute_contract_companies(contract: Contract, *, operator=None,
             keys = changed_fields.setdefault(company_id, set())
         changed += recompute_company_fields(
             company, fiscal_year=contract.fiscal_year, operator=operator,
-            log_source=log_source or FieldLog.Source.CALC, changed_keys=keys)
+            log_source=log_source or FieldLog.Source.CALC, changed_keys=keys,
+            historical_values=history.get(company_id, {}) if history is not None else None,
+            historical_formulas=historical_formulas)
+        if history is not None:
+            # 实体公式依赖的财务字段必须取当前余额。无开放年时不新建财务行。
+            entity_keys = {key for cid, key in historical_formulas if cid == company_id}
+            if entity_keys:
+                changed += recompute_company_fields(
+                    company, fiscal_year=live_year, only_keys=entity_keys,
+                    operator=operator, log_source=log_source or FieldLog.Source.CALC)
     if changed:
         from apps.common import context as ctx
 

@@ -221,7 +221,15 @@ def enrich_context_inputs(module, inputs) -> dict:
     for key, value in raw_inputs.items():
         schema = schema_by_key.get(str(key))
         raw_type = str((schema or {}).get('type') or '').upper()
-        if raw_type.startswith(REF_PREFIX):
+        if raw_type in ('NUMBER', 'INTEGER') and isinstance(value, str) and value.strip():
+            try:
+                number = float(value)
+            except (ValueError, OverflowError) as exc:
+                raise ContractError(f'输入项 {key} 必须是有效数字') from exc
+            if not math.isfinite(number) or (raw_type == 'INTEGER' and not number.is_integer()):
+                raise ContractError(f'输入项 {key} 数字无效')
+            result[key] = int(number) if raw_type == 'INTEGER' else number
+        elif raw_type.startswith(REF_PREFIX):
             result[key] = _enrich_ref_value(schema, value, cache)
         elif raw_type.startswith(LIST_PREFIX):
             result[key] = _enrich_list_value(schema, value, cache)
@@ -235,9 +243,9 @@ def _enrich_ref_value(schema, value, cache: dict):
     table = _selection_table(schema.get('type'))
     info = _selection_item(table, _selection_id(value), cache) if table else None
     if info is None:
-        item = dict(value)
-        item.setdefault('data', {})
-        return item
+        if not value and schema.get('optional'):
+            return None
+        raise ContractError(f'输入项 {schema["key"]} 引用的条目已失效，请重新选择')
     return {'id': info['id'], 'name': info['name'], 'data': info['data']}
 
 def _enrich_list_value(schema, value, cache: dict):
@@ -250,11 +258,13 @@ def _enrich_list_value(schema, value, cache: dict):
             rows.append(row)
             continue
         info = _selection_item(table, _selection_id(row), cache) if table else None
+        if info is None:
+            raise ContractError(f'输入项 {schema["key"]} 引用的条目已失效，请重新选择')
         enriched = {
-            'id': info['id'] if info else row.get('id'),
-            'name': info['name'] if info else (row.get('name') or ''),
+            'id': info['id'],
+            'name': info['name'],
             'quantity': _selection_quantity(row.get('quantity')),
-            'data': info['data'] if info else {},
+            'data': info['data'],
         }
         rows.append(enriched)
     return rows

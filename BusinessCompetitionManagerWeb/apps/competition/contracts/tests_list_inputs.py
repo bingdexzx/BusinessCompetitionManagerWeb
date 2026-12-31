@@ -37,6 +37,19 @@ class _FakeModule:
     def apply(context):
         return []
 
+class InputResolutionTests(SimpleTestCase):
+    def test_numeric_strings_and_missing_references(self):
+        module = type('Plugin', (), {'INPUT_SCHEMA': [
+            {'key': 'amount', 'type': 'NUMBER'}, {'key': 'item', 'type': 'REF:items'},
+            {'key': 'items', 'type': 'LIST:items'}]})
+        self.assertEqual(engine.enrich_context_inputs(module, {'amount': '100'})['amount'], 100)
+        row = {'id': 1, 'quantity': 2, 'data': {'price': 50}}
+        with mock.patch.object(inputs, '_selection_item', return_value=None):
+            for payload in ({'item': row}, {'items': [row]}):
+                with self.assertRaisesMessage(engine.ContractError, '失效'):
+                    engine.enrich_context_inputs(module, payload)
+
+
 class MaterialListValidationTests(SimpleTestCase):
     def setUp(self):
         self.module = _FakeModule

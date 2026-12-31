@@ -147,6 +147,22 @@ class BackfillSyncTests(CompetitionTestCase):
     def test_later_set_shadows_earlier_add(self):
         self._check_later_set(Effect.add('buyer', 'cash', 30))
 
+    def test_history_and_live_formulas_have_separate_inputs(self):
+        live = FiscalYear.objects.create(year=1, status='OPEN')
+        for key, table, formula in [('rate', 'FINANCE', ''), ('total', 'FINANCE', 'cash + rate'),
+                                    ('quota', 'ENTITY', 'cash * 0.5')]:
+            IndustryField.objects.create(field_key=key, name=key, field_type='NUMBER',
+                                         data_table=table, is_calculated=bool(formula), formula=formula)
+        for key, value in [('cash', 150), ('rate', 300)]:
+            CompanyFieldValue.objects.create(company=self.company, field_key=key,
+                                             fiscal_year=live, value=value, version=1)
+        contract = self._create('cash_only')
+        self._post(contract)
+        self.assertEqual(self._value('total', target=True), 80)
+        self.assertEqual(self._value('quota'), 65)
+        engine.terminate_contract(contract, user=self.user, reason='撤销')
+        self.assertEqual(self._value('quota'), 75)
+
     def test_sync_reversal_preserves_later_legacy_effect(self):
         from unittest.mock import patch
         from apps.competition.fieldlogs.models import FieldChange, FieldLog
