@@ -2,7 +2,10 @@
   <div class="table-pager">
     <el-pagination
       background
-      layout="total, sizes, prev, pager, next, jumper"
+      :layout="fixedSize ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next'"
+      :pager-count="5"
+      @current-change="emit('currentChange', $event)"
+      @size-change="emit('sizeChange', $event)"
       :total="total"
       :current-page="page"
       :page-size="pageSize"
@@ -20,10 +23,13 @@ withDefaults(
     page: number
     pageSize: number
     pageSizes?: number[]
+    fixedSize?: boolean
   }>(),
   { pageSizes: () => [20, 50, 100] },
 )
 const emit = defineEmits<{
+  (event: 'currentChange', value: number): void
+  (event: 'sizeChange', value: number): void
   (event: 'update:page', value: number): void
   (event: 'update:pageSize', value: number): void
 }>()
@@ -33,6 +39,13 @@ const emit = defineEmits<{
 .table-pager {
   display: flex;
   justify-content: flex-end;
-  padding: 12px 4px 0;
+  padding-top: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+}
+.table-pager :deep(.el-pagination) {
+  flex-wrap: wrap;
+  row-gap: var(--control-gap);
+  max-width: 100%;
 }
 </style>

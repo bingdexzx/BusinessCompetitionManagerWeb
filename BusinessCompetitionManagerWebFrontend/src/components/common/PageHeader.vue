@@ -29,30 +29,28 @@ withDefaults(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--page-gap);
+  min-width: 0;
   flex-wrap: wrap;
 }
 
 .page-header__main {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   min-width: 0;
 }
 
 .page-header__hint {
   margin: 0;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--font-xs);
 }
 
-/* 右侧动作区：global.scss 已把相邻按钮 margin-left 归零，必须用 gap 提供间距。 */
-.page-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
+@media (max-width: 640px) {
+  .page-header { gap: var(--space-2); }
+  .page-header__main { max-width: 100%; }
+  .page-actions { justify-content: flex-start; }
 }
 </style>

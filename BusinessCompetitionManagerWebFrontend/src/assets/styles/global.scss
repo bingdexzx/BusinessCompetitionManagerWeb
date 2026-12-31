@@ -267,9 +267,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--control-gap);
   flex-wrap: wrap;
-  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
 }
 
 // ===================== Notice (unified info bar, replaces hard-coded warning triplets) =====================
@@ -326,10 +327,21 @@ body {
   gap: 8px;
 }
 
-.filter-bar .el-input,
-.filter-bar .el-select {
+.filter-bar > :is(.el-input, .el-select):not(.search-input, .filter-sm, .filter-md) {
   width: 200px;
+  max-width: 100%;
 }
+.filter-bar .el-button + .el-button { margin-left: 0; }
+.filter-bar .el-form-item { margin: 0; }
+.filter-bar, .query-toolbar, .tab-toolbar {
+  gap: var(--control-gap);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.page > :is(.panel, .el-card, .page-header, .page-toolbar) { min-width: 0; }
+.page .el-table { --el-table-header-text-color: var(--color-text-secondary); }
+.page .el-table :is(.el-button, .el-tag) { vertical-align: middle; }
+
 
 // 搜索框约定：桌面 220 / 平板 180 / 手机满宽（此前 3 个视图各自重定义同值类）
 .search-input {
@@ -891,23 +903,11 @@ button:focus-visible,
     row-gap: 8px;
     justify-content: flex-start;
   }
-  // 顶栏工具栏：平板/手机下标题与操作区(搜索按钮+新建)保持同一行；
-  // 标题可收缩省略，不挤压操作区。配合 SearchToggle 把搜索收成按钮，搜索栏不再占位。
-  // 覆盖所有内容页工具栏前缀：mm / dm / pm / vm / tt / prm
-  // 用 !important 压过各页 scoped 样式，确保标题单行 + 操作区同行（与 .app-content .x-title 既有 !important 惯例一致）
   .app-content .page-title {
-    flex: 1 1 auto !important;
-    min-width: 0 !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    white-space: nowrap !important;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
-  .app-content .page-actions {
-    flex-shrink: 0 !important;
-  }
-  .app-content .page-toolbar {
-    flex-wrap: nowrap !important;
-  }
+  .page-toolbar { flex-wrap: wrap; }
 }
 
 // 手机：对话框近满宽、卡片内距收紧、描述列表塌为单列
