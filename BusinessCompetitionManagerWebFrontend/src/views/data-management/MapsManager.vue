@@ -3911,9 +3911,9 @@ function updateStageSize() {
 }
 
 // 资源变更实时刷新：basedata / files 变更时同步重拉地图数据与背景（保留选中/视图状态）
-useResourceRefresh(["basedata", "files"], () => {
-  void loadData();
-  void loadBackground();
+useResourceRefresh(["basedata", "files"], async () => {
+  await loadData();
+  await loadBackground();
 });
 
 onMounted(async () => {

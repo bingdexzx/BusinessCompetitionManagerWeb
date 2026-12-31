@@ -44,6 +44,7 @@ const accountById = new Map<string | number, StockFundsAccount>()
 
 let cursor = ''
 let boundCid = ''
+let generation = 0
 let refCount = 0
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let firstPendingAt = 0
@@ -114,7 +115,15 @@ function applyPage(page: StockSyncPage): void {
 }
 
 function switchCid(next: string): void {
-  if (!next || next === boundCid) return
+  if (next === boundCid) return
+  generation++
+  inflight = null
+  rerunPending = false
+  fullPending = true
+  syncing.value = false
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = null
+  firstPendingAt = 0
   boundCid = next
   cursor = ''
   lastSyncAt.value = ''
@@ -126,6 +135,7 @@ function switchCid(next: string): void {
 
 async function syncOnce(full: boolean): Promise<void> {
   const targetCid = boundCid
+  const epoch = generation
   // 首次载入（游标为空）与强制重拉都是 snapshot 起步：整轮续拉都用快照上限，避免 500/页串行拉十几趟
   const snapshot = full || !cursor
   if (full) {
@@ -136,7 +146,7 @@ async function syncOnce(full: boolean): Promise<void> {
   for (let i = 0; i < MAX_PAGES_PER_SYNC; i++) {
     // 快照一次拉足（limit 用服务端上限）；增量按 500 分批，hasMore 用响应 cursor 续拉
     const page = await syncStockMarket(targetCid, since, pageLimit)
-    if (targetCid !== boundCid) return // 比赛已切换：丢弃过期响应
+    if (epoch !== generation) return // 比赛已切换：丢弃过期响应
     if (i === 0 && (snapshot || page.mode === 'snapshot')) clearLocal()
     applyPage(page)
     const nextCursor = page.cursor || page.serverTime
@@ -146,18 +156,22 @@ async function syncOnce(full: boolean): Promise<void> {
     if (page.serverTime) {
       lastSyncAt.value = page.serverTime
     }
-    if (!page.hasMore) break
+    if (!page.hasMore) return
+    if (!nextCursor || since === nextCursor) throw new Error('行情同步游标未更新')
     since = cursor
   }
+  throw new Error("行情同步分页超出上限")
 }
 
 async function runSync(full: boolean): Promise<void> {
+  const epoch = generation
   syncing.value = true
   lastError.value = ''
   try {
     try {
       await syncOnce(full)
     } catch (e) {
+      if (epoch !== generation) return
       if (full) throw e
       // 增量失败（游标过期/异常）：游标作废，自动回退 snapshot 重试一次
       cursor = ''
@@ -165,16 +179,16 @@ async function runSync(full: boolean): Promise<void> {
     }
   } catch (e) {
     // 404 = 比赛不存在/已删除（失效页面残留）：终止同步，避免无限重试风暴
+    if (epoch !== generation) return
     if (e instanceof ApiError && e.status === 404) {
       missing.value = true
       lastError.value = errorMessage(e, '比赛不存在或已删除')
-      stopChannel()
       throw e
     }
     lastError.value = errorMessage(e, '同步失败')
     throw e
   } finally {
-    syncing.value = false
+    if (epoch === generation) syncing.value = false
   }
 }
 
@@ -185,15 +199,16 @@ function syncNow(full = false): Promise<void> {
     rerunPending = true
     return inflight
   }
+  const epoch = generation
   inflight = (async () => {
     do {
       const wantFull = fullPending
       fullPending = false
       rerunPending = false
       await runSync(wantFull)
-    } while (rerunPending || fullPending)
+    } while (epoch === generation && (rerunPending || fullPending))
   })().finally(() => {
-    inflight = null
+    if (epoch === generation) inflight = null
   })
   return inflight
 }
@@ -248,6 +263,7 @@ function startChannel(): void {
 function stopChannel(): void {
   if (refCount > 0) refCount -= 1
   if (refCount > 0) return
+  switchCid('')
   if (debounceTimer) {
     clearTimeout(debounceTimer)
     debounceTimer = null
@@ -283,6 +299,7 @@ function applyLocalAccount(account: StockFundsAccount): void {
 
 /** 用法：useStockSync(() => props.cid)；onMounted 调 start() + syncNow()，WS 信号调 scheduleSync()，卸载调 stop() */
 export function useStockSync(cid: MaybeRefOrGetter<string | number | undefined>) {
+  let stopped = false
   function bind(): void {
     switchCid(String(toValue(cid) ?? ''))
   }
@@ -318,18 +335,23 @@ export function useStockSync(cid: MaybeRefOrGetter<string | number | undefined>)
     missing,
 
     syncNow(full = false): Promise<void> {
+      if (stopped) return Promise.resolve()
       bind()
       return syncNow(full)
     },
     scheduleSync(): void {
+      if (stopped) return
       bind()
       scheduleSync()
     },
     start(): void {
+      stopped = false
       bind()
       startChannel()
     },
     stop(): void {
+      if (stopped) return
+      stopped = true
       stopChannel()
     },
 

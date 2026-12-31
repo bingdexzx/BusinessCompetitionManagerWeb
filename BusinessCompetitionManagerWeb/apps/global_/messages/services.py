@@ -2,6 +2,8 @@
 
 import logging
 
+from django.db import transaction
+
 from apps.global_.messages.models import Message, MessageRecipient
 
 logger = logging.getLogger(__name__)
@@ -24,6 +26,11 @@ def _push(to_user_id, data: dict):
         logger.debug('WebSocket 推送失败 user_id=%s', to_user_id, exc_info=True)
 
 
+def notify_read(user_id):
+    """已读状态只发给本人的全部连接，回滚时不推送。"""
+    transaction.on_commit(lambda: _push(user_id, {'type': 'inbox:changed'}))
+
+
 def send_inmail(*, sender=None, title, body='', recipient_ids=(), kind=Message.Kind.PERSONAL,
                 payload=None, competition_id=None) -> Message:
     """发送站内信（一信多收件人，自动去重；落库即推送）。"""
@@ -44,7 +51,7 @@ def send_inmail(*, sender=None, title, body='', recipient_ids=(), kind=Message.K
     MessageRecipient.objects.bulk_create(
         [MessageRecipient(message=message, user_id=uid) for uid in ids])
     for uid in ids:
-        _push(uid, {
+        transaction.on_commit(lambda uid=uid: _push(uid, {
             'type': 'notification',
             'id': message.id,
             'kind': message.kind,
@@ -53,7 +60,7 @@ def send_inmail(*, sender=None, title, body='', recipient_ids=(), kind=Message.K
             'payload': payload or {},
             'competitionId': competition_id,
             'createdAt': message.created_at.isoformat(),
-        })
+        }))
     return message
 
 

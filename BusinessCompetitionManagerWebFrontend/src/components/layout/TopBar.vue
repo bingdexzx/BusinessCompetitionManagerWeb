@@ -74,7 +74,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { notify } from '@/utils/feedback'
 import * as api from '@/api'
 import { useAuthStore } from '@/stores/auth'
-import { useNotifications } from '@/composables/useNotifications'
+import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
 import { useCompetitions } from '@/composables/useCompetitions'
 import { pageTitleOf } from '@/utils/pageTitles'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
@@ -82,14 +82,14 @@ import { ArrowDown, Bell, Lock, Menu, SwitchButton, UserFilled } from '@element-
 
 const { unreadCount, setUnread } = useNotifications()
 
-onMounted(async () => {
-  try {
-    const page = await api.getInbox({ limit: 1 })
-    setUnread(page.unread)
-  } catch {
-    // 未登录/接口暂不可用时保持 0，不阻塞顶栏
-  }
-})
+let unreadRequest = 0
+async function refreshUnread() {
+  const id = ++unreadRequest
+  const page = await api.getInbox({ limit: 1 })
+  if (id === unreadRequest) setUnread(page.unread)
+}
+onMounted(() => void refreshUnread().catch(() => undefined))
+useResourceRefresh(['messages'], refreshUnread)
 
 function goMessages(): void {
   void router.push({ name: 'messages' })

@@ -139,8 +139,8 @@ async function load(force = false): Promise<void> {
 }
 
 // 实时刷新：比赛 / 商社 变更广播（400ms 去抖合并）后重拉列表，保留当前筛选与滚动状态
-useResourceRefresh(['competitions', 'firms'], () => {
-  void load(true)
+useResourceRefresh(['competitions', 'firms'], async () => {
+  await load(true)
 })
 
 /** 打开创建弹窗前加载商社选项 */

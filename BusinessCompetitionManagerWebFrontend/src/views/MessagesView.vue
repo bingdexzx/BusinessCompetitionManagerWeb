@@ -11,7 +11,6 @@ import type { InmailKind, InmailMessage } from '@/api/types'
 import { formatDateTime } from '@/utils/format'
 import {
   setUnread,
-  useNotifications,
   useResourceRefresh,
 } from '@/composables/useNotifications'
 
@@ -32,7 +31,9 @@ const KIND_META: Record<InmailKind, { label: string; type: 'primary' | 'warning'
   SYSTEM: { label: '系统通知', type: 'info' },
 }
 
+let inboxRequest = 0
 async function loadInbox(): Promise<void> {
+  const id = ++inboxRequest
   inboxLoading.value = true
   try {
     const page = await getInbox({
@@ -40,6 +41,7 @@ async function loadInbox(): Promise<void> {
       kind: kindFilter.value || undefined,
       limit: 100,
     })
+    if (id !== inboxRequest) return
     inbox.value = page.items
     inboxTotal.value = page.total
     unreadCount.value = page.unread
@@ -47,7 +49,7 @@ async function loadInbox(): Promise<void> {
   } catch (e) {
     notify.error(e, '加载失败')
   } finally {
-    inboxLoading.value = false
+    if (id === inboxRequest) inboxLoading.value = false
   }
 }
 
@@ -55,9 +57,7 @@ async function markRead(item: InmailMessage & { recipientId?: number }): Promise
   if (item.readAt || item.recipientId == null) return
   try {
     await readInmail(item.recipientId) // 收件人记录 id（MessageRecipient）
-    item.readAt = new Date().toISOString()
-    unreadCount.value = Math.max(0, unreadCount.value - 1)
-    setUnread(unreadCount.value)
+    await loadInbox()
   } catch (e) {
     notify.error(e, '操作失败')
   }
@@ -148,13 +148,7 @@ onMounted(() => {
   void loadInbox()
 })
 
-// 实时站内信：新消息走 WebSocket notification 帧；已读状态等资源变更走 messages 事件
-useNotifications((message) => {
-  if (message.type === 'notification') void load()
-})
-useResourceRefresh(['messages'], () => {
-  void load()
-})
+useResourceRefresh(['messages'], load)
 </script>
 
 <template>

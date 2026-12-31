@@ -12,7 +12,7 @@ import { cancelStockOrder, placeStockOrder } from '@/api'
 import type { StockOrder, StockOrderSide, StockOrderStatus } from '@/api/types'
 import { useStockSync } from '@/composables/useStockSync'
 import { useCountUp } from '@/composables/useMotion'
-import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
+import { useResourceRefresh } from '@/composables/useNotifications'
 import { formatDateTime } from '@/utils/format'
 
 const props = defineProps<{ cid: string }>()
@@ -38,12 +38,6 @@ const {
 // 轮次 0 是合法值（未推进过），只有「还没同步成功」才算未知——否则 0 会被显示成「—」
 const roundReady = computed(() => round.value > 0 || lastSyncAt.value !== '')
 
-// WS 信号只当触发器，去抖合并成一次增量同步，防请求风暴
-useNotifications((message) => {
-  if (message.payload?.type === 'stock-updated' || message.type === 'stock-updated') {
-    scheduleSync()
-  }
-})
 
 // Decimal 出站可能是字符串，统一转数字
 function num(v: number | string | null | undefined): number {
@@ -336,7 +330,7 @@ async function manualSync(): Promise<void> {
 }
 
 // 股票变更后增量重拉，保留分页/筛选
-useResourceRefresh(['stock', 'companies', 'fiscal-years'], scheduleSync)
+useResourceRefresh(['stock', 'companies', 'fiscal-years'], () => syncNow(false))
 
 onMounted(() => {
   start()

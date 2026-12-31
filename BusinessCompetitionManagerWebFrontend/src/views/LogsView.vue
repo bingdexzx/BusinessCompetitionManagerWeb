@@ -169,11 +169,11 @@ function resetDeviceFilters(): void {
   void loadDevices()
 }
 // 网络日志没有独立的资源广播事件：任意资源变化时刷新当前日志/设备视图即可。
-useResourceRefresh('all', () => {
+useResourceRefresh('all', async () => {
   if (activeTab.value === 'network') {
-    if (!loading.value) void loadLogs()
+    if (!loading.value) await loadLogs()
   } else if (devicesLoaded.value && !devicesLoading.value) {
-    void loadDevices()
+    await loadDevices()
   }
 })
 onMounted(() => void loadLogs())

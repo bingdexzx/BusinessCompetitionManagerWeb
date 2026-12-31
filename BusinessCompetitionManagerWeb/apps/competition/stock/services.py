@@ -49,6 +49,7 @@ def broadcast_stock_updated(competition_id, round_no: int) -> None:
         return
     payload = {
         'type': 'stock-updated',
+        'competitionId': int(competition_id),
         'round': int(round_no or 0),
         'serverTime': timezone.now().isoformat(),
     }

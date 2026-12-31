@@ -1021,9 +1021,9 @@ async function submitImport() {
   }
 }
 
-useResourceRefresh(['data-model', 'basedata'], () => {
+useResourceRefresh(['data-model', 'basedata'], async () => {
   if (savingRecord.value || importing.value) return
-  void loadTypes().then(() => loadCurrentType())
+  await loadTypes().then(() => loadCurrentType())
 })
 </script>
 

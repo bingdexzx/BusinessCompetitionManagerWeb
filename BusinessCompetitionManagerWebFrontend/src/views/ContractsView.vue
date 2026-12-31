@@ -137,6 +137,7 @@ function onSizeChange(size: number): void {
 }
 
 useNotifications((message) => {
+  if (message.competitionId != null && String(message.competitionId) !== String(props.cid)) return
   const payload = message.payload || {}
   const isContractEvent = typeof message.kind === 'string' && message.kind.startsWith('CONTRACT')
   if (isContractEvent || payload.contractId != null) {
@@ -147,10 +148,10 @@ useNotifications((message) => {
 
 // 合同/公司/财年等变更后 400ms 去抖增量刷新
 const REFRESH_RESOURCES = ['contracts', 'companies', 'fiscal-years', 'basedata', 'packages']
-useResourceRefresh(REFRESH_RESOURCES, () => {
+useResourceRefresh(REFRESH_RESOURCES, async () => {
   // 资源变更（含别处删除合同）→ 重拉当前页，保证删除也能同步到界面
-  void loadPage(page.value)
-  void loadBaseData(true)
+  await Promise.all([loadPage(page.value), loadBaseData(true)])
+  if (loadError.value) throw new Error(loadError.value)
 })
 
 function openDetail(row: Contract): void {

@@ -231,8 +231,8 @@ watch(
 )
 
 // 财年开关、补录执行/修改/回滚后，后端会广播 fiscal-snapshots，自动重拉当前快照。
-useResourceRefresh(['fiscal-snapshots'], () => {
-  void loadYears(true)
+useResourceRefresh(['fiscal-snapshots'], async () => {
+  await loadYears(true)
 })
 
 onMounted(() => void loadYears())

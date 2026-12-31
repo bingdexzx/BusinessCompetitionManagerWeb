@@ -278,6 +278,7 @@ async function connect(): Promise<void> {
     if (globalSubscribed) sendSubscribeGlobal()
     subscriptions.forEach((_seq, cid) => sendSubscribe(cid))
     startPing()
+    queueResourceEvents([{ resource: 'messages' }])
   }
   socket.onmessage = (event: MessageEvent) => {
     if (current !== socket || epoch !== session) return
@@ -311,6 +312,16 @@ async function connect(): Promise<void> {
           replayPages.delete(scope)
         }
         return
+      }
+      if (data.type === 'stock-updated' || data.payload?.type === 'stock-updated') {
+        if (cid && subscriptions.has(cid)) {
+          queueResourceEvents([{ competitionId: cid, resource: 'stock', action: 'updated' }])
+        }
+        return
+      }
+      if (data.type === 'inbox:changed' || data.type === 'notification') {
+        queueResourceEvents([{ resource: 'messages' }])
+        if (data.type === 'inbox:changed') return
       }
       lastMessage.value = data
       if (data.type === 'notification') unreadCount.value += 1

@@ -49,3 +49,18 @@ class SendDisabledTests(TestCase):
             with self.subTest(url=url):
                 resp = self.client.get(url)
                 self.assertEqual(resp.status_code, 200, resp.content)
+
+    def test_read_notifies_only_owner_after_commit(self):
+        from unittest.mock import patch
+        from .services import send_inmail
+        from .models import MessageRecipient
+
+        send_inmail(title='跨设备同步', recipient_ids=[self.receiver.pk])
+        recipient = MessageRecipient.objects.get(user=self.receiver)
+        self.client.force_authenticate(self.receiver)
+        with patch('apps.global_.messages.services._push') as push:
+            with self.captureOnCommitCallbacks(execute=True):
+                result = self.client.post(f'/api/messages/{recipient.pk}/read')
+                self.assertEqual(result.status_code, 200)
+                push.assert_not_called()
+            push.assert_called_once_with(self.receiver.pk, {'type': 'inbox:changed'})

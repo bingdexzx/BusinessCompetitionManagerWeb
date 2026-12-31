@@ -99,8 +99,8 @@ async function handleClose(): Promise<void> {
 }
 
 // 资源变更广播（400ms 去抖合并）：财年/合同/公司写操作后自动刷新财年列表
-useResourceRefresh(['fiscal-years', 'contracts', 'companies'], () => {
-  void loadYears(true)
+useResourceRefresh(['fiscal-years', 'contracts', 'companies'], async () => {
+  await loadYears(true)
 })
 
 // ---------- 初始化 ----------

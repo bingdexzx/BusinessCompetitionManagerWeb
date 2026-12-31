@@ -109,6 +109,8 @@ class ReadView(APIView):
         if recipient and recipient.read_at is None:
             recipient.read_at = timezone.now()
             recipient.save(update_fields=['read_at'])
+            from .services import notify_read
+            notify_read(request.user.pk)
         return Response({'ok': True})
 
 
@@ -119,6 +121,9 @@ class ReadAllView(APIView):
         count = MessageRecipient.objects.filter(
             user=request.user, read_at__isnull=True,
         ).update(read_at=timezone.now())
+        if count:
+            from .services import notify_read
+            notify_read(request.user.pk)
         return Response({'ok': True, 'updated': count})
 
 

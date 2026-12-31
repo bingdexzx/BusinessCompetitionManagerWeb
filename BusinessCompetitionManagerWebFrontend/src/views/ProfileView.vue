@@ -172,10 +172,8 @@ onMounted(() => {
   void loadAwards()
 })
 // 奖项发放/奖牌变更/管理员改资料后自动重拉（资源名与后端按路径推导的一致）
-useResourceRefresh(['awards', 'medals', 'users'], () => {
-  void loadAwards()
-  void loadTickets()
-  void auth.fetchMe()
+useResourceRefresh(['awards', 'medals', 'users'], async () => {
+  await Promise.all([loadAwards(), loadTickets(), auth.fetchMe()])
 })
 </script>
 <template>

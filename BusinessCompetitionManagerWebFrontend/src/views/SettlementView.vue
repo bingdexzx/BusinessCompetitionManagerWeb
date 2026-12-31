@@ -486,8 +486,8 @@ async function reloadAll(): Promise<void> {
   await Promise.all([loadConfig(), loadResult(), loadGrants(), loadCompanies()])
 }
 // 结算/奖项/公司变更后 400ms 去抖重拉，仍只超级管理员加载
-useResourceRefresh(['settlement', 'awards', 'companies'], () => {
-  if (canView.value) void reloadAll()
+useResourceRefresh(['settlement', 'awards', 'companies'], async () => {
+  if (canView.value) await reloadAll()
 })
 onMounted(() => {
   if (canView.value) void reloadAll()

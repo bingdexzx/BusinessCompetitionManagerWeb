@@ -155,8 +155,8 @@ async function publish(): Promise<void> {
     publishing.value = false
   }
 }
-useResourceRefresh(['update-logs'], () => {
-  void load()
+useResourceRefresh(['update-logs'], async () => {
+  await load()
 })
 onMounted(() => void load())
 </script>

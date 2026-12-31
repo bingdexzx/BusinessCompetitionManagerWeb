@@ -583,8 +583,8 @@ async function submitEdit(): Promise<void> {
 onMounted(() => void load())
 useResourceRefresh(
   ['companies', 'teams', 'fiscal-years', 'packages', 'industry-fields'],
-  () => {
-    void load(true)
+  async () => {
+    await load(true)
   },
 )
 </script>

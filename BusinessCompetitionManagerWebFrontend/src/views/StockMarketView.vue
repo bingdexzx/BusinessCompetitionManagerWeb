@@ -23,7 +23,7 @@ import type { Stock, StockCandle, StockMarketOverview } from '@/api/types'
 import { useStockSync } from '@/composables/useStockSync'
 import { useStockAutoAdvance } from '@/composables/useStockAutoAdvance'
 import { useCountUp, useFlash } from '@/composables/useMotion'
-import { useNotifications, useResourceRefresh } from '@/composables/useNotifications'
+import { useResourceRefresh } from '@/composables/useNotifications'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
 import { initialCandleFromRound } from '@/utils/candles'
@@ -62,12 +62,6 @@ const {
 const auto = useStockAutoAdvance(() => canManage.value ? props.cid : null, scheduleSync)
 const { enabled, dialog, interval, saving, seconds, warning, plan } = auto
 
-// WS 信号只当触发器，去抖合并成一次增量同步
-useNotifications((message) => {
-  if (message.payload?.type === 'stock-updated' || message.type === 'stock-updated') {
-    scheduleSync()
-  }
-})
 
 const market = ref<StockMarketOverview | null>(null)
 
@@ -80,7 +74,9 @@ async function loadMarket(): Promise<void> {
 }
 
 // 股票/公司变更后重拉概览；股票表由同步信号驱动
-useResourceRefresh(['stock', 'companies'], loadMarket)
+useResourceRefresh(['stock', 'companies'], async () => {
+  await Promise.all([loadMarket(), syncNow(false)])
+})
 
 watch(round, (value) => {
   if (market.value && value > 0) market.value = { ...market.value, round: value }

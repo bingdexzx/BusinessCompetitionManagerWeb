@@ -169,4 +169,22 @@ describe('useStockSync', () => {
     expect(request).toHaveBeenLastCalledWith('42', '', 2000)
     expect(sync.accounts.value).toEqual([])
   })
+  it('切换比赛后旧请求异常不阻塞新比赛，不标记新比赛失效', async () => {
+    const {syncStockMarket} = await import('@/api')
+    const {ApiError} = await import('@/api/client')
+    let rejectOld!: (error: Error) => void
+    vi.mocked(syncStockMarket)
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject }))
+      .mockResolvedValueOnce({cursor:'new',stocks:[{code:'NEW'}]} as never)
+    let cid = '42'
+    const sync = (await import('../useStockSync')).useStockSync(() => cid)
+    const old = sync.syncNow(true)
+    cid = '43'
+    await sync.syncNow(true)
+    rejectOld(new ApiError('已删除',404,404))
+    await old
+    expect(sync.missing.value).toBe(false)
+    expect(sync.stocks.value[0]?.code).toBe('NEW')
+    expect(sync.lastError.value).toBe('')
+  })
 })

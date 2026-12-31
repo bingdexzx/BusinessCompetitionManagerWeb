@@ -1613,9 +1613,9 @@ async function handleDeleteRelation(relation: DataRelationType) {
   }
 }
 
-useResourceRefresh(['data-model', 'basedata'], () => {
+useResourceRefresh(['data-model', 'basedata'], async () => {
   if (saving.value) return
-  void loadAll()
+  await loadAll()
 })
 </script>
 

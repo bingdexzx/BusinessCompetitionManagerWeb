@@ -273,6 +273,7 @@ function inputDisplay(key: string, value: unknown): string {
 // 本合同被他人确认/修改后刷新；1s 内多条信号合并为一次
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 useNotifications((message) => {
+  if (message.competitionId != null && String(message.competitionId) !== String(props.cid)) return
   const payload = message.payload || {}
   if (payload.contractId !== Number(props.id)) return
   if (refreshTimer) return
@@ -286,10 +287,9 @@ useNotifications((message) => {
 // 合同/公司/财年/股票/消费需求写操作后 400ms 去抖重拉；账本链依赖其他合同与字段变化，也需同步刷新
 useResourceRefresh(
   ['contracts', 'companies', 'fiscal-years', 'stock', 'consumer-demands'],
-  () => {
-    void load()
-    void loadEffects()
-    void loadLedger()
+  async () => {
+    await Promise.all([load(), loadEffects(), loadLedger()])
+    if (loadError.value) throw new Error(loadError.value)
   },
 )
 const sortedParties = computed<ContractParty[]>(() =>
