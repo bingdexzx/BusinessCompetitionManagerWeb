@@ -2,8 +2,7 @@
 // 系统设置（仅系统超级管理员）：登录限流 + API 每分钟限流 + 限流记录清理 + 网络日志开关
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { Refresh } from '@element-plus/icons-vue'
 import { useCountUp } from '@/composables/useMotion'
 import {
@@ -164,7 +163,7 @@ async function refreshStats(): Promise<void> {
 }
 async function clearRecords(): Promise<void> {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       '确定清空全部限流记录？包含 API 请求计数与登录失败限流记录，清空后相关限制立即重新计算。',
       '清空限流记录',
       { type: 'warning', confirmButtonText: '清空', cancelButtonText: '取消' },

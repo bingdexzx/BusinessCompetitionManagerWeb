@@ -6,8 +6,7 @@ import TablePager from '@/components/common/TablePager.vue'
 // 行情看板：数据走 useStockSync 快照+增量，WS 信号只触发去抖增量，不轮询。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { Refresh, Timer, TrendCharts, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 // echarts 按需注册，避免全量打包
 import * as echarts from 'echarts/core'
@@ -497,7 +496,7 @@ async function onAdvanceRound(): Promise<void> {
   const cid = props.cid
   const expectedRound = overviewRound.value
   try {
-    await ElMessageBox.confirm(
+    await dialogs.confirm(
       '确定推进轮次？将撮合挂单、生成 K 线并推进股票轮次。',
       '推进轮次',
       { type: 'warning', confirmButtonText: '推进', cancelButtonText: '取消' },

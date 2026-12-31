@@ -1010,8 +1010,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- 基础数据行/画布事件字段动态变化，逐字段建模收益低 */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { Refresh, Upload } from "@element-plus/icons-vue";
 import { UI_COLORS } from "@/utils/themeColors";
 import { createRegion, deleteRegion, getRegionMapOverview } from "@/api";
@@ -1209,7 +1208,7 @@ async function removeRegion(name: string) {
     return;
   }
   try {
-    await ElMessageBox.confirm(`确定删除区域「${name}」？该操作不可恢复。`, "删除区域", {
+    await dialogs.danger(`确定删除区域「${name}」？该操作不可恢复。`, "删除区域", {
       type: "warning",
       confirmButtonText: "删除",
       cancelButtonText: "取消",
@@ -3733,7 +3732,7 @@ async function confirmBackground() {
 async function clearBackground() {
   if (!props.cid) return;
   try {
-    await ElMessageBox.confirm("确定清除地图背景图？此操作不可恢复。", "清除地图背景", {
+    await dialogs.danger("确定清除地图背景图？此操作不可恢复。", "清除地图背景", {
       type: "warning",
       confirmButtonText: "清除",
       cancelButtonText: "取消",

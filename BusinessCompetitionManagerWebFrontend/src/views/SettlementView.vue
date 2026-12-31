@@ -4,8 +4,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
   createAwardGrant,
@@ -168,7 +167,7 @@ async function submitAdd(): Promise<void> {
 }
 async function removeCriterion(row: ScoringCriterion): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定删除评分准则「${row.name}」？`, '删除评分准则', {
+    await dialogs.danger(`确定删除评分准则「${row.name}」？`, '删除评分准则', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
@@ -186,7 +185,7 @@ async function removeCriterion(row: ScoringCriterion): Promise<void> {
 }
 async function removeAward(row: AwardDefinition): Promise<void> {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       `确定删除奖项「${row.name}」？该奖项已发放的记录将一并撤销（个人档案中的获奖记录会被回收）。`,
       '删除奖项',
       {
@@ -242,7 +241,7 @@ const jobProgress = ref(0)
 const jobMessage = ref('')
 async function startSettlement(): Promise<void> {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.confirm(
       '确定开始结算？仅计算权重大于 0 的指标，缺失或无效的指标值会阻止结算；奖项需在下方「奖项发放」中人工发放。'
       + '\n结算在后台执行，页面会显示进度。',
       '开始结算',
@@ -388,7 +387,7 @@ async function submitGrant(): Promise<void> {
     const person = candidates.value.find((c) => c.userId === userId)
     const who = person ? person.displayName || person.username : `用户 #${userId}`
     try {
-      await ElMessageBox.confirm(`确定为「${who}」发放奖项「${award.name}」？`, '发放奖项', {
+      await dialogs.confirm(`确定为「${who}」发放奖项「${award.name}」？`, '发放奖项', {
         type: 'warning',
         confirmButtonText: '发放',
         cancelButtonText: '取消',
@@ -416,7 +415,7 @@ async function submitGrant(): Promise<void> {
   }
   const companyName = companies.value.find((c) => c.id === companyId)?.name ?? `公司 #${companyId}`
   try {
-    await ElMessageBox.confirm(
+    await dialogs.confirm(
       `确定向公司「${companyName}」发放奖项「${award.name}」？该奖项将记录到该公司队伍全部成员的个人档案（受益人数以发放结果为准）。`,
       '发放奖项',
       {
@@ -462,7 +461,7 @@ function grantTargetLabel(row: AwardGrant): string {
 }
 async function revokeGrant(row: AwardGrant): Promise<void> {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       `确定撤销奖项「${row.awardName}」对 ${grantTargetLabel(row)} 的发放？对应的个人档案获奖记录会一并删除。`,
       '撤销发放',
       {

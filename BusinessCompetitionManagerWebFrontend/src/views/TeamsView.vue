@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Link, Plus } from '@element-plus/icons-vue'
 import * as api from '@/api'
@@ -151,7 +150,7 @@ async function genJoinCode(team: Team): Promise<void> {
     return
   }
   try {
-    await ElMessageBox.alert(
+    await dialogs.alert(
       `组队码：<strong>${joinCodeInfo.code}</strong><br/>` +
         `有效期至：${joinCodeInfo.expiresAt ? formatDateTime(joinCodeInfo.expiresAt) : '永久'}<br/>` +
         `可用次数：${joinCodeInfo.maxUses}，已用：${joinCodeInfo.usedCount}`,

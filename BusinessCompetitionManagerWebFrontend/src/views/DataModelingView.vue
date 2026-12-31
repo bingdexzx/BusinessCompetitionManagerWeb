@@ -579,8 +579,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { Download, Plus, Upload } from '@element-plus/icons-vue'
 import * as echarts from 'echarts/core'
 import { GraphChart } from 'echarts/charts'
@@ -1042,7 +1041,7 @@ async function handleSaveType() {
 async function handleDeleteType() {
   if (!detail.value) return
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       `确定删除类型「${detail.value.name}」吗？只有没有记录、未被关系引用的类型可以删除。`,
       '删除类型',
       { type: 'warning' },
@@ -1472,7 +1471,7 @@ async function handleSaveField() {
 }
 async function handleDeleteField(field: DataField) {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       `确定删除字段「${field.name}」吗？已有数据的字段不能删除，可以改为停用。`,
       '删除字段',
       { type: 'warning' },
@@ -1596,7 +1595,7 @@ async function handleSaveRelation() {
 }
 async function handleDeleteRelation(relation: DataRelationType) {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       `确定删除关系「${relation.name}」吗？已有关系数据的定义不能删除。`,
       '删除关系',
       { type: 'warning' },

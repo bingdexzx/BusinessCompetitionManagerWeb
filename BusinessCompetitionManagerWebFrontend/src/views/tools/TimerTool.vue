@@ -3,8 +3,8 @@
  * 工具箱 - 计时器：按「名称 + 倒计时时长」创建，列表按秒倒数。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { type FormInstance, type FormRules } from 'element-plus'
+import { notify, dialogs } from '@/utils/feedback'
 import { Delete, Plus } from '@element-plus/icons-vue'
 
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -136,7 +136,7 @@ async function submitCreate(): Promise<void> {
 
 async function remove(timer: CompetitionTimer): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定删除计时器「${timer.name}」？`, '删除计时器', {
+    await dialogs.danger(`确定删除计时器「${timer.name}」？`, '删除计时器', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',

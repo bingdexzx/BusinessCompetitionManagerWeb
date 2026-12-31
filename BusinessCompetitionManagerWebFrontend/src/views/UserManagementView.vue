@@ -7,8 +7,8 @@ import ListPanel from '@/components/common/ListPanel.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { type FormInstance, type FormRules } from 'element-plus'
+import { notify, dialogs } from '@/utils/feedback'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { createFirm, getFirms } from '@/api'
 import {
@@ -82,7 +82,7 @@ async function searchFirms(q: string): Promise<void> {
 async function createFirmInline(): Promise<void> {
   let name = ''
   try {
-    const { value } = await ElMessageBox.prompt('请输入商社名称', '新增商社', {
+    const { value } = await dialogs.prompt('请输入商社名称', '新增商社', {
       confirmButtonText: '创建',
       cancelButtonText: '取消',
       inputPlaceholder: '商社名称（唯一）',
@@ -253,7 +253,7 @@ async function submitPassword(): Promise<void> {
 // ---------- 删除 ----------
 async function removeUser(row: UserAdminItem): Promise<void> {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       `确定删除账号「${row.displayName || row.username}」？删除后不可恢复。`,
       '删除账号',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },

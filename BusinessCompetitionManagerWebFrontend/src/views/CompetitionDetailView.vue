@@ -2,8 +2,7 @@
 import { computed, h, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import type { FormInstance, FormRules, UploadFile } from 'element-plus'
 import {
   Calendar, CopyDocument, DataAnalysis, Document, Edit, Plus, Tickets, UploadFilled, User,
@@ -105,7 +104,7 @@ const nextAction = computed(() => {
 })
 async function doTransition(action: NextAction): Promise<void> {
   try {
-    await ElMessageBox.confirm(action.confirmText, '推进生命周期', {
+    await dialogs.confirm(action.confirmText, '推进生命周期', {
       type: 'warning',
       confirmButtonText: '确认',
       cancelButtonText: '取消',
@@ -139,7 +138,7 @@ async function doRollback(target: string): Promise<void> {
   if (props.cid !== cid) return
   let note = ''
   try {
-    const result = await ElMessageBox.prompt(
+    const result = await dialogs.dangerPrompt(
       h('div', [
         h('strong', `确认将比赛状态回退到「${statusText(target)}」？`),
         h('p', '回退只改变比赛状态，不会恢复历史经营数据，也不会撤销交易、结算或颁奖。'),
@@ -167,7 +166,7 @@ async function doRollback(target: string): Promise<void> {
 async function doCancel(): Promise<void> {
   let note = ''
   try {
-    const result = await ElMessageBox.prompt(
+    const result = await dialogs.dangerPrompt(
       '取消后比赛状态置为「已关闭」，请填写原因（会写入审计）。',
       '取消比赛',
       { confirmButtonText: '取消比赛', cancelButtonText: '返回', inputPlaceholder: '取消原因' },
@@ -308,7 +307,7 @@ async function loadChangeRequests(): Promise<void> {
 }
 async function approveChange(row: PackageChangeRequest): Promise<void> {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.confirm(
       `批准「${row.fileName}」后进入规则冻结窗口，导入完成前比赛写入会暂停。确定继续？`,
       '批准规则变更',
       { type: 'warning', confirmButtonText: '批准并导入', cancelButtonText: '取消' },
@@ -327,7 +326,7 @@ async function approveChange(row: PackageChangeRequest): Promise<void> {
 async function rejectChange(row: PackageChangeRequest): Promise<void> {
   let note = ''
   try {
-    const result = await ElMessageBox.prompt('拒绝原因（可选）', '拒绝规则变更', {
+    const result = await dialogs.dangerPrompt('拒绝原因（可选）', '拒绝规则变更', {
       confirmButtonText: '拒绝',
       cancelButtonText: '取消',
       inputPlaceholder: '例如：规则已锁定，请在赛后提交',

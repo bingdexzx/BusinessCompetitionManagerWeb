@@ -3,8 +3,7 @@ import { computed, h, onMounted, ref, watch } from 'vue'
 import ContractComparison from '@/components/ContractComparison.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import {
   confirmContract,
   deleteContract,
@@ -432,7 +431,7 @@ async function runAction(action: () => Promise<unknown>, success: string, refres
 }
 /** 检查未通过：弹完整问题清单（单行 toast 装不下多条原因） */
 function showCheckFailure(failure: ContractCheckFailure): void {
-  void ElMessageBox.alert(
+  void dialogs.alert(
     h('div', null, [
       h('p', { style: 'margin:0 0 8px;font-weight:600;' },
         `${failure.checkpointLabel}未通过，共 ${failure.problems.length} 项问题：`),
@@ -452,7 +451,7 @@ async function doReject(): Promise<void> {
   const signing = contract.value?.status === 'MOD_SIGNING'
   const version = contract.value?.actionVersion
   if (!version) return
-  const result = await ElMessageBox.prompt('请填写拒绝原因（可留空）', '拒绝确认', {
+  const result = await dialogs.dangerPrompt('请填写拒绝原因（可留空）', '拒绝确认', {
     confirmButtonText: signing ? '拒签新版，保留原合同' : '拒绝并退回草稿',
     cancelButtonText: '取消',
     inputType: 'textarea',
@@ -477,7 +476,7 @@ async function doConfirm(): Promise<void> {
   const party = pendingParty.value
   if (!version || !party || actionLoading.value) return
   const label = partyRoleLabel(contract.value?.contractTypeKey, party.role)
-  const ok = await ElMessageBox.confirm(
+  const ok = await dialogs.confirm(
     `确定代表${party.companyName || ''}（${label}）签署？末方确认后将自动执行合同。`,
     '确认签署', { confirmButtonText: '签署', cancelButtonText: '取消' },
   ).catch(() => false)
@@ -492,7 +491,7 @@ async function removeContract(): Promise<void> {
   if (!version) return
   const tip = '删除后将从列表中移除这份未落账合同，确定继续？'
   try {
-    await ElMessageBox.confirm(tip, '删除合同', {
+    await dialogs.danger(tip, '删除合同', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
@@ -925,7 +924,7 @@ function onMoreCommand(command: unknown): void {
 async function withdraw(): Promise<void> {
   const version = contract.value?.actionVersion
   if (!version) return
-  const ok = await ElMessageBox.confirm('撤销后解除冻结，原合同继续生效。', '撤销申请').catch(() => false)
+  const ok = await dialogs.danger('撤销后解除冻结，原合同继续生效。', '撤销申请').catch(() => false)
   if (ok) await runAction(() => withdrawContractRequest(props.cid, Number(props.id), version), '已撤销申请', true)
 }
 const needsApproval = computed(() => can('requestTermination'))
@@ -937,7 +936,7 @@ async function terminate(): Promise<void> {
   const posted = contract.value?.status === 'POSTED'
   const preview = posted ? await previewImpact() : null
   if (posted && !preview) return
-  const result = await ElMessageBox.prompt(
+  const result = await dialogs.dangerPrompt(
     h('div', [
       preview?.negativeImpact ? h('strong', { style: { color: 'var(--el-color-danger)' } }, negativeWarning) : null,
       preview ? h(ContractComparison, impactProps(preview)) : null,
@@ -956,7 +955,7 @@ async function terminate(): Promise<void> {
   if (!result || version !== contract.value?.actionVersion) return
   const confirmNegative = !apply && !!preview?.negativeImpact
   if (confirmNegative) {
-    const accepted = await ElMessageBox.confirm(
+    const accepted = await dialogs.danger(
       '确认允许出现负余额并终止合同？后续合同仍然生效。', '确认负余额风险',
       { type: 'warning', confirmButtonText: '允许负余额并终止', cancelButtonText: '取消' },
     ).catch(() => false)

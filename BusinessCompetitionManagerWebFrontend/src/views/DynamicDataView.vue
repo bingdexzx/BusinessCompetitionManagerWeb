@@ -367,8 +367,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import TablePager from '@/components/common/TablePager.vue'
@@ -830,7 +829,7 @@ async function saveRecord() {
 }
 async function handleDeleteRecord(record: DataRecord) {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       `确定删除记录「${record.name || record.code || record.id}」吗？它的关联关系也会被删除。`,
       '删除记录',
       { type: 'warning' },
@@ -957,7 +956,7 @@ async function addLink() {
 }
 async function removeLink(link: DataRecordLink) {
   try {
-    await ElMessageBox.confirm('确定移除这条关联吗？', '移除关联', { type: 'warning' })
+    await dialogs.danger('确定移除这条关联吗？', '移除关联', { type: 'warning' })
   } catch {
     return
   }

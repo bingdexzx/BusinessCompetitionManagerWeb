@@ -8,8 +8,7 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { useListOptions } from '@/composables/useListOptions'
 import { loadFiscalYears } from '@/composables/useFiscalYears'
 import {
@@ -297,7 +296,7 @@ function openCreate(): void {
 
 /** 创建前检查未通过：弹完整问题清单 */
 function showCheckFailure(failure: ContractCheckFailure): void {
-  void ElMessageBox.alert(
+  void dialogs.alert(
     h('div', null, [
       h('p', { style: 'margin:0 0 8px;font-weight:600;' },
         `${failure.checkpointLabel}未通过，共 ${failure.problems.length} 项问题：`),

@@ -6,8 +6,7 @@ import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { createFirm, deleteFirm, getFirms, updateFirm } from '@/api'
 import type { Firm } from '@/api/types'
@@ -78,7 +77,7 @@ async function onSubmit(): Promise<void> {
 }
 async function onDelete(row: Firm): Promise<void> {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.danger(
       `确定删除商社「${row.name}」？该商社下的账号会保留，仅清空商社归属。`,
       '删除商社',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },

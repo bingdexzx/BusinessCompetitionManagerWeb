@@ -84,7 +84,7 @@ body {
   font-weight: 500;
   transition: background-color var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
-.el-button--primary:not(.is-plain):not(.is-link):not(.is-text):not(:disabled) {
+.el-button--primary:not(.confirm-danger):not(.is-plain):not(.is-link):not(.is-text):not(:disabled) {
   background: var(--action-fill);
   border-color: transparent;
   color: white;
@@ -888,11 +888,31 @@ button:focus-visible,
   font-weight: 700;
   color: var(--color-text-primary);
 }
-.el-message-box__btns .el-button--primary {
-  background: var(--gradient-brand);
-  border: none;
-  box-shadow: 0 4px 12px rgba(var(--color-primary-rgb), 0.22);
+.el-message-box__message,
+.el-message-box__errormsg,
+.el-notification__content {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  line-height: 1.6;
 }
+.el-message-box__btns {
+  gap: var(--control-gap);
+  flex-wrap: wrap;
+}
+.el-message-box__btns .el-button {
+  margin: 0;
+  white-space: normal;
+  height: auto;
+  min-height: 34px;
+  line-height: 1.4;
+}
+.el-message-box__btns .el-button.confirm-danger:not(:disabled) {
+  background: var(--color-danger-soft-fg);
+  border-color: transparent;
+  box-shadow: none;
+  &:hover { background: #991b1b; }
+}
+
 
 // ===================== 响应式（平板/手机） =====================
 // 仅调整密度与布局行为，不动颜色/圆角/阴影等视觉风格。

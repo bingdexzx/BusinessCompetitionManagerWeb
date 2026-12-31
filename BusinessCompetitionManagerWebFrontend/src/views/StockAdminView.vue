@@ -4,8 +4,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import * as api from '@/api'
@@ -470,7 +469,7 @@ async function submitStock(): Promise<void> {
 async function removeStock(row: StockRow): Promise<void> {
   const label = `${row.name || row.code}（${row.code}）`
   try {
-    await ElMessageBox.confirm(`确定删除股票「${label}」？`, '删除股票', {
+    await dialogs.danger(`确定删除股票「${label}」？`, '删除股票', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
@@ -640,7 +639,7 @@ async function submitAccount(): Promise<void> {
 async function removeAccount(row: StockAccount): Promise<void> {
   const label = row.name || (row.id != null ? `#${row.id}` : '')
   try {
-    await ElMessageBox.confirm(`确定删除账户「${label}」？`, '删除账户', {
+    await dialogs.danger(`确定删除账户「${label}」？`, '删除账户', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',

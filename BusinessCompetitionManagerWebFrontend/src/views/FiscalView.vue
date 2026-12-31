@@ -3,8 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { createJob, waitJob } from '@/api'
 import { loadFiscalYears } from '@/composables/useFiscalYears'
 import type { FiscalYear } from '@/api/types'
@@ -88,7 +87,7 @@ async function handleOpen(): Promise<void> {
 
 async function handleClose(): Promise<void> {
   try {
-    await ElMessageBox.confirm(
+    await dialogs.confirm(
       '确定结束当前财年？将自动备份各公司字段数据表（实体信息表 + 财务报表），并触发财年末定时器。',
       '结束财年',
       { type: 'warning', confirmButtonText: '结束财年', cancelButtonText: '取消' },

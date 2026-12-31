@@ -1,4 +1,4 @@
-import { ElMessageBox } from "element-plus";
+import { dialogs } from '@/utils/feedback'
 
 export interface DeleteImpactItem {
   label: string;
@@ -55,7 +55,7 @@ export async function confirmDeleteWithImpact(
     const msg =
       `「<b>${escapeHtml(name)}</b>」正在被以下数据引用，<b>无法删除</b>：<br/><br/>` +
       `${lines}<br/><br/>请先解除引用后重试。`;
-    await ElMessageBox.alert(msg, "无法删除", {
+    await dialogs.alert(msg, "无法删除", {
       type: "warning",
       dangerouslyUseHTMLString: true,
       confirmButtonText: "知道了",
@@ -73,7 +73,7 @@ export async function confirmDeleteWithImpact(
     const msg =
       `删除「<b>${escapeHtml(name)}</b>」将<b>级联删除</b>以下关联数据，且不可恢复：<br/><br/>` +
       `${lines}<br/><br/>确定继续删除？`;
-    await ElMessageBox.confirm(msg, "级联删除警告", {
+    await dialogs.danger(msg, "级联删除警告", {
       type: "warning",
       dangerouslyUseHTMLString: true,
       confirmButtonText: options?.confirmText || "确认级联删除",
@@ -84,7 +84,7 @@ export async function confirmDeleteWithImpact(
 
   // 3) 普通删除确认
   const msg = options?.baseMessage || `确定删除「${name}」？删除后不可恢复。`;
-  await ElMessageBox.confirm(msg, "删除", {
+  await dialogs.danger(msg, "删除", {
     type: "warning",
     confirmButtonText: "删除",
     cancelButtonText: "取消",

@@ -287,8 +287,7 @@
 // 区域来自地图节点 region；本页只展示/配置消费者需求与数据框，不增删区域。
 import { ref, computed, watch } from "vue";
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ElMessageBox } from 'element-plus'
-import { notify } from '@/utils/feedback'
+import { notify, dialogs } from '@/utils/feedback'
 import { Edit, Close, Refresh } from "@element-plus/icons-vue";
 import { useAuthStore } from "@/stores/auth";
 import {
@@ -617,7 +616,7 @@ async function saveFrame() {
 
 async function removeFrame(region: RegionMapOverview, card: RegionOverviewCard) {
   try {
-    await ElMessageBox.confirm(`确定移除数据框「${card.displayName}」？`, "移除数据框", {
+    await dialogs.danger(`确定移除数据框「${card.displayName}」？`, "移除数据框", {
       type: "warning",
       confirmButtonText: "移除",
       cancelButtonText: "取消",
@@ -689,7 +688,7 @@ async function saveDemand() {
 
 async function removeDemand(_region: RegionMapOverview, d: ConsumerDemandItem) {
   try {
-    await ElMessageBox.confirm(`确定删除需求「${d.productName}（${d.quantity} 件）」？`, "删除需求", {
+    await dialogs.danger(`确定删除需求「${d.productName}（${d.quantity} 件）」？`, "删除需求", {
       type: "warning",
       confirmButtonText: "删除",
       cancelButtonText: "取消",
