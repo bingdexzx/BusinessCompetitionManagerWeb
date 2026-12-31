@@ -8,6 +8,7 @@
     "build": "run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
     "test:unit": "vitest",
+    "test:ui": "node e2e/ui-consistency.mjs",
     "test:e2e": "npm run build && node e2e/run-lifecycle.mjs",
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
