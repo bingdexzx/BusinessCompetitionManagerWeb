@@ -41,17 +41,21 @@ let retryDelay = 1000
 let started = false
 let globalSubscribed = false
 const subscriptions = new Map<number, number>()
-const pendingResourceEvents: ResourceChangeEvent[] = []
+type Scope = string | number
+const pending = new Map<string, ResourceChangeEvent>()
+const confirmed = new Map<Scope, number>()
+const delivered = new Set<string>()
+const replayPages = new Map<Scope, number>()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
-/** 单次连接内最多续拉多少页重放（每页 200 条），防服务端异常时无限请求 */
-let replayPages = 0
-/** 最近一次请求重放的作用域：续拉按它走，避免响应不回显 competitionId 时错拿全局游标 */
-let lastReplayScope: string | number | null = null
+let flushing = false
+let session = 0
+let anonymousEvent = 0
+const refreshFailed = ref(false)
 /** 心跳：半开连接（NAT/代理静默断开）期间事件全丢，靠 ping/pong 探活强制重连 */
 let pingTimer: ReturnType<typeof setInterval> | null = null
 let lastActivityAt = 0
 
-const REPLAY_SEQ_PREFIX = 'gipfel:resource-seq:'
+const REPLAY_SEQ_PREFIX = 'gipfel:replay-v2:'
 const ANON_USER_KEY = 'gipfel:anon-user:'
 const MAX_REPLAY_PAGES = 20
 /** 连接正常时也定时用 seq 重放补漏，覆盖推送队列溢出/瞬时发送失败 */
@@ -134,44 +138,67 @@ function seqKey(scope: string | number): string {
   return `${REPLAY_SEQ_PREFIX}${getUserKey()}:${scope}`
 }
 
-function loadSeq(scope: string | number): number {
-  const key = seqKey(scope)
-  // 新标签页只在首次订阅时借用历史进度。其他标签页收到的事件不能替本页确认。
-  const current = window.sessionStorage.getItem(key)
-  if (current !== null) return Number(current)
-  const initial = window.localStorage.getItem(key) || '0'
-  window.sessionStorage.setItem(key, initial)
-  return Number(initial)
+function loadSeq(scope: Scope): number {
+  const seq = Number(window.sessionStorage.getItem(seqKey(scope)))
+  return Number.isSafeInteger(seq) && seq > 0 ? seq : 0
 }
 
-function saveSeq(scope: string | number, seq: number): void {
-  if (seq <= 0) return
-  const key = seqKey(scope)
-  window.sessionStorage.setItem(key, String(seq))
-  if (seq > Number(window.localStorage.getItem(key) || 0)) {
-    window.localStorage.setItem(key, String(seq))
-  }
-}
-
-function queueResourceEvents(events: ResourceChangeEvent[]): void {
+// 实时推送可乱序，只有顺序重放页可以推进持久化游标。
+function queueResourceEvents(events: ResourceChangeEvent[], replay?: Scope): void {
   for (const ev of events) {
     const scope = scopeOf(ev)
-    // seq 回退/重复：不重新投递、不降低游标（只在严格更大时推进）
-    if (typeof ev.seq === 'number' && ev.seq <= loadSeq(scope)) continue
-    pendingResourceEvents.push(ev)
-  }
-  if (flushTimer) return
-  flushTimer = setTimeout(() => {
-    flushTimer = null
-    const batch = pendingResourceEvents.splice(0, pendingResourceEvents.length)
-    if (batch.length) {
-      resourceHandlers.forEach((handler) => handler(batch))
-      // 处理器执行完再提交游标：崩溃不会跳过事件重放
-      for (const ev of batch) {
-        if (typeof ev.seq === 'number') saveSeq(scopeOf(ev), Math.max(loadSeq(scopeOf(ev)), ev.seq))
-      }
+    if (replay !== undefined && scope !== replay) continue
+    if (ev.seq && ev.seq <= loadSeq(scope)) continue
+    const key = ev.seq ? scope + ':' + ev.seq : 'anon:' + ++anonymousEvent
+    if (!delivered.has(key)) pending.set(key, ev)
+    if (replay !== undefined && ev.seq) {
+      confirmed.set(scope, Math.max(confirmed.get(scope) ?? 0, ev.seq))
     }
-  }, 400)
+  }
+  scheduleFlush(400)
+}
+
+function scheduleFlush(delay: number) {
+  if (flushTimer || flushing || (!pending.size && !confirmed.size)) return
+  flushTimer = setTimeout(() => void flushBatch(), delay)
+}
+
+async function flushBatch() {
+  flushTimer = null
+  if (document.hidden) return
+  flushing = true
+  const epoch = session
+  const batch = new Map(pending)
+  const checkpoints = new Map(confirmed)
+  pending.clear()
+  confirmed.clear()
+  const events = [...batch.values()].sort((a,b) => (a.seq ?? 0) - (b.seq ?? 0))
+  try {
+    if (events.length) {
+      const results = await Promise.allSettled([...resourceHandlers].map(async handler => handler(events)))
+      if (results.some(result => result.status === 'rejected')) throw new Error('同步刷新失败')
+    }
+    if (epoch !== session) return
+    for (const [scope, seq] of checkpoints) {
+      if (seq > loadSeq(scope)) window.sessionStorage.setItem(seqKey(scope), String(seq))
+    }
+    for (const [key, event] of batch) {
+      pending.delete(key)
+      if (event.seq) delivered.add(key)
+    }
+    while (delivered.size > 5000) delivered.delete(delivered.values().next().value!)
+    refreshFailed.value = false
+  } catch {
+    if (epoch !== session) return
+    refreshFailed.value = true
+    for (const [key, event] of batch) pending.set(key, event)
+    for (const [scope, seq] of checkpoints) confirmed.set(scope, Math.max(confirmed.get(scope) ?? 0, seq))
+  } finally {
+    if (epoch === session) {
+      flushing = false
+      scheduleFlush(refreshFailed.value ? 5000 : 400)
+    }
+  }
 }
 
 function sendSubscribe(cid: number): void {
@@ -194,7 +221,6 @@ function sendSubscribeGlobal(): void {
 /** 请求某一作用域的重放；hasMore 时由调用方带最后一条 seq 续拉 */
 function requestReplay(scope: string | number, lastSeq: number): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return
-  lastReplayScope = scope
   if (scope === GLOBAL_SCOPE) {
     socket.send(JSON.stringify({ type: 'replay', scope: GLOBAL_SCOPE, lastSeq }))
   } else {
@@ -242,7 +268,7 @@ async function connect(): Promise<void> {
     lastActivityAt = openedAt
     connected.value = true
     retryDelay = 1000
-    replayPages = 0
+    replayPages.clear()
     if (globalSubscribed) sendSubscribeGlobal()
     subscriptions.forEach((_seq, cid) => sendSubscribe(cid))
     startPing()
@@ -261,20 +287,15 @@ async function connect(): Promise<void> {
       }
       if (data.type === 'resource:replay') {
         const events = Array.isArray(data.events) ? data.events : []
-        if (events.length) queueResourceEvents(events)
+        const scope = Number(data.competitionId) || GLOBAL_SCOPE
+        queueResourceEvents(events, scope)
         const lastSeq = Number(events[events.length - 1]?.seq ?? 0)
-        // 续拉作用域用「我们请求时声明的作用域」：响应可能不回显 competitionId，
-        // 回退到响应值仅作兜底（避免拿比赛域 seq 当全局游标续拉）
-        const scope = lastReplayScope ?? (Number(data.competitionId || 0) || GLOBAL_SCOPE)
-        if (data.hasMore && lastSeq > 0) {
-          // 服务端每次最多回 200 条：带最后一条 seq 继续拉，直到 hasMore=false
-          if (replayPages < MAX_REPLAY_PAGES) {
-            replayPages += 1
-            requestReplay(scope, lastSeq)
-          }
+        const pages = replayPages.get(scope) ?? 0
+        if (data.hasMore && lastSeq > 0 && pages < MAX_REPLAY_PAGES) {
+          replayPages.set(scope, pages + 1)
+          requestReplay(scope, lastSeq)
         } else {
-          replayPages = 0
-          lastReplayScope = null
+          replayPages.delete(scope)
         }
         return
       }
@@ -332,20 +353,32 @@ function stopPing(): void {
   }
 }
 
+function resumeSync() {
+  if (!document.hidden) scheduleFlush(0)
+}
+
 export function startNotifications(): void {
   if (started) return
   started = true
+  document.addEventListener("visibilitychange", resumeSync)
   replayTimer = setInterval(replayAllScopes, REPLAY_INTERVAL_MS)
   void connect()
 }
 
 export function stopNotifications(): void {
   started = false
+  document.removeEventListener("visibilitychange", resumeSync)
   globalSubscribed = false
   openedAt = 0
   forceRefreshNext = false
   subscriptions.clear()
-  pendingResourceEvents.length = 0
+  session++
+  flushing = false
+  refreshFailed.value = false
+  pending.clear()
+  confirmed.clear()
+  delivered.clear()
+  replayPages.clear()
   if (flushTimer) {
     clearTimeout(flushTimer)
     flushTimer = null
@@ -400,28 +433,9 @@ export function useResourceRefresh(
   loader: () => void | Promise<void>,
 ) {
   const wanted = resources === 'all' ? null : new Set(resources)
-  let dirtyWhileHidden = false
-
-  const run = (): void => {
-    dirtyWhileHidden = false
-    void loader()
-  }
-  const onVisibilityChange = (): void => {
-    if (!document.hidden && dirtyWhileHidden) run()
-  }
-
-  const { connected } = useResourceChanged((events) => {
-    const hit = events.some((ev) => !wanted || wanted.has(String(ev.resource || '')))
-    if (!hit) return
-    if (document.hidden) {
-      dirtyWhileHidden = true // 后台页先标脏，回前台统一刷新
-      return
-    }
-    run()
+  useResourceChanged(events => {
+    if (events.some(ev => !wanted || wanted.has(String(ev.resource || '')))) return loader()
   })
-
-  document.addEventListener('visibilitychange', onVisibilityChange)
-  onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibilityChange))
   return { connected }
 }
 
