@@ -103,7 +103,7 @@ describe('useNotifications replay', () => {
     await vi.advanceTimersByTimeAsync(60000)
     send({type:'resource:replay',competitionId:null,events:[{seq:200}],hasMore:true})
     send({type:'resource:replay',competitionId:42,events:[event(300)],hasMore:true})
-    expect(parseSent(socket).slice(-2)).toEqual([
+    expect(parseSent(socket).slice(-2)).toMatchObject([
       {type:'replay',scope:'global',lastSeq:200},{type:'replay',competitionId:42,lastSeq:300},
     ])
     api.stopNotifications()
@@ -146,6 +146,87 @@ describe('useNotifications replay', () => {
     expect(stock).toHaveBeenCalledTimes(1)
     expect(inbox).toHaveBeenCalledTimes(1)
     expect(api.useNotifications().unreadCount.value).toBe(0)
+    api.stopNotifications()
+  })
+  it('补发历史过期后重新加载，确认后从新位置继续', async () => {
+    const {api,send,socket} = await setup()
+    sessionStorage.setItem(key,'500')
+    const load = vi.fn()
+    api.useResourceRefresh(['contracts'],load)
+    send({type:'resource:replay',competitionId:42,events:[],resetSeq:7})
+    expect(sessionStorage.getItem(key)).toBe('500')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem(key)).toBe('7')
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(parseSent(socket).filter(frame => frame.type === 'replay').slice(-1)[0]).toMatchObject({competitionId:42,lastSeq:7})
+    api.stopNotifications()
+  })
+
+  it('一万次重复投递只触发一次刷新，确认五千个唯一事件', async () => {
+    const {api,send} = await setup()
+    const load = vi.fn()
+    api.useResourceRefresh(['stock'],load)
+    for (let i=1;i<=5000;i++) {
+      send(event(i))
+      send(event(i))
+    }
+    for (let i=0;i<25;i++) {
+      send({type:'resource:replay',competitionId:42,
+        events:Array.from({length:200},(_,j)=>event(i*200+j+1)),hasMore:i<24})
+    }
+    await vi.advanceTimersByTimeAsync(400)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem(key)).toBe('5000')
+    api.stopNotifications()
+  })
+
+  it('暂时无法刷新登录凭证时自动恢复连接', async () => {
+    const client = await import('@/api/client')
+    vi.mocked(client.ensureFreshAccessToken).mockResolvedValueOnce('')
+    vi.useFakeTimers()
+    const api = await import('../useNotifications')
+    api.startNotifications()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.useNotifications().retrying.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(1100)
+    FakeSocket.instances[0]!.onopen?.()
+    expect(api.useNotifications().retrying.value).toBe(false)
+    api.stopNotifications()
+  })
+  it('隐藏期间不刷新也不推进，回到前台后合并刷新', async () => {
+    const {api,send} = await setup()
+    const load = vi.fn()
+    api.useResourceRefresh(['stock'], load)
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    try {
+      send({type:'resource:replay',competitionId:42,events:[event(9)]})
+      await vi.advanceTimersByTimeAsync(500)
+      expect(load).not.toHaveBeenCalled()
+      expect(sessionStorage.getItem(key)).toBeNull()
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem(key)).toBe('9')
+    } finally {
+      hidden.mockRestore()
+      api.stopNotifications()
+    }
+  })
+  it('撤权期间不分发比赛信号，恢复后校准所有页面数据', async () => {
+    const {api,send} = await setup()
+    const load = vi.fn()
+    api.useResourceRefresh(['contracts'],load)
+    send({type:'resource:denied',competitionId:42})
+    send({...event(40), resource:'contracts'})
+    await vi.advanceTimersByTimeAsync(500)
+    expect(load).not.toHaveBeenCalled()
+    expect(api.useNotifications().accessDenied.value).toBe(true)
+    send({type:'resource:subscribed',competitionId:42})
+    await vi.advanceTimersByTimeAsync(500)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(api.useNotifications().accessDenied.value).toBe(false)
     api.stopNotifications()
   })
 })

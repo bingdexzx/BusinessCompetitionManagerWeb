@@ -23,6 +23,25 @@ def _is_global_scope(content: dict, cid: int) -> bool:
     return str(content.get('scope') or '').strip().lower() == GLOBAL_GROUP or not cid
 
 
+def _replay_page(cid, last_seq, allow_reset):
+    """序号跨比赛共享，不能通过相邻序号之差判断是否丢失事件。"""
+    from apps.common.broadcast import events_since
+    from apps.global_.logs.models import BroadcastEvent
+
+    page = {'type': 'resource:replay', 'competitionId': cid}
+    if cid is None:
+        page['scope'] = GLOBAL_GROUP
+    events = events_since(cid, last_seq, REPLAY_LIMIT + 1)
+    if allow_reset:
+        history = BroadcastEvent.objects.filter(competition_id=cid)
+        expired = last_seq and not history.filter(seq=last_seq).exists()
+        # 新标签页不回放数万条旧操作，按最新位置重新读取当前页面。
+        if expired or (not last_seq and len(events) > REPLAY_LIMIT):
+            latest = history.order_by('-seq').values_list('seq', flat=True).first() or 0
+            return dict(page, events=[], hasMore=False, resetSeq=latest)
+    return dict(page, events=events[:REPLAY_LIMIT], hasMore=len(events) > REPLAY_LIMIT)
+
+
 class NotificationConsumer(AsyncJsonWebsocketConsumer):
     """个人通知推送通道（合同确认提醒 / 修改审核 / 补录审核 / 结算完成等）。"""
 
@@ -84,48 +103,36 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
     async def receive_json(self, content, **kwargs):
         if not isinstance(content, dict) or not await self._session_valid():
             return
-        if isinstance(content, dict) and content.get('type') == 'ping':
+        try:
+            cid = int(content.get('competitionId') or 0)
+            last_seq = int(content.get('lastSeq') or 0)
+            if not (0 <= cid < 2**63 and 0 <= last_seq < 2**63):
+                return
+        except (ValueError, TypeError, OverflowError):
+            return
+        if content.get('type') == 'ping':
             await self.send_json({'type': 'pong'})
             return
         # 资源变更订阅：scope=global 或 competitionId=<cid>
-        if isinstance(content, dict) and content.get('type') == 'subscribe':
-            cid = int(content.get('competitionId') or 0)
+        if content.get('type') == 'subscribe':
             if _is_global_scope(content, cid):
                 await self.send_json(
                     {'type': 'resource:subscribed', 'scope': GLOBAL_GROUP, 'competitionId': None})
                 return
             await self._subscribe(cid)
             return
-        if isinstance(content, dict) and content.get('type') == 'unsubscribe':
-            cid = int(content.get('competitionId') or 0)
+        if content.get('type') == 'unsubscribe':
             if cid:
-                self._competition_ids.discard(cid)
-                await self.channel_layer.group_discard(f'comp_{cid}', self.channel_name)
+                await self._leave(cid)
                 await self.send_json({'type': 'resource:unsubscribed', 'competitionId': cid})
             return
-        if isinstance(content, dict) and content.get('type') == 'replay':
-            cid = int(content.get('competitionId') or 0)
-            last_seq = int(content.get('lastSeq') or 0)
-            from apps.common.broadcast import events_since
-            if _is_global_scope(content, cid):
-                events = await database_sync_to_async(events_since)(
-                    None, last_seq, REPLAY_LIMIT + 1)
-                has_more = len(events) > REPLAY_LIMIT
-                await self.send_json(
-                    {'type': 'resource:replay', 'scope': GLOBAL_GROUP,
-                     'competitionId': None, 'events': events[:REPLAY_LIMIT],
-                     'hasMore': has_more})
+        if content.get('type') == 'replay':
+            scope = None if _is_global_scope(content, cid) else cid
+            if scope and not await self._check_access(scope):
                 return
-            # 重放与订阅必须同一套鉴权：不能凭任意 competitionId 读取别的比赛事件
-            if not await self._check_access(cid):
-                return
-            events = await database_sync_to_async(events_since)(
-                cid, last_seq, REPLAY_LIMIT + 1)
-            has_more = len(events) > REPLAY_LIMIT
-            await self.send_json(
-                {'type': 'resource:replay', 'competitionId': cid,
-                 'events': events[:REPLAY_LIMIT], 'hasMore': has_more})
-            return
+            page = await database_sync_to_async(_replay_page)(
+                scope, last_seq, content.get('allowReset') is True)
+            await self.send_json(page)
 
     async def _subscribe(self, competition_id: int):
         """订阅某比赛的资源变更广播（须有读权限：成员 / 可操作公司 / 系统超级管理员）。

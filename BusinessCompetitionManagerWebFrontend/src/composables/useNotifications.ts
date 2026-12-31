@@ -1,5 +1,5 @@
 // WebSocket 实时通知客户端：/ws/notifications，JWT 鉴权 + 自动重连
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref } from 'vue'
 import { ensureFreshAccessToken, getAccessToken } from '@/api/client'
 
 export interface NotificationPayload {
@@ -41,7 +41,7 @@ let retryDelay = 1000
 let started = false
 let globalSubscribed = false
 const subscriptions = new Set<number>()
-const denied = new Set<number>()
+const denied = ref(new Set<number>())
 type Scope = string | number
 const pending = new Map<string, ResourceChangeEvent>()
 const confirmed = new Map<Scope, number>()
@@ -51,7 +51,16 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null
 let flushing = false
 let session = 0
 let anonymousEvent = 0
+let retryRefreshMs = 5000
 const refreshFailed = ref(false)
+const retrying = ref(false)
+const pendingReset = new Map<Scope, number>()
+const syncStatus = computed(() => {
+  if (retrying.value) return '实时连接中断，正在重连'
+  if (denied.value.size) return '比赛订阅被拒绝，请检查访问权限'
+  if (refreshFailed.value) return '数据刷新失败，正在重试'
+  return connected.value ? '实时连接正常' : '正在连接'
+})
 /** 心跳：半开连接（NAT/代理静默断开）期间事件全丢，靠 ping/pong 探活强制重连 */
 let pingTimer: ReturnType<typeof setInterval> | null = null
 let lastActivityAt = 0
@@ -148,10 +157,17 @@ function loadSeq(scope: Scope): number {
 function queueResourceEvents(events: ResourceChangeEvent[], replay?: Scope): void {
   for (const ev of events) {
     const scope = scopeOf(ev)
-    if (typeof scope === "number" && (!subscriptions.has(scope) || denied.has(scope))) continue
+    if (typeof scope === "number" && (!subscriptions.has(scope) || denied.value.has(scope))) continue
     if (replay !== undefined && scope !== replay) continue
     if (ev.seq && ev.seq <= loadSeq(scope)) continue
-    const key = ev.seq ? scope + ':' + ev.seq : 'anon:' + ++anonymousEvent
+    // 后台不无限堆积推送。回到前台按资源重拉，再用未推进的游标核对历史。
+    if (document.hidden && ev.seq && replay === undefined) {
+      const resource = ev.action === 'deleted' ? '*' : ev.resource
+      pending.set('hidden:' + scope + ':' + resource, { competitionId: ev.competitionId, resource })
+      continue
+    }
+    const key = ev.seq ? scope + ':' + ev.seq
+      : ev.resource ? 'signal:' + scope + ':' + ev.resource : 'anon:' + ++anonymousEvent
     if (!delivered.has(key)) pending.set(key, ev)
     if (replay !== undefined && ev.seq) {
       confirmed.set(scope, Math.max(confirmed.get(scope) ?? 0, ev.seq))
@@ -171,12 +187,14 @@ async function flushBatch() {
   flushing = true
   const epoch = session
   const batch = new Map(pending)
+  const resets = new Map(pendingReset)
+  pendingReset.clear()
   const checkpoints = new Map(confirmed)
   pending.clear()
   confirmed.clear()
   const events = [...batch.values()].filter(event => {
     const cid = event.competitionId
-    return !cid || (subscriptions.has(cid) && !denied.has(cid))
+    return !cid || (subscriptions.has(cid) && !denied.value.has(cid))
   }).sort((a,b) => (a.seq ?? 0) - (b.seq ?? 0))
   try {
     if (events.length) {
@@ -184,24 +202,32 @@ async function flushBatch() {
       if (results.some(result => result.status === 'rejected')) throw new Error('同步刷新失败')
     }
     if (epoch !== session) return
+    for (const [scope, seq] of resets) {
+      window.sessionStorage.setItem(seqKey(scope), String(seq))
+    }
     for (const [scope, seq] of checkpoints) {
       if (seq > loadSeq(scope)) window.sessionStorage.setItem(seqKey(scope), String(seq))
     }
     for (const [key, event] of batch) {
-      pending.delete(key)
-      if (event.seq) delivered.add(key)
+      if (event.seq && (!event.competitionId || !denied.value.has(event.competitionId))) {
+        pending.delete(key)
+        delivered.add(key)
+      }
     }
     while (delivered.size > 5000) delivered.delete(delivered.values().next().value!)
     refreshFailed.value = false
+    retryRefreshMs = 5000
   } catch {
     if (epoch !== session) return
     refreshFailed.value = true
-    for (const [key, event] of batch) pending.set(key, event)
+    for (const [key, event] of batch) if (!pending.has(key)) pending.set(key, event)
+    for (const [scope, seq] of resets) if (!pendingReset.has(scope)) pendingReset.set(scope, seq)
     for (const [scope, seq] of checkpoints) confirmed.set(scope, Math.max(confirmed.get(scope) ?? 0, seq))
   } finally {
     if (epoch === session) {
       flushing = false
-      scheduleFlush(refreshFailed.value ? 5000 : 400)
+      scheduleFlush(refreshFailed.value ? retryRefreshMs : 400)
+      if (refreshFailed.value) retryRefreshMs = Math.min(60000, retryRefreshMs * 2)
     }
   }
 }
@@ -210,7 +236,7 @@ function sendSubscribe(cid: number): void {
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: 'subscribe', competitionId: cid }))
     // 断线期间可能漏事件：带上本地 seq 游标请求重放
-    socket.send(JSON.stringify({ type: 'replay', competitionId: cid, lastSeq: loadSeq(cid) }))
+    socket.send(JSON.stringify({ type: 'replay', allowReset: true, competitionId: cid, lastSeq: loadSeq(cid) }))
   }
 }
 
@@ -218,7 +244,7 @@ function sendSubscribeGlobal(): void {
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: 'subscribe', scope: GLOBAL_SCOPE }))
     socket.send(
-      JSON.stringify({ type: 'replay', scope: GLOBAL_SCOPE, lastSeq: loadSeq(GLOBAL_SCOPE) }),
+      JSON.stringify({ type: 'replay', allowReset: true, scope: GLOBAL_SCOPE, lastSeq: loadSeq(GLOBAL_SCOPE) }),
     )
   }
 }
@@ -227,17 +253,18 @@ function sendSubscribeGlobal(): void {
 function requestReplay(scope: string | number, lastSeq: number): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return
   if (scope === GLOBAL_SCOPE) {
-    socket.send(JSON.stringify({ type: 'replay', scope: GLOBAL_SCOPE, lastSeq }))
+    socket.send(JSON.stringify({ type: 'replay', allowReset: true, scope: GLOBAL_SCOPE, lastSeq }))
   } else {
-    socket.send(JSON.stringify({ type: 'replay', competitionId: Number(scope), lastSeq }))
+    socket.send(JSON.stringify({ type: 'replay', allowReset: true, competitionId: Number(scope), lastSeq }))
   }
 }
 
 function replayAllScopes(): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return
+  if (globalSubscribed) queueResourceEvents([{ resource: 'messages' }])
   if (globalSubscribed) requestReplay(GLOBAL_SCOPE, loadSeq(GLOBAL_SCOPE))
   for (const cid of subscriptions.keys()) {
-    if (denied.has(cid)) sendSubscribe(cid)
+    if (denied.value.has(cid)) sendSubscribe(cid)
     else requestReplay(cid, loadSeq(cid))
   }
 }
@@ -273,10 +300,11 @@ async function connect(): Promise<void> {
     openedAt = Date.now()
     lastActivityAt = openedAt
     connected.value = true
+    retrying.value = false
     retryDelay = 1000
     replayPages.clear()
     if (globalSubscribed) sendSubscribeGlobal()
-    subscriptions.forEach((_seq, cid) => sendSubscribe(cid))
+    subscriptions.forEach(sendSubscribe)
     startPing()
     queueResourceEvents([{ resource: 'messages' }])
   }
@@ -287,11 +315,14 @@ async function connect(): Promise<void> {
       const data = JSON.parse(String(event.data)) as NotificationPayload & {
         events?: ResourceChangeEvent[]
         hasMore?: boolean
+        resetSeq?: number
       }
       const cid = Number(data.competitionId)
       if (cid && subscriptions.has(cid)) {
-        if (data.type === 'resource:denied') denied.add(cid)
-        if (data.type === 'resource:subscribed') denied.delete(cid)
+        if (data.type === 'resource:denied') denied.value.add(cid)
+        if (data.type === 'resource:subscribed' && denied.value.delete(cid)) {
+          queueResourceEvents([{ competitionId: cid, resource: '*' }])
+        }
       }
       if (!data.type || CONTROL_TYPES.has(data.type)) return
       if (data.type === 'resource:changed') {
@@ -301,7 +332,15 @@ async function connect(): Promise<void> {
       if (data.type === 'resource:replay') {
         const events = Array.isArray(data.events) ? data.events : []
         const scope = Number(data.competitionId) || GLOBAL_SCOPE
-        if (cid && (!subscriptions.has(cid) || denied.has(cid))) return
+        if (cid && (!subscriptions.has(cid) || denied.value.has(cid))) return
+        if (typeof data.resetSeq === 'number' && Number.isSafeInteger(data.resetSeq) && data.resetSeq >= 0) {
+          replayPages.delete(scope)
+          confirmed.delete(scope)
+          pendingReset.set(scope, data.resetSeq)
+          for (const key of delivered) if (key.startsWith(scope + ':')) delivered.delete(key)
+          queueResourceEvents([{ competitionId: cid || null, resource: '*' }])
+          return
+        }
         queueResourceEvents(events, scope)
         const lastSeq = Number(events[events.length - 1]?.seq ?? 0)
         const pages = replayPages.get(scope) ?? 0
@@ -348,6 +387,7 @@ async function connect(): Promise<void> {
 
 function scheduleReconnect(): void {
   if (!started || retryTimer) return
+  retrying.value = true
   retryTimer = setTimeout(() => {
     retryTimer = null
     if (!started) return
@@ -381,14 +421,22 @@ function stopPing(): void {
 }
 
 function resumeSync() {
-  if (!document.hidden) scheduleFlush(0)
+  if (document.hidden) return
+  scheduleFlush(0)
+  if (Date.now() - lastActivityAt > STALE_AFTER_MS && socket?.readyState === WebSocket.OPEN) {
+    socket.close()
+  } else {
+    replayAllScopes()
+  }
 }
 
 export function startNotifications(): void {
   if (started) return
   started = true
   document.addEventListener("visibilitychange", resumeSync)
-  replayTimer = setInterval(replayAllScopes, REPLAY_INTERVAL_MS)
+  replayTimer = setInterval(() => {
+    if (!document.hidden) replayAllScopes()
+  }, REPLAY_INTERVAL_MS)
   void connect()
 }
 
@@ -399,9 +447,12 @@ export function stopNotifications(): void {
   openedAt = 0
   forceRefreshNext = false
   subscriptions.clear()
-  denied.clear()
+  denied.value.clear()
   lastMessage.value = null
   session++
+  retrying.value = false
+  retryRefreshMs = 5000
+  pendingReset.clear()
   flushing = false
   refreshFailed.value = false
   pending.clear()
@@ -439,8 +490,9 @@ export function subscribeCompetition(cid: number | string): void {
 export function unsubscribeCompetition(cid: number | string): void {
   const id = Number(cid)
   if (!subscriptions.delete(id)) return
-  denied.delete(id)
+  denied.value.delete(id)
   confirmed.delete(id)
+  pendingReset.delete(id)
   replayPages.delete(id)
   for (const [key, event] of pending) {
     if (scopeOf(event) === id) pending.delete(key)
@@ -460,7 +512,7 @@ export function subscribeGlobal(): void {
 /** 组件内订阅资源变更：400ms 去抖合并后回调事件批次（通常就在回调里增量重拉） */
 export function useResourceChanged(handler: ResourceHandler) {
   resourceHandlers.add(handler)
-  onBeforeUnmount(() => resourceHandlers.delete(handler))
+  if (getCurrentScope()) onScopeDispose(() => resourceHandlers.delete(handler))
   return { connected }
 }
 
@@ -472,7 +524,7 @@ export function useResourceRefresh(
 ) {
   const wanted = resources === 'all' ? null : new Set(resources)
   useResourceChanged(events => {
-    if (events.some(ev => !wanted || wanted.has(String(ev.resource || '')))) return loader()
+    if (events.some(ev => ev.resource === '*' || !wanted || wanted.has(String(ev.resource || '')))) return loader()
   })
   return { connected }
 }
@@ -488,11 +540,15 @@ export function resetUnread(): void {
 export function useNotifications(handler?: Handler) {
   if (handler) {
     handlers.add(handler)
-    onBeforeUnmount(() => handlers.delete(handler))
+    if (getCurrentScope()) onScopeDispose(() => handlers.delete(handler))
   }
   return {
     connected,
     lastMessage,
+    syncStatus,
+    retrying,
+    refreshFailed,
+    accessDenied: computed(() => denied.value.size > 0),
     unreadCount: computed(() => unreadCount.value),
     startNotifications,
     stopNotifications,

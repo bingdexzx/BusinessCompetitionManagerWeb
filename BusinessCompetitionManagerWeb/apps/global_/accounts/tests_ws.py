@@ -216,6 +216,24 @@ class NotificationConsumerTests(TransactionTestCase):
 
         async_to_sync(run)()
 
+    def test_expired_cursor_resets_only_requested_scope(self):
+        from apps.global_.accounts.consumers import _replay_page
+        from apps.global_.logs.models import BroadcastEvent
+
+        def add(cid):
+            return BroadcastEvent.objects.create(
+                competition_id=cid, resource='contracts', action='updated').seq
+
+        old = add(42)
+        current = add(42)
+        add(43)
+        BroadcastEvent.objects.filter(pk=old).hard_delete()
+        self.assertEqual(_replay_page(42, old, True)['resetSeq'], current)
+        self.assertNotIn('resetSeq', _replay_page(42, current, True))
+        self.assertEqual(_replay_page(42, old, False)['events'][0]['seq'], current)
+        BroadcastEvent.objects.filter(pk=current).hard_delete()
+        self.assertEqual(_replay_page(42, current, True)['resetSeq'], 0)
+
     def test_replay_has_more_pages(self):
         """重放单页 200 条：hasMore=true；带最后 seq 续拉后拿到剩余并结束。"""
         from django.utils import timezone

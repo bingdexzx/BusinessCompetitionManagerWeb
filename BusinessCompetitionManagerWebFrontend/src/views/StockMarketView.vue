@@ -65,17 +65,18 @@ const { enabled, dialog, interval, saving, seconds, warning, plan } = auto
 
 const market = ref<StockMarketOverview | null>(null)
 
-async function loadMarket(): Promise<void> {
+async function loadMarket(background = false): Promise<void> {
   try {
     market.value = await getStockMarket(props.cid)
   } catch (e) {
+    if (background) throw e
     notify.error(e, '加载失败')
   }
 }
 
 // 股票/公司变更后重拉概览；股票表由同步信号驱动
 useResourceRefresh(['stock', 'companies'], async () => {
-  await Promise.all([loadMarket(), syncNow(false)])
+  await Promise.all([loadMarket(true), syncNow(false)])
 })
 
 watch(round, (value) => {

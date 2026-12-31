@@ -314,7 +314,7 @@ export function useStockSync(cid: MaybeRefOrGetter<string | number | undefined>)
     const current = String(toValue(cid) ?? '')
     if (events.some((ev) =>
       String(ev.competitionId) === current &&
-      ev.resource === 'stock' && ev.action === 'deleted' &&
+      (ev.resource === '*' || ev.resource === 'stock' && ev.action === 'deleted') &&
       !String(ev.payload?.path ?? '').includes('/stock/orders/'),
     )) refreshSnapshot()
   })

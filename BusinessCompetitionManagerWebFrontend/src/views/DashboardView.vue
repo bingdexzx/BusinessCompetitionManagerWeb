@@ -201,7 +201,10 @@ useResourceRefresh(
     'permissions',
     'teams',
   ],
-  load,
+  async () => {
+    await load()
+    if (loadError.value) throw new Error(loadError.value)
+  },
 )
 </script>
 <style scoped>

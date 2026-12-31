@@ -16,6 +16,14 @@
     </div>
 
     <div class="topbar-right">
+      <span
+        class="sync-status"
+        role="status"
+        :class="{ 'is-warning': retrying || refreshFailed || accessDenied }"
+        :title="syncStatus"
+      >
+        <span class="sync-text">{{ syncStatus }}</span>
+      </span>
       <el-select
         class="competition-select"
         aria-label="切换比赛"
@@ -80,7 +88,7 @@ import { pageTitleOf } from '@/utils/pageTitles'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
 import { ArrowDown, Bell, Lock, Menu, SwitchButton, UserFilled } from '@element-plus/icons-vue'
 
-const { unreadCount, setUnread } = useNotifications()
+const { unreadCount, setUnread, syncStatus, retrying, refreshFailed, accessDenied } = useNotifications()
 
 let unreadRequest = 0
 async function refreshUnread() {
@@ -226,6 +234,39 @@ const currentPageTitle = computed(() =>
   display: flex;
   align-items: center;
   min-width: 0;
+}
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  &::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--color-success-soft-fg);
+  }
+  &.is-warning {
+    color: var(--color-warning-soft-fg);
+    &::before { background: currentColor; }
+  }
+}
+@media (max-width: 1024px) {
+  .sync-status:not(.is-warning) { display: none; }
+  .sync-status.is-warning {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 12px;
+    pointer-events: none;
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-sm);
+  }
 }
 .topbar-right {
   display: flex;

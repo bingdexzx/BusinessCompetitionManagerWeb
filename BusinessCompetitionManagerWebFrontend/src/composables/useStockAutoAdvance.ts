@@ -72,7 +72,7 @@ export function useStockAutoAdvance(cid: () => string | null, sync: () => void) 
   const { connected } = useResourceChanged((events) => {
     if (events.some(({ resource, payload, competitionId }) =>
       (!competitionId || String(competitionId) === cid()) &&
-      (resource === 'competitions' || payload?.reason === 'auto-advance' ||
+      (resource === '*' || resource === 'competitions' || payload?.reason === 'auto-advance' ||
         String(payload?.path).endsWith('/stock/round/auto')),
     )) void refresh()
   })
