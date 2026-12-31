@@ -147,6 +147,30 @@ class BackfillSyncTests(CompetitionTestCase):
     def test_later_set_shadows_earlier_add(self):
         self._check_later_set(Effect.add('buyer', 'cash', 30))
 
+    def test_sync_reversal_preserves_later_legacy_effect(self):
+        from unittest.mock import patch
+        from apps.competition.fieldlogs.models import FieldChange, FieldLog
+
+        current = FiscalYear.objects.create(year=1, status=FiscalYear.Status.OPEN)
+        row = CompanyFieldValue.objects.create(company=self.company, fiscal_year=current,
+                                               field_key='cash', value=150, version=1)
+        contract = self._create()
+        with patch.object(_BackfillSyncModule, 'apply', return_value=[Effect.add('buyer', 'cash', 30)]):
+            self._post(contract)
+        legacy = Contract.objects.create(contract_type_key='test', parties=contract.parties,
+                                         created_by=self.user.pk, status=Contract.Status.POSTED,
+                                         fiscal_year=current)
+        engine.apply_effects(legacy, [Effect.add('buyer', 'cash', 20)],
+                             source=FieldLog.Source.CONTRACT_POST, operator=self.user)
+        FieldChange.objects.filter(contract=legacy).delete()
+        engine.terminate_contract(contract, user=self.user, reason='撤销补录')
+        row.refresh_from_db()
+        self.assertEqual(row.value, 170)
+        self.assertEqual(self._value('cash', target=True), 100)
+        engine.terminate_contract(legacy, user=self.user, reason='撤销旧合同')
+        row.refresh_from_db()
+        self.assertEqual(row.value, 150)
+
     def test_terminate_restores_target_and_current_values(self):
         contract = self._create()
         self._post(contract)

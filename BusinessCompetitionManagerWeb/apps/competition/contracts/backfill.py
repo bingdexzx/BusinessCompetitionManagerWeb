@@ -471,19 +471,20 @@ def _tracked_sync_records(contract, target_round):
             raise ContractError('补录同步记录缺少字段变更链，无法安全回滚')
         if record.effect.region_id is not None and record.fiscal_year_id is None:
             raise ContractError('区域补录同步记录缺少目标财年，无法安全回滚')
-        if record.effect.region_id is None and record.fiscal_year_id is not None:
+        if record.fiscal_year_id is not None:
             if record.fiscal_year.status != 'OPEN' or record.fiscal_year_id == contract.fiscal_year_id:
                 raise ContractError('原同步财年已关闭或记录异常，请先核对跨年结转')
     return records
 
 
 def _rollback_tracked_sync(contract, records, operator, target_round):
-    from .effects import _lock_company_field_rows
+    from .effects import _legacy_changes_for, _lock_company_field_rows
     from apps.competition.regions.models import RegionFieldValue
     from apps.competition.regions.services import (
         _write_region_value_raw, lock_region_value, recompute_region_formulas,
     )
 
+    definition_for = _definitions_lookup()
     primaries = {}
     excluded_ids = set()
     for record in records:
@@ -542,7 +543,8 @@ def _rollback_tracked_sync(contract, records, operator, target_round):
         )
         current = row.value
         after, inverse_op, _used_chain = revert_change_value(
-            primary, current, exclude_ids=excluded_ids)
+            primary, current, exclude_ids=excluded_ids,
+            legacy=_legacy_changes_for(primary, definition_for).values())
         _write_region_value_raw(
             region.id, effect.field_key, after, fiscal_year=locked_fy)
         rollback_change = record_field_change(
@@ -583,7 +585,8 @@ def _rollback_tracked_sync(contract, records, operator, target_round):
             raise ContractError('补录同步记录对应的当前值行不存在，无法安全回滚')
         current = row.value
         after, inverse_op, _used_chain = revert_change_value(
-            primary, current, exclude_ids=excluded_ids)
+            primary, current, exclude_ids=excluded_ids,
+            legacy=_legacy_changes_for(primary, definition_for).values())
         _upsert_field_value_row(company, effect.field_key, record.fiscal_year, after)
         if record.fiscal_year_id:
             touched_companies[company.pk] = (company, record.fiscal_year)
@@ -623,7 +626,7 @@ def _rollback_backfill_region_sync(contract: Contract, *, operator, target_round
     """撤回补录同步到当前财年的区域字段值（按 BACKFILL_SYNC 日志逐条逆运算）。"""
     from apps.competition.regions.models import RegionField, RegionFieldValue
     from apps.competition.regions.services import (
-        _write_region_value_raw, current_region_fiscal_year,
+        _write_region_value_raw,
         lock_region_value, recompute_region_formulas,
     )
 
@@ -658,7 +661,9 @@ def _rollback_backfill_region_sync(contract: Contract, *, operator, target_round
     reverted = 0
     touched = set()
     for effect, log in reversed(pairs):
-        fiscal_year = log.fiscal_year or current_region_fiscal_year()
+        fiscal_year = log.fiscal_year
+        if not fiscal_year or fiscal_year.status != 'OPEN' or fiscal_year.pk == contract.fiscal_year_id:
+            raise ContractError('原同步财年已关闭或记录异常，请先核对跨年结转')
         locked_fy, row = lock_region_value(
             effect.region_id, effect.field_key, None,
             fiscal_year=fiscal_year)

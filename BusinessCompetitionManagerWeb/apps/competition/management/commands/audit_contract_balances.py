@@ -1,5 +1,6 @@
 """只读检查指定比赛中有合同效果的字段，不根据差异自动改账。"""
 import json
+from itertools import chain
 
 from django.core.management.base import BaseCommand, CommandError
 from apps.common import context as ctx
@@ -15,10 +16,14 @@ from BusinessCompetitionManagerWeb.settings.databases import register_competitio
 
 def inspect_balances():
     from django.db.models import Exists, OuterRef
+    from apps.competition.contracts.base import _definitions_lookup
+    from apps.competition.contracts.effects import _effect_data_table
     from apps.competition.contracts.models import ContractFieldEffect
 
+    definition_for = _definitions_lookup()
+
     primary = FieldChange.objects.filter(effect_id=OuterRef('pk'), role=FieldChange.Role.EFFECT)
-    missing = ContractFieldEffect.objects.filter(~Exists(primary)).select_related('contract')
+    missing = ContractFieldEffect.objects.filter(~Exists(primary)).select_related('contract__fiscal_year', 'company')
     legacy = {}
     for effect in missing.iterator():
         spec = effect.definition_snapshot or {}
@@ -28,23 +33,26 @@ def inspect_balances():
         contract = effect.contract
         if (not contract.is_backfill and not contract.deleted_at
                 and contract.status != 'CANCELLED' and contract.round_no == effect.round_no):
-            key = (effect.region_id, None if effect.region_id else effect.company_id, effect.field_key)
-            legacy.setdefault(key, []).append(effect)
+            year = contract.fiscal_year
+            if not effect.region_id and _effect_data_table(effect, effect.company, definition_for) != 'FINANCE':
+                year = None
+            change = legacy_change(effect, year)
+            key = (change.target, change.region_id or change.company_id, change.field_key, change.fiscal_year_id)
+            legacy.setdefault(key, []).append(change)
         yield dict(error='缺少原始流水，需按历史效果复核', effectId=effect.pk,
                    contractId=effect.contract_id, field=effect.field_key, round=effect.round_no)
 
     seen = set()
-    for item in FieldChange.objects.filter(effect_id__isnull=False).iterator():
+    tracked = FieldChange.objects.filter(effect_id__isnull=False).iterator()
+    # 只有旧合同效果的值行也要核对余额，并纳入可能存在的手工变更。
+    for item in chain(tracked, (group[0] for group in legacy.values())):
         company = item.target == FieldChange.Target.COMPANY
         target = item.company_id if company else item.region_id
         key = (item.target, target, item.field_key, item.fiscal_year_id)
         if key in seen:
             continue
         seen.add(key)
-        candidates = legacy.get((item.region_id, item.company_id if company else None, item.field_key), ())
-        rows = complete_history(list(value_history(item)), [
-            legacy_change(e, item.fiscal_year) for e in candidates
-            if not item.fiscal_year_id or e.contract.fiscal_year_id == item.fiscal_year_id])
+        rows = complete_history(list(value_history(item)), legacy.get(key, ()))
         values = (CompanyFieldValue.objects.filter(company_id=target) if company
                   else RegionFieldValue.objects.filter(region_id=target))
         row = values.filter(field_key=item.field_key, fiscal_year_id=item.fiscal_year_id).first()

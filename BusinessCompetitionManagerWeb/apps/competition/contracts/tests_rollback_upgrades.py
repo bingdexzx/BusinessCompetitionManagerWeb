@@ -227,6 +227,23 @@ class RollbackUpgradeTests(CompetitionTestCase):
         engine.terminate_contract(second, user=self.user, reason='撤销旧版')
         self.assertEqual(self._value().value, 100)
 
+    def test_audit_legacy_only_balance(self):
+        from apps.competition.fieldlogs.models import FieldChange
+        from apps.competition.management.commands.audit_contract_balances import inspect_balances
+
+        self._field()
+        row = CompanyFieldValue.objects.create(company=self.company, field_key='cash', value=100, version=1)
+        contract = self._contract()
+        engine.apply_effects(contract, [Effect.add('buyer', 'cash', 20)],
+                             source=FieldLog.Source.CONTRACT_POST, operator=self.user)
+        FieldChange.objects.filter(contract=contract).delete()
+        self.assertEqual([r.get('contractId') for r in inspect_balances()], [contract.pk])
+        row.value = 777
+        row.save(update_fields=['value'])
+        warning, drift = list(inspect_balances())
+        self.assertEqual(warning['contractId'], contract.pk)
+        self.assertEqual((drift['expected'], drift['actual']), (120, 777))
+
     def test_unknown_legacy_gap_blocks_reversal(self):
         from apps.competition.fieldlogs.models import FieldChange
 

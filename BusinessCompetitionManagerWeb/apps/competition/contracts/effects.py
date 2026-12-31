@@ -262,6 +262,34 @@ def _primary_field_change(effect):
     ).order_by('id').first()
 
 
+def _legacy_changes_for(target, definition_for):
+    """原始落账和补录同步撤销均需纳入同一值行上仍生效的旧合同。"""
+    year = target.fiscal_year
+    # 仅接受能逐笔验证的老效果。未记录的历史变更不能靠当前余额猜测。
+    from django.db.models import Exists, F, OuterRef
+    tracked = FieldChange.objects.filter(effect_id=OuterRef('pk'), role=FieldChange.Role.EFFECT)
+    related = ContractFieldEffect.objects.filter(~Exists(tracked),
+        field_key=target.field_key, region_id=target.region_id,
+        round_no=F('contract__round_no'), contract__deleted_at=None,
+    ).exclude(contract__status='CANCELLED')
+    if not target.region_id:
+        related = related.filter(company_id=target.company_id)
+    if year:
+        related = related.filter(contract__fiscal_year=year)
+    legacy = {}
+    for old in related.select_related('contract', 'company'):
+        if not old.region_id:
+            finance = _effect_data_table(old, old.company, definition_for) == IndustryField.DataTable.FINANCE
+            if (not finance and year) or (finance and not year and old.contract.fiscal_year_id):
+                continue
+        if old.contract.is_backfill:
+            if not old.region_id and _effect_backfill_timer_entity(old, old.company, definition_for):
+                continue
+            raise ContractError('历史补录缺少主流水，请先对账')
+        legacy[old.pk] = legacy_change(old, year)
+    return legacy
+
+
 def rollback_round(contract: Contract, *, operator, round_no=None):
     """回滚当前轮次：按落账快照/变更链重放，保留后续其他操作的语义。"""
     fiscal_year = contract.fiscal_year
@@ -304,24 +332,9 @@ def rollback_round(contract: Contract, *, operator, round_no=None):
         if primary is None and contract.is_backfill:
             raise ContractError('缺少补录主流水，请先核对历史值和同步记录')
         target = primary or legacy_change(effect, year)
-        # 仅接受能逐笔验证的老效果。未记录的历史变更不能靠当前余额猜测。
-        from django.db.models import Exists, F, OuterRef
-        tracked = FieldChange.objects.filter(effect_id=OuterRef('pk'), role=FieldChange.Role.EFFECT)
-        related = ContractFieldEffect.objects.filter(~Exists(tracked),
-            field_key=effect.field_key, region_id=effect.region_id,
-            round_no=F('contract__round_no'), contract__deleted_at=None,
-        ).exclude(contract__status='CANCELLED')
-        if not effect.region_id:
-            related = related.filter(company_id=effect.company_id)
-        if year:
-            related = related.filter(contract__fiscal_year=year)
-        legacy = {} if primary else {effect.pk: target}
-        for old in related.select_related('contract'):
-            if old.contract.is_backfill:
-                if not old.region_id and _effect_backfill_timer_entity(old, old.company, definition_for):
-                    continue
-                raise ContractError('历史补录缺少主流水，请先对账')
-            legacy[old.pk] = legacy_change(old, year)
+        legacy = _legacy_changes_for(target, definition_for)
+        if primary is None:
+            legacy[effect.pk] = target
         excluded_change_ids.update(-e.pk for e in effects)
         return revert_change_value(target, current, exclude_ids=excluded_change_ids,
                                    legacy=legacy.values())

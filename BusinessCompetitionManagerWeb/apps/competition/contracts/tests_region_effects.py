@@ -160,6 +160,25 @@ class RegionBackfillSyncTests(CompetitionTestCase):
     def tearDown(self):
         ctx.clear_request_context()
 
+    def test_closed_sync_year_blocks_termination_without_partial_rollback(self):
+        effects = [Effect('BUYER', 'market_capacity', 'ADD', 5, region=self.region.name)]
+        bases = engine._backfill_region_sync_bases(self.contract, effects)
+        engine.apply_effects(self.contract, effects, source=FieldLog.Source.CONTRACT_POST,
+                             operator=self.user)
+        engine._backfill_region_sync(self.contract, effects, self.user, bases=bases)
+        self.current_year.status = FiscalYear.Status.CLOSED
+        self.current_year.save()
+        newer = FiscalYear.objects.create(year=2, status=FiscalYear.Status.OPEN)
+        RegionFieldValue.objects.create(region=self.region, field_key='market_capacity',
+                                        fiscal_year=newer, value=205, version=1)
+        with self.assertRaisesRegex(ContractError, '原同步财年已关闭'):
+            engine.terminate_contract(self.contract, user=self.user, reason='撤销')
+        self.contract.refresh_from_db()
+        self.assertEqual(self.contract.status, Contract.Status.POSTED)
+        values = RegionFieldValue.objects.filter(region=self.region, field_key='market_capacity')
+        self.assertEqual(list(values.order_by('fiscal_year__year').values_list('value', flat=True)),
+                         [105, 205, 205])
+
     def test_backfill_syncs_target_and_current_year_then_rolls_back(self):
         effects = [Effect('BUYER', 'market_capacity', 'ADD', 5, region='华东')]
         bases = engine._backfill_region_sync_bases(self.contract, effects)
