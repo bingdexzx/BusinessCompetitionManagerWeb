@@ -76,7 +76,7 @@ function openFiscalPage(): void {
 
 watch(() => props.cid, () => void load(), { immediate: true })
 // 财年开启/结束、补录审核等写操作后自动重拉（400ms 去抖，强制刷新共享缓存）
-useResourceRefresh(['fiscal-years'], () => void load(true))
+useResourceRefresh(['fiscal-years'], () => load(true))
 
 onMounted(() => {
   ticker = window.setInterval(() => {

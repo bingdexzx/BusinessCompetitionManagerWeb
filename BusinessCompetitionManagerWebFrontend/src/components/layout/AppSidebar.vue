@@ -337,7 +337,7 @@ watch(
 // 数据建模/动态数据写操作成功后会广播 resource:changed（data-model）
 useResourceRefresh(['data-model'], () => {
   invalidateListTypesCache()
-  void loadDynamicTypes()
+  return loadDynamicTypes()
 })
 
 // 权限矩阵 / 成员身份变更后实时同步本人身份与菜单：推送到的是资源信号，这里按需重拉

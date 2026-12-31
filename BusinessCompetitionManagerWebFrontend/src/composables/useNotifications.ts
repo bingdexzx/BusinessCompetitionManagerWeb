@@ -1,5 +1,6 @@
 // WebSocket 实时通知客户端：/ws/notifications，JWT 鉴权 + 自动重连
 import { computed, getCurrentScope, onScopeDispose, ref } from 'vue'
+import { runRefresh } from '@/api/refreshReads'
 import { ensureFreshAccessToken, getAccessToken } from '@/api/client'
 
 export interface NotificationPayload {
@@ -26,10 +27,22 @@ export interface ResourceChangeEvent {
   ts?: string
 }
 
-type ResourceHandler = (events: ResourceChangeEvent[]) => void
+type ResourceHandler = (events: ResourceChangeEvent[]) => unknown
 
 const handlers = new Set<Handler>()
-const resourceHandlers = new Set<ResourceHandler>()
+interface Subscription {
+  run: ResourceHandler
+  accepts: (event: ResourceChangeEvent) => boolean
+}
+interface RefreshJob {
+  queue: Map<string, ResourceChangeEvent>
+  scopes: Set<Scope>
+  timer?: ReturnType<typeof setTimeout>
+  running: boolean
+  failures: number
+}
+const resourceHandlers = new Set<Subscription>()
+const jobs = new Map<Subscription, RefreshJob>()
 const connected = ref(false)
 const lastMessage = ref<NotificationPayload | null>(null)
 const unreadCount = ref(0)
@@ -51,7 +64,6 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null
 let flushing = false
 let session = 0
 let anonymousEvent = 0
-let retryRefreshMs = 5000
 const refreshFailed = ref(false)
 const retrying = ref(false)
 const pendingReset = new Map<Scope, number>()
@@ -177,59 +189,102 @@ function queueResourceEvents(events: ResourceChangeEvent[], replay?: Scope): voi
 }
 
 function scheduleFlush(delay: number) {
-  if (flushTimer || flushing || (!pending.size && !confirmed.size)) return
+  if (flushTimer || flushing || (!pending.size && !confirmed.size && !pendingReset.size)) return
   flushTimer = setTimeout(() => void flushBatch(), delay)
 }
 
-async function flushBatch() {
+function active(event: ResourceChangeEvent) {
+  const cid = event.competitionId
+  return !cid || (subscriptions.has(cid) && !denied.value.has(cid))
+}
+
+// 每个订阅单独串行重试。仅当某作用域的相关刷新均完成后，才提交该作用域的游标。
+function checkpoint() {
+  refreshFailed.value = [...jobs.values()].some(job => job.failures > 0)
+  if (flushing || pending.size) return
+  const blocked = new Set([...jobs.values()].flatMap(job => [...job.scopes]))
+  for (const [scope, seq] of pendingReset) {
+    if (blocked.has(scope)) continue
+    window.sessionStorage.setItem(seqKey(scope), String(seq))
+    pendingReset.delete(scope)
+  }
+  for (const [scope, seq] of confirmed) {
+    if (blocked.has(scope)) continue
+    if (seq > loadSeq(scope)) window.sessionStorage.setItem(seqKey(scope), String(seq))
+    confirmed.delete(scope)
+  }
+}
+
+function cancelJob(sub: Subscription) {
+  const job = jobs.get(sub)
+  if (job?.timer) clearTimeout(job.timer)
+  jobs.delete(sub)
+}
+
+async function runJob(sub: Subscription, job: RefreshJob) {
+  if (job.running || job.timer || document.hidden || jobs.get(sub) !== job) return
+  job.running = true
+  const batch = [...job.queue.values()].filter(active)
+  job.queue.clear()
+  let delay = 0
+  try {
+    const busy = batch.length && (await sub.run(batch)) === false
+    if (busy) delay = 500 // 正在保存，稍后补刷
+    else job.failures = 0
+  } catch {
+    delay = Math.min(60000, 5000 * 2 ** job.failures++)
+  }
+  if (jobs.get(sub) !== job) return
+  job.running = false
+  if (delay) {
+    for (const event of batch) {
+      const key = refreshKey(event)
+      if (!job.queue.has(key)) job.queue.set(key, event)
+    }
+    job.timer = setTimeout(() => {
+      job.timer = undefined
+      void runJob(sub, job)
+    }, delay)
+  } else if (job.queue.size) {
+    job.scopes = new Set([...job.queue.values()].map(scopeOf))
+    void runJob(sub, job)
+  } else {
+    jobs.delete(sub)
+  }
+  checkpoint()
+}
+
+function refreshKey(event: ResourceChangeEvent) {
+  return [scopeOf(event), event.resource, event.action, event.payload?.path, event.payload?.reason].join(':')
+}
+
+function flushBatch() {
   flushTimer = null
   if (document.hidden) return
   flushing = true
-  const epoch = session
-  const batch = new Map(pending)
-  const resets = new Map(pendingReset)
-  pendingReset.clear()
-  const checkpoints = new Map(confirmed)
+  const batch = [...pending].filter(([, event]) => active(event))
   pending.clear()
-  confirmed.clear()
-  const events = [...batch.values()].filter(event => {
-    const cid = event.competitionId
-    return !cid || (subscriptions.has(cid) && !denied.value.has(cid))
-  }).sort((a,b) => (a.seq ?? 0) - (b.seq ?? 0))
-  try {
-    if (events.length) {
-      const results = await Promise.allSettled([...resourceHandlers].map(async handler => handler(events)))
-      if (results.some(result => result.status === 'rejected')) throw new Error('同步刷新失败')
+  const events = batch.map(([, event]) => event).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  for (const sub of resourceHandlers) {
+    const relevant = events.filter(sub.accepts)
+    if (!relevant.length) continue
+    const job: RefreshJob = jobs.get(sub) ?? {
+      queue: new Map(), scopes: new Set(), running: false, failures: 0,
     }
-    if (epoch !== session) return
-    for (const [scope, seq] of resets) {
-      window.sessionStorage.setItem(seqKey(scope), String(seq))
+    jobs.set(sub, job)
+    for (const event of relevant) {
+      job.scopes.add(scopeOf(event))
+      // 等待重试时同类变更只需重拉一次，避免离线期间堆积大量任务。
+      const key = event.seq && !job.timer ? scopeOf(event) + ':' + event.seq : refreshKey(event)
+      job.queue.set(key, event)
     }
-    for (const [scope, seq] of checkpoints) {
-      if (seq > loadSeq(scope)) window.sessionStorage.setItem(seqKey(scope), String(seq))
-    }
-    for (const [key, event] of batch) {
-      if (event.seq && (!event.competitionId || !denied.value.has(event.competitionId))) {
-        pending.delete(key)
-        delivered.add(key)
-      }
-    }
-    while (delivered.size > 5000) delivered.delete(delivered.values().next().value!)
-    refreshFailed.value = false
-    retryRefreshMs = 5000
-  } catch {
-    if (epoch !== session) return
-    refreshFailed.value = true
-    for (const [key, event] of batch) if (!pending.has(key)) pending.set(key, event)
-    for (const [scope, seq] of resets) if (!pendingReset.has(scope)) pendingReset.set(scope, seq)
-    for (const [scope, seq] of checkpoints) confirmed.set(scope, Math.max(confirmed.get(scope) ?? 0, seq))
-  } finally {
-    if (epoch === session) {
-      flushing = false
-      scheduleFlush(refreshFailed.value ? retryRefreshMs : 400)
-      if (refreshFailed.value) retryRefreshMs = Math.min(60000, retryRefreshMs * 2)
-    }
+    void runJob(sub, job)
   }
+  for (const [key, event] of batch) if (event.seq) delivered.add(key)
+  while (delivered.size > 5000) delivered.delete(delivered.values().next().value!)
+  flushing = false
+  checkpoint()
+  if (pending.size) scheduleFlush(400)
 }
 
 function sendSubscribe(cid: number): void {
@@ -422,6 +477,7 @@ function stopPing(): void {
 
 function resumeSync() {
   if (document.hidden) return
+  for (const [sub, job] of jobs) void runJob(sub, job)
   scheduleFlush(0)
   if (Date.now() - lastActivityAt > STALE_AFTER_MS && socket?.readyState === WebSocket.OPEN) {
     socket.close()
@@ -449,9 +505,9 @@ export function stopNotifications(): void {
   subscriptions.clear()
   denied.value.clear()
   lastMessage.value = null
+  for (const sub of jobs.keys()) cancelJob(sub)
   session++
   retrying.value = false
-  retryRefreshMs = 5000
   pendingReset.clear()
   flushing = false
   refreshFailed.value = false
@@ -510,23 +566,24 @@ export function subscribeGlobal(): void {
 }
 
 /** 组件内订阅资源变更：400ms 去抖合并后回调事件批次（通常就在回调里增量重拉） */
-export function useResourceChanged(handler: ResourceHandler) {
-  resourceHandlers.add(handler)
-  if (getCurrentScope()) onScopeDispose(() => resourceHandlers.delete(handler))
+export function useResourceChanged(handler: ResourceHandler, accepts: Subscription['accepts'] = () => true) {
+  const sub = { run: handler, accepts }
+  resourceHandlers.add(sub)
+  if (getCurrentScope()) onScopeDispose(() => {
+    resourceHandlers.delete(sub)
+    cancelJob(sub)
+    checkpoint()
+  })
   return { connected }
 }
 
-/** 资源变更 → 自动刷新：只按声明的资源触发（防刷新风暴）；后台标签页只标脏、回前台再刷新；卸载自动解绑。
- *  @param resources 资源名（contracts/teams/users/fiscal-years…；'all' = 任意变更） */
+/** 返回 false 表示当前正在保存，队列保留变更并在空闲后补刷。 */
 export function useResourceRefresh(
   resources: string[] | 'all',
-  loader: () => void | Promise<void>,
+  loader: () => unknown,
 ) {
   const wanted = resources === 'all' ? null : new Set(resources)
-  useResourceChanged(events => {
-    if (events.some(ev => ev.resource === '*' || !wanted || wanted.has(String(ev.resource || '')))) return loader()
-  })
-  return { connected }
+  return useResourceChanged(() => runRefresh(loader), ev => ev.resource === '*' || !wanted || wanted.has(ev.resource ?? ''))
 }
 
 export function setUnread(count: number): void {

@@ -28,9 +28,10 @@ export function useStockAutoAdvance(cid: () => string | null, sync: () => void) 
     }
   }
 
-  async function refresh() {
+  async function refresh(background = false) {
     const id = cid()
-    if (!id || saving.value) return
+    if (!id) return
+    if (saving.value) return false
     const request = ++version
     reading = true
     try {
@@ -40,6 +41,7 @@ export function useStockAutoAdvance(cid: () => string | null, sync: () => void) 
       apply(data)
     } catch (e) {
       if (request === version) warning.value = errorMessage(e, '无法读取自动推进状态')
+      if (background) throw e
     } finally {
       if (request === version) {
         reading = false
@@ -50,7 +52,8 @@ export function useStockAutoAdvance(cid: () => string | null, sync: () => void) 
 
   async function toggle(start: boolean) {
     const id = cid()
-    if (!id || saving.value) return
+    if (!id) return
+    if (saving.value) return false
     const request = ++version
     saving.value = true
     reading = false
@@ -74,7 +77,7 @@ export function useStockAutoAdvance(cid: () => string | null, sync: () => void) 
       (!competitionId || String(competitionId) === cid()) &&
       (resource === '*' || resource === 'competitions' || payload?.reason === 'auto-advance' ||
         String(payload?.path).endsWith('/stock/round/auto')),
-    )) void refresh()
+    )) return refresh(true)
   })
   watch(connected, (online) => { if (online) void refresh() })
   watch(cid, () => {

@@ -1022,7 +1022,7 @@ async function submitImport() {
 }
 
 useResourceRefresh(['data-model', 'basedata'], async () => {
-  if (savingRecord.value || importing.value) return
+  if (savingRecord.value || importing.value) return false
   await loadTypes().then(() => loadCurrentType())
 })
 </script>

@@ -1,4 +1,5 @@
 // 统一 fetch 封装：自动携带 Bearer / X-Device-Screen / X-Competition-Id；401 自动 refresh 后重放一次，失败跳登录
+import { trackRead } from './refreshReads'
 import type { ApiErrorBody } from './types'
 
 const API_BASE = '/api'
@@ -300,7 +301,8 @@ async function requestOnce<T>(path: string, options: RequestOptions, retried: bo
 }
 
 export function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  return requestOnce<T>(path, options, false)
+  const response = requestOnce<T>(path, options, false)
+  return (options.method ?? 'GET') === 'GET' ? trackRead(response) : response
 }
 
 export const http = {
