@@ -93,8 +93,10 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
     if not thin or with_timeline:
         data['inputs'] = contract.inputs
     if not thin:
+        from .permissions import available_actions
         data['actionVersion'] = contract.action_version
         pending = _pending_modification(contract)
+        data['availableActions'] = available_actions(contract, viewer, pending)
         if pending is not None:
             data['pendingModification'] = pending
     if with_timeline and viewer and viewer.is_superuser:
@@ -115,6 +117,9 @@ def _contract_data(contract: Contract, *, with_timeline=False, thin=False,
                 checks, checks_truncated = _cap_latest(
                     _checks_data(contract, company_ids=scoped), CHECKS_MAX)
                 data['timeline'] = timeline
+                if contract.status == Contract.Status.EXEC_FAILED:
+                    failures = [n for n in timeline if n['type'] in ('CONTRACT_EXEC_FAILED', 'CONTRACT_RETRY_FAILED')]
+                    data['executionFailure'] = failures[-1] if failures else None
                 data['timelineTruncated'] = timeline_truncated
                 data['checks'] = checks
                 data['checksTruncated'] = checks_truncated
@@ -247,6 +252,25 @@ def _timeline(contract: Contract, company_ids=None) -> list:
         'type': 'CREATED', 'at': contract.created_at.isoformat(),
         'title': '合同创建', 'actor': user_label(contract.created_by), 'detail': '',
     }]
+    from apps.competition.audit.models import AuditLog
+    titles = {
+        'CONTRACT_SUBMIT': '提交签署', 'CONTRACT_REJECT': '拒绝签署',
+        'CONTRACT_EXEC_FAILED': '自动执行失败', 'CONTRACT_RETRY_FAILED': '重试失败',
+        'CONTRACT_RETRY_EXECUTE': '重试执行成功', 'CONTRACT_BACKFILL_REVIEW': '补录审核',
+        'CONTRACT_DRAFT_UPDATE': '修改草稿', 'CONTRACT_WITHDRAW': '撤销申请',
+    }
+    events = AuditLog.objects.filter(target=str(contract.pk), action__in=titles).order_by('-pk')[:TIMELINE_MAX]
+    for event in events:
+        detail = event.payload.get('reason', '')
+        if event.action == 'CONTRACT_BACKFILL_REVIEW':
+            detail = '通过' if event.payload.get('approve') else '驳回'
+        nodes.append({'type': event.action, 'at': event.occurred_at.isoformat(),
+                      'title': titles[event.action], 'actor': event.actor_username,
+                      'detail': detail, 'traceId': event.trace_id})
+    if contract.cancelled_at:
+        nodes.append({'type': 'TERMINATED', 'at': contract.cancelled_at.isoformat(),
+                      'title': '合同终止', 'actor': contract.cancelled_by_username,
+                      'detail': contract.cancel_reason})
     for c in contract.confirmations.all():
         snapshot = localize_snapshot(c.device_snapshot)
         nodes.append({
@@ -254,7 +278,8 @@ def _timeline(contract: Contract, company_ids=None) -> list:
             'title': (f'修改申请 #{c.modification_id} 重新签署 · ' if c.modification_id else '')
                      + f'参与方 {role_labels.get(c.party_role, c.party_role)} 确认',
             'actor': c.confirmed_by_username or user_label(c.confirmed_by),
-            'detail': f'IP {c.ip or "-"} / 设备 {snapshot.get("browser") or "未知"}',
+            'detail': (f'IP {c.ip or "-"} / 设备 {snapshot.get("browser") or "未知"}'
+                       if company_ids is None or c.company_id in company_ids else ''),
             'traceId': c.trace_id,
         })
     if contract.numbered_at:
@@ -267,10 +292,13 @@ def _timeline(contract: Contract, company_ids=None) -> list:
             'type': 'EXECUTED', 'at': contract.executed_at.isoformat(),
             'title': '自动执行', 'actor': '系统', 'detail': '执行插件逻辑，产生字段效果',
         })
+    for version in contract.versions.exclude(round_no=contract.round_no).filter(posted_at__isnull=False):
+        nodes.append({'type': 'POSTED', 'at': version.posted_at.isoformat(),
+                      'title': f'第 {version.round_no + 1} 版生效', 'actor': '系统', 'detail': '历史版本'})
     if contract.posted_at:
         nodes.append({
             'type': 'POSTED', 'at': contract.posted_at.isoformat(),
-            'title': f'落账（第 {contract.round_no} 轮）', 'actor': '系统',
+            'title': f'落账（第 {contract.round_no + 1} 版）', 'actor': '系统',
             'detail': '再次运行检查通过，合同落账生效',
         })
     for mod in mod_requests:
@@ -281,13 +309,13 @@ def _timeline(contract: Contract, company_ids=None) -> list:
                 'title': f'{purpose}申请已取消', 'actor': '', 'detail': mod.content_review_note or mod.review_note,
             })
         nodes.append({
-            'type': 'MOD_APPLY', 'at': mod.created_at.isoformat(),
+            'type': 'TERM_APPLY' if mod.is_termination else 'MOD_APPLY', 'at': mod.created_at.isoformat(),
             'title': f'申请{purpose}（{mod.requested_by_username}）',
             'actor': mod.requested_by_username, 'detail': f'理由：{mod.reason}',
         })
         if mod.reviewed_by:
             nodes.append({
-                'type': 'MOD_REVIEW',
+                'type': 'TERM_REVIEW' if mod.is_termination else 'MOD_REVIEW',
                 'at': (mod.reviewed_at or mod.updated_at).isoformat(),
                 'title': f'超级管理员审核{purpose}申请：'
                 + ('驳回' if mod.status == ContractModRequest.Status.REJECTED else '通过'),
@@ -316,5 +344,6 @@ def _timeline(contract: Contract, company_ids=None) -> list:
             'detail': f'{log.before_raw} → {log.after_raw}（{log.get_source_display()}）',
             'traceId': log.trace_id,
         })
-    nodes.sort(key=lambda n: n['at'])
+    from datetime import datetime
+    nodes.sort(key=lambda n: datetime.fromisoformat(n['at']).timestamp())
     return nodes

@@ -146,3 +146,21 @@ export function deleteContract(cid: number | string, id: number) {
 export function retryContractExecution(cid: number | string, id: number) {
   return http.post<Contract>(`/competitions/${cid}/contracts/${id}/retry-execute`, {})
 }
+
+export interface TerminationPreview {
+  actionVersion: string
+  partial: boolean
+  changes: {
+    kind: string
+    targetId: number
+    name: string
+    fiscalYear: number | null
+    field: string
+    before: unknown
+    after: unknown
+  }[]
+}
+
+export function getTerminationPreview(cid: string, id: number) {
+  return http.get<TerminationPreview>(`/competitions/${cid}/contracts/${id}/terminate`)
+}

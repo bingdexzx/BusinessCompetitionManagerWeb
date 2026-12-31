@@ -155,6 +155,7 @@
 | POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者）。检查未通过 → 400，`details` 附结构化问题清单（见下方「检查失败结构化响应」） |
 | POST | `.../contracts/{id}/confirm` | 初签或新版重签，逐方确认（所辖该参与方的管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5）。落账前再次检查未通过 → 400 + `details` 问题清单（`checkpointLabel=落账前再次检查`） |
 | POST | `.../contracts/{id}/reject` | T3' 拒绝确认 `{reason?}` → 初次签署退回草稿，新版拒签取消本次修改并保留原合同（所辖参与方的管理员；清空确认链） |
+| GET | `.../contracts/{id}/terminate` | 已落账或终止待审时试算回滚，返回 `{actionVersion, partial, changes}`。每项包含 `kind, targetId, name, fiscalYear, field, before, after`。普通管理员仅见所辖公司，`partial=true`。试算不保存账目变更，实际执行时会重新校验。 |
 | POST | `.../contracts/{id}/terminate` | 提交 `{actionVersion, reason}`，原因必填且不超过 200 字。已落账时所辖管理员发起终止申请，进入 TERM_REVIEW；超管可直接终止。 |
 | POST | `.../contracts/{id}/terminate/review` | 超管提交 `{actionVersion, action, note?}`，批准后回滚并留存合同，驳回后恢复 POSTED。 |
 | POST | `.../contracts/{id}/withdraw` | 发起人或超管提交 `{actionVersion}` 撤销修改或终止申请，解除冻结，保留原合同。 |
@@ -166,6 +167,8 @@
 | POST | `.../contracts/{id}/modify/submit` | 申请方提交最终修改内容 `{inputs?, parties?}`：先校验并暂存，进入 `MOD_REVIEWING` 等待超管审核（不立即回滚/落账；仅超管/管理员且须为参与方）。新检查未通过 → 400 + `details` 问题清单（`checkpointLabel=修改后新检查`） |
 | POST | `.../contracts/{id}/backfill/review` | 补录合同超管审核 `{action: approve\|reject, note?}`。基准检查未通过 → 400 + `details` 问题清单 |
 | POST | `/competitions/{cid}/contracts/plugins/{key}/dry-run` | 合同插件试跑 `{pluginVersion?, inputs?, companyIds?}` → check/apply 结果（不写库；仅系统超管） |
+
+合同详情中的 `availableActions` 按当前用户、合同状态及财年计算，列表摘要不包含该字段。前端仅展示返回的操作，写入接口仍独立校验权限。处于 `EXEC_FAILED` 时，有审计权限的用户可通过 `executionFailure` 查看最近一次失败时间和原因。历史记录缺失时该值为 `null`。重试成功后时间线仍保留失败和重试事件。
 
 确认、拒签、终止、撤销与审批均须回传本次核对的合同详情中的 `actionVersion`，版本过期返回 409。审批只接受 `approve` 或 `reject`。超级管理员可查看 `versions` 内的历次生效内容。普通管理员创建、提交合同至少需要一方属于自己的辖区。
 

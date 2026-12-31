@@ -625,17 +625,66 @@ def delete_contract(contract: Contract, *, user):
 
     return run_locked(contract, _impl)
 
+def _rollback_active(contract, user):
+    if contract.effects.filter(round_no=contract.round_no).exists():
+        _posting_year(contract)
+        lock_resources(contract, rollback=True)
+        rollback_round(contract, operator=user, round_no=contract.round_no)
+        rollback_backfill_sync(contract, operator=user)
+
+
+def termination_preview(contract, user):
+    """在独立保存点试算，读取实际字段差异后撤销写入与提交回调。"""
+    from apps.common.authority import audit_company_ids
+    from apps.competition.regions.models import RegionFieldValue
+    from .permissions import available_actions
+
+    with comp_atomic():
+        current = lock_contract(contract)
+        if 'previewTermination' not in available_actions(current, user):
+            raise ContractPermissionError('当前未开放终止预览')
+        _posting_year(current)
+        lock_resources(current, rollback=True)
+        scope = audit_company_ids(user, ctx.get_competition_id())
+        effects = current.effects.filter(round_no=current.round_no)
+        companies = set(effects.values_list('company_id', flat=True))
+        regions = set(effects.exclude(region_id=None).values_list('region_id', flat=True))
+        if '*' not in scope:
+            companies.intersection_update(scope)
+            regions.clear()
+
+        def snapshot():
+            values = {}
+            for kind, rows, target in (
+                ('公司', CompanyFieldValue.objects.filter(company_id__in=companies), 'company'),
+                ('区域', RegionFieldValue.objects.filter(region_id__in=regions), 'region'),
+            ):
+                for pk, name, fy, field, value in rows.values_list(
+                        target + '_id', target + '__name', 'fiscal_year__year', 'field_key', 'value'):
+                    values[(kind, pk, name, fy, field)] = value
+            return values
+
+        before = snapshot()
+        _rollback_active(current, user)
+        after = snapshot()
+        changes = []
+        for key in sorted(before.keys() | after.keys(), key=str):
+            if before.get(key) != after.get(key):
+                kind, pk, name, fy, field = key
+                changes.append(dict(kind=kind, targetId=pk, name=name, fiscalYear=fy, field=field,
+                                    before=before.get(key), after=after.get(key)))
+        result = dict(actionVersion=current.action_version, changes=changes, partial='*' not in scope)
+        transaction.set_rollback(True, using=ctx.get_competition_alias())
+    return result
+
+
 def _terminate_contract(contract: Contract, *, user, reason: str = ''):
     if contract.status == Contract.Status.CANCELLED:
         raise ContractError('合同已终止，无需重复操作')
     if contract.posted_at or contract.status in (Contract.Status.POSTED, Contract.Status.TERM_REVIEW):
         _posting_year(contract)
         _record_version(contract)
-    if contract.effects.filter(round_no=contract.round_no).exists():
-        _posting_year(contract)
-        lock_resources(contract, rollback=True)
-        rollback_round(contract, operator=user, round_no=contract.round_no)
-        rollback_backfill_sync(contract, operator=user)
+    _rollback_active(contract, user)
     open_mods = contract.mod_requests.filter(
         status__in=[
             ContractModRequest.Status.APPLYING,

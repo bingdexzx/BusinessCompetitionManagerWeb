@@ -384,6 +384,8 @@ class ContractConfirmView(ContractWriteView):
                 from apps.common.broadcast import emit_resource_changed
                 audit_services.log_action('CONTRACT_CONFIRM', actor=request.user,
                                           target=str(contract.id), payload={'status': contract.status})
+                audit_services.log_action('CONTRACT_EXEC_FAILED', actor=request.user,
+                                          target=str(contract.id), payload={'reason': str(exc)[:1000]})
                 emit_resource_changed(cid, 'contracts', 'updated', {'id': contract.id})
             return _contract_error(exc)
         audit_services.log_action('CONTRACT_CONFIRM', actor=request.user, target=str(contract.id))
@@ -393,6 +395,19 @@ class ContractConfirmView(ContractWriteView):
 
 class ContractTerminateView(ContractWriteView):
     """终止合同：参与方可操作者或超级管理员；已落账的先回滚当前轮次。"""
+
+    def get(self, request, cid, pk):
+        denied = _require_capability(request, cid, 'view.contracts')
+        if denied:
+            return denied
+        contract = get_object_or_404(_visible_contracts(request), pk=pk)
+        try:
+            return Response(engine.termination_preview(contract, request.user),
+                            headers={'Cache-Control': 'private, no-store'})
+        except engine.ContractPermissionError as exc:
+            return _error(str(exc), 403)
+        except ContractError as exc:
+            return _contract_error(exc)
 
     def post(self, request, cid, pk):
         denied = _require_capability(request, cid, 'act.contracts')
@@ -489,6 +504,9 @@ class ContractRetryExecuteView(ContractWriteView):
         try:
             engine.retry_execute(contract, user=request.user)
         except ContractError as exc:
+            if contract.status == Contract.Status.EXEC_FAILED:
+                audit_services.log_action('CONTRACT_RETRY_FAILED', actor=request.user,
+                                          target=str(contract.pk), payload={'reason': str(exc)[:1000]})
             return _contract_error(exc)
         audit_services.log_action('CONTRACT_RETRY_EXECUTE', actor=request.user,
                                   target=str(contract.id))

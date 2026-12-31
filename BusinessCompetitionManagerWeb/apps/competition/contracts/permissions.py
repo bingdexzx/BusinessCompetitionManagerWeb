@@ -17,3 +17,59 @@ def signing_managers(company_id):
     members = CompetitionMembership.objects.filter(
         competition_id=get_competition_id(), is_active=True, identity=CompetitionMembership.Identity.ADMIN)
     return {member.user_id for member in members if company_id in (member.managed_companies or [])}
+
+
+def available_actions(contract, viewer, pending=None):
+    """合同详情的可用操作。写入时仍由接口和持锁状态机校验。"""
+    from apps.common.capabilities import has_capability
+    from apps.global_.competitions.models import Competition
+
+    if not viewer or not viewer.is_authenticated or contract.deleted_at or contract.status == 'CANCELLED':
+        return []
+    cid = get_competition_id()
+    if Competition.objects.filter(pk=cid, rules_frozen=True).exists():
+        return []
+    root = viewer.is_superuser
+    membership = None if root else user_membership(viewer, cid)
+    if not root and (not membership or membership.identity != CompetitionMembership.Identity.ADMIN):
+        return []
+    managed = set(membership.managed_companies or []) if membership else set()
+    can_write = root or has_capability(viewer, 'act.contracts', cid)
+    can_modify = root or has_capability(viewer, 'act.contracts_modify', cid)
+    state = contract.status
+    original = root or any(p.get('companyId') in managed for p in contract.parties)
+    closed = not contract.is_backfill and contract.fiscal_year_id and contract.fiscal_year.status == 'CLOSED'
+    actions = []
+    if pending and can_write and (root or pending['requestedBy'] == viewer.pk):
+        actions.append('withdraw')
+    if closed and (contract.posted_at or state == 'POSTED'):
+        return actions
+    if state == 'DRAFT' and can_write and original and not closed:
+        actions.extend(['editDraft', 'submit'])
+    if state in ('PENDING_PARTY', 'MOD_SIGNING') and can_write:
+        parties = ((pending or {}).get('proposedParties') or []) if state == 'MOD_SIGNING' else contract.parties
+        ordered = sorted(parties, key=lambda p: p.get('confirmOrder', 0))
+        index = contract.pending_party_index
+        if not closed and index < len(ordered) and (root or ordered[index].get('companyId') in managed):
+            actions.append('confirm')
+        if root or any(p.get('companyId') in managed for p in parties):
+            actions.append('reject')
+    if state == 'EXEC_FAILED' and can_write and original and not closed:
+        actions.append('retry')
+    if original and can_modify:
+        if state == 'POSTED':
+            actions.append('requestModify')
+        if state == 'MOD_EDITING':
+            actions.append('submitChanges')
+    if root:
+        review = {'MOD_APPLYING': 'reviewModify', 'MOD_REVIEWING': 'reviewContent',
+                  'TERM_REVIEW': 'reviewTermination', 'BACKFILL_REVIEW': 'reviewBackfill'}
+        if state in review:
+            actions.append(review[state])
+        if state in ('DRAFT', 'PENDING_PARTY', 'PENDING_EXEC', 'EXEC_FAILED') and not contract.posted_at:
+            actions.append('delete')
+    if original and can_write and not pending and not state.startswith('MOD_') and state != 'TERM_REVIEW':
+        actions.append('requestTermination' if state == 'POSTED' and not root else 'terminate')
+    if original and can_write and state in ('POSTED', 'TERM_REVIEW'):
+        actions.append('previewTermination')
+    return actions

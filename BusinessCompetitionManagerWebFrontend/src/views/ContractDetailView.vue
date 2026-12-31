@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch } from 'vue'
+import ContractComparison from '@/components/ContractComparison.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -8,6 +9,8 @@ import {
   deleteContract,
   getCompanies,
   getContract,
+  getTerminationPreview,
+  type TerminationPreview,
   getContractEffects,
   getContractLedger,
   requestContractModify,
@@ -22,7 +25,7 @@ import {
   submitContractChanges,
   updateContractDraft,
 } from '@/api'
-import type { Company, Contract, ContractCheck, ContractEffect, ContractLedger, ContractParty, TimelineNode } from '@/api/types'
+import type { Company, ContractAction, Contract, ContractCheck, ContractEffect, ContractLedger, ContractParty, TimelineNode } from '@/api/types'
 import { formatDateTime, toDisplay } from '@/utils/format'
 import { opLabel } from '@/utils/fieldOps'
 import { useAuthStore } from '@/stores/auth'
@@ -37,11 +40,23 @@ const { fieldLabel, contractTypeLabel, inputLabel, partyRoleLabel, contractTypes
 const router = useRouter()
 const auth = useAuthStore()
 const TIMELINE_META: Record<string, { label: string; type: TagType }> = {
+  CONTRACT_EXEC_FAILED: { label: '执行失败', type: 'danger' },
+  CONTRACT_RETRY_FAILED: { label: '重试失败', type: 'danger' },
+  CONTRACT_RETRY_EXECUTE: { label: '重试成功', type: 'success' },
+  CONTRACT_SUBMIT: { label: '提交', type: 'primary' },
+  CONTRACT_REJECT: { label: '拒签', type: 'danger' },
+  CONTRACT_DRAFT_UPDATE: { label: '编辑', type: 'info' },
+  CONTRACT_WITHDRAW: { label: '撤销', type: 'info' },
+  CONTRACT_BACKFILL_REVIEW: { label: '补录审核', type: 'warning' },
+  TERMINATED: { label: '已终止', type: 'danger' },
   CREATED: { label: '创建', type: 'info' },
   CONFIRM: { label: '参与方确认', type: 'primary' },
   NUMBERED: { label: '统一编号', type: 'warning' },
   EXECUTED: { label: '执行', type: 'success' },
   POSTED: { label: '落账', type: 'success' },
+  TERM_APPLY: { label: '申请终止', type: 'warning' },
+  TERM_REVIEW: { label: '终止审核', type: 'warning' },
+  REQUEST_CANCELLED: { label: '申请取消', type: 'info' },
   MOD_APPLY: { label: '申请修改', type: 'warning' },
   MOD_REVIEW: { label: '修改审核', type: 'warning' },
   MOD_SUBMIT: { label: '提交修改内容', type: 'warning' },
@@ -117,9 +132,32 @@ const checks = computed<ContractCheck[]>(() => ledger.value?.checks ?? contract.
 const inputEntries = computed<Array<[string, unknown]>>(() =>
   Object.entries(contract.value?.inputs ?? {}),
 )
-const pendingInputEntries = computed<Array<[string, unknown]>>(() =>
-  Object.entries(contract.value?.pendingModification?.proposedInputs ?? {}),
-)
+const modificationRows = computed(() => {
+  const current = contract.value
+  const pending = current?.pendingModification
+  if (!current || !pending) return []
+  const rows: { label: string; before: string; after: string }[] = []
+  const proposed = pending.proposedInputs ?? current.inputs
+  for (const key of new Set([...Object.keys(current.inputs), ...Object.keys(proposed)])) {
+    const oldValue = current.inputs[key]
+    const newValue = proposed[key]
+    if (JSON.stringify(oldValue) === JSON.stringify(newValue)) continue
+    const display = (value: unknown) => value === undefined ? '未设置' : inputDisplay(key, value)
+    const sameLabel = display(oldValue) === display(newValue)
+    const describe = (value: unknown) => sameLabel ? JSON.stringify(value) ?? '未设置' : display(value)
+    rows.push({ label: inputLabel(current.contractTypeKey, key), before: describe(oldValue), after: describe(newValue) })
+  }
+  const parties = (items: ContractParty[]) => new Map(items.map(p => [p.role, p.companyId]))
+  const before = parties(current.parties)
+  const after = parties(pending.proposedParties ?? current.parties)
+  const name = (id?: number | null) => id == null ? '未设置' : (companyNameById.value.get(id) || '公司') + ' #' + id
+  for (const role of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(role) !== after.get(role)) {
+      rows.push({ label: partyRoleLabel(current.contractTypeKey, role), before: name(before.get(role)), after: name(after.get(role)) })
+    }
+  }
+  return rows
+})
 const pendingParties = computed(
   () => contract.value?.pendingModification?.proposedParties ?? [],
 )
@@ -336,15 +374,9 @@ const membership = computed(() =>
   auth.memberships.find((m) => String(m.id) === props.cid && m.identity === 'ADMIN'),
 )
 const canViewAudit = computed(() => canReview.value || !!membership.value)
-function represents(companyId?: number | null): boolean {
-  return auth.isSuperuser || (companyId != null && !!membership.value?.managedCompanies?.includes(companyId))
+function can(action: ContractAction) {
+  return contract.value?.availableActions?.includes(action) ?? false
 }
-const canOperateContract = computed(() => {
-  if (canReview.value) return true
-  const parties = contract.value?.status === 'MOD_SIGNING' ? pendingParties.value : contract.value?.parties
-  return !!parties?.some((p) => represents(p.companyId))
-})
-const canActForPending = computed(() => represents(pendingParty.value?.companyId))
 const actionLoading = ref(false)
 async function runAction(action: () => Promise<unknown>, success: string, refreshOnError = false): Promise<void> {
   actionLoading.value = true
@@ -474,7 +506,36 @@ const REVIEW_TITLES: Record<ReviewMode, string> = {
   backfill: '补录审核',
   termination: '终止申请审核',
 }
-function openReview(mode: ReviewMode, action: 'approve' | 'reject'): void {
+function impactProps(preview: TerminationPreview) {
+  return {
+    rollback: true,
+    partial: preview.partial,
+    rows: preview.changes.map(row => ({
+      label: [row.kind, row.name, row.fiscalYear == null ? '' : 'FY' + row.fiscalYear, fieldLabel(row.field)].filter(Boolean).join(' · '),
+      before: toDisplay(row.before),
+      after: toDisplay(row.after),
+    })),
+  }
+}
+async function previewImpact() {
+  const version = contract.value?.actionVersion
+  try {
+    const preview = await getTerminationPreview(props.cid, Number(props.id))
+    if (preview.actionVersion === version && contract.value?.actionVersion === version) return preview
+    ElMessage.warning('合同已更新，请重新核对')
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '无法试算回滚影响'))
+  }
+  await load()
+  return null
+}
+const reviewImpact = ref<TerminationPreview | null>(null)
+async function openReview(mode: ReviewMode, action: 'approve' | 'reject') {
+  reviewImpact.value = null
+  if (mode === 'termination' && action === 'approve') {
+    reviewImpact.value = await previewImpact()
+    if (!reviewImpact.value) return
+  }
   reviewVersion.value = contract.value?.actionVersion ?? ''
   reviewMode.value = mode
   reviewAction.value = action
@@ -790,16 +851,23 @@ async function withdraw(): Promise<void> {
   const ok = await ElMessageBox.confirm('撤销后解除冻结，原合同继续生效。', '撤销申请').catch(() => false)
   if (ok) await runAction(() => withdrawContractRequest(props.cid, Number(props.id), version), '已撤销申请', true)
 }
-const needsApproval = computed(() => !canReview.value && contract.value?.status === 'POSTED')
+const needsApproval = computed(() => can('requestTermination'))
 async function terminate(): Promise<void> {
   const version = contract.value?.actionVersion
   if (!version) return
   const apply = needsApproval.value
   const title = apply ? '申请终止' : '终止合同'
+  const posted = contract.value?.status === 'POSTED'
+  const preview = posted ? await previewImpact() : null
+  if (posted && !preview) return
   const result = await ElMessageBox.prompt(
-    apply ? '请填写原因。审批通过前原合同继续生效，相关资源冻结。' : '终止后回滚已落账效果，保留历史记录。请填写终止原因。',
+    h('div', [
+      preview ? h(ContractComparison, impactProps(preview)) : null,
+      apply ? '请填写原因。审批通过前原合同继续生效，相关资源冻结。' : '终止后保留历史记录。请填写终止原因。',
+    ]),
     title,
     {
+      customStyle: { maxWidth: '680px', width: '92vw' },
       confirmButtonText: title,
       inputValidator: (value) => (!!value?.trim() && value.length <= 200) || '请填写 1 至 200 字的原因',
       cancelButtonText: '取消',
@@ -807,7 +875,7 @@ async function terminate(): Promise<void> {
       inputPlaceholder: '例如：比赛规则调整，该合同不再执行',
     },
   ).catch(() => null)
-  if (!result) return
+  if (!result || version !== contract.value?.actionVersion) return
   await runAction(
     () => terminateContract(props.cid, Number(props.id), version, result.value.trim()),
     apply ? '已提交终止申请' : '合同已终止', true,
@@ -822,6 +890,14 @@ async function terminate(): Promise<void> {
       <div class="skeleton skeleton-block skeleton-block--tall" />
     </div>
     <template v-else>
+      <el-alert
+        v-if="contract?.status === 'EXEC_FAILED' && canViewAudit"
+        type="error" :closable="false" show-icon
+        :title="'执行失败 · ' + (contract.executionFailure?.detail || '请查看检查记录')"
+      >
+        {{ contract.executionFailure?.at ? formatDateTime(contract.executionFailure.at) : '' }}
+        签署和编号已保留，尚未落账。{{ can('retry') ? '排除原因后可重试，无需重新签署。' : '' }}
+      </el-alert>
       <!-- 头部：身份 + 状态 + 操作，一处收齐 -->
       <section class="panel head-panel anim-fade-in-up">
         <div class="head-main">
@@ -855,16 +931,16 @@ async function terminate(): Promise<void> {
             </span>
           </div>
         </div>
-        <div v-if="canOperateContract" class="page-actions" role="group" aria-label="合同操作">
+        <div v-if="canViewAudit" class="page-actions" role="group" aria-label="合同操作">
           <template v-if="closedOrdinary && contract?.status !== 'CANCELLED'">
             <el-tag type="info">财年已关闭</el-tag>
           </template>
           <template v-else-if="contract?.status === 'DRAFT'">
-            <el-button :loading="actionLoading" @click="openDraftEdit">编辑草稿</el-button>
-            <el-button type="primary" :loading="actionLoading" @click="doSubmit">提交</el-button>
+            <el-button v-if="can('editDraft')" :loading="actionLoading" @click="openDraftEdit">编辑草稿</el-button>
+            <el-button v-if="can('submit')" type="primary" :loading="actionLoading" @click="doSubmit">提交</el-button>
           </template>
           <template v-else-if="contract?.status === 'TERM_REVIEW'">
-            <template v-if="canReview">
+            <template v-if="can('reviewTermination')">
               <el-button type="danger" @click="openReview('termination', 'approve')">批准终止</el-button>
               <el-button @click="openReview('termination', 'reject')">驳回终止</el-button>
             </template>
@@ -874,14 +950,14 @@ async function terminate(): Promise<void> {
             <el-button
               type="primary"
               :loading="actionLoading"
-              :disabled="!canActForPending"
+              v-if="can('confirm')"
               @click="doConfirm"
             >
               {{ contract.status === 'MOD_SIGNING' ? '签署新版' : '确认' }}
             </el-button>
-            <el-button :loading="actionLoading" @click="doReject">拒绝确认</el-button>
+            <el-button v-if="can('reject')" :loading="actionLoading" @click="doReject">拒绝确认</el-button>
             <span class="action-hint">
-              <template v-if="canActForPending">末方签署后自动落账</template>
+              <template v-if="can('confirm')">末方签署后自动落账</template>
               <template v-else>
                 当前不是待确认方「{{
                   pendingParty?.companyName ||
@@ -891,18 +967,18 @@ async function terminate(): Promise<void> {
             </span>
           </template>
           <template v-else-if="contract?.status === 'EXEC_FAILED'">
-            <el-button type="primary" :loading="actionLoading" @click="retryExecution">
+            <el-button v-if="can('retry')" type="primary" :loading="actionLoading" @click="retryExecution">
               重试执行
             </el-button>
           </template>
           <template v-else-if="contract?.status === 'POSTED'">
-            <el-button type="warning" :loading="actionLoading" @click="openModifyDialog">
+            <el-button v-if="can('requestModify')" type="warning" :loading="actionLoading" @click="openModifyDialog">
               申请修改
             </el-button>
-            <span class="action-hint">需超级管理员审核</span>
+            <span v-if="can('requestModify')" class="action-hint">需超级管理员审核</span>
           </template>
           <template v-else-if="contract?.status === 'MOD_APPLYING'">
-            <template v-if="canReview">
+            <template v-if="can('reviewModify')">
               <el-button type="primary" :loading="actionLoading" @click="openReview('modify', 'approve')">
                 通过
               </el-button>
@@ -913,13 +989,13 @@ async function terminate(): Promise<void> {
             <span v-else class="action-hint">待超级管理员审核</span>
           </template>
           <template v-else-if="contract?.status === 'MOD_EDITING'">
-            <el-button type="primary" :loading="actionLoading" @click="openChangesDialog('changes')">
+            <el-button v-if="can('submitChanges')" type="primary" :loading="actionLoading" @click="openChangesDialog('changes')">
               提交修改
             </el-button>
-            <span class="action-hint">审核通过后需新版全部参与方重新签署</span>
+            <span v-if="can('submitChanges')" class="action-hint">审核通过后需新版全部参与方重新签署</span>
           </template>
           <template v-else-if="contract?.status === 'MOD_REVIEWING'">
-            <template v-if="canReview">
+            <template v-if="can('reviewContent')">
               <el-button
                 type="primary"
                 :loading="actionLoading"
@@ -938,7 +1014,7 @@ async function terminate(): Promise<void> {
             <span v-else class="action-hint">修改内容已提交，等待超级管理员审核</span>
           </template>
           <template v-else-if="contract?.status === 'BACKFILL_REVIEW'">
-            <template v-if="canReview">
+            <template v-if="can('reviewBackfill')">
               <el-button type="primary" :loading="actionLoading" @click="openReview('backfill', 'approve')">
                 补录通过
               </el-button>
@@ -950,12 +1026,12 @@ async function terminate(): Promise<void> {
           </template>
           <span v-else class="action-hint">暂无可用操作</span>
           <el-button
-            v-if="contract?.pendingModification && (canReview || contract.pendingModification.requestedBy === auth.user?.id)"
+            v-if="can('withdraw')"
             :loading="actionLoading"
             @click="withdraw"
           >撤销申请</el-button>
           <el-dropdown
-            v-if="contract && !contract.pendingModification && contract.status !== 'CANCELLED' && !(closedOrdinary && (contract.postedAt || contract.status === 'POSTED'))"
+            v-if="can('terminate') || can('requestTermination') || can('delete')"
             trigger="click"
             class="more-dropdown"
             @command="onMoreCommand"
@@ -963,11 +1039,11 @@ async function terminate(): Promise<void> {
             <el-button plain>更多</el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="terminate">
+                <el-dropdown-item v-if="can('terminate') || needsApproval" command="terminate">
                   {{ needsApproval ? '申请终止' : '终止合同' }}
                 </el-dropdown-item>
                 <el-dropdown-item
-                  v-if="canReview && ['DRAFT', 'PENDING_PARTY', 'PENDING_EXEC', 'EXEC_FAILED'].includes(contract.status)"
+                  v-if="can('delete')"
                   command="delete"
                 >
                   删除未落账合同
@@ -1064,23 +1140,7 @@ async function terminate(): Promise<void> {
                   <h3 class="block-title">{{ contract.status === 'MOD_SIGNING' ? '待签署的新版内容' : '待审核的修改内容' }}</h3>
                   <span class="block-note">签齐后才会替换当前版本并重新落账</span>
                 </div>
-                <div class="input-grid">
-                  <div
-                    v-for="[key, value] in pendingInputEntries"
-                    :key="`pending-${key}`"
-                    class="input-item"
-                    :class="{ 'input-item--list': isListKey(key) }"
-                  >
-                    <span class="input-key">{{ inputLabel(contract?.contractTypeKey, key) }}</span>
-                    <span class="input-value value-num">{{ inputDisplay(key, value) }}</span>
-                    <span
-                      v-if="inputDisplay(key, contract?.inputs?.[key]) !== inputDisplay(key, value)"
-                      class="pending-old"
-                    >
-                      当前：{{ inputDisplay(key, contract?.inputs?.[key]) }}
-                    </span>
-                  </div>
-                </div>
+                <ContractComparison :rows="modificationRows" />
                 <div v-if="pendingPartiesChanged || contract.status === 'MOD_SIGNING'" class="pending-parties">
                   <span class="input-key">拟修改参与方：</span>
                   <span
@@ -1460,6 +1520,8 @@ async function terminate(): Promise<void> {
       width="560px"
       append-to-body
     >
+      <ContractComparison v-if="reviewImpact" v-bind="impactProps(reviewImpact)" />
+      <ContractComparison v-if="reviewMode === 'modifyContent'" :rows="modificationRows" />
       <p v-if="reviewMode === 'modifyContent'" class="review-tip">
         审核通过后需由新版全部参与方重新签署，签齐前原合同继续生效。
       </p>

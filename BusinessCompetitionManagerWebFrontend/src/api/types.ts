@@ -447,7 +447,14 @@ export interface TimelineNode {
   traceId?: string
 }
 
+export type ContractAction =
+  | 'editDraft' | 'submit' | 'confirm' | 'reject' | 'retry' | 'requestModify' | 'submitChanges'
+  | 'reviewModify' | 'reviewContent' | 'reviewTermination' | 'reviewBackfill' | 'withdraw'
+  | 'delete' | 'requestTermination' | 'terminate' | 'previewTermination'
+
 export interface Contract {
+  availableActions?: ContractAction[]
+  executionFailure?: TimelineNode | null
   /** 详情或操作响应携带，列表不提供。 */
   actionVersion?: string
   id: number

@@ -88,9 +88,19 @@ class ContractCheckResponseTests(CompetitionTestCase):
                 contract=contract, checkpoint='RECHECK').count(), 1)
             number = contract.unified_number
             self.assertTrue(number)
+            url = f'/api/competitions/{self.cid}/contracts/{contract.id}'
+            failed = self.client.get(url, HTTP_HOST='127.0.0.1').json()
+            self.assertIn('retry', failed['availableActions'])
+            self.assertIn('买方资金不足', failed['executionFailure']['detail'])
+            self.assertEqual(self._post('retry-execute', contract).status_code, 400)
             with mock.patch.object(_FailingModule, 'check', return_value=[]):
                 retry = self._post('retry-execute', contract)
                 self.assertEqual(retry.status_code, 200, retry.content)
+                self.assertNotIn('retry', retry.json()['availableActions'])
+                events = [node['type'] for node in retry.json()['timeline']]
+                self.assertIn('CONTRACT_EXEC_FAILED', events)
+                self.assertIn('CONTRACT_RETRY_FAILED', events)
+                self.assertIn('CONTRACT_RETRY_EXECUTE', events)
                 self.assertEqual(self._post('retry-execute', contract).status_code, 400)
         contract.refresh_from_db(using=self.alias)
         self.assertEqual(contract.status, Contract.Status.POSTED)

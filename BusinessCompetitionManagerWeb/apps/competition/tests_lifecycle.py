@@ -213,8 +213,8 @@ class CompetitionLifecycleTests(TransactionTestCase):
         })
         self.assertIn('E2E', [s['code'] for s in self.api('stock/sync', who='buyer')['stocks']])
         self.api('stock/stocks/E2E', method='delete', who='buyer', status=403)
-        self.assertEqual(self.api('fiscal-years/close', {})['status'], 'CLOSED')
         if not BROWSER:
+            self.assertEqual(self.api('fiscal-years/close', {})['status'], 'CLOSED')
             self.transition('SETTLING')
         self.api('settlement/run', {}, status=400)
         self.api('settlement/config', {'name': '期末现金', 'fieldKey': 'cash',

@@ -57,6 +57,18 @@ class TerminateContractTests(CompetitionTestCase):
             engine.execute_and_post(contract, operator=self.user)
         return contract
 
+    def test_preview_restores_balances_and_version(self):
+        contract = self._posted_contract()
+        version = contract.action_version
+        preview = engine.termination_preview(contract, self.user)
+        self.assertFalse(preview['partial'])
+        self.assertEqual([(row['before'], row['after']) for row in preview['changes']], [(150, 100)])
+        contract.refresh_from_db()
+        self.assertEqual(contract.action_version, version)
+        self.assertEqual(CompanyFieldValue.objects.get(field_key='cash').value, 150)
+        engine.terminate_contract(contract, user=self.user, reason='测试')
+        self.assertEqual(CompanyFieldValue.objects.get(field_key='cash').value, 100)
+
     def test_manager_request_freezes_only_cash_until_approved(self):
         contract = self._posted_contract()
         manager = User.objects.create_user(username='applicant', email='applicant@example.test')
@@ -65,6 +77,7 @@ class TerminateContractTests(CompetitionTestCase):
             managed_companies=[self.company.pk])
         with self.assertRaises(engine.ContractError):
             engine.terminate_contract(contract, user=self.user, reason=' ')
+        self.assertTrue(engine.termination_preview(contract, manager)['partial'])
         engine.terminate_contract(contract, user=manager, reason='双方解除')
         self.assertEqual(contract.status, Contract.Status.TERM_REVIEW)
         self.assertEqual(CompanyFieldValue.objects.get(field_key='cash').value, 150)
