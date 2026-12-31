@@ -368,7 +368,7 @@
               @click="onNodeClick(node)"
               @tap="onNodeClick(node)"
               @dblclick="focusNode(node)"
-              @dbltap="focusNode(node)"
+              @dbltap="!navMode && !panMoved && focusNode(node)"
             >
               <v-circle :config="getNodeCircleConfig(node)" />
               <v-text
@@ -2920,9 +2920,14 @@ function handleWindowTouchEnd(ev: TouchEvent) {
   const held = heldStage;
   heldStage = null;
   if (held && ev.type === "touchend" && !ev.touches.length && !panMoved &&
-      !pinchActive && canEdit.value && performance.now() - held.time >= 550) {
+      !pinchActive && (held.node || canEdit.value) && performance.now() - held.time >= 550) {
     const point = ev.changedTouches[0];
     if (point && ev.cancelable) ev.preventDefault();
+    if (held.node) {
+      finishGpuPan();
+      jumpToNode(held.node);
+      return;
+    }
     if (point) {
       panMoved = true;
       contextMenu.data = { x: held.x, y: held.y };
@@ -2998,7 +3003,7 @@ function handleStageMouseDown(e: any) {
   startGpuPanAt(e.evt.clientX, e.evt.clientY);
 }
 
-let heldStage: { time: number; x: number; y: number } | null = null;
+let heldStage: { time: number; x: number; y: number; node?: MapNode } | null = null;
 
 function handleStageTouchStart(e: any) {
   heldStage = null;
@@ -3013,8 +3018,12 @@ function handleStageTouchStart(e: any) {
   if (isNodeDragTarget(e.target)) return;
   const touch = touches[0];
   if (!touch) return;
-  if (canEdit.value && e.target === e.target.getStage()) {
-    heldStage = { time: performance.now(), ...getCanvasPos(e) };
+  const nodeId = e.target.findAncestor?.("Group", true)?.id();
+  const node = nodeId && !navMode.value
+    ? visibleNodes.value.find(item => nodeId === 'node-' + item.id)
+    : undefined;
+  if (node || (canEdit.value && e.target === e.target.getStage())) {
+    heldStage = { time: performance.now(), ...getCanvasPos(e), node };
   }
   startGpuPanAt(touch.clientX, touch.clientY);
 }
@@ -3062,7 +3071,7 @@ function handleStageClick(e: any) {
   if (panMoved || e.target !== e.target.getStage() || stageOnMove) return;
   const pos = getCanvasPos(e);
   let nearest: MapNode | null = null;
-  let nearestDistance = 18;
+  let nearestDistance = (isPhone.value ? 22 : 18) / stageScale.value;
   for (const node of visibleNodes.value) {
     if (navMode.value && !isNavSelectable(node)) continue;
     const point = nodePos(node);
@@ -3132,6 +3141,7 @@ function commitGpuZoom() {
   const container = stage?.container() as HTMLElement | undefined;
   if (stage && container) {
     stage.scale({ x: zoomCurrentScale, y: zoomCurrentScale });
+    stageScale.value = zoomCurrentScale;
     stage.position({ x: zoomCurrentX, y: zoomCurrentY });
     container.style.transform = "";
     container.style.transformOrigin = "";
@@ -3911,8 +3921,6 @@ onMounted(async () => {
   await Promise.all([loadData(), loadBackground()]);
 
   updateStageSize();
-  if (isPhone.value) legendCollapsed.value = true;
-
   resizeObserver = new ResizeObserver(() => {
     updateStageSize();
   });
@@ -3924,6 +3932,7 @@ onMounted(async () => {
 
   phoneMq = window.matchMedia("(max-width: 640px)");
   onPhoneChange();
+  if (isPhone.value) legendCollapsed.value = true;
   if (phoneMq.addEventListener) {
     phoneMq.addEventListener("change", onPhoneChange);
   } else {

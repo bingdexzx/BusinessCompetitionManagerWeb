@@ -120,6 +120,8 @@ onBeforeUnmount(() => {
   height: 100vh; /* 回退：老浏览器不支持 dvh 时仍可用 */
   height: 100dvh; /* 移动端动态视口高度：避开地址栏导致底部被裁切、内容不可达 */
   overflow: hidden;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   position: relative;
 }
 .app-accent {

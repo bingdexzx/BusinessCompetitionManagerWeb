@@ -507,7 +507,10 @@ async function manualSync(): Promise<void> {
 
 const advancing = ref(false)
 
+let confirmingRound = false
 async function onAdvanceRound(): Promise<void> {
+  if (advancing.value || confirmingRound || enabled.value) return
+  confirmingRound = true
   const cid = props.cid
   const expectedRound = overviewRound.value
   try {
@@ -518,6 +521,8 @@ async function onAdvanceRound(): Promise<void> {
     )
   } catch {
     return
+  } finally {
+    confirmingRound = false
   }
   if (cid !== props.cid || enabled.value) return
   advancing.value = true

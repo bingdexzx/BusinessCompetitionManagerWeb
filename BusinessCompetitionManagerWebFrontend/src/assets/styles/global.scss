@@ -1189,12 +1189,16 @@ button:focus-visible,
     width: var(--touch-size);
   }
   .el-overlay-dialog, .el-overlay-message-box {
-    bottom: var(--keyboard-inset, 0px);
+    top: env(safe-area-inset-top, 0px);
+    bottom: max(env(safe-area-inset-bottom, 0px), var(--keyboard-inset, 0px));
+    left: env(safe-area-inset-left, 0px);
+    right: env(safe-area-inset-right, 0px);
     overscroll-behavior: contain;
     overflow-y: auto;
   }
   .el-dialog, .el-message-box {
-    max-height: calc(100dvh - var(--keyboard-inset, 0px) - 32px);
+    max-width: calc(100% - 24px) !important;
+    max-height: calc(100dvh - var(--keyboard-inset, 0px) - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     display: flex;
     flex-direction: column;
     margin-block: 16px !important;
@@ -1212,6 +1216,12 @@ button:focus-visible,
 }
 
 @media (max-width: 640px), (pointer: coarse) {
+  body .login-page {
+    align-items: safe center;
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    padding-top: max(16px, env(safe-area-inset-top, 0px));
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px), var(--keyboard-inset, 0px));
+  }
   .el-table .el-scrollbar__wrap, .el-tabs__nav-scroll {
     overscroll-behavior-x: contain;
   }
