@@ -150,7 +150,7 @@ function titleFor(row: T): string {
 .mc-actions :deep(.el-button) {
   flex: 1 0 auto;
   margin-left: 0;
-  min-height: 36px;
+  min-height: var(--touch-size, 36px);
 }
 .mc-empty {
   text-align: center;

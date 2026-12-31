@@ -232,6 +232,7 @@ const currentPageTitle = computed(() =>
   align-items: center;
   flex-shrink: 0;
   gap: 14px;
+  @media (max-width: 640px), (pointer: coarse) { gap: var(--control-gap); }
 }
 .menu-toggle {
   margin-right: 6px;

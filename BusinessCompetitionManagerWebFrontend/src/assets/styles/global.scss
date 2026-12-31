@@ -408,7 +408,7 @@ body {
   .filter-bar > .el-button,
   .page-actions > .el-button {
     flex: 1 1 auto;
-    min-height: 36px;
+    min-height: var(--touch-size, 36px);
   }
 }
 
@@ -1124,4 +1124,34 @@ button:focus-visible,
   .pressable:active {
     transform: none !important;
   }
+}
+
+// 窄屏与主指针为手指的平板共用触控规格。
+@media (max-width: 640px), (pointer: coarse) {
+  :root { --touch-size: 44px; }
+  body :is(.el-button, .el-dropdown-menu__item, .el-select-dropdown__item,
+           .el-tabs__item, .el-menu-item, .el-checkbox, .el-radio, .el-switch,
+           .el-dialog__headerbtn, .el-message-box__headerbtn, .user-info) {
+    min-height: var(--touch-size);
+    touch-action: manipulation;
+  }
+  body :is(.el-button, .user-info, .el-dialog__headerbtn, .el-message-box__headerbtn),
+  .el-pagination.is-background :is(button, .el-pager li) {
+    min-width: var(--touch-size);
+    min-height: var(--touch-size);
+  }
+  .el-select-dropdown__item { line-height: var(--touch-size); }
+  .el-pagination.is-background :is(button, .el-pager li) { margin-inline: 2px; }
+  .el-button:not(:disabled):active,
+  .el-dropdown-menu__item:not(.is-disabled):active,
+  .el-menu-item:active,
+  .user-info:active { filter: brightness(0.88); }
+  .el-dialog__footer, .el-message-box__btns {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--control-gap);
+  }
+  .el-dialog__footer .el-button + .el-button { margin-left: 0; }
 }
