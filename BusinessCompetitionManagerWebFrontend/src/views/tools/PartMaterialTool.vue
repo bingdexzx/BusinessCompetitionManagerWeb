@@ -29,7 +29,7 @@
         </el-table-column>
         <el-table-column label="数量" align="right" min-width="130">
           <template #default="{ row }">
-            <el-input-number
+            <el-input-number inputmode="numeric"
               v-model="row.quantity"
               :min="0"
               :step="1"

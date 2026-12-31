@@ -429,7 +429,7 @@ onMounted(() => void loadUsers())
           <el-input v-model="form.displayName" maxlength="100" placeholder="真实姓名 / 昵称" />
         </el-form-item>
         <el-form-item label="邮箱" prop="email">
-          <el-input v-model="form.email" maxlength="254" placeholder="可选（唯一）" />
+          <el-input inputmode="email" v-model="form.email" maxlength="254" placeholder="可选（唯一）" />
         </el-form-item>
         <el-form-item label="所在商社" prop="firmId">
           <div class="firm-picker">

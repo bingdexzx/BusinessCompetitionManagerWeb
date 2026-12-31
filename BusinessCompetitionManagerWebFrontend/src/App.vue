@@ -63,7 +63,11 @@ function reload(): void {
   window.location.reload()
 }
 
+import { observeTouchViewport } from '@/utils/touchViewport'
+
+let stopViewport: (() => void) | undefined
 onMounted(() => {
+  stopViewport = observeTouchViewport()
   void checkVersion()
   timer = window.setInterval(() => {
     void checkVersion()
@@ -71,6 +75,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopViewport?.()
   if (timer) window.clearInterval(timer)
 })
 </script>

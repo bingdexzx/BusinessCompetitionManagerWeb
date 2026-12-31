@@ -488,7 +488,7 @@ const { isPhone } = useBreakpoint()
           </el-form-item>
 
           <el-form-item label="委托价（元/股）" required>
-            <el-input-number
+            <el-input-number inputmode="decimal"
               v-model="form.price"
               :min="0.01"
               :precision="2"
@@ -499,7 +499,7 @@ const { isPhone } = useBreakpoint()
           </el-form-item>
 
           <el-form-item label="数量（股）" required>
-            <el-input-number
+            <el-input-number inputmode="numeric"
               v-model="form.quantity"
               :min="1"
               :precision="0"

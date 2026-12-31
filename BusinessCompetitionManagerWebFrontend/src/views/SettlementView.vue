@@ -993,7 +993,7 @@ onMounted(() => {
             </el-select>
           </el-form-item>
           <el-form-item label="权重">
-            <el-input-number v-model="form.weight" :min="0" :step="0.1" style="width: 100%" />
+            <el-input-number inputmode="decimal" v-model="form.weight" :min="0" :step="0.1" style="width: 100%" />
             <span>权重为 0 时不参与试算和结算</span>
           </el-form-item>
         </template>

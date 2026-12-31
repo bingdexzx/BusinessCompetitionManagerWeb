@@ -212,7 +212,7 @@ onMounted(() => void load())
       <h2 class="section-title">登录限流</h2>
       <el-form label-width="96px" class="limit-form" @submit.prevent>
         <el-form-item label="失败次数上限">
-          <el-input-number
+          <el-input-number inputmode="numeric"
             v-model="form.login.failLimit"
             :min="1"
             :precision="0"
@@ -222,7 +222,7 @@ onMounted(() => void load())
           <span class="form-tip">统计窗口内失败达到该次数即锁定账号</span>
         </el-form-item>
         <el-form-item label="统计窗口（秒）">
-          <el-input-number
+          <el-input-number inputmode="numeric"
             v-model="form.login.windowSeconds"
             :min="1"
             :precision="0"
@@ -232,7 +232,7 @@ onMounted(() => void load())
           <span class="form-tip">失败次数的统计时间窗口</span>
         </el-form-item>
         <el-form-item label="锁定时长（分钟）">
-          <el-input-number
+          <el-input-number inputmode="numeric"
             v-model="lockMinutes"
             :min="1"
             :precision="0"
@@ -258,7 +258,7 @@ onMounted(() => void load())
         <el-table-column prop="key" label="角色标识" width="160" />
         <el-table-column label="每分钟限额（次）" width="220">
           <template #default="{ row }">
-            <el-input-number
+            <el-input-number inputmode="numeric"
               :model-value="perMinuteOf(row)"
               :min="1"
               :precision="0"

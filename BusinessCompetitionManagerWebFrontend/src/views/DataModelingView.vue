@@ -341,7 +341,7 @@
           <el-input v-model="fieldForm.defaultText" placeholder="留空不设；LIST/JSON 需填合法 JSON" />
         </el-form-item>
         <el-form-item label="排序">
-          <el-input-number v-model="fieldForm.sortOrder" :min="0" :step="1" />
+          <el-input-number inputmode="numeric" v-model="fieldForm.sortOrder" :min="0" :step="1" />
         </el-form-item>
         <el-form-item label="说明">
           <el-input v-model="fieldForm.description" type="textarea" :rows="2" />

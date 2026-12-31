@@ -550,7 +550,7 @@
               <span class="form-text">{{ getNodeName(selectedEdge.nodeBId) }}</span>
             </el-form-item>
             <el-form-item label="距离">
-              <el-input-number
+              <el-input-number inputmode="numeric"
                 v-model="edgeForm.distance"
                 :min="0"
                 :precision="0"
@@ -988,7 +988,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="距离">
-          <el-input-number
+          <el-input-number inputmode="numeric"
             v-model="edgeCreateForm.distance"
             :min="0"
             :precision="0"

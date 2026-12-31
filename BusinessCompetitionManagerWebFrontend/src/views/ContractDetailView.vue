@@ -1705,7 +1705,7 @@ async function terminate(): Promise<void> {
                   :value="option.id"
                 />
               </el-select>
-              <el-input-number
+              <el-input-number inputmode="decimal"
                 :model-value="row.quantity"
                 :min="0"
                 :controls="false"

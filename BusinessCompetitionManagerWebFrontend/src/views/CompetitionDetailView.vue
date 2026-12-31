@@ -1261,10 +1261,10 @@ onMounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item label="最大使用次数">
-          <el-input-number v-model="inviteForm.maxUses" :min="1" :max="999" />
+          <el-input-number inputmode="numeric" v-model="inviteForm.maxUses" :min="1" :max="999" />
         </el-form-item>
         <el-form-item label="有效天数">
-          <el-input-number v-model="inviteForm.validDays" :min="1" :max="365" />
+          <el-input-number inputmode="numeric" v-model="inviteForm.validDays" :min="1" :max="365" />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="inviteForm.note" type="textarea" :rows="2" placeholder="可选" />

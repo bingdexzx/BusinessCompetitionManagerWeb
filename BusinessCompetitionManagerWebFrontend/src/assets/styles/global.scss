@@ -1155,3 +1155,58 @@ button:focus-visible,
   }
   .el-dialog__footer .el-button + .el-button { margin-left: 0; }
 }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .el-input:not(.el-input--textarea), .el-input__wrapper, .el-select__wrapper,
+  .el-input-number, .el-textarea__inner, .el-radio-button__inner {
+    min-height: var(--touch-size);
+  }
+  .el-input__inner, .el-textarea__inner, .el-select__input {
+    font-size: 16px;
+    scroll-margin-block: 16px;
+  }
+  .el-input__inner { min-height: calc(var(--touch-size) - 2px); }
+  .el-radio-button__inner { display: inline-flex; align-items: center; }
+  .el-input-number {
+    max-width: 100%;
+    --el-input-number-controls-width: var(--touch-size);
+  }
+  .el-input-number:not(.is-without-controls) .el-input__wrapper {
+    padding-inline: calc(var(--touch-size) + 4px);
+  }
+  .el-input-number.is-controls-right .el-input-number__decrease {
+    left: 1px;
+    right: auto;
+    border-left: none;
+    border-right: 1px solid var(--color-border);
+  }
+  .el-input-number .el-input-number__increase,
+  .el-input-number .el-input-number__decrease,
+  .el-input-number.is-controls-right :is(.el-input-number__increase, .el-input-number__decrease) {
+    top: 1px;
+    height: calc(100% - 2px);
+    border-bottom: none;
+    width: var(--touch-size);
+  }
+  .el-overlay-dialog, .el-overlay-message-box {
+    bottom: var(--keyboard-inset, 0px);
+    overscroll-behavior: contain;
+    overflow-y: auto;
+  }
+  .el-dialog, .el-message-box {
+    max-height: calc(100dvh - var(--keyboard-inset, 0px) - 32px);
+    display: flex;
+    flex-direction: column;
+    margin-block: 16px !important;
+  }
+  .el-message-box { display: inline-flex; }
+  .el-dialog__body, .el-message-box__content {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .el-dialog__header, .el-dialog__footer, .el-message-box__btns { flex-shrink: 0; }
+  @media (max-height: 480px) {
+    .el-dialog__header, .el-dialog__footer { padding-block: 8px; }
+  }
+}

@@ -223,7 +223,7 @@ onBeforeUnmount(() => {
         <el-form-item label="倒计时" prop="duration" required>
           <div class="duration-editor">
             <div class="duration-field">
-              <el-input-number
+              <el-input-number inputmode="numeric"
                 v-model="form.duration.hours"
                 :min="0"
                 :max="720"
@@ -233,7 +233,7 @@ onBeforeUnmount(() => {
               <span class="duration-unit">时</span>
             </div>
             <div class="duration-field">
-              <el-input-number
+              <el-input-number inputmode="numeric"
                 v-model="form.duration.minutes"
                 :min="0"
                 :max="59"
@@ -243,7 +243,7 @@ onBeforeUnmount(() => {
               <span class="duration-unit">分</span>
             </div>
             <div class="duration-field">
-              <el-input-number
+              <el-input-number inputmode="numeric"
                 v-model="form.duration.seconds"
                 :min="0"
                 :max="59"

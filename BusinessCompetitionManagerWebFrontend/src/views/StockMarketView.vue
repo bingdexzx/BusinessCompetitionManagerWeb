@@ -620,7 +620,7 @@ const { isPhone } = useBreakpoint()
     <el-dialog v-model="dialog" title="自动推进股票轮次" width="var(--dialog-sm)" append-to-body>
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="推进间隔（秒）">
-          <el-input-number v-model="interval" :min="10" :max="86400" :precision="0" :step="10" />
+          <el-input-number inputmode="numeric" v-model="interval" :min="10" :max="86400" :precision="0" :step="10" />
         </el-form-item>
       </el-form>
       比赛进行中可开启。首次推进会等待一个间隔，每轮撮合完成后重新计时。离开页面后仍会继续，进入结算时自动停止。

@@ -331,7 +331,7 @@ useResourceRefresh(['awards', 'medals', 'users'], () => {
           <el-input v-model="form.displayName" placeholder="显示名" maxlength="50" />
         </el-form-item>
         <el-form-item label="邮箱" :error="fieldErrors.email">
-          <el-input v-model="form.email" @update:model-value="fieldErrors.email = ''" placeholder="name@example.com" />
+          <el-input inputmode="email" v-model="form.email" @update:model-value="fieldErrors.email = ''" placeholder="name@example.com" />
         </el-form-item>
         <el-form-item label="所在商社">
           <el-select
