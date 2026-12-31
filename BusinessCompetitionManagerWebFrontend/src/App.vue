@@ -10,7 +10,7 @@
       </div>
       <div class="skeleton boot-skeleton__panel" />
     </div>
-    <router-view v-else v-slot="{ Component, route: current }">
+    <router-view v-else-if="!accessDenied" v-slot="{ Component, route: current }">
       <transition name="page-shift" mode="out-in">
         <div :key="current.path" class="page-shift-root">
           <component :is="Component" />
@@ -33,8 +33,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useNotifications } from '@/composables/useNotifications'
+import { notify } from '@/utils/feedback'
+import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import MessageToastHost from '@/components/MessageToastHost.vue'
 import { fetchVersion } from '@/api'
@@ -43,6 +45,16 @@ import { APP_VERSION } from '@/version'
 
 const route = useRoute()
 const auth = useAuthStore()
+const router = useRouter()
+const { accessDenied } = useNotifications()
+
+watch(accessDenied, denied => {
+  if (!denied || !route.params.cid) return
+  auth.selectCompetition(null)
+  notify.warning('当前比赛访问权限已变更，已退出比赛页面')
+  void router.replace({ name: 'competitions' })
+  void auth.fetchMe().catch(() => undefined)
+}, { flush: 'sync' })
 const isPublic = computed(() => Boolean(route.meta.public))
 
 const serverVersion = ref('')

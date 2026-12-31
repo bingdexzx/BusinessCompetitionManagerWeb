@@ -31,8 +31,7 @@ const {
   scheduleSync,
   start,
   stop,
-  applyLocalOrder,
-  removeLocalOrder,
+  beginOrderUpdate,
 } = useStockSync(() => props.cid)
 
 // 轮次 0 是合法值（未推进过），只有「还没同步成功」才算未知——否则 0 会被显示成「—」
@@ -255,6 +254,7 @@ async function submitOrder(): Promise<void> {
   const stock = stocks.value.find((s) => String(s.code) === code)
   const now = new Date().toISOString()
   const tempId = -Date.now()
+  const { current, applyLocalOrder, removeLocalOrder } = beginOrderUpdate()
 
   // 先插乐观占位行，下单后立即可见
   applyLocalOrder({
@@ -282,11 +282,13 @@ async function submitOrder(): Promise<void> {
       quantity: form.quantity,
     })
     // 用服务端返回替换占位行，后续增量校正
+    if (!current()) return
     removeLocalOrder(tempId)
     if (created && typeof created.id === 'number') applyLocalOrder(created)
     notify.success('委托已提交，将在下一轮撮合')
     scheduleSync()
   } catch (e) {
+    if (!current()) return
     removeLocalOrder(tempId)
     notify.error(e, '保存失败')
   } finally {
@@ -298,11 +300,13 @@ const cancellingId = ref(0)
 
 async function onCancelOrder(row: StockOrder): Promise<void> {
   if (!row || row.status !== 'PENDING') return
+  const { current, applyLocalOrder } = beginOrderUpdate()
   const previous: StockOrder = { ...row }
   applyLocalOrder({ ...row, status: 'CANCELLED', updatedAt: new Date().toISOString() })
   cancellingId.value = row.id
   try {
     const updated = await cancelStockOrder(props.cid, row.id)
+    if (!current()) return
     // 后端只回 id/status，并入现有行后由增量校正
     if (updated && typeof updated.id === 'number') {
       applyLocalOrder({
@@ -314,6 +318,7 @@ async function onCancelOrder(row: StockOrder): Promise<void> {
     notify.success('委托已撤销')
     scheduleSync()
   } catch (e) {
+    if (!current()) return
     applyLocalOrder(previous)
     notify.error(e, '操作失败')
   } finally {

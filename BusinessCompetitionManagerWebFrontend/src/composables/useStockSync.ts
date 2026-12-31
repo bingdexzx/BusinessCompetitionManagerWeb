@@ -114,8 +114,8 @@ function applyPage(page: StockSyncPage): void {
   publish()
 }
 
-function switchCid(next: string): void {
-  if (next === boundCid) return
+function switchCid(next: string, invalidate = false): void {
+  if (next === boundCid && !invalidate) return
   generation++
   inflight = null
   rerunPending = false
@@ -172,7 +172,7 @@ async function runSync(full: boolean): Promise<void> {
       await syncOnce(full)
     } catch (e) {
       if (epoch !== generation) return
-      if (full) throw e
+      if (full || (e instanceof ApiError && [401, 403, 404].includes(e.status))) throw e
       // 增量失败（游标过期/异常）：游标作废，自动回退 snapshot 重试一次
       cursor = ''
       await syncOnce(true)
@@ -180,6 +180,9 @@ async function runSync(full: boolean): Promise<void> {
   } catch (e) {
     // 404 = 比赛不存在/已删除（失效页面残留）：终止同步，避免无限重试风暴
     if (epoch !== generation) return
+    if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
+      switchCid(boundCid, true)
+    }
     if (e instanceof ApiError && e.status === 404) {
       missing.value = true
       lastError.value = errorMessage(e, '比赛不存在或已删除')
@@ -285,18 +288,6 @@ function removeLocalOrder(id: number): void {
   if (orderById.delete(id)) publish()
 }
 
-function applyLocalHolding(holding: StockHolding): void {
-  if (!holding) return
-  holdingById.set(holdingKey(holding), holding)
-  publish()
-}
-
-function applyLocalAccount(account: StockFundsAccount): void {
-  if (!account) return
-  accountById.set(accountKey(account), account)
-  publish()
-}
-
 /** 用法：useStockSync(() => props.cid)；onMounted 调 start() + syncNow()，WS 信号调 scheduleSync()，卸载调 stop() */
 export function useStockSync(cid: MaybeRefOrGetter<string | number | undefined>) {
   let stopped = false
@@ -312,9 +303,15 @@ export function useStockSync(cid: MaybeRefOrGetter<string | number | undefined>)
   // 增量协议不含被物理删除的行。撤单也是 DELETE，但只更新订单状态。
   const { connected } = useResourceChanged((events) => {
     const current = String(toValue(cid) ?? '')
+    if (stopped || !current || current !== boundCid) return
+    if (events.some(ev => (!ev.competitionId || String(ev.competitionId) === current) &&
+      ['permissions', 'members', 'users', 'teams', 'companies', '*'].includes(ev.resource ?? ''))) {
+      switchCid(current, true)
+      return syncNow(true)
+    }
     if (events.some((ev) =>
       String(ev.competitionId) === current &&
-      (ev.resource === '*' || ev.resource === 'stock' && ev.action === 'deleted') &&
+      ev.resource === 'stock' && ev.action === 'deleted' &&
       !String(ev.payload?.path ?? '').includes('/stock/orders/'),
     )) refreshSnapshot()
   })
@@ -355,10 +352,16 @@ export function useStockSync(cid: MaybeRefOrGetter<string | number | undefined>)
       stopChannel()
     },
 
-    applyLocalOrder,
-    removeLocalOrder,
-    applyLocalHolding,
-    applyLocalAccount,
+    // 每次交易捕获所属比赛及权限版本，包括 A → B → A 和同场撤权。
+    beginOrderUpdate() {
+      const epoch = generation
+      const current = () => !stopped && epoch === generation && boundCid === String(toValue(cid))
+      return {
+        current,
+        applyLocalOrder(order: StockOrder) { if (current()) applyLocalOrder(order) },
+        removeLocalOrder(id: number) { if (current()) removeLocalOrder(id) },
+      }
+    },
   }
 }
 
