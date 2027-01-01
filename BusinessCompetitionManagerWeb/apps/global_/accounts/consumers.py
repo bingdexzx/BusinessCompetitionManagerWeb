@@ -42,6 +42,55 @@ def _replay_page(cid, last_seq, allow_reset):
     return dict(page, events=events[:REPLAY_LIMIT], hasMore=len(events) > REPLAY_LIMIT)
 
 
+# 同一事件循环、同一比赛的广播合并查询。查询开始前摘除队列，
+# 之后抵达的事件必须重新鉴权，不能沿用撤权之前的结果。
+_push_batches = {}
+
+
+def _load_push_access(cid, user_ids):
+    from django.contrib.auth import get_user_model
+    from django.db.models import Exists, OuterRef
+
+    from apps.global_.memberships.models import CompetitionMembership
+
+    users = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
+    if cid:
+        # user_company_ids 也要求有效比赛身份，超管除外。
+        members = CompetitionMembership.objects.filter(
+            user_id=OuterRef('pk'), competition_id=cid, is_active=True)
+        rows = users.annotate(member=Exists(members)).values_list(
+            'pk', 'token_version', 'is_superuser', 'member')
+        return {uid: (version, admin or member) for uid, version, admin, member in rows}
+    return {uid: (version, True) for uid, version in users.values_list('pk', 'token_version')}
+
+
+async def _resolve_push_batch(key):
+    waiting = _push_batches.pop(key)
+    try:
+        access = await database_sync_to_async(_load_push_access)(key[1], list(waiting))
+    except Exception as exc:
+        for future in waiting.values():
+            if not future.done():
+                future.set_exception(exc)
+        return
+    for uid, future in waiting.items():
+        if not future.done():
+            future.set_result(access.get(uid))
+
+
+async def _push_access(cid, uid):
+    loop = asyncio.get_running_loop()
+    key = (loop, cid)
+    if key not in _push_batches:
+        _push_batches[key] = {}
+        loop.call_later(0.005, lambda: loop.create_task(_resolve_push_batch(key)))
+    waiting = _push_batches[key]
+    if uid not in waiting:
+        waiting[uid] = loop.create_future()
+    # 同账号多个标签页共享查询；单个连接断开不能取消其他设备的结果。
+    return await asyncio.shield(waiting[uid])
+
+
 class NotificationConsumer(AsyncJsonWebsocketConsumer):
     """个人通知推送通道（合同确认提醒 / 修改审核 / 补录审核 / 结算完成等）。"""
 
@@ -187,12 +236,23 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
 
         return await database_sync_to_async(_allowed)()
 
+    async def _allow_push(self, cid=None):
+        result = await _push_access(cid, self.user.pk)
+        if result is None or result[0] != self.user.token_version:
+            await self.close(code=4401)
+            return False
+        if not result[1]:
+            await self._leave(cid)
+            await self.send_json({'type': 'resource:denied', 'competitionId': cid})
+            return False
+        return True
+
     async def resource_changed(self, event):
         """group_send 资源变更信号入口（apps.common.broadcast.emit_resource_changed）。"""
         cid = event.get('competitionId')
         if cid and cid not in self._competition_ids:
             return
-        if not await self._session_valid() or (cid and not await self._check_access(cid)):
+        if not await self._allow_push(cid):
             return
         await self.send_json({
             'type': 'resource:changed',
@@ -206,8 +266,10 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
 
     async def user_notification(self, event):
         """group_send 消息入口（messages.services._push 使用同一 type）。"""
-        if await self._session_valid():
-            await self.send_json(event.get('payload') or {})
+        payload = event.get('payload') or {}
+        cid = payload.get('competitionId') if payload.get('type') == 'stock-updated' else None
+        if await self._allow_push(cid):
+            await self.send_json(payload)
 
     async def _authenticate(self):
         from urllib.parse import parse_qs

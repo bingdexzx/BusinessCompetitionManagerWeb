@@ -11,7 +11,7 @@ import json
 import logging
 import math
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.utils import timezone
@@ -34,6 +34,7 @@ class SyncCursor:
     """
 
     positions: dict
+    resume_before: datetime | None = None
 
 
 
@@ -284,7 +285,7 @@ def serialize_account(account, *, field_balance=None) -> dict:
     }
 
 
-def encode_sync_cursor(positions: dict) -> str:
+def encode_sync_cursor(positions: dict, *, resume_before=None) -> str:
     """编码 v2 复合游标：各集合 ``{name: (updated_at, id|None)}`` → URL 安全 token。"""
     payload = {
         'v': 2,
@@ -293,12 +294,14 @@ def encode_sync_cursor(positions: dict) -> str:
             for name, (dt, row_id) in positions.items()
         },
     }
+    if resume_before is not None:
+        payload['resume'] = resume_before.isoformat()
     raw = json.dumps(payload, separators=(',', ':'), ensure_ascii=True).encode('ascii')
     token = base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
     return SYNC_CURSOR_PREFIX + token
 
 
-def decode_sync_cursor(raw: str) -> "dict | None":
+def _decode_cursor(raw: str) -> "SyncCursor | None":
     """解码 v2 复合游标；格式非法/缺集合返回 None（回退 snapshot）。"""
     try:
         token = raw[len(SYNC_CURSOR_PREFIX):]
@@ -317,14 +320,30 @@ def decode_sync_cursor(raw: str) -> "dict | None":
         item = positions.get(name)
         if not (isinstance(item, list) and len(item) == 2 and isinstance(item[0], str)):
             return None
-        since = parse_datetime(item[0])
+        try:
+            since = parse_datetime(item[0])
+        except ValueError:
+            return None
         if since is None:
             return None
         row_id = item[1]
         if row_id is not None and not isinstance(row_id, int):
             return None
         result[name] = (since, row_id)
-    return result
+    resume = None
+    if 'resume' in payload:
+        try:
+            resume = parse_datetime(payload['resume'])
+        except (TypeError, ValueError):
+            return None
+        if resume is None or timezone.is_naive(resume):
+            return None
+    return SyncCursor(result, resume)
+
+
+def decode_sync_cursor(raw: str) -> "dict | None":
+    cursor = _decode_cursor(raw)
+    return cursor.positions if cursor else None
 
 
 def parse_sync_since(raw) -> "SyncCursor | None":
@@ -335,10 +354,7 @@ def parse_sync_since(raw) -> "SyncCursor | None":
     if not text:
         return None
     if text.startswith(SYNC_CURSOR_PREFIX):
-        positions = decode_sync_cursor(text)
-        if positions is None:
-            return None
-        return SyncCursor(positions=positions)
+        return _decode_cursor(text)
     since = parse_datetime(text)
     if since is None:
         return None
@@ -447,6 +463,28 @@ def build_last_candle_map(stock_ids) -> dict:
     return {c.stock_id: c for c in last_candles}
 
 
+def _resume_boundary(alias, started):
+    """跨连接延迟提交：下轮从本轮开始时还可能写入的最早事务之前重读。
+
+    只在第一页读取一次。分页期间仍按 (updated_at, id) 向前走，
+    最后一页才切回安全时间；重复的行由客户端按主键覆盖。
+    """
+    from django.db import connections
+
+    connection = connections[alias]
+    if connection.vendor != 'postgresql':
+        return started
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT clock_timestamp() - min(xact_start)
+            FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()
+              AND backend_type = 'client backend' AND xact_start IS NOT NULL
+        """)
+        age = cursor.fetchone()[0]
+    return started - max(age or timedelta(), timedelta()) - timedelta(microseconds=1)
+
+
 def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=None) -> dict:
     """组装同步响应：snapshot=全量薄字段（仍按 limit 分页）；delta=各集合按
     ``(updated_at, id)`` 复合 keyset 分页（不用 OFFSET，同时间戳行也可推进）；
@@ -460,6 +498,8 @@ def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=N
     since = parse_sync_since(since_raw)
     limit = parse_sync_limit(limit_raw)
     mode = sync_mode(since)
+    resume = since.resume_before if since else None
+    boundary = min(as_of, resume) if resume else _resume_boundary(Stock.objects.all().db, as_of)
 
     owner_q, owner_all = owner_account_q(user, competition_id)
     visible_accounts = StockFundsAccount.objects.filter(owner_q)
@@ -497,6 +537,8 @@ def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=N
             # 未截断：该集合已交付到查询开始时刻之前，下次只取之后更新的行
             next_positions[name] = (as_of, None)
     has_more = any(more_by_name.values())
+    if not has_more:
+        next_positions = {name: (boundary, None) for name in SYNC_COLLECTIONS}
 
     stock_rows = rows_by_name['stocks']
     candle_rows = rows_by_name['candles']
@@ -541,5 +583,5 @@ def build_sync_payload(*, user, since_raw=None, limit_raw=None, competition_id=N
         orders=orders,
         holdings=holdings,
         accounts=accounts,
-        cursor=encode_sync_cursor(next_positions),
+        cursor=encode_sync_cursor(next_positions, resume_before=boundary if has_more else None),
     )

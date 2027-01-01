@@ -92,6 +92,40 @@ class NotificationConsumerTests(TransactionTestCase):
 
         async_to_sync(run)()
 
+    def test_broadcast_permission_batch_and_revocation(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from apps.global_.accounts import consumers
+        from apps.global_.competitions.models import Competition
+        from apps.global_.memberships.models import CompetitionMembership
+
+        comp = Competition.objects.create(name='推送测试', code='PUSH', db_name='comp_push')
+        member = User.objects.create_user(username='push_member', email='member@example.test')
+        admin = User.objects.create_user(username='push_admin', email='admin@example.test', is_superuser=True)
+        other = User.objects.create_user(username='push_other', email='other@example.test')
+        membership = CompetitionMembership.objects.create(
+            competition=comp, user=member, identity='PLAYER')
+        ids = [member.pk, admin.pk, other.pk] * 100
+        with self.assertNumQueries(1):
+            users = consumers._load_push_access(comp.pk, ids)
+        self.assertTrue(users[member.pk][1])
+        self.assertTrue(users[admin.pk][1])
+        self.assertFalse(users[other.pk][1])
+
+        async def run():
+            with patch.object(consumers, '_load_push_access',
+                              wraps=consumers._load_push_access) as load:
+                results = await asyncio.gather(*(consumers._push_access(comp.pk, uid) for uid in ids))
+                self.assertEqual(load.call_count, 1)
+                self.assertEqual(results, [users[uid] for uid in ids])
+                await CompetitionMembership.objects.filter(pk=membership.pk).aupdate(is_active=False)
+                self.assertFalse((await consumers._push_access(comp.pk, member.pk))[1])
+                self.assertTrue((await consumers._push_access(None, member.pk))[1])
+                self.assertEqual(load.call_count, 3)
+
+        async_to_sync(run)()
+
     def test_resource_changed_subscribe_and_replay(self):
         """资源变更广播：订阅 comp_<cid> 分组 → 收 resource:changed；lastSeq 断线重放。"""
         from asgiref.sync import sync_to_async

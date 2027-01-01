@@ -8,7 +8,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from apps.common import context as ctx
@@ -107,3 +107,61 @@ class SyncCursorProgressTests(TestCase):
         self.assertEqual(payload['mode'], 'delta')
         self.assertFalse(payload['hasMore'])
         self.assertEqual(len(payload['candles']), 3)
+
+
+class LateCommitTests(TransactionTestCase):
+    databases = {'default', ALIAS}
+
+    def test_uncommitted_stock_change_reappears_after_paging(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from django.db import connections, transaction
+
+        competition = Competition.objects.create(name='并发同步', code='LATE', db_name=ALIAS)
+        ctx.set_competition_context(competition.id, ALIAS)
+        self.addCleanup(ctx.clear_request_context)
+        user = User.objects.create_superuser('stock_late', 'late@example.com', 'syncpass123')
+        stock = Stock.objects.create(
+            code='LATE', name='原名称', total_shares=Decimal('1000'),
+            init_net_profit=Decimal('1000'), industry_pe=10, current_carbon=0,
+            industry_avg_carbon=0, happiness=0, init_price=Decimal('10'),
+            current_price=Decimal('10'), round=3,
+        )
+        for i in range(3):
+            StockCandle.objects.create(stock=stock, round=i, open=10, high=11,
+                                       low=9, close=10, change_pct=0, volume=1)
+        written, release = Event(), Event()
+
+        def writer():
+            try:
+                with transaction.atomic(using=ALIAS):
+                    Stock.objects.using(ALIAS).filter(pk=stock.pk).update(
+                        name='新名称', updated_at=timezone.now())
+                    written.set()
+                    if not release.wait(15):
+                        raise TimeoutError()
+            finally:
+                connections[ALIAS].close()
+
+        def read(cursor=None):
+            return services.build_sync_payload(user=user, competition_id=competition.id,
+                                               since_raw=cursor, limit_raw=1)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(writer)
+            try:
+                self.assertTrue(written.wait(10))
+                page = read()
+                self.assertEqual(page['stocks'][0]['name'], '原名称')
+                self.assertTrue(page['hasMore'])
+                for _ in range(5):
+                    if not page['hasMore']:
+                        break
+                    page = read(page['cursor'])
+                self.assertFalse(page['hasMore'])
+            finally:
+                release.set()
+            future.result()
+        delta = read(page['cursor'])
+        self.assertEqual(delta['stocks'][0]['name'], '新名称')
