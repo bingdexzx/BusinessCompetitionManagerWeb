@@ -130,10 +130,12 @@
 
 ## 5. 合同（M3/M4，状态机见 `apps/competition/contracts/models.py`）
 
-状态：`BACKFILL_REVIEW → DRAFT → PENDING_PARTY → PENDING_EXEC → EXECUTED → POSTED`；
-修改环 `POSTED → MOD_APPLYING → MOD_EDITING → MOD_REVIEWING(最终修改内容待审核)
-→ MOD_SIGNING(新版参与方重新签署) → PENDING_EXEC(回滚重执行) → POSTED`；`EXEC_FAILED / CANCELLED`。
-申请方提交的最终输入和参与方经系统超管审核后，由新版各方依次重新签署。末方签署成功才替换原合同。已落账合同的终止申请进入 TERM_REVIEW，审批驳回回到 POSTED，通过后进入 CANCELLED。超时只提醒，不自动解除冻结。
+完整流转见[合同状态机](合同状态机.md)。
+
+- 普通合同从 `DRAFT` 开始，补录合同先经 `BACKFILL_REVIEW`。提交检查通过后进入 `PENDING_PARTY`，末方确认后自动执行。成功进入 `POSTED`，失败进入 `EXEC_FAILED`。
+- `EXEC_FAILED` 可按 `availableActions` 选择 `retry` 或 `returnToDraft`。重试沿用原签署。退回草稿保留编号和历史记录，重新提交后须全员重签。两项请求均须携带最新的 `actionVersion`。
+- 修改依次经过 `MOD_APPLYING → MOD_EDITING → MOD_REVIEWING → MOD_SIGNING`。末方签署与重落账成功后新版进入 `POSTED`。失败则保留原账并停留在 `MOD_SIGNING`。
+- 所辖管理员申请终止已落账合同时进入 `TERM_REVIEW`，驳回或撤销回到 `POSTED`，批准进入 `CANCELLED`。超管可预览影响、填写原因后直接终止，进行中的修改申请同时取消。申请超时只提醒。
 
 > **账本口径**：`ledger` 模块只存合同冻结（`ContractFreeze`）；真正的“账”是
 > `ContractFieldEffect` 不可变效果链——按 `round_no` 重放当前轮次效果得到 `replayValue`，
