@@ -478,6 +478,24 @@ def _auto_number_and_execute(contract: Contract):
         return exc
     return contract
 
+def return_to_draft(contract: Contract, *, user, expected_version):
+    """仅首次执行失败可退回。历史确认记录和统一编号保留。"""
+    def reset(locked):
+        if locked.status != Contract.Status.EXEC_FAILED or locked.posted_at or locked.effects.exists():
+            raise ContractError('仅执行失败且从未落账的合同可以退回修改')
+        _posting_year(locked)
+        _archive_content(locked, user, 'CONTRACT_RETURN_DRAFT')
+        locked.parties = _clean_parties(sorted(locked.parties, key=lambda p: p.get('confirmOrder', 0)))
+        locked.pending_party_index = 0
+        locked.overdue_notified_at = None
+        locked.status = Contract.Status.DRAFT
+        locked.save(update_fields=['parties', 'pending_party_index', 'overdue_notified_at',
+                                   'status', 'updated_at'])
+        return locked
+
+    return run_locked(contract, reset, expected_version=expected_version, actor=user)
+
+
 def retry_execute(contract: Contract, *, user, expected_version=None):
     """EXEC_FAILED → 重试执行：不重新生成统一编号（编号已存在），重跑 execute_and_post。"""
 

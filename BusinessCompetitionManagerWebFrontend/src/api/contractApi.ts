@@ -145,6 +145,10 @@ export function deleteContract(cid: number | string, id: number, actionVersion: 
   return http.delete<{ ok: boolean; id: number }>(`/competitions/${cid}/contracts/${id}`, { query: { actionVersion } })
 }
 
+export function returnContractToDraft(cid: number | string, id: number, actionVersion: string) {
+  return http.post<Contract>(`/competitions/${cid}/contracts/${id}/return-to-draft`, { actionVersion })
+}
+
 export function retryContractExecution(cid: number | string, id: number, actionVersion: string) {
   return http.post<Contract>(`/competitions/${cid}/contracts/${id}/retry-execute`, { actionVersion })
 }

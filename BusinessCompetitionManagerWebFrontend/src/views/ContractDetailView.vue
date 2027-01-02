@@ -15,6 +15,7 @@ import {
   getContractLedger,
   requestContractModify,
   retryContractExecution,
+  returnContractToDraft,
   reviewBackfill,
   reviewContractModify,
   reviewTermination,
@@ -42,6 +43,7 @@ const auth = useAuthStore()
 const TIMELINE_META: Record<string, { label: string; type: TagType }> = {
   CONTRACT_EXEC_FAILED: { label: '执行失败', type: 'danger' },
   CONTRACT_RETRY_FAILED: { label: '重试失败', type: 'danger' },
+  CONTRACT_RETURN_DRAFT: { label: '退回修改', type: 'warning' },
   CONTRACT_RETRY_EXECUTE: { label: '重试成功', type: 'success' },
   CONTRACT_SUBMIT: { label: '提交', type: 'primary' },
   CONTRACT_REJECT: { label: '拒签', type: 'danger' },
@@ -359,7 +361,7 @@ const trackNote = computed(() => {
   if (c.status === 'MOD_SIGNING') return `等待${pendingParty.value?.companyName}签署新版，签齐前原合同继续生效。`
   if (c.status === 'TERM_REVIEW') return `终止申请待审核，原合同继续生效。申请理由：${c.pendingModification?.reason}`
   if (c.status === 'BACKFILL_REVIEW') return '补录合同：等待超级管理员审核后进入确认链'
-  if (c.status === 'EXEC_FAILED') return '签署和编号已保留，本次未落账。请核对失败原因后重试执行。'
+  if (c.status === 'EXEC_FAILED') return '签署和编号已保留，本次未落账。可排除原因后重试，或退回草稿修改后重新签署。'
   if (c.status === 'CANCELLED') return '合同已取消'
   if (c.status === 'PENDING_PARTY' && pendingParty.value) {
     return `等待「${
@@ -482,6 +484,20 @@ async function doConfirm(): Promise<void> {
   ).catch(() => false)
   if (!ok) return
   await runAction(() => confirmContract(props.cid, Number(props.id), version), '已确认签署', true)
+}
+async function returnToDraft(): Promise<void> {
+  const version = contract.value?.actionVersion
+  if (!version || actionLoading.value) return
+  const ok = await dialogs.confirm(
+    '退回后保留合同编号和历史签署记录，原签署失效。修改并提交后，所有参与方须重新签署。确定退回草稿？',
+    '退回修改',
+    { type: 'warning', confirmButtonText: '退回修改', cancelButtonText: '取消' },
+  ).catch(() => false)
+  if (!ok) return
+  await runAction(
+    () => returnContractToDraft(props.cid, Number(props.id), version),
+    '已退回草稿，请编辑后重新提交', true,
+  )
 }
 function retryExecution(): void {
   void runAction(() => retryContractExecution(props.cid, Number(props.id), contract.value?.actionVersion ?? ''), '重试成功，合同已落账', true)
@@ -1056,6 +1072,9 @@ async function terminate(): Promise<void> {
           <template v-else-if="contract?.status === 'EXEC_FAILED'">
             <el-button v-if="can('retry')" type="primary" :loading="actionLoading" @click="retryExecution">
               重试执行
+            </el-button>
+            <el-button v-if="can('returnToDraft')" :loading="actionLoading" @click="returnToDraft">
+              退回修改
             </el-button>
           </template>
           <template v-else-if="contract?.status === 'POSTED'">

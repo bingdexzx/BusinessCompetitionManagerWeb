@@ -15,6 +15,8 @@ urlpatterns = [
     path('competitions/<int:cid>/contracts/<int:pk>/terminate/review',
          views.ContractTerminationReviewView.as_view()),
     path('competitions/<int:cid>/contracts/<int:pk>/withdraw', views.ContractWithdrawView.as_view()),
+    path('competitions/<int:cid>/contracts/<int:pk>/return-to-draft',
+         views.ContractReturnDraftView.as_view()),
     path('competitions/<int:cid>/contracts/<int:pk>/retry-execute',
          views.ContractRetryExecuteView.as_view()),
     path('competitions/<int:cid>/contracts/<int:pk>/effects', views.ContractEffectsView.as_view()),

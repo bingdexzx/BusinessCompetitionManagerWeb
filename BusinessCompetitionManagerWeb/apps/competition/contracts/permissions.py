@@ -78,6 +78,8 @@ def available_actions(contract, viewer, pending=None):
             actions.append('reject')
     if state == 'EXEC_FAILED' and can_write and original and not closed:
         actions.append('retry')
+        if not contract.posted_at and not contract.effects.exists():
+            actions.append('returnToDraft')
     if original and can_modify:
         if state == 'POSTED':
             actions.append('requestModify')

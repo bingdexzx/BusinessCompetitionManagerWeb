@@ -421,7 +421,7 @@ export interface TimelineNode {
 }
 
 export type ContractAction =
-  | 'editDraft' | 'submit' | 'confirm' | 'reject' | 'retry' | 'requestModify' | 'submitChanges'
+  | 'editDraft' | 'submit' | 'confirm' | 'reject' | 'retry' | 'returnToDraft' | 'requestModify' | 'submitChanges'
   | 'reviewModify' | 'reviewContent' | 'reviewTermination' | 'reviewBackfill' | 'withdraw'
   | 'delete' | 'requestTermination' | 'terminate' | 'previewTermination'
 

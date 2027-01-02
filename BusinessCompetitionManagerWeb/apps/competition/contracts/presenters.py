@@ -261,6 +261,7 @@ def _timeline(contract: Contract, company_ids=None) -> list:
     titles = {
         'CONTRACT_SUBMIT': '提交签署', 'CONTRACT_REJECT': '拒绝签署',
         'CONTRACT_EXEC_FAILED': '自动执行失败', 'CONTRACT_RETRY_FAILED': '重试失败',
+        'CONTRACT_RETURN_DRAFT': '退回修改，原签署已失效',
         'CONTRACT_RETRY_EXECUTE': '重试执行成功', 'CONTRACT_BACKFILL_REVIEW': '补录审核',
         'CONTRACT_DRAFT_UPDATE': '修改草稿', 'CONTRACT_WITHDRAW': '撤销申请',
     }

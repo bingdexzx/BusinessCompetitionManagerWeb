@@ -156,6 +156,7 @@
 | POST | `.../contracts/{id}/terminate` | 提交 `{actionVersion, reason}`，原因必填且不超过 200 字。已落账时所辖管理员发起终止申请，进入 TERM_REVIEW；超管可直接终止。 |
 | POST | `.../contracts/{id}/terminate/review` | 超管提交 `{actionVersion, action, note?}`，批准后回滚并留存合同，驳回后恢复 POSTED。 |
 | POST | `.../contracts/{id}/withdraw` | 发起人或超管提交 `{actionVersion}` 撤销修改或终止申请，解除冻结，保留原合同。 |
+| POST | `.../contracts/{id}/return-to-draft` | 传入 `{actionVersion}`。执行失败且从未落账时，超管或所辖参与方管理员可退回草稿，保留编号和签署历史，重新提交后全员按顺序重签。普通合同不得跨已关闭财年退回。 |
 | POST | `.../contracts/{id}/retry-execute` | 执行失败后重试（仅超管/管理员且须为参与方可操作者）。再次检查未通过 → 400 + `details` 问题清单 |
 | GET | `.../contracts/{id}/effects` | 不可变落账审计（before/after/roundNo + `roundStatus: ACTIVE/ROLLED_BACK`）+ **重演值** `replayBefore/replayAfter`（按当前内容重算，上游修改后自动同步；与当时值不一致=上游被改过）。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量 |
 | GET | `.../contracts/{id}/ledger` | **资金账本链（查账）**：该合同触及的 (公司,字段) 全链 `{initialValue → nodes[当时值+重演值+检查依据重演] → currentValue}`，有完整流水时按实际值行及写入顺序重演，撤销记录不重复作为 SET 生效；软删/已取消合同及区域字段效果不进入公司字段链，补录同步字段日志列入非合同变更。可见范围同 timeline：选手 ❌、管理员仅所辖公司、超管全量；页面随 contracts/companies/fiscal-years/stock/consumer-demands 资源事件重拉 |

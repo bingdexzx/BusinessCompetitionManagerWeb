@@ -523,6 +523,23 @@ class ContractRejectView(ContractWriteView):
                                        company_map=_company_map_for([contract])))
 
 
+class ContractReturnDraftView(ContractWriteView):
+    def post(self, request, cid, pk):
+        denied = _require_capability(request, cid, 'act.contracts')
+        if denied:
+            return denied
+        contract = get_object_or_404(Contract, pk=pk, deleted_at__isnull=True)
+        try:
+            engine.return_to_draft(contract, user=request.user,
+                                   expected_version=request.data.get('actionVersion') or '')
+        except engine.ContractPermissionError as exc:
+            return _error(str(exc), 403)
+        except ContractError as exc:
+            return _contract_error(exc)
+        return Response(_contract_data(contract, with_timeline=True, viewer=request.user,
+                                       company_map=_company_map_for([contract])))
+
+
 class ContractRetryExecuteView(ContractWriteView):
 
     def post(self, request, cid, pk):
