@@ -5,7 +5,7 @@
 > 请求头约定：`X-Competition-Id`（缺省时按 URL 解析）、`X-Trace-Id`、`X-Device-Screen`。
 > 错误响应统一：`{ code, message, details }`；成功响应均为 camelCase JSON。
 >
-> **维护约定（2026-11 起）**：接口以代码为准，本文随改动同步；最近一次核对：2026-12-17（HEAD 806e9cd）。
+> 本文以代码为准。本次按 `12e1c31` 核对合同、比赛包、原料、财年和股票自动推进，并补充 2027-01-02 的直接导入与快照校正说明。下方按月排列的变更记录仅供追溯，接入请查看对应业务章节。
 
 ## 2026-11 接口变更
 
@@ -14,7 +14,7 @@
 | **移除** `GET /competitions/{cid}/contracts/export` | 合同 xlsx 导出功能已删除（连同前端按钮/API） |
 | 合同列表分页 | `?page&pageSize&status&q`，默认 50/页、上限 200（可用 `.env` 的 `CONTRACT_PAGE_SIZE*` 调整） |
 | 合同增量同步 | `?updatedAfter=<ISO>&limit=`，默认 500、上限 1000 |
-| 后台任务 | `GET/POST /competitions/{cid}/jobs`、`GET /competitions/{cid}/jobs/{id}`（结算、财年、导入） |
+| 后台任务 | `GET /competitions/{cid}/jobs` 查询任务，`GET .../jobs/{id}` 查询进度。通用 POST 不接受比赛包导入，请使用 `POST .../package`。 |
 | 工具箱计时器 | `GET/POST /competitions/{cid}/timers`、`PATCH/DELETE /competitions/{cid}/timers/{id}`（按用户隔离） |
 | 基础数据下拉 | `GET /competitions/{cid}/basedata/{table}?nodeType=城市点位` 等，支持按节点类型过滤 |
 | WebSocket | `ws://.../ws/notifications?token=<access>`；token 只用于握手，不写入访问日志 |
@@ -47,7 +47,7 @@
 | **更名（2026-12-17）** 学校 → 商社 | 原「学校」概念全栈更名为「商社」：模型 `School`→`Firm`（应用 `firms`）、`User.school`→`User.firm`、`Competition.host_schools`→`Competition.host_firms`；接口 `/schools`→`/firms`、`schoolId`→`firmId`、`school`/`schoolName`→`firm`/`firmName`、`hostSchoolIds`/`hostSchoolNames`/`hostSchoolId`/`hostSchoolName`→`hostFirmIds`/`hostFirmNames`/`hostFirmId`/`hostFirmName`；原学校数据不迁移（商社记录与主办商社关系清空重建） |
 | **补录** 商社详情 / 我的纪念票 | `GET/PATCH/DELETE /firms/{id}`、`GET /me/tickets`（`firms/urls.py` L7、`profiles/urls.py` L7） |
 | **新增（2026-12-01）** 字段类型 | 产业字段新增 `DICT` / `LIST`；合同效果 `ADD/SUB` 支持字典/列表容器语义（提交 `7b54745`、`1d84299`） |
-| **新增（2026-12-16）** 规则冻结逃生口 | `POST /competitions/{cid}/package-requests/force-unfreeze`（仅系统超管；`{reason?}` → `{ok, unfrozen, failedJobs}`；未冻结返回 409）：解除 `rules_frozen`，卡住的 PENDING/RUNNING 导入任务与关联的已批准变更申请标 FAILED，并广播 `packages`（`packages/urls.py`、`global_/jobs/services.py`） |
+| **新增（2026-12-16）** 导入冻结逃生口 | `POST /competitions/{cid}/package-requests/force-unfreeze`（仅系统超管；`{reason?}` → `{ok, unfrozen, failedJobs}`；未冻结返回 409）：解除 `rules_frozen`，将卡住的 PENDING/RUNNING 导入任务标 FAILED，并广播 `packages`（`packages/urls.py`、`global_/jobs/services.py`） |
 | **补充（2026-12-16）** 无财年合同落账 | 非补录且未绑定 `fiscalYearId` 的合同，落账时若存在进行中财年自动挂到该 OPEN 财年（效果、字段日志、公式重算一并跟随）；无进行中财年维持原行为（`contracts/engine.py`） |
 | **补充（2026-12-16）** 回滚冻结守卫 | 其他合同修改冻结期间，回滚本合同涉及被冻结公司字段返回 400；本合同自身修改重落账不受影响（`contracts/engine.py`） |
 | **修正（2026-12-16）** 区域内公司口径 | `Company.region` 外键 ∪ `location` 字段值（支持多值分隔）命中该区域任一地图节点名；区域总览、需求重算、`consumerDemand` 公式同口径；`consumerDemand` 为公司各归属区域需求合计（`regions/services.py`、`industries/services.py`） |
@@ -122,8 +122,8 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/competitions/{cid}/package` | 仅系统超管。multipart `file` 直接导入，成功返回 201 和导入报告，失败返回 422。表单 `async=1` 返回 202 和 `{job}`。比赛已结束返回 409，冻结中返回 423。只导入插件与 JSON 配置，不导入基础数据、公司数据或合同实例。 |
-| POST | `/competitions/{cid}/package-requests/force-unfreeze` | 强制解冻（人工止血）：解除规则冻结，卡住的 PENDING/RUNNING 导入任务与关联 APPROVED 申请标 FAILED 并广播 `packages`；`{reason?}` → `{ok, unfrozen, failedJobs}`，未处于冻结返回 409（系统超管） |
+| POST | `/competitions/{cid}/package` | 仅系统超管。multipart `file` 直接导入，成功返回 201 和导入报告，失败返回 422；表单 `async=1` 先保存文件并返回 202 和 `{job}`，由后台任务复查权限、比赛结束状态和导入冻结状态。同步导入在比赛已结束或正在导入时返回 409 / 423。不导入基础数据、公司数据或合同实例。 |
+| POST | `/competitions/{cid}/package-requests/force-unfreeze` | 强制解冻（人工止血）：解除规则冻结，将卡住的 PENDING/RUNNING 导入任务标为 FAILED 并广播 `packages`；`{reason?}` → `{ok, unfrozen, failedJobs}`，未处于冻结返回 409（系统超管） |
 | GET | `/competitions/{cid}/packages` | 导入历史（最近 20 条，含报告；系统超管） |
 | GET | `/competitions/{cid}/contract-types` | 合同类型 schema `[{key, name, version, numberPrefix, partyRoles, inputSchema}]`（比赛成员可见） |
 | GET | `/plugins` | 插件注册表（系统超管，`?kind=CONTRACT\|INDUSTRY`、`?competitionId=` 只看该比赛导入的插件） |
@@ -153,10 +153,10 @@
 | DELETE | `.../contracts/{id}` | 仅未落账的草稿、待确认、待执行或执行失败合同允许软删除。已落账或曾有落账记录的合同禁止删除，包括旧客户端携带 rollback 参数的请求。 |
 | POST | `.../contracts/{id}/submit` | T2 提交（运行 check，保证创建即能执行；仅超管/管理员且须为参与方可操作者）。检查未通过 → 400，`details` 附结构化问题清单（见下方「检查失败结构化响应」） |
 | POST | `.../contracts/{id}/confirm` | 初签或新版重签，逐方确认（所辖该参与方的管理员）；末方确认后**自动编号 + 自动执行 + 落账**（T4/T5）。落账前再次检查未通过 → 400 + `details` 问题清单（`checkpointLabel=落账前再次检查`） |
-| POST | `.../contracts/{id}/reject` | T3' 拒绝确认 `{reason?}` → 初次签署退回草稿，新版拒签取消本次修改并保留原合同（所辖参与方的管理员；清空确认链） |
-| GET | `.../contracts/{id}/terminate` | 已落账或终止待审时试算回滚，返回 `{actionVersion, impactVersion, partial, changes}`。每项包含 `kind, targetId, name, fiscalYear, field, before, after`。普通管理员仅见所辖公司，`partial=true`。试算不保存账目变更，实际执行时会重新校验。 |
-| POST | `.../contracts/{id}/terminate` | 提交 `{actionVersion, reason}`，原因必填且不超过 200 字。已落账时所辖管理员发起终止申请，进入 TERM_REVIEW；超管可直接终止。 |
-| POST | `.../contracts/{id}/terminate/review` | 超管提交 `{actionVersion, action, note?}`，批准后回滚并留存合同，驳回后恢复 POSTED。 |
+| POST | `.../contracts/{id}/reject` | `{actionVersion, reason?}`。只有当前待签方能拒签，超管代办也使用当前角色。初签清空当前确认并退回草稿，新版拒签取消修改并保留原合同。 |
+| GET | `.../contracts/{id}/terminate` | 已落账、终止待审或超管处理修改中合同时预览回滚。返回 `{actionVersion, impactVersion, partial, negativeImpact, changes}`。普通管理员仅见所辖范围。预览不写账。 |
+| POST | `.../contracts/{id}/terminate` | `{actionVersion, reason, impactVersion?, confirmNegative?}`。原因 1 至 200 字。已落账须传预览版本，所辖管理员申请后进入 `TERM_REVIEW`。修改期间仅超管能直接终止，同时取消修改。 |
+| POST | `.../contracts/{id}/terminate/review` | 超管提交 `{actionVersion, action, note?, impactVersion?, confirmNegative?}`。批准须传预览版本，驳回恢复 `POSTED`。超管批准或直接终止时，若产生或扩大负余额，还须传 `confirmNegative: true`。 |
 | POST | `.../contracts/{id}/withdraw` | 发起人或超管提交 `{actionVersion}` 撤销修改或终止申请，解除冻结，保留原合同。 |
 | POST | `.../contracts/{id}/return-to-draft` | 传入 `{actionVersion}`。执行失败且从未落账时，超管或所辖参与方管理员可退回草稿，保留编号和签署历史，重新提交后全员按顺序重签。普通合同不得跨已关闭财年退回。 |
 | POST | `.../contracts/{id}/retry-execute` | 执行失败后重试（仅超管/管理员且须为参与方可操作者）。再次检查未通过 → 400 + `details` 问题清单 |
@@ -168,13 +168,14 @@
 | POST | `.../contracts/{id}/backfill/review` | 补录合同超管审核 `{action: approve\|reject, note?}`。基准检查未通过 → 400 + `details` 问题清单 |
 | POST | `/competitions/{cid}/contracts/plugins/{key}/dry-run` | 合同插件试跑 `{pluginVersion?, inputs?, companyIds?}` → check/apply 结果（不写库；仅系统超管） |
 
-合同详情中的 `availableActions` 按当前用户、合同状态及财年计算，列表摘要不包含该字段。前端仅展示返回的操作，写入接口仍独立校验权限。处于 `EXEC_FAILED` 时，有审计权限的用户可通过 `executionFailure` 查看最近一次失败时间和原因。历史记录缺失时该值为 `null`。重试成功后时间线仍保留失败和重试事件。
+合同详情中的 `availableActions` 按当前用户、合同状态及财年计算，列表摘要不包含该字段。前端仅展示返回的操作，写入接口仍独立校验权限。处于 `EXEC_FAILED` 时，有审计权限的用户可通过 `executionFailure` 查看最近一次失败时间和原因。历史记录缺失时该值为 `null`。重试成功后时间线仍保留失败和重试事件。退回时记录 `CONTRACT_RETURN_DRAFT`。末方确认收到 400 后应重新获取详情，若为 `EXEC_FAILED` 则签署和编号已保存，不能再次确认。
 
-编辑、提交、确认、拒签、重试、申请修改、提交修改、终止、撤销、删除与审批均须回传本次核对的合同详情中的 `actionVersion`，版本过期返回 409。删除使用查询参数，其余操作使用请求正文。已落账合同发起终止或批准终止还需携带本次试算的 `impactVersion`，影响有变化时返回 409。补录草稿的名称、参与方或输入发生变化后必须重新审批。审批只接受 `approve` 或 `reject`。超级管理员可查看 `versions` 内的历次生效内容。普通管理员创建、提交合同至少需要一方属于自己的辖区。
+编辑、提交、确认、拒签、重试、退回修改、申请修改、提交修改、终止、撤销、删除与审批均须回传本次核对的合同详情中的 `actionVersion`，版本过期返回 409。删除使用查询参数，其余操作使用请求正文。已落账合同发起终止或批准终止还需携带本次试算的 `impactVersion`，影响有变化时返回 409。补录草稿的名称、参与方或输入发生变化后必须重新审批。审批只接受 `approve` 或 `reject`。超级管理员可查看 `versions` 内的历次生效内容。普通管理员创建、提交合同至少需要一方属于自己的辖区。
 
-> **检查失败结构化响应（2026-12-22 起）**：插件 `check()` 未通过时，上述五个写接口统一返回
+> **检查失败结构化响应**：插件 `check()` 未通过时，上述会执行合同检查的写入接口（含创建合同）统一返回
 > `{code:400, message:'…检查未通过：问题一；问题二', details:{…}}`，`details` 结构：
-> `{kind:'contractCheck', checkpoint:'SUBMIT'|'RECHECK'|'MODIFY'|'BACKFILL', checkpointLabel:'提交草稿检查'|'落账前再次检查'|'修改后新检查'|'补录基准检查', passed:false, count, problems:['问题一','问题二'], contractId}`。
+> `{kind:'contractCheck', checkpoint:'CREATE'|'SUBMIT'|'RECHECK'|'MODIFY'|'BACKFILL', checkpointLabel:'创建合同检查'|'提交草稿检查'|'落账前再次检查'|'修改后新检查'|'补录基准检查', passed:false, count, problems:['问题一','问题二'], contractId}`。
+> 创建检查失败时不保存合同，`contractId` 为 `null`；其余检查失败为对应合同 ID。
 > `message` 维持原一行拼接文案（兼容既有断言），`problems` 为插件原文列表——前端据此弹完整问题清单，
 > 其余为普通 `ContractError` 时 `details` 为 `null`。前端消费：`utils/errors.ts` `contractCheckFailure()`。
 
@@ -257,19 +258,23 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 
 产业字段归属：字段按 `(industry_key, field_key)` 隔离，不同产业的同名键各自保存定义、公式、定时器和默认值，互不覆盖；公司表、公司产业字段下拉、股票绑定、合同落账、公式重算、财年定时器和快照都按公司所属产业取定义。`industryKeys` 为兼容字段，隔离后仅含当前字段所属产业；`migrate_competition_dbs.py` 会自动执行存量共享字段拆分，并同步重映射资金账户、股票 PE 绑定和区域总览卡片中的字段 ID。
 
+导入数据含 `sites.materials` 关系且原料启用 `node_prices` 时，返回的 `pricesFilled` 表示按当前地图补入的价格数量。关系已存在而跳过时仍可补齐空价。见[原料报价与地图](比赛包格式规范.md#原料报价与地图)。
+
 ## 7. 财年 / 补录（M4）
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/competitions/{cid}/fiscal-years` | 财年列表（含备份数） |
+| GET | `/competitions/{cid}/fiscal-years` | 财年列表（含备份数，系统超管另获每年未删除的待签普通合同数 `pendingContractCount`） |
 | POST | `.../fiscal-years/open` | 开启财年（执行产业字段/区域字段的 FY_START 定时器并生成 OPEN 字段快照；超管） |
 | POST | `.../fiscal-years/close` | 结束财年（先执行 FY_END 定时器，再自动备份各公司字段数据表并生成 CLOSE 字段快照；超管） |
 | GET | `.../fiscal-years/{id}/backups` | 备份快照（实体信息表+财务报表） |
 | GET | `.../fiscal-years/{id}/field-snapshots?stage=OPEN\|CLOSE` | 财年字段快照查询（公司实体/财务字段 + 区域字段；仅系统超级管理员） |
 
-财年字段快照存入 `fiscal_field_snapshots`：每次财年开始/结束，公司全部实体/财务字段和区域全部字段各记一行，可按财年、阶段（OPEN/CLOSE）、公司/区域、字段键读取。补录合同执行、修改或终止后，会按目标财年重算受影响的公式字段，并刷新所补录财年 CLOSE 快照中被补录效果及其重算公式影响的字段（不重建 OPEN 快照、不改写其他财年；原财年末备份继续作为补录基准）；普通合同不得跨关闭财年落账、修改或回滚；快照管理页通过 `fiscal-snapshots` 资源事件自动重拉。
+关账前重新获取列表，向超管展示当前开放财年的 `pendingContractCount`。待签普通合同不阻止关账。关账后 `fiscalYearClosed=true`，页面显示“签署已过期”，存储状态仍为 `PENDING_PARTY`。存在未释放的合同资源冻结时，开关财年会被阻止。
 
-补录合同：创建时 `isBackfill: true, fiscalYearId` → `BACKFILL_REVIEW` → 超管审核 → 正常确认链 →
+财年字段快照存入 `fiscal_field_snapshots`：每次财年开始/结束，公司全部实体/财务字段和区域全部字段各记一行，可按财年、阶段（OPEN/CLOSE）、公司/区域、字段键读取。补录合同执行、修改或终止后，会按目标财年重算受影响的公式字段，并刷新所补录财年 CLOSE 快照中被补录效果及其重算公式影响的字段。存在开放财年且相关快照齐全时，按期末变化校正其 OPEN 快照，跳过定时器重置项，保留本年独立变化；普通合同不得跨关闭财年落账、修改或回滚；快照管理页通过 `fiscal-snapshots` 资源事件自动重拉。
+
+补录合同：创建时 `isBackfill: true, fiscalYearId` → `BACKFILL_REVIEW` → 超管审核 → 草稿 → 提交 → 顺序签署 → 落账。
 补录使用目标财年末的备份与仍生效的补录效果作为历史基准。公司财务字段跳过定时器与公式字段。存在开放财年时，对数值字段只同步历史前后值的差额，保留本年独立交易，并重算相应公式。非数值定值操作与当前数据冲突时拒绝覆盖。无开放财年时沿用无财年行。原有同步记录仍指向原值行，不自动迁移。
 
 每次同步通过 `ContractBackfillSync` 和 `FieldChange` 保存值行、财年、效果和前后值。修改和终止前复核原同步记录。公司同步目标财年已经关闭、记录缺失或不符时，停止回滚并提示核对。区域效果仍在目标年落账，有开放财年时按区域同步规则处理。
@@ -357,7 +362,9 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | 开关财年 / 调整队伍产业 / 指派成员 | ✅ | ❌ | ❌ |
 | 创建合同 | ✅ | ✅ | ❌ |
 | 提交合同 | ✅ | ✅（须为参与方可操作者） | ❌ |
-| 确认 / 拒绝 / 终止本方合同 | ✅ | ✅（所辖公司） | ❌ |
+| 确认或拒签 | ✅（代当前方） | ✅（仅当前方） | ❌ |
+| 执行失败后重试或退回 | ✅ | ✅（所辖参与方） | ❌ |
+| 终止已落账合同 | ✅（预览后直接终止） | 仅可申请，修改期间先结束修改 | ❌ |
 | 审核修改申请、最终修改内容 / 审核补录 | ✅ | ❌ | ❌ |
 | 结算配置 / 运行 / 试算 / 导出 / 获奖 | ✅ | ❌ | ❌ |
 | 个人档案获奖 / 电子奖牌 / 纪念票 | ✅ | ✅ | ✅（本人） |
@@ -457,6 +464,8 @@ tech_nodes / production_lines`；地图 `table` ∈ `map_node_types / path_types
 | PATCH/DELETE | `/stock/accounts/{id}` | 账户维护 / 删除（系统超管；有委托或持仓拒绝） |
 | GET/POST | `/stock/orders` | 我的委托（`?status&page&pageSize`）/ 下单 `{code, side:'BUY'\|'SELL', price, quantity, fundsAccountId?}`（价格限当前价 ±10%，校验现金/持仓） |
 | DELETE | `/stock/orders/{id}` | 撤单（仅 `PENDING`，本人/所辖公司/本队队长；轮次推进进行中返回 409） |
+| GET | `/stock/round/auto` | 超管查询 `{enabled, intervalSeconds, nextAt, serverTime, lastError}`。 |
+| POST | `/stock/round/auto` | 超管开启 `{enabled: true, intervalSeconds: 60}` 或停止 `{enabled: false}`。比赛进行中且有股票时可开启，间隔为 10 至 86400 的整数秒。调整间隔前先停止，否则返回 409。 |
 | POST | `/stock/round/advance` | 推进轮次（系统超管）：`{stockIds?, marketMaker?, stockConfig?, expectedRound?}` → 撮合 + 定价 + K 线 + 做市商；跨进程咨询锁互斥，`expectedRound` 不匹配返回 409 |
 | GET | `/stock/market` | 市场概览 `{round, stockCount, updatedAt}` |
 | GET | `/stock/sync` | 同步协议：`?since&limit`（`since` 空=snapshot，否则 delta；limit 默认 500/上限 2000）→ `{mode, serverTime, cursor, round, hasMore, stocks, candles, orders, holdings, accounts}`；续拉游标用上次响应 `cursor`（v2 复合游标，按各集合 `(updated_at, id)` keyset 推进；旧版 ISO `serverTime` 仍兼容），orders/holdings/accounts 只含我的 |
