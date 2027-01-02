@@ -61,7 +61,7 @@ def available_actions(contract, viewer, pending=None):
         actions.append('withdraw')
     if closed and (contract.posted_at or state == 'POSTED'):
         return actions
-    if state == 'POSTED' and reversal_block(contract):
+    if (state == 'POSTED' or state.startswith('MOD_')) and reversal_block(contract):
         return actions
     if state == 'EXEC_FAILED' and not contract.fiscal_year_id and contract.numbered_at:
         from apps.competition.fiscal.models import FiscalYear
@@ -84,6 +84,8 @@ def available_actions(contract, viewer, pending=None):
         if state == 'MOD_EDITING':
             actions.append('submitChanges')
     if root:
+        if state.startswith('MOD_'):
+            actions.extend(['previewTermination', 'terminate'])
         review = {'MOD_APPLYING': 'reviewModify', 'MOD_REVIEWING': 'reviewContent',
                   'TERM_REVIEW': 'reviewTermination', 'BACKFILL_REVIEW': 'reviewBackfill'}
         if state in review:

@@ -631,9 +631,14 @@ def terminate_contract(contract: Contract, *, user, reason: str = '', expected_v
             raise ContractPermissionError('只有参与方或超级管理员可以终止合同')
         if c.status == Contract.Status.TERM_REVIEW:
             raise ContractError('已有终止申请，请先审核')
-        if impact_version is not None and c.status.startswith('MOD_'):
-            raise ContractError('请先结束修改申请，再预览并终止合同')
-        if c.status == Contract.Status.POSTED:
+        if c.status.startswith('MOD_'):
+            if not user.is_superuser:
+                raise ContractPermissionError('请先结束修改流程，再申请终止')
+            if not impact_version:
+                raise ContractError('请先预览终止影响')
+            _posting_year(c)
+            _verify_impact(c, user, impact_version, confirm_negative)
+        elif c.status == Contract.Status.POSTED:
             _posting_year(c)
             _verify_impact(c, user, impact_version, confirm_negative)
             if not user.is_superuser:
@@ -1013,9 +1018,9 @@ def _activate_modification(contract, mod, operator):
                                  body=f'合同 {contract.unified_number} 新版生效，原参与方已变更。',
                                  payload={'contractId': contract.pk})
     except CheckFailedError as exc:
-        # 重落账检查失败，末方签署和旧账回滚一并撤销。
-        record_check(contract, 'RECHECK', [str(exc)], user=operator,
-                     round_no=contract.round_no)
+        # 保存点回滚不会恢复内存对象。由 run_locked 在外层回滚后补记一次。
+        if getattr(exc, 'check_record', None):
+            exc.check_record['round_no'] = old_round
         raise
     return mod
 

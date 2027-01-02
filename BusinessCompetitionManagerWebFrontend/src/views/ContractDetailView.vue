@@ -933,13 +933,15 @@ async function terminate(): Promise<void> {
   if (!version) return
   const apply = needsApproval.value
   const title = apply ? '申请终止' : '终止合同'
-  const posted = contract.value?.status === 'POSTED'
+  const modifying = contract.value?.status.startsWith('MOD_')
+  const posted = contract.value?.status === 'POSTED' || modifying
   const preview = posted ? await previewImpact() : null
   if (posted && !preview) return
   const result = await dialogs.dangerPrompt(
     h('div', [
       preview?.negativeImpact ? h('strong', { style: { color: 'var(--el-color-danger)' } }, negativeWarning) : null,
       preview ? h(ContractComparison, impactProps(preview)) : null,
+      modifying ? '终止将同时取消修改申请并回滚原合同。请填写终止原因。' :
       apply ? '请填写原因。审批通过前原合同继续生效，相关资源冻结。' : '终止后保留历史记录。请填写终止原因。',
     ]),
     title,

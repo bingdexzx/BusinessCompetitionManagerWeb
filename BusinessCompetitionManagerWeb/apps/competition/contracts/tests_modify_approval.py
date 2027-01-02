@@ -126,6 +126,9 @@ class ModifyContentApprovalTests(CompetitionTestCase):
             self.assertEqual(self.contract.confirmations.count(), 1)
             self.assertEqual(self.contract.pending_party_index, 1)
             self.assertEqual(self.contract.round_no, 1)
+            failed = self.contract.checks.get(checkpoint='RECHECK', passed=False)
+            self.assertEqual(failed.round_no, self.contract.round_no)
+            self.assertEqual(failed.problems, ['资金不足'])
             client = APIClient(HTTP_HOST='127.0.0.1')
             client.force_authenticate(operator)
             url = f'/api/competitions/{self.cid}/contracts/{self.contract.id}'

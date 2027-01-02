@@ -103,6 +103,20 @@ class TerminateContractTests(CompetitionTestCase):
         CompanyFieldValue.objects.filter(company=self.company).update(value=99)
         self.assertEqual(next(inspect_balances())['expected'], 100)
 
+    def test_root_termination_during_modification_requires_preview(self):
+        contract = self._posted_contract()
+        engine.request_modify(contract, user=self.user, reason='调整')
+        with self.assertRaisesRegex(engine.ContractError, '预览'):
+            engine.terminate_contract(contract, user=self.user, reason='结束')
+        preview = engine.termination_preview(contract, self.user)
+        with self.assertRaises(engine.ContractConflict):
+            engine.terminate_contract(contract, user=self.user, reason='结束', impact_version='old')
+        engine.terminate_contract(contract, user=self.user, reason='结束',
+                                  impact_version=preview['impactVersion'])
+        self.assertEqual(contract.status, Contract.Status.CANCELLED)
+        self.assertEqual(contract.mod_requests.get().status, 'CANCELLED')
+        self.assertFalse(ContractFreeze.objects.filter(contract=contract, unfrozen_at=None).exists())
+
     def test_termination_requires_matching_preview(self):
         contract = self._posted_contract()
         with self.assertRaises(engine.ContractConflict):
