@@ -92,6 +92,22 @@ class RejectFlowTests(CompetitionTestCase):
             response = client.post(url, payload, format='json')
             self.assertEqual(response.status_code, 201, response.content)
 
+    def test_only_current_party_can_reject(self):
+        from .permissions import available_actions
+        seller = self._manager('rej_seller', self.seller)
+        self.assertNotIn('reject', available_actions(self.contract, seller))
+        with self.assertRaises(engine.ContractPermissionError):
+            engine.reject_party(self.contract, user=seller)
+        self.contract.pending_party_index = 1
+        self.contract.save(update_fields=['pending_party_index'])
+        with self.assertRaises(engine.ContractPermissionError):
+            engine.reject_party(self.contract, user=self.buyer_manager)
+        CompetitionMembership.objects.filter(user=seller).update(
+            managed_companies=[self.buyer.pk, self.seller.pk])
+        engine.reject_party(self.contract, user=seller)
+        self.assertNotIn('rejectedBy', self.contract.parties[0])
+        self.assertEqual(self.contract.parties[1]['rejectedBy'], seller.username)
+
     def test_reject_returns_to_draft_and_clears_chain(self):
         engine.reject_party(self.contract, user=self.buyer_manager, reason='价格不对')
         self.contract.refresh_from_db()

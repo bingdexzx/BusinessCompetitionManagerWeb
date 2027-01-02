@@ -116,6 +116,8 @@ class ModifyContentApprovalTests(CompetitionTestCase):
             engine.review_modify(self.contract, user=self.reviewer, approve=True)
             with self.assertRaises(engine.ContractPermissionError):
                 engine.confirm_party(self.contract, user=operator)
+            with self.assertRaises(engine.ContractPermissionError):
+                engine.reject_party(self.contract, user=operator)
             engine.confirm_party(self.contract, user=self.reviewer)
             self.assertEqual(len(self.contract.parties), 1)
             self.assertEqual(self.contract.status, 'MOD_SIGNING')

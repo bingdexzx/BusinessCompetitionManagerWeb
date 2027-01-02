@@ -501,7 +501,7 @@ class ContractTerminationReviewView(ContractWriteView):
 
 
 class ContractRejectView(ContractWriteView):
-    """T3'：任一参与方拒绝确认 → 退回草稿，发起方可改后重提。"""
+    """T3'：当前待签方拒签，普通合同退回草稿，修改重签保留原合同。"""
 
     def post(self, request, cid, pk):
         denied = _require_capability(request, cid, 'act.contracts')

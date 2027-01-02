@@ -72,9 +72,9 @@ def available_actions(contract, viewer, pending=None):
         parties = ((pending or {}).get('proposedParties') or []) if state == 'MOD_SIGNING' else contract.parties
         ordered = sorted(parties, key=lambda p: p.get('confirmOrder', 0))
         index = contract.pending_party_index
-        if not closed and index < len(ordered) and (root or ordered[index].get('companyId') in managed):
-            actions.append('confirm')
-        if root or any(p.get('companyId') in managed for p in parties):
+        if index < len(ordered) and (root or ordered[index].get('companyId') in managed):
+            if not closed:
+                actions.append('confirm')
             actions.append('reject')
     if state == 'EXEC_FAILED' and can_write and original and not closed:
         actions.append('retry')

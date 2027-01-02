@@ -179,7 +179,9 @@ class RollbackUpgradeTests(CompetitionTestCase):
             requested_by_username=self.user.username,
             reason='测试修改', status=ContractModRequest.Status.APPLYING)
 
-        engine.terminate_contract(contract, user=self.user, reason='取消')
+        preview = engine.termination_preview(contract, self.user)
+        engine.terminate_contract(contract, user=self.user, reason='取消',
+                                  impact_version=preview['impactVersion'])
 
         contract.refresh_from_db()
         mod.refresh_from_db()

@@ -302,25 +302,28 @@ def confirm_party(contract: Contract, *, user, party_role=None, expected_version
         raise result
     return result
 
-def _confirm_party(contract: Contract, *, user, party_role=None):
-    """T3：参与方按顺序确认；T4：确认链完成 → 生成统一编号并自动执行。"""
+def _current_signer(contract, user):
+    """锁内统一校验确认与拒签，避免并发推进后仍按旧角色签署。"""
     mod = None
     if contract.status == Contract.Status.MOD_SIGNING:
         mod = contract.mod_requests.get(status=ContractModRequest.Status.SIGNING)
     elif contract.status != Contract.Status.PENDING_PARTY:
-        raise ContractError(f'当前状态 {contract.status} 不允许确认')
+        raise ContractError(f'当前状态 {contract.status} 不允许签署')
     index = contract.pending_party_index
     parties = mod.proposed_parties if mod else sorted(contract.parties, key=lambda p: p.get('confirmOrder', 0))
     if index >= len(parties):
         raise ContractError('确认链已结束')
     current = parties[index]
+    if not can_represent(user, current.get('companyId')):
+        raise ContractPermissionError('你无权代表当前待签方')
+    return mod, parties, index, current
+
+
+def _confirm_party(contract: Contract, *, user, party_role=None):
+    """T3：参与方按顺序确认；T4：确认链完成 → 生成统一编号并自动执行。"""
+    mod, parties, index, current = _current_signer(contract, user)
     if party_role and party_role != current['role']:
         raise ContractError(f'当前等待 {current["role"]} 确认，不能由 {party_role} 确认')
-    # 锁内再校验一次确认权：视图层校验发生在锁外，等待方可能已被并发确认推进到下一位
-
-    if not can_represent(user, current.get('companyId')):
-        raise ContractPermissionError('你无权确认当前参与方')
-
     posting_year = _posting_year(contract)
     if posting_year and not contract.fiscal_year_id:
         contract.fiscal_year = posting_year
@@ -363,15 +366,13 @@ def _confirm_party(contract: Contract, *, user, party_role=None):
     return _auto_number_and_execute(contract)
 
 def reject_party(contract: Contract, *, user, reason: str = '', expected_version=None):
-    """T3'：任一方拒绝确认 → 退回草稿（事务内锁合同行）。"""
+    """T3'：当前方拒绝确认 → 退回草稿或保留原合同（事务内锁合同行）。"""
     return run_locked(contract, lambda c: _reject_party(c, user=user, reason=reason),
                       expected_version=expected_version)
 
 def _reject_party(contract: Contract, *, user, reason: str = ''):
-    if contract.status == Contract.Status.MOD_SIGNING:
-        mod = contract.mod_requests.get(status=ContractModRequest.Status.SIGNING)
-        if not any(can_represent(user, p['companyId']) for p in mod.proposed_parties):
-            raise ContractPermissionError('只有新版参与方可拒签')
+    mod, _, _, party = _current_signer(contract, user)
+    if mod:
         mod.status = ContractModRequest.Status.CANCELLED
         mod.content_review_note += f'\n{user.username} 拒签：{reason}'
         mod.save(update_fields=['status', 'content_review_note', 'updated_at'])
@@ -382,16 +383,6 @@ def _reject_party(contract: Contract, *, user, reason: str = ''):
         _notify_mod_parties(contract, '新版合同被拒签', '原合同继续生效')
         return contract
 
-    if contract.status != Contract.Status.PENDING_PARTY:
-        raise ContractError(f'当前状态 {contract.status} 不允许拒绝确认')
-    my_parties = [
-        p for p in (contract.parties or [])
-        if p.get('companyId') and can_represent(user, p.get('companyId'))
-    ]
-    if not my_parties:
-        raise ContractPermissionError('只有参与方公司的成员可以拒绝确认')
-
-    party = my_parties[0]
     parties = [dict(p) for p in (contract.parties or [])]
     for entry in parties:
         entry.pop('confirmAt', None)
