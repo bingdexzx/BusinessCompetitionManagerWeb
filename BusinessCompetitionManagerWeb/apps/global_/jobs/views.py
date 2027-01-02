@@ -32,6 +32,8 @@ class JobListCreateView(APIView):
         kind = str(request.data.get('kind') or '').strip().upper()
         if not kind:
             return _err('缺少任务类型 kind')
+        if kind in (BackgroundJob.Kind.PACKAGE_IMPORT, BackgroundJob.Kind.PACKAGE_CHANGE_IMPORT):
+            return _err('请通过比赛包上传接口导入')
         payload = request.data.get('payload')
         if payload is not None and not isinstance(payload, dict):
             return _err('payload 必须是对象')

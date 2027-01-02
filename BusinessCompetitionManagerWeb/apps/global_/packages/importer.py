@@ -247,6 +247,39 @@ def _load_dashboard(root: Path, manifest: dict, competition, report: dict):
     return layout
 
 
+class ImportBlocked(Exception):
+    def __init__(self, message, status_code):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def import_directly(*, competition_id, zip_path, file_name, user, started_at=None):
+    """同步与后台共用，先提交冻结状态，再执行跨库导入。"""
+    from django.utils.timezone import now
+    from apps.global_.competitions.models import Competition
+
+    if not (user and user.is_active and user.is_superuser):
+        raise ImportBlocked('仅系统超级管理员可导入比赛包', 403)
+    competitions = Competition.objects.using('default')
+    with transaction.atomic(using='default'):
+        competition = competitions.select_for_update().get(pk=competition_id)
+        if competition.status == Competition.Status.CLOSED:
+            raise ImportBlocked('比赛已结束，不允许重新导入比赛包', 409)
+        if competition.rules_frozen:
+            raise ImportBlocked('比赛包正在导入，请稍后重试', 423)
+        stamp = started_at or now()
+        competition.rules_frozen = True
+        competition.rules_frozen_at = stamp
+        competition.save(update_fields=['rules_frozen', 'rules_frozen_at', 'updated_at'])
+    try:
+        return import_package(competition=competition, zip_path=zip_path,
+                              file_name=file_name, user=user)
+    finally:
+        # 人工解冻后可能已有新导入，只释放本次冻结。
+        competitions.filter(pk=competition_id, rules_frozen_at=stamp).update(
+            rules_frozen=False, rules_frozen_at=None)
+
+
 def import_package(*, competition, zip_path, file_name, user):
     """执行完整导入；成功返回 Package，失败抛 ImportFailure（report 含问题清单）。"""
     report = {

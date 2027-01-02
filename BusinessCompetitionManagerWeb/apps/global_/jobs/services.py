@@ -38,6 +38,10 @@ def _recover_stale_running_jobs(now=None) -> int:
         job.finished_at = now
         job.save(update_fields=['status', 'message', 'error', 'finished_at'])
 
+        if job.kind == BackgroundJob.Kind.PACKAGE_IMPORT:
+            Competition.objects.using('default').filter(
+                pk=job.competition_id, rules_frozen_at=job.started_at,
+            ).update(rules_frozen=False, rules_frozen_at=None)
         if job.kind == BackgroundJob.Kind.PACKAGE_CHANGE_IMPORT:
             request_id = int((job.payload or {}).get('requestId') or 0)
             if request_id:
@@ -214,7 +218,6 @@ def _run_package_import(job: BackgroundJob) -> dict:
     """后台导入比赛包：zip 已落盘（packages/pending/），这里跑完整导入流程。"""
     from django.core.files.storage import default_storage
 
-    from apps.global_.competitions.models import Competition
     from apps.global_.packages import importer
 
     stored = str((job.payload or {}).get('storedPath') or '')
@@ -231,19 +234,10 @@ def _run_package_import(job: BackgroundJob) -> dict:
     user = None
     if job.created_by:
         user = get_user_model().objects.using('default').filter(pk=job.created_by).first()
-    competition = Competition.objects.using('default').get(pk=job.competition_id)
-    # 入队后比赛状态可能已推进：无审批的直导只允许在报名开始前执行，
-    # 避免绕过「报名/进行/结算重导入须审批+冻结」约束
-    if competition.status not in (
-        Competition.Status.CREATED, Competition.Status.PACKAGE_IMPORTED,
-    ):
-        raise JobError(
-            f'比赛当前状态为 {competition.get_status_display()}，'
-            '已不允许直接导入比赛包（报名开始后须走规则变更审批）')
-    zip_path = default_storage.path(stored)
     try:
-        package = importer.import_package(
-            competition=competition, zip_path=zip_path, file_name=file_name, user=user)
+        package = importer.import_directly(
+            competition_id=job.competition_id, zip_path=default_storage.path(stored),
+            file_name=file_name, user=user, started_at=job.started_at)
     finally:
         try:
             default_storage.delete(stored)
@@ -284,6 +278,10 @@ def _run_package_change(job: BackgroundJob) -> dict:
         user = None
         if job.created_by:
             user = get_user_model().objects.using('default').filter(pk=job.created_by).first()
+        if not (user and user.is_active and user.is_superuser):
+            raise JobError('仅系统超级管理员可导入比赛包')
+        if competition.status == Competition.Status.CLOSED:
+            raise JobError('比赛已结束，不允许重新导入比赛包')
         package = importer.import_package(
             competition=competition,
             zip_path=default_storage.path(stored),

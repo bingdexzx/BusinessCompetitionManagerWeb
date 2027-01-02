@@ -19,8 +19,6 @@ import type {
   IndustryOption,
   InviteCode,
   InviteRedeemResult,
-  PackageChangeRequest,
-  PackageChangeSubmitResult,
   PackageRecord,
   PluginKind,
   PluginRecord,
@@ -197,10 +195,10 @@ export function redeemInvite(code: string): Promise<InviteRedeemResult> {
 export function importCompetitionPackage(
   id: number | string,
   file: File,
-): Promise<PackageRecord | PackageChangeSubmitResult> {
+): Promise<PackageRecord> {
   const form = new FormData()
   form.append('file', file)
-  return http.post<PackageRecord | PackageChangeSubmitResult>(
+  return http.post<PackageRecord>(
     `/competitions/${id}/package`,
     form,
   )
@@ -210,11 +208,11 @@ export function importCompetitionPackage(
 export function importCompetitionPackageAsync(
   id: number | string,
   file: File,
-): Promise<{ job: BackgroundJob } | PackageChangeSubmitResult> {
+): Promise<{ job: BackgroundJob }> {
   const form = new FormData()
   form.append('file', file)
   form.append('async', '1')
-  return http.post<{ job: BackgroundJob } | PackageChangeSubmitResult>(
+  return http.post<{ job: BackgroundJob }>(
     `/competitions/${id}/package`,
     form,
   )
@@ -222,34 +220,6 @@ export function importCompetitionPackageAsync(
 
 export function getCompetitionPackages(id: number | string): Promise<PackageRecord[]> {
   return http.get<PackageRecord[]>(`/competitions/${id}/packages`)
-}
-
-export function listPackageChangeRequests(
-  id: number | string,
-): Promise<PackageChangeRequest[]> {
-  return http.get<PackageChangeRequest[]>(`/competitions/${id}/package-requests`)
-}
-
-export function approvePackageChangeRequest(
-  id: number | string,
-  requestId: number,
-  note = '',
-): Promise<{ request: PackageChangeRequest; job: BackgroundJob }> {
-  return http.post<{ request: PackageChangeRequest; job: BackgroundJob }>(
-    `/competitions/${id}/package-requests/${requestId}/approve`,
-    { note },
-  )
-}
-
-export function rejectPackageChangeRequest(
-  id: number | string,
-  requestId: number,
-  note = '',
-): Promise<{ request: PackageChangeRequest }> {
-  return http.post<{ request: PackageChangeRequest }>(
-    `/competitions/${id}/package-requests/${requestId}/reject`,
-    { note },
-  )
 }
 
 export function getContractTypes(id: number | string): Promise<ContractType[]> {

@@ -1,4 +1,4 @@
-"""进行中比赛的规则变更审批：上传→待审批→批准冻结→拒绝释放。"""
+"""比赛包直接导入权限与冻结保护。"""
 
 from unittest import mock
 
@@ -9,14 +9,17 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from apps.global_.competitions.models import Competition
-from apps.global_.packages.models import PackageChangeRequest
+from apps.global_.packages import importer
+from apps.global_.packages.models import Package, PackageChangeRequest
+from apps.global_.jobs import services
+from apps.global_.jobs.models import BackgroundJob
 from BusinessCompetitionManagerWeb.settings.databases import register_competition_db
 
 ALIAS = 'comp_change_test'
 register_competition_db(ALIAS)
 
 
-class PackageChangeRequestTests(TestCase):
+class PackageDirectImportTests(TestCase):
     databases = {'default'}
 
     def setUp(self):
@@ -28,49 +31,72 @@ class PackageChangeRequestTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
         self.package_url = f'/api/competitions/{self.competition.id}/package'
-        self.requests_url = f'/api/competitions/{self.competition.id}/package-requests'
 
-    def _upload(self):
+    def _upload(self, background=False):
         file = SimpleUploadedFile('rules.zip', b'PK\x03\x04fake')
-        with mock.patch.object(default_storage, 'save',
-                               return_value='packages/pending/rules.zip'):
-            response = self.client.post(
-                self.package_url, {'file': file}, format='multipart',
+        with mock.patch.object(default_storage, 'save', return_value='packages/pending/rules.zip'):
+            return self.client.post(
+                self.package_url, {'file': file, 'async': background}, format='multipart',
                 HTTP_HOST='127.0.0.1')
-        return response
 
-    def test_active_competition_upload_creates_pending_request(self):
-        response = self._upload()
-        self.assertEqual(response.status_code, 202, response.content)
-        self.assertEqual(response.json()['request']['status'], 'PENDING')
-        self.assertEqual(PackageChangeRequest.objects.count(), 1)
-
-    def test_approve_freezes_competition_and_blocks_other_writes(self):
-        response = self._upload()
-        request_id = response.json()['request']['id']
-        approved = self.client.post(
-            f'{self.requests_url}/{request_id}/approve', {'note': '同意'},
-            format='json', HTTP_HOST='127.0.0.1')
-        self.assertEqual(approved.status_code, 202, approved.content)
+    def _import(self, **kwargs):
         self.competition.refresh_from_db()
         self.assertTrue(self.competition.rules_frozen)
-        self.assertEqual(PackageChangeRequest.objects.get(pk=request_id).status, 'APPROVED')
+        return Package.objects.create(competition=self.competition, file_name='rules.zip')
 
-        # 非审批接口在冻结窗口内必须 423（中间件在视图前拦截）
-        blocked = self.client.post(
-            self.package_url, {}, format='multipart', HTTP_HOST='127.0.0.1')
-        self.assertEqual(blocked.status_code, 423, blocked.content)
+    def test_active_direct_import(self):
+        for stage in ('ENROLLING', 'RUNNING', 'SETTLING'):
+            self.competition.status = stage
+            self.competition.save(update_fields=['status'])
+            with mock.patch.object(importer, 'import_package', side_effect=self._import):
+                response = self._upload()
+            self.assertEqual(response.status_code, 201, response.content)
+            self.competition.refresh_from_db()
+            self.assertEqual(self.competition.status, stage)
+            self.assertFalse(self.competition.rules_frozen)
+            self.assertFalse(PackageChangeRequest.objects.exists())
 
-    def test_reject_releases_request(self):
-        response = self._upload()
-        request_id = response.json()['request']['id']
-        with mock.patch.object(default_storage, 'delete') as delete_call:
-            rejected = self.client.post(
-                f'{self.requests_url}/{request_id}/reject', {'note': '赛后再说'},
-                format='json', HTTP_HOST='127.0.0.1')
-        self.assertEqual(rejected.status_code, 200, rejected.content)
-        change = PackageChangeRequest.objects.get(pk=request_id)
-        self.assertEqual(change.status, 'REJECTED')
-        self.assertTrue(delete_call.called)
+    def test_failed_import_unlocks(self):
+        with mock.patch.object(importer, 'import_package',
+                               side_effect=importer.ImportFailure({'errors': ['invalid']})):
+            self.assertEqual(self._upload().status_code, 422)
         self.competition.refresh_from_db()
         self.assertFalse(self.competition.rules_frozen)
+
+    def test_closed_and_frozen(self):
+        self.competition.status = 'CLOSED'
+        self.competition.save()
+        self.assertEqual(self._upload().status_code, 409)
+        self.competition.status = 'RUNNING'
+        self.competition.rules_frozen = True
+        self.competition.save()
+        self.assertEqual(self._upload().status_code, 423)
+
+    def test_only_superuser(self):
+        self.admin.is_superuser = False
+        self.admin.save()
+        for background in (True, False):
+            self.assertEqual(self._upload(background).status_code, 403)
+        self.assertFalse(BackgroundJob.objects.exists())
+
+    def test_background_rechecks_permissions_and_stage(self):
+        for scenario in ('success', 'closed', 'revoked'):
+            response = self._upload(True)
+            self.assertEqual(response.status_code, 202, response.content)
+            job = BackgroundJob.objects.get(pk=response.json()['job']['id'])
+            if scenario == 'closed':
+                self.competition.status = 'CLOSED'
+                self.competition.save()
+            if scenario == 'revoked':
+                self.admin.is_superuser = False
+                self.admin.save()
+            with mock.patch.object(default_storage, 'exists', return_value=True), \
+                    mock.patch.object(default_storage, 'delete'), \
+                    mock.patch.object(importer, 'import_package', side_effect=self._import) as call:
+                result = services.run_job(job)
+            self.assertEqual(call.called, scenario == 'success')
+            self.assertEqual(result.status, 'SUCCESS' if scenario == 'success' else 'FAILED')
+            self.competition.status = 'RUNNING'
+            self.competition.save(update_fields=['status'])
+            self.competition.refresh_from_db()
+            self.assertFalse(self.competition.rules_frozen)

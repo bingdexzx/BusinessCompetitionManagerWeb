@@ -19,7 +19,6 @@ import {
   type ImportReport,
   type InviteCode,
   type MemberIdentity,
-  type PackageChangeRequest,
   type PackageRecord,
   type Firm,
 } from '@/api/types'
@@ -48,7 +47,7 @@ function pluginLabel(row: { name?: string; key?: string; kind?: string }): strin
 const competition = ref<Competition | null>(null)
 const fieldErrors = ref<Record<string, string>>({})
 const loading = ref(false)
-const activeTab = ref('package')
+const activeTab = ref(auth.isSuperuser ? 'package' : 'ticket')
 // 可编辑信息/推进生命周期/激活码/成员管理：仅系统超级管理员
 const canManage = computed(() => auth.isSuperuser)
 const isSystemAdmin = computed(() => auth.isSuperuser)
@@ -295,56 +294,6 @@ const importing = ref(false)
 const activeReport = ref<ImportReport | null>(null)
 const packages = ref<PackageRecord[]>([])
 const packagesLoading = ref(false)
-const changeRequests = ref<PackageChangeRequest[]>([])
-const activeForRules = computed(() =>
-  ['ENROLLING', 'RUNNING', 'SETTLING'].includes(competition.value?.status ?? ''),
-)
-async function loadChangeRequests(): Promise<void> {
-  try {
-    changeRequests.value = await api.listPackageChangeRequests(props.cid)
-  } catch {
-    changeRequests.value = []
-  }
-}
-async function approveChange(row: PackageChangeRequest): Promise<void> {
-  try {
-    await dialogs.confirm(
-      `批准「${row.fileName}」后进入规则冻结窗口，导入完成前比赛写入会暂停。确定继续？`,
-      '批准规则变更',
-      { type: 'warning', confirmButtonText: '批准并导入', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  try {
-    await api.approvePackageChangeRequest(props.cid, row.id)
-    notify.success('已批准，后台导入中；完成前比赛写入暂停')
-    await loadChangeRequests()
-  } catch (err) {
-    notify.error(err, '审批失败')
-  }
-}
-async function rejectChange(row: PackageChangeRequest): Promise<void> {
-  let note = ''
-  try {
-    const result = await dialogs.dangerPrompt('拒绝原因（可选）', '拒绝规则变更', {
-      confirmButtonText: '拒绝',
-      cancelButtonText: '取消',
-      inputPlaceholder: '例如：规则已锁定，请在赛后提交',
-      inputValue: '',
-    })
-    note = result.value || ''
-  } catch {
-    return
-  }
-  try {
-    await api.rejectPackageChangeRequest(props.cid, row.id, note)
-    notify.success('已拒绝该规则变更')
-    await loadChangeRequests()
-  } catch (err) {
-    notify.error(err, '操作失败')
-  }
-}
 function handleFileChange(file: UploadFile): void {
   const raw = file.raw ?? null
   if (raw && !raw.name.toLowerCase().endsWith('.zip')) {
@@ -371,6 +320,7 @@ const importAsync = ref(false)
 const importProgress = ref(0)
 const importMessage = ref('')
 async function doImport(): Promise<void> {
+  if (!isSystemAdmin.value || importing.value || competition.value?.status === 'CLOSED') return
   const file = uploadFile.value
   if (!file) {
     notify.warning('请先选择比赛包 .zip 文件')
@@ -381,14 +331,7 @@ async function doImport(): Promise<void> {
     importProgress.value = 0
     importMessage.value = '已提交后台导入任务'
     try {
-      const result = await api.importCompetitionPackageAsync(props.cid, file)
-      if ('request' in result) {
-        notify.success('比赛进行中，已提交规则变更审批')
-        await loadChangeRequests()
-        uploadFile.value = null
-        return
-      }
-      const { job } = result
+      const { job } = await api.importCompetitionPackageAsync(props.cid, file)
       const finalJob = await api.waitJob(props.cid, job.id, (current) => {
         importProgress.value = current.progress
         importMessage.value = current.message || current.statusLabel
@@ -396,6 +339,7 @@ async function doImport(): Promise<void> {
       if (finalJob.status === 'FAILED') {
         notify.error(finalJob.error || '后台导入失败')
       } else {
+        uploadFile.value = null
         notify.success('比赛包已导入')
       }
       await Promise.all([loadCompetition(), loadPackages()])
@@ -409,14 +353,7 @@ async function doImport(): Promise<void> {
     return
   }
   try {
-    const result = await api.importCompetitionPackage(props.cid, file)
-    if ('request' in result) {
-      notify.success('比赛进行中，已提交规则变更审批')
-      await loadChangeRequests()
-      uploadFile.value = null
-      return
-    }
-    const record = result
+    const record = await api.importCompetitionPackage(props.cid, file)
     activeReport.value = record.report
     if (record.status === 'SUCCESS') {
       notify.success('比赛包已导入')
@@ -433,6 +370,7 @@ async function doImport(): Promise<void> {
   }
 }
 async function loadPackages(): Promise<void> {
+  if (!isSystemAdmin.value) return
   packagesLoading.value = true
   try {
     packages.value = await api.getCompetitionPackages(props.cid)
@@ -604,23 +542,22 @@ watch(
   () => props.cid,
   () => {
     activeReport.value = null
+    uploadFile.value = null
     void loadCompetition()
     void loadPackages()
-    void loadChangeRequests()
     if (isSystemAdmin.value) void loadMembers()
     if (canManage.value) void loadInvites()
   },
 )
 // 比赛/成员/队伍/用户/激活码/比赛包变更后 400ms 去抖重拉，按权限决定加载范围
 useResourceRefresh(['competitions', 'members', 'teams', 'users', 'invites', 'packages'], async () => {
-  await Promise.all([loadCompetition(), loadPackages(), loadChangeRequests()])
+  await Promise.all([loadCompetition(), loadPackages()])
   if (isSystemAdmin.value) await loadMembers()
   if (canManage.value) await loadInvites()
 })
 onMounted(() => {
   void loadCompetition()
   void loadPackages()
-  void loadChangeRequests()
   if (isSystemAdmin.value) void loadMembers()
   if (canManage.value) void loadInvites()
 })
@@ -714,7 +651,7 @@ onMounted(() => {
           show-icon
           title="需先导入比赛包后方可推进"
         >
-          <el-button size="small" type="primary" @click="activeTab = 'package'">
+          <el-button v-if="isSystemAdmin" size="small" type="primary" @click="activeTab = 'package'">
             去导入比赛包
           </el-button>
         </el-alert>
@@ -771,29 +708,31 @@ onMounted(() => {
       </el-button>
     </div>
     <el-tabs v-model="activeTab" class="detail-tabs anim-fade-in-up" style="--anim-delay: 140ms">
-      <el-tab-pane label="比赛包导入" name="package">
-        <el-card shadow="never">
+      <el-tab-pane v-if="isSystemAdmin" label="比赛包导入" name="package">
+        <el-alert v-if="competition.status === 'CLOSED'" title="比赛已结束，仅可查看导入历史" type="info" :closable="false" />
+        <el-card v-else shadow="never">
           <el-upload
+            :disabled="importing"
+            :show-file-list="false"
             class="pkg-upload"
             drag
             accept=".zip"
             :limit="1"
             :auto-upload="false"
             :on-change="handleFileChange"
-            :on-remove="handleFileRemove"
             :on-exceed="handleFileExceed"
           >
             <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
             <div class="el-upload__text">将比赛包 .zip 拖到此处，或<em>点击选择</em></div>
             <template #tip>
-              <div class="el-upload__tip">仅支持 .zip 比赛包，手动点击「开始导入」后上传</div>
+              <div class="el-upload__tip">仅支持 .zip 比赛包。点击「开始导入」后直接导入，期间暂停比赛数据写入。</div>
             </template>
           </el-upload>
           <div class="import-actions">
             <el-button
               type="primary"
               :loading="importing"
-              :disabled="importing"
+              :disabled="importing || !uploadFile"
               @click="doImport"
             >
               开始导入
@@ -801,7 +740,10 @@ onMounted(() => {
             <el-checkbox v-model="importAsync" :disabled="importing">
               后台导入（大包推荐）
             </el-checkbox>
-            <span v-if="uploadFile" class="import-file">{{ uploadFile.name }}</span>
+            <span v-if="uploadFile" class="import-file">
+              {{ uploadFile.name }}
+              <el-button link :disabled="importing" @click="handleFileRemove">移除</el-button>
+            </span>
             <span v-if="importing && importAsync" class="import-progress">
               <el-progress
                 :percentage="importProgress"
@@ -812,43 +754,6 @@ onMounted(() => {
               <span class="import-progress-text">{{ importMessage }}</span>
             </span>
           </div>
-        </el-card>
-        <el-alert
-          v-if="activeForRules"
-          type="info"
-          :closable="false"
-          show-icon
-          class="report-alert"
-          title="比赛进行中：上传比赛包会先提交规则变更审批，批准后才在冻结窗口内导入。"
-        />
-        <el-card v-if="changeRequests.length" shadow="never" class="report-card">
-          <template #header>
-            <div class="report-head">
-              <div class="report-head-main">
-                <span class="report-title">规则变更审批</span>
-                <el-tag size="small" type="warning">{{ changeRequests.length }}</el-tag>
-              </div>
-            </div>
-          </template>
-          <el-table :data="changeRequests" size="small" border stripe>
-            <el-table-column prop="fileName" label="文件" min-width="180" show-overflow-tooltip />
-            <el-table-column prop="status" label="状态" width="110" />
-            <el-table-column prop="requestedByUsername" label="申请人" width="120" />
-            <el-table-column label="提交时间" width="165">
-              <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="190">
-              <template #default="{ row }">
-                <template v-if="row.status === 'PENDING'">
-                  <el-button size="small" type="primary" @click="approveChange(row)">
-                    批准并导入
-                  </el-button>
-                  <el-button size="small" @click="rejectChange(row)">拒绝</el-button>
-                </template>
-                <span v-else>—</span>
-              </template>
-            </el-table-column>
-          </el-table>
         </el-card>
         <el-card v-if="activeReport" shadow="never" class="report-card anim-fade-in-up">
           <template #header>

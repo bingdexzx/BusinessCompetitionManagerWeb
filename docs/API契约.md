@@ -52,7 +52,7 @@
 | **补充（2026-12-16）** 回滚冻结守卫 | 其他合同修改冻结期间，回滚本合同涉及被冻结公司字段返回 400；本合同自身修改重落账不受影响（`contracts/engine.py`） |
 | **修正（2026-12-16）** 区域内公司口径 | `Company.region` 外键 ∪ `location` 字段值（支持多值分隔）命中该区域任一地图节点名；区域总览、需求重算、`consumerDemand` 公式同口径；`consumerDemand` 为公司各归属区域需求合计（`regions/services.py`、`industries/services.py`） |
 | **补充（2026-12-16）** 区域改名同步与校验 | `PATCH /regions/{id}` 改名同步 `MapNode.region` 与公司 `location` 值（写 FieldLog）；区域字段值按类型校验（NUMBER 有限值 / BOOL / DATE，非法 400）；批量 `regions/field-values` 的 `names` 上限 200（`regions/views.py`） |
-| **补充（2026-12-16）** 比赛包上传边界 | `POST /package`：CLOSED 比赛返回 409；进行中提交可带 `reason` 存入审批单；`?async=1` 任务执行前复查比赛状态（`packages/views.py`、`jobs/services.py`） |
+| 比赛包上传边界 | 仅系统超管可直接导入未结束比赛，后台任务执行前复查权限和比赛状态。 |
 | **补充（2026-12-16）** 股票/文件/消息 | 撤单在轮次推进中返回 409；`bindFieldId` 同一公司同一字段仅允许一个 COMPANY 账户绑定；地图背景读取要求本比赛成员或超管（`can_read_competition`）；消息图片仅校验单张 ≤5MB（无张数上限） |
 
 ## 1. 账号 / 认证
@@ -122,10 +122,7 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/competitions/{cid}/package` | 上传比赛包（multipart `file`，系统超管）。**CREATED / PACKAGE_IMPORTED** 直接导入 → 比赛包记录（`report` 含导入报告）；`?async=1` 入队返回 202 `{job}`，导入失败 422。**ENROLLING / RUNNING / SETTLING** 不直接导入：返回 202 `{request}`（规则变更待审批，可带 `reason`）；CLOSED 返回 409；规则冻结中返回 423。比赛包只导入插件与 JSON 配置，不导入基础数据、公司数据或合同实例 |
-| GET | `/competitions/{cid}/package-requests` | 规则变更申请列表（系统超管） |
-| POST | `/competitions/{cid}/package-requests/{id}/approve` | 批准 `{note?}`：进入规则冻结窗口并入队导入；除 `/package-requests` 前缀下的审批/查询接口外的比赛写请求返回 423（系统超管） |
-| POST | `/competitions/{cid}/package-requests/{id}/reject` | 拒绝 `{note?}`：删除暂存包，不冻结（系统超管） |
+| POST | `/competitions/{cid}/package` | 仅系统超管。multipart `file` 直接导入，成功返回 201 和导入报告，失败返回 422。表单 `async=1` 返回 202 和 `{job}`。比赛已结束返回 409，冻结中返回 423。只导入插件与 JSON 配置，不导入基础数据、公司数据或合同实例。 |
 | POST | `/competitions/{cid}/package-requests/force-unfreeze` | 强制解冻（人工止血）：解除规则冻结，卡住的 PENDING/RUNNING 导入任务与关联 APPROVED 申请标 FAILED 并广播 `packages`；`{reason?}` → `{ok, unfrozen, failedJobs}`，未处于冻结返回 409（系统超管） |
 | GET | `/competitions/{cid}/packages` | 导入历史（最近 20 条，含报告；系统超管） |
 | GET | `/competitions/{cid}/contract-types` | 合同类型 schema `[{key, name, version, numberPrefix, partyRoles, inputSchema}]`（比赛成员可见） |

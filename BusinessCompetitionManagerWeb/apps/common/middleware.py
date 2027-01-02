@@ -143,14 +143,14 @@ class CompetitionContextMiddleware(MiddlewareMixin):
 
 
 class RuleFreezeMiddleware(MiddlewareMixin):
-    """规则变更冻结窗口：比赛内写请求返回 423，审批/查询接口放行。
+    """规则变更冻结窗口：比赛内写请求返回 423，解冻/查询接口放行。
 
-    审批通过后 ``Competition.rules_frozen=True``，导入任务结束时解除；
+    比赛包导入期间 ``Competition.rules_frozen=True``，导入任务结束时解除；
     冻结期间不允许合同/公司/股票/结算等业务写入，避免规则与已落账数据错位。
     """
 
     _ALLOW_PREFIXES = ('/api/health', '/api/auth', '/api/version')
-    _ALLOW_RE = re.compile(r'^/api/competitions/\d+/package-requests(?:/|$)')
+    _ALLOW_RE = re.compile(r'^/api/competitions/\d+/package-requests/force-unfreeze/?$')
 
     def process_request(self, request):
         if (request.method or '').upper() in ('GET', 'HEAD', 'OPTIONS'):
