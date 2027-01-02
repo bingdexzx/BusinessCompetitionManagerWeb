@@ -71,7 +71,7 @@ function timelineMeta(type: string): { label: string; type: TagType } {
 const contract = ref<Contract | null>(null)
 const schemaForContract = computed(() => {
   const current = contract.value
-  if (!current) return
+  if (!current) return undefined
   if (current.lockedSchema !== undefined) return current.lockedSchema
   return contractTypes.value.find(t => t.key === current.contractTypeKey &&
     (!current.pluginVersion || t.version === current.pluginVersion))

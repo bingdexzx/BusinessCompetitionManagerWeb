@@ -81,7 +81,7 @@ test('多角色办赛：合同、删除同步、回退提示、结算导出和�
     await expect(review.locator('tbody td')).toHaveText(['500', '600'])
     await review.getByRole('button', { name: /取\s*消/ }).click()
     await actions.getByRole('button', { name: '撤销申请' }).click()
-    await director.locator('.el-message-box').getByRole('button', { name: /确\s*定/ }).click()
+    await director.locator('.el-message-box').getByRole('button', { name: /^撤\s*销$/ }).click()
     await expect(actions.getByRole('button', { name: '申请修改' })).toBeVisible()
     const close = await director.request.post(origin + '/api' + base + '/fiscal-years/close', {
       headers: { Authorization: 'Bearer ' + await director.evaluate(() => localStorage.getItem('bcm.access')) },

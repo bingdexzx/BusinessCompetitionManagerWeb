@@ -96,13 +96,15 @@ INDUSTRY_NAME = "制造业"
 FIELDS = [
     {"key": "cash", "name": "现金", "type": "NUMBER", "default": 100000, "table": "finance"},
     {"key": "capacity", "name": "产能", "type": "NUMBER", "default": 10, "table": "entity"},
+    {"key": "loan", "name": "借款余额", "type": "NUMBER", "default": 0, "table": "finance"},
+    {"key": "stock", "name": "库存数量", "type": "NUMBER", "default": 0, "table": "entity"},
     {"key": "loan_limit", "name": "贷款额度", "type": "NUMBER",
      "formula": "cash * 0.5", "table": "finance"},
 ]
 
 
 def initial_values():
-    return {"cash": 100000, "capacity": 10}
+    return {"cash": 100000, "capacity": 10, "loan": 0, "stock": 0}
 '''
 
 

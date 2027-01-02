@@ -203,6 +203,8 @@ class CompetitionLifecycleTests(TransactionTestCase):
         cash = dict(CompanyFieldValue.objects.using(ALIAS).filter(
             fiscal_year__year=0, field_key='cash').values_list('company_id', 'value'))
         self.assertEqual(cash, {companies['buyer']: 99500, companies['seller']: 100500})
+        self.assertEqual(CompanyFieldValue.objects.using(ALIAS).get(
+            fiscal_year__year=0, company_id=companies['seller'], field_key='loan').value, 500)
 
         self.trade()
         self.api('stock/stocks', {'code': 'E2E', 'name': '验收股份', 'totalShares': 10000,

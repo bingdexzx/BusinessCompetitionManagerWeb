@@ -88,7 +88,7 @@ describe('useNotifications replay', () => {
 
   it('刷新失败不确认，重试成功后保存进度', async () => {
     const {api,send} = await setup()
-    const load = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined)
+    const load = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined)
     api.useResourceRefresh(['stock'], load)
     send({type:'resource:replay',competitionId:42,events:[event(20)]})
     await vi.advanceTimersByTimeAsync(400)
@@ -112,7 +112,7 @@ describe('useNotifications replay', () => {
     const {api,send,socket} = await setup()
     api.subscribeCompetition(42)
     expect(socket.sent).toHaveLength(0)
-    const load = vi.fn()
+    const load = vi.fn<() => void>()
     api.useResourceRefresh(['stock'], load)
     send(event(1))
     api.unsubscribeCompetition(42)
@@ -132,8 +132,8 @@ describe('useNotifications replay', () => {
   it('股票按比赛合并，已读信号刷新收件箱而不增加未读数', async () => {
     const {api, send} = await setup()
     await vi.advanceTimersByTimeAsync(400)
-    const stock = vi.fn()
-    const inbox = vi.fn()
+    const stock = vi.fn<() => void>()
+    const inbox = vi.fn<() => void>()
     api.useResourceRefresh(['stock'], stock)
     api.useResourceRefresh(['messages'], inbox)
     send({type:'stock-updated', competitionId:43})
@@ -151,7 +151,7 @@ describe('useNotifications replay', () => {
   it('补发历史过期后重新加载，确认后从新位置继续', async () => {
     const {api,send,socket} = await setup()
     sessionStorage.setItem(key,'500')
-    const load = vi.fn()
+    const load = vi.fn<() => void>()
     api.useResourceRefresh(['contracts'],load)
     send({type:'resource:replay',competitionId:42,events:[],resetSeq:7})
     expect(sessionStorage.getItem(key)).toBe('500')
@@ -165,7 +165,7 @@ describe('useNotifications replay', () => {
 
   it('一万次重复投递只触发一次刷新，确认五千个唯一事件', async () => {
     const {api,send} = await setup()
-    const load = vi.fn()
+    const load = vi.fn<() => void>()
     api.useResourceRefresh(['stock'],load)
     for (let i=1;i<=5000;i++) {
       send(event(i))
@@ -196,7 +196,7 @@ describe('useNotifications replay', () => {
   })
   it('隐藏期间不刷新也不推进，回到前台后合并刷新', async () => {
     const {api,send} = await setup()
-    const load = vi.fn()
+    const load = vi.fn<() => void>()
     api.useResourceRefresh(['stock'], load)
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
     try {
@@ -216,7 +216,7 @@ describe('useNotifications replay', () => {
   })
   it('撤权期间不分发比赛信号，恢复后校准所有页面数据', async () => {
     const {api,send} = await setup()
-    const load = vi.fn()
+    const load = vi.fn<() => void>()
     api.useResourceRefresh(['contracts'],load)
     send({type:'resource:denied',competitionId:42})
     send({...event(40), resource:'contracts'})
@@ -231,8 +231,8 @@ describe('useNotifications replay', () => {
   })
   it('刷新失败只重试对应订阅，不阻塞其他资源', async () => {
     const {api,send} = await setup()
-    const failing = vi.fn().mockRejectedValueOnce(new Error('网络故障'))
-    const healthy = vi.fn()
+    const failing = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error('网络故障'))
+    const healthy = vi.fn<() => void>()
     api.useResourceRefresh(['stock'], failing)
     api.useResourceRefresh(['stock','users'], healthy)
     send({type:'resource:replay',competitionId:42,events:[event(4)]})
@@ -252,7 +252,7 @@ describe('useNotifications replay', () => {
   it('保存中暂缓并补刷，内部已提示的网络错误仍需重试', async () => {
     const {api,send} = await setup()
     const {trackRead} = await import('@/api/refreshReads')
-    const load = vi.fn().mockReturnValueOnce(false).mockImplementationOnce(async () => {
+    const load = vi.fn<() => false | Promise<void>>().mockReturnValueOnce(false).mockImplementationOnce(async () => {
       await trackRead(Promise.reject(new Error('离线'))).catch(() => undefined)
     })
     api.useResourceRefresh(['stock'],load)
