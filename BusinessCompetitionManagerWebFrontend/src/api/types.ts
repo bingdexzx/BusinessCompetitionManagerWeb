@@ -680,6 +680,7 @@ export interface FiscalYear {
   openedAt: string
   closedAt: string | null
   backupCount: number
+  pendingContractCount?: number
 }
 
 export interface FiscalYearBackup {

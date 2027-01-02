@@ -4,7 +4,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import MobileCards from '@/components/common/MobileCards.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { notify, dialogs } from '@/utils/feedback'
-import { createJob, waitJob } from '@/api'
+import { createJob, getFiscalYears, waitJob } from '@/api'
 import { loadFiscalYears } from '@/composables/useFiscalYears'
 import type { FiscalYear } from '@/api/types'
 import { useCountUp } from '@/composables/useMotion'
@@ -86,15 +86,32 @@ async function handleOpen(): Promise<void> {
 }
 
 async function handleClose(): Promise<void> {
+  if (acting.value) return
+  const cid = props.cid
+  acting.value = true
   try {
+    const current = (await getFiscalYears(cid)).find((year) => year.status === 'OPEN')
+    if (cid !== props.cid) return
+    if (!current) {
+      notify.warning('当前没有开放财年')
+      return
+    }
+    const count = current.pendingContractCount
+    const warning = count
+      ? `还有 ${count} 份普通合同待签。关账后无法继续签署，需在新财年重新创建或申请补录。`
+      : ''
     await dialogs.confirm(
-      '确定结束当前财年？将自动备份各公司字段数据表（实体信息表 + 财务报表），并触发财年末定时器。',
+      `${warning}确定结束第 ${current.year} 财年？系统将备份公司字段并触发财年末定时器。`,
       '结束财年',
       { type: 'warning', confirmButtonText: '结束财年', cancelButtonText: '取消' },
     )
-  } catch {
-    return // 用户取消
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') notify.error(error, '核对待签合同失败')
+    return
+  } finally {
+    acting.value = false
   }
+  if (props.cid !== cid) return
   await runFiscalJob('FISCAL_CLOSE', '财年已结束，已自动备份')
 }
 

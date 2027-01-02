@@ -33,7 +33,7 @@ import { useNotifications, useResourceRefresh } from '@/composables/useNotificat
 import { listTableOf, refTableOf, useListOptions } from '@/composables/useListOptions'
 import { useCatalog } from '@/composables/useCatalog'
 import { contractCheckFailure, errorMessage, type ContractCheckFailure } from '@/utils/errors'
-import { contractStatusMeta as statusMeta, type TagType } from '@/utils/status'
+import { contractDisplayStatus, type TagType } from '@/utils/status'
 const props = defineProps<{ cid: string; id: string }>()
 // 字段键 / 合同类型 / 输入项 / 参与方角色 → 中文名（均来自比赛包插件定义）
 const { fieldLabel, contractTypeLabel, contractTypes } = useCatalog(() => props.cid)
@@ -992,8 +992,8 @@ async function terminate(): Promise<void> {
           <div class="head-title">
             <PageHeader :title="contract?.name || `合同 #${props.id}`" class="head-page-header">
               <template #meta>
-                <el-tag :type="statusMeta(contract?.status ?? '').type" effect="dark">
-                  {{ statusMeta(contract?.status ?? '').label }}
+                <el-tag :type="contractDisplayStatus(contract).type" effect="dark">
+                  {{ contractDisplayStatus(contract).label }}
                 </el-tag>
                 <el-tag v-if="contract?.isBackfill" type="primary" effect="plain">补录</el-tag>
                 <el-tag v-if="contract?.overdue" type="danger" effect="plain">等待处理超时</el-tag>
@@ -1542,8 +1542,8 @@ async function terminate(): Promise<void> {
             <div class="fact">
               <dt>状态</dt>
               <dd>
-                <el-tag :type="statusMeta(contract?.status ?? '').type" size="small">
-                  {{ statusMeta(contract?.status ?? '').label }}
+                <el-tag :type="contractDisplayStatus(contract).type" size="small">
+                  {{ contractDisplayStatus(contract).label }}
                 </el-tag>
               </dd>
             </div>

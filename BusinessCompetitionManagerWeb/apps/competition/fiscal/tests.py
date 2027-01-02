@@ -63,6 +63,23 @@ class FiscalYearSequenceTests(CompetitionTestCase):
             [0, 1],
         )
 
+    def test_pending_contract_warning_does_not_block_close(self):
+        from apps.competition.contracts.models import Contract
+        from rest_framework.test import APIClient
+
+        year = fiscal_services.open_fiscal_year(user=self.user)
+        for extra in ({}, {'deleted_at': timezone.now()}, {'is_backfill': True}):
+            Contract.objects.create(fiscal_year=year, contract_type_key='test', created_by=self.user.pk,
+                                    status='PENDING_PARTY', **extra)
+        client = APIClient(HTTP_HOST='127.0.0.1')
+        client.force_authenticate(self.user)
+        response = client.get(f'/api/competitions/{self.cid}/fiscal-years')
+        self.assertEqual(response.json()[0]['pendingContractCount'], 1)
+        ctx.set_competition_context(self.cid, self.competition.db_name)
+        fiscal_services.close_fiscal_year(user=self.user)
+        year.refresh_from_db()
+        self.assertEqual(year.status, 'CLOSED')
+
     def test_contract_freeze_blocks_open_and_close(self):
         from apps.competition.contracts.models import Contract
         from apps.competition.ledger.models import ContractFreeze

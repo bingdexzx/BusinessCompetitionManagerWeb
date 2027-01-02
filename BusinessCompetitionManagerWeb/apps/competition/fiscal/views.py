@@ -1,5 +1,6 @@
 """财年 API：开启/结束财年、备份记录。"""
 
+from django.db.models import Count, Q
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -25,6 +26,10 @@ class FiscalYearListView(APIView):
         if not _require_member(request.user, cid):
             return api_error('仅比赛成员可操作', 403)
         years = FiscalYear.objects.all().order_by('year')
+        if request.user.is_superuser:
+            years = years.annotate(pending_count=Count('contracts', filter=Q(
+                contracts__status='PENDING_PARTY', contracts__is_backfill=False,
+                contracts__deleted_at__isnull=True)))
         return Response([
             {
                 'id': fy.id, 'year': fy.year, 'status': fy.status,
@@ -32,6 +37,7 @@ class FiscalYearListView(APIView):
                 'openedAt': fy.opened_at.isoformat(),
                 'closedAt': fy.closed_at.isoformat() if fy.closed_at else None,
                 'backupCount': fy.backups.count(),
+                **({'pendingContractCount': fy.pending_count} if request.user.is_superuser else {}),
             }
             for fy in years
         ])

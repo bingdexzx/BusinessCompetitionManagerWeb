@@ -25,6 +25,7 @@ import type { ContractCheckFailure } from '@/utils/errors'
 import {
   CONTRACT_STATUS_META as STATUS_META,
   contractStatusMeta as statusMeta,
+  contractDisplayStatus,
   type TagType,
 } from '@/utils/status'
 
@@ -50,8 +51,8 @@ const TAG_TONE: Record<TagType, StatusTone> = {
   danger: 'alert',
 }
 
-function statusTone(status: string): StatusTone {
-  return TAG_TONE[statusMeta(status).type]
+function statusTone(row: Contract): StatusTone {
+  return TAG_TONE[contractDisplayStatus(row).type]
 }
 
 const STATUS_OPTIONS = Object.keys(STATUS_META)
@@ -523,7 +524,7 @@ const { isPhone } = useBreakpoint()
         ]"
       >
         <template #status="{ row }">
-          <el-tag size="small" :type="statusMeta(row.status).type">{{ statusMeta(row.status).label }}</el-tag>
+          <el-tag size="small" :type="contractDisplayStatus(row).type">{{ contractDisplayStatus(row).label }}</el-tag>
           <el-tag v-if="row.overdue" size="small" type="danger">超时</el-tag>
           <el-tag v-if="row.isBackfill" size="small" type="warning">补录</el-tag>
         </template>
@@ -569,8 +570,8 @@ const { isPhone } = useBreakpoint()
           </el-table-column>
           <el-table-column label="状态" width="150" align="center">
             <template #default="{ row }">
-              <span class="status-pill" :class="`tone-${statusTone(row.status)}`">
-                {{ statusMeta(row.status).label }}
+              <span class="status-pill" :class="`tone-${statusTone(row)}`">
+                {{ contractDisplayStatus(row).label }}
               </span>
               <el-tag
                 v-if="row.overdue"

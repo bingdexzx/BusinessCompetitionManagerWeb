@@ -27,6 +27,17 @@ export function contractStatusMeta(status: string): StatusMeta {
   return CONTRACT_STATUS_META[status] ?? { label: status, type: 'info' }
 }
 
+export function contractDisplayStatus(row?: {
+  status: string
+  fiscalYearClosed?: boolean
+  isBackfill?: boolean
+} | null): StatusMeta {
+  if (row?.status === 'PENDING_PARTY' && row.fiscalYearClosed && !row.isBackfill) {
+    return { label: '签署已过期', type: 'info' }
+  }
+  return contractStatusMeta(row?.status ?? '')
+}
+
 export function competitionStatusTagType(status: string): TagType {
   switch (status) {
     case 'ENROLLING':
