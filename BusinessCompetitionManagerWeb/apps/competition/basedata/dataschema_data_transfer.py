@@ -334,4 +334,11 @@ def import_data_file(payload) -> dict:
             add_error(
                 f'第 {index} 条（{rel.key} {link_data["from"]["name"] or "?"} → '
                 f'{link_data["to"]["name"] or "?"}）：{exc}')
+    if any(link['relation'] == 'sites.materials' for link in config['links']):
+        from .map_materials import sync_mine_materials
+
+        if 'materials' in existing_types and existing_types['materials'].fields.filter(
+                key='node_prices', is_active=True).exists():
+            result = sync_mine_materials(apply=True, quotes_only=True)
+            report['pricesFilled'] = result['pricesFilled']
     return report

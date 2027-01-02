@@ -75,6 +75,46 @@ class MineMaterialOriginTests(TestCase):
         self.assertEqual(json.loads(iron.data['origin']), ['北安市'])
         self.assertEqual(json.loads(iron.data['node_prices']), {str(self.city_a.id): 0})
 
+    def test_site_quotes_follow_map_in_either_import_order(self):
+        from . import dataschema as svc
+        from .dataschema_data_transfer import import_data_file
+
+        svc.create_type({'name': '城市', 'key': 'sites'})
+        svc.create_relation_type({
+            'key': 'sites.materials', 'name': '开采费',
+            'fromTypeKey': 'sites', 'toTypeKey': 'materials',
+            'cardinality': 'many_to_many',
+            'attrsSchema': [{'key': 'cost', 'name': '开采费', 'fieldType': 'NUMBER'}],
+        })
+        make_record('materials', name='铁矿', origin='北安、南平市',
+                    carbon_emission_coefficient=0)
+        for city in ('北安', '南平市'):
+            make_record('sites', name=city)
+        payload = {
+            'format': 'bcm-data-model-data', 'version': 1, 'types': [],
+            'relations': [{'relation': 'sites.materials',
+                           'from': {'typeKey': 'sites', 'name': city},
+                           'to': {'typeKey': 'materials', 'name': '铁矿'},
+                           'attrs': {'cost': cost}}
+                          for city, cost in [('北安', 200), ('南平市', 300)]],
+        }
+        result = import_data_file(payload)
+        self.assertEqual(result['pricesFilled'], 1, result)
+        iron = self._materials().get(name='铁矿')
+        self.assertEqual(json.loads(iron.data['origin']), ['北安市'])
+        key = str(self.city_a.id)
+        self.assertEqual(json.loads(iron.data['node_prices']), {key: 200})
+        self.assertEqual(import_data_file(payload)['pricesFilled'], 0)
+        svc.update_record(iron, {'data': {'node_prices': json.dumps({key: 888})}})
+        sync_mine_materials(apply=True)
+        iron.refresh_from_db()
+        self.assertEqual(json.loads(iron.data['node_prices']), {key: 888})
+        self.iron.region = '南平市'
+        self.iron.save()
+        sync_mine_materials(apply=True)
+        iron.refresh_from_db()
+        self.assertEqual(json.loads(iron.data['node_prices'])[str(self.city_b.id)], 300)
+
     def test_mine_named_like_city_is_not_a_material(self):
         """矿点名等于城市名 = 旧版把地名当矿种：不能拿来建原料。"""
         MapNode.objects.filter(pk=self.iron.pk).update(name='北安')

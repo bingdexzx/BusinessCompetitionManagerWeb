@@ -6,7 +6,7 @@
 - 不再按坐标就近匹配城市，也不要求地区必须是「城市点位」节点；
 - 同一矿种只建一条原料（动态类型 materials 中 name 唯一），产地收集所有所属地区；
 - 矿点名和**城市/区域**同名时视为「没取到矿种」：旧版把地名当矿种，这种矿点不计入原料；
-- 地区名能对上**非矿点**节点时，按该节点建空价（0），价格与碳排系数后续再填；
+- 地区名能对上**非矿点**节点时，按节点匹配城市开采费，无报价时建空价（0）；
 - 幂等：已有原料补缺地区与空价；旧版就近生成的 0 价产地会清掉，
   人工填过非零价格的产地保留，绝不覆盖人工价格；
 - ``prune=True`` 时清掉旧版「矿点名 = 地名」留下的假原料：没人填过价、
@@ -15,13 +15,14 @@
 from __future__ import annotations
 
 import json
+import math
 
 from django.db import transaction
 
 from apps.common.context import get_competition_alias
 
 from . import dataschema as svc
-from .models import DataModelRecord, DataModelType, MapNode
+from .models import DataModelRecord, DataModelRelation, DataModelType, MapNode
 
 MINE_NODE_TYPE = '矿点'
 PLACE_NODE_TYPES = ('城市点位', '行政区域划分')
@@ -117,6 +118,30 @@ def plan_mine_materials() -> dict:
             'node_ids': {str(node.id) for node in nodes}}
 
 
+def _site_quotes():
+    """按原料记录和城市名匹配开采报价，节点 ID 仅在当前地图中有效。"""
+    links = DataModelRelation.objects.filter(
+        relation_type__key='sites.materials', from_object__kind='record',
+        to_object__kind='record').values_list('from_object__ref_id', 'to_object__ref_id', 'attrs')
+    cities = dict(DataModelRecord.objects.filter(type__key='sites').values_list('pk', 'name'))
+    quotes = {}
+    for site, material, attrs in links:
+        if site not in cities:
+            continue
+        try:
+            cost = float((attrs or {}).get('cost'))
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if math.isfinite(cost) and cost > 0:
+            by_city = quotes.setdefault(material, {})
+            city = _origin_key(cities[site])
+            if city in by_city and by_city[city] != cost:
+                by_city[city] = None
+            else:
+                by_city[city] = cost
+    return quotes
+
+
 def _material_field(material, key: str, default=None):
     return (material.data or {}).get(key, default)
 
@@ -158,7 +183,7 @@ def plan_stale_materials(keep_names: set[str]) -> list[DataModelRecord]:
     return stale
 
 
-def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
+def sync_mine_materials(*, apply: bool = False, prune: bool = False, quotes_only: bool = False) -> dict:
     """按规划创建/补齐原料；apply=False 只算不写；prune=True 顺手清掉旧版地名假原料。"""
     type_obj = DataModelType.objects.filter(key='materials').first()
     if type_obj is None:
@@ -171,6 +196,8 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
         raise svc.DataSchemaError('原料动态类型 materials 尚未初始化，不能同步地图矿点')
     computed = plan_mine_materials()
     plan = computed['plan']
+    quotes = _site_quotes() if plan else {}
+    filled = 0
     existing = {
         material.name: material
         for material in DataModelRecord.objects.filter(type=type_obj)
@@ -187,6 +214,8 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
         price_ids = sorted(entry['priceNodes'])
         origin_names = sorted(entry['origins'])
         material = existing.get(ore)
+        if quotes_only and (not material or material.pk not in quotes):
+            continue
         details.append({
             'name': ore,
             'mines': entry['mines'],
@@ -203,8 +232,10 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
             continue
 
         origins = _load_origin(_material_field(material, 'origin', ''))
-        prices = _load_prices(_material_field(material, 'node_prices', ''))
         before_origins = set(origins)
+        # 旧版把整串「甲、乙」当作一个地点，拆开后再由地图校验。
+        origins = [part.strip() for origin in origins for part in origin.split('、') if part.strip()]
+        prices = _load_prices(_material_field(material, 'node_prices', ''))
         before_prices = dict(prices)
         # 地图重导后节点 id 会变：清掉指向已不存在节点的价格，避免脏数据越积越多
         alive = computed['node_ids']
@@ -219,11 +250,11 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
         planned_names = set(origin_names)
         node_ids_by_name = computed['node_ids_by_name']
         kept_origins = []
-        for name in origins:
+        for name in dict.fromkeys(origins):
             legacy_id = node_ids_by_name.get(name)
             legacy_price = prices.get(str(legacy_id), 0) if legacy_id is not None else 0
             legacy_priced = _price_nonzero(legacy_price)
-            if name in planned_names or legacy_id is None or legacy_priced:
+            if name in planned_names or legacy_priced or (legacy_id is None and material.pk not in quotes):
                 kept_origins.append(name)
         origins = kept_origins
         for name in origin_names:
@@ -231,9 +262,13 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
                 origins.append(name)
                 changed = True
         for node_id in price_ids:
-            if str(node_id) not in prices:
-                prices[str(node_id)] = 0
-                changed = True
+            key = str(node_id)
+            city = _origin_key(entry['priceNodes'][node_id])
+            quote = quotes.get(material.pk, {}).get(city)
+            if quote and not _price_nonzero(prices.get(key)):
+                prices[key] = quote
+                filled += 1
+            prices.setdefault(key, 0)
         if set(origins) != before_origins or prices != before_prices:
             changed = True
         if not changed:
@@ -250,6 +285,7 @@ def sync_mine_materials(*, apply: bool = False, prune: bool = False) -> dict:
 
     report = {
         'applied': False,
+        'pricesFilled': filled,
         'mines': computed['mines'],
         'origins': len({origin for entry in plan.values() for origin in entry['origins']}),
         'materials': len(plan),
